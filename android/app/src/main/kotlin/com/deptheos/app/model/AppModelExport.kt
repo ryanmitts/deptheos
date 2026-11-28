@@ -162,8 +162,9 @@ class ExportModel internal constructor(private val model: AppModel) {
         return try {
             Blocking.run { if (!directory.mkdirs()) throw IOException("the export's folder couldn't be made") }
             // Lasting: it goes on while the app is in the background.
+            // With the render's paint (`PaintModel.export`).
             val path = Request.lasting().ask {
-                target.result.export(it, directory.path, name, options.format, preferences)
+                model.paint.export(it, target.result, target.renderId, directory.path, name, options.format, preferences)
             }
             appLog.info { "exported render ${target.renderId} as ${options.format}" }
             File(path)

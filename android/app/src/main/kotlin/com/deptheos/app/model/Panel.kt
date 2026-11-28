@@ -132,20 +132,26 @@ enum class SourcesTab { FRAMES, RENDERS }
 /**
  * What is being done to the render shown (ADR-163, ADR-171).
  *
- * Lifecycle: viewing, or adjusting a render (Adjust's status, pictures
- * and Before, `AdjustOpen`). Changed only by `AppModel.setMode`; inside
+ * Lifecycle: viewing, adjusting a render (Adjust's status, pictures and
+ * Before, `AdjustOpen`) or retouching one (its `RetouchOpen`, whose own
+ * states are `PaintModel`'s). Changed only by `AppModel.setMode`; inside
  * Adjust only `AdjustModel` changes anything, through
- * `AppModel.whileAdjusting`:
+ * `AppModel.whileAdjusting`, and inside Retouch only `PaintModel`,
+ * through `AppModel.whileRetouching`. One mode never opens over the
+ * other: each opens only from viewing.
  *
  *     viewing ──Adjust──▶ adjusting ──Done, Back, or its render no longer shown──▶ viewing
+ *     viewing ──Retouch──▶ retouching ──Done, Back, or the photo replaced──▶ viewing
  */
 sealed interface RenderMode {
     data object Viewing : RenderMode
     data class Adjusting(val open: AdjustOpen) : RenderMode
+    data class Retouching(val open: RetouchOpen) : RenderMode
 
     val logName: String
         get() = when (this) {
             Viewing -> "viewing"
             is Adjusting -> "adjusting"
+            is Retouching -> "retouching"
         }
 }

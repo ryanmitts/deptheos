@@ -235,11 +235,11 @@ class HistoryModel(private val app: AppModel) {
         wantInView()
     }
 
-    /** `id`'s thumbnail was drawn again (Adjust left it changed): read again if kept. */
-    fun thumbnailRewritten(id: String) = apply(thumbs.rewritten(id))
-
     /** Memory is short: keep only the thumbnails in view. */
     fun shedThumbnails() = apply(thumbs.shed())
+
+    /** Render `id`'s thumbnail was drawn again (its paint or adjustments): the one held is read again. */
+    fun thumbnailRewritten(id: String) = apply(thumbs.rewritten(id))
 
     /** Latest shown first. */
     private fun wantInView() {

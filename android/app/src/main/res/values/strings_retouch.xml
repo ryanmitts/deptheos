@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Retouch: painting a render back from one of its frames, another
+     render or the original. As the iOS app's. Wording follows
+     docs/terms-and-usage.md. -->
+<resources>
+    <!-- Button in Stacking's bar: opens Retouch on the result shown. -->
+    <string name="retouch">Retouch</string>
+    <!-- The title in Retouch. %1$d: the number of the render being retouched. -->
+    <string name="retouch_title">Retouching #%1$d</string>
+    <!-- The title in Retouch, when the render's number isn't known. -->
+    <string name="retouch_title_unknown">Retouching</string>
+    <!-- In Retouch, under the title: no stroke can be undone. -->
+    <string name="retouch_no_strokes">No strokes</string>
+    <!-- In Retouch, under the title: how many strokes can be undone. %d: how many, which picks the plural. -->
+    <plurals name="retouch_strokes">
+        <item quantity="one">%d stroke</item>
+        <item quantity="other">%d strokes</item>
+    </plurals>
+    <!-- Retouch's bar: takes back the last stroke. -->
+    <string name="retouch_undo">Undo</string>
+    <!-- Retouch's bar: does the stroke taken back again. -->
+    <string name="retouch_redo">Redo</string>
+    <!-- Retouch's bar, and the card over a canvas that couldn't be opened: leaves Retouch, the paint kept. -->
+    <string name="retouch_done">Done</string>
+    <!-- TalkBack label of Retouch's menu of Zoom to Fit and Reset Retouching. -->
+    <string name="retouch_more">More</string>
+    <!-- Item of Retouch's menu: the photo back to fit. -->
+    <string name="retouch_zoom_to_fit">Zoom to Fit</string>
+    <!-- Item of Retouch's menu: asks, then takes the result back to as stacked. -->
+    <string name="retouch_reset">Reset Retouching…</string>
+    <!-- Title of the dialog after Reset Retouching…. -->
+    <string name="retouch_reset_title">Reset the retouching?</string>
+    <!-- Text of the Reset the retouching? dialog. -->
+    <string name="retouch_reset_text">Every painted pixel goes back to the stacked result, and the undo history is cleared. This can\'t be undone.</string>
+    <!-- Destructive button of the Reset the retouching? dialog. -->
+    <string name="retouch_reset_confirm">Reset</string>
+    <!-- The card over a canvas that couldn't be opened: opens the render for retouching again. -->
+    <string name="retouch_retry">Retry</string>
+    <!-- At the top of the photo while the render opens for painting, which can't start until it has. -->
+    <string name="retouch_opening">Opening for Retouch…</string>
+
+    <!-- Tab of the controls under the photo in Retouch: what to paint from, the frame or render. -->
+    <string name="retouch_tab_source">Source</string>
+    <!-- Tab of the controls under the photo in Retouch: the brush's size, hardness, opacity, flow and color match. -->
+    <string name="retouch_tab_brush">Brush</string>
+    <!-- Tab of the controls under the photo in Retouch, and its Brush tab's name while the eraser is on: the eraser, which paints the original back. -->
+    <string name="retouch_eraser">Eraser</string>
+    <!-- Tab of the controls under the photo in Retouch: Painted, Split, Side by Side or Top and Bottom. -->
+    <string name="retouch_tab_view">View</string>
+    <!-- In the Brush tab: the brush, as against the eraser. -->
+    <string name="retouch_brush_tool">Brush</string>
+
+    <!-- Brush setting, a name: the brush's size. -->
+    <string name="retouch_size">Size</string>
+    <!-- The brush's size beside its name. %1$d: its radius in pixels. -->
+    <string name="retouch_size_value">%1$d px</string>
+    <!-- Brush setting, a name: how sharp the brush's edge is. -->
+    <string name="retouch_hardness">Hardness</string>
+    <!-- Brush setting, a name: how much one stroke paints at most. -->
+    <string name="retouch_opacity">Opacity</string>
+    <!-- Brush setting, a name: how much each dab of a stroke paints. -->
+    <string name="retouch_flow">Flow</string>
+    <!-- Brush setting, a name: paint only where the source's colors are close to the result's. -->
+    <string name="retouch_color_match">Color Match</string>
+    <!-- Color Match's value while it is off. -->
+    <string name="retouch_off">Off</string>
+    <!-- The low end of the Hardness slider. -->
+    <string name="retouch_soft">Soft</string>
+    <!-- The high end of the Hardness slider. -->
+    <string name="retouch_hard">Hard</string>
+    <!-- Switch beside Color Match's slider: paint only where the source's colors are close to the result's. -->
+    <string name="retouch_only_where_colors_match">Only where colors match</string>
+
+    <!-- The View tab's layout of the painted result alone, and the label over the painted result beside or under its source. -->
+    <string name="retouch_painted">Painted</string>
+    <!-- TalkBack label of the Paint From menu under the photo: the frames, the renders and the original the brush can paint from. Its value is what is painted from. -->
+    <string name="retouch_paint_from">Paint From</string>
+    <!-- Item of the Paint From menu, and its label while a frame is painted from: the stack's frames, one picked on the rail. -->
+    <string name="retouch_frames">Frames</string>
+    <!-- What the brush paints from: the render as stacked, which the eraser and Original in the Paint From menu paint back. After "Source · " over the source's picture. -->
+    <string name="retouch_original">Original</string>
+    <!-- Under Original, the last item of the Paint From menu. -->
+    <string name="retouch_original_detail">Paints the render back as stacked</string>
+    <!-- What the brush paints from: another render of the stack, whose number isn't known. -->
+    <string name="retouch_another_render">Another render</string>
+    <!-- What the brush paints from: nothing is picked yet. -->
+    <string name="retouch_none">None</string>
+    <!-- Label over the picture while the source is shown. %1$s: the source, such as "Frame 23", "#3" or "Original". -->
+    <string name="retouch_source_label">Source · %1$s</string>
+
+    <!-- TalkBack label of the eye under the photo: shows what the brush paints from in place of the painted result. -->
+    <string name="retouch_show_source">Show the source</string>
+    <!-- Shown for a moment over the controls as Retouch opens. -->
+    <string name="retouch_hint">Touch and hold the eye to see the source</string>
+    <!-- Button under the photo: the next tap on the photo paints from the frame sharpest there. -->
+    <string name="retouch_sharpest_frame">Sharpest Frame</string>
+    <!-- At the top of the photo while Sharpest Frame is on. -->
+    <string name="retouch_pick_hint">Tap the photo to paint from the frame sharpest there</string>
+</resources>

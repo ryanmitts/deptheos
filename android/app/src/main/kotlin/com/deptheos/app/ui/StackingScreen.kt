@@ -73,6 +73,8 @@ import com.deptheos.app.model.stackName
 import com.deptheos.app.model.viewerSubtitle
 import com.deptheos.app.ui.adjust.AdjustButton
 import com.deptheos.app.ui.adjust.AdjustScreen
+import com.deptheos.app.ui.retouch.RetouchButton
+import com.deptheos.app.ui.retouch.RetouchScreen
 import com.deptheos.app.ui.viewer.Viewer
 import com.deptheos.app.ui.viewer.ViewerDeck
 import uniffi.deptheos_ffi.StackPhase
@@ -88,7 +90,9 @@ import uniffi.deptheos_ffi.StackPhase
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StackingScreen(model: AppModel) {
+    // Adjust and Retouch are modes over Stacking, in its place (`ui/adjust/AdjustScreen.kt`, `ui/retouch/RetouchScreen.kt`).
     if (model.mode is RenderMode.Adjusting) return AdjustScreen(model)
+    (model.mode as? RenderMode.Retouching)?.let { return RetouchScreen(model, it.open) }
     BackHandler { model.showLibrary() }
     val stacking = model.running.stack
     val controls = model.panel != Panel.PhotoOnly
@@ -134,6 +138,7 @@ fun StackingScreen(model: AppModel) {
                     actions = {
                         SheetButtons(model)
                         AdjustButton(model)
+                        RetouchButton(model)
                         ExportButton(model)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.4f)),

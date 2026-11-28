@@ -20,6 +20,8 @@ data class Photo(
     val result: StackResult,
     /** What the viewer draws (ADR-164), let go of with the photo (`AppModel.setPhoto`). */
     val picture: PanePicture,
+    /** `picture` has the render's paint, from the paint session (`PaintModel.photoChanged`). */
+    val painted: Boolean = false,
 ) : LoadMade {
     override val loadName get() = "render $render"
 }
@@ -88,7 +90,8 @@ internal suspend fun AppModel.picture(result: StackResult): PanePicture? {
 
 /**
  * A photo made and never shown, or shown no longer: its picture goes, and
- * its result unless the photo still holds it (a picture Adjust drew again).
+ * its result unless the photo shown now holds it (its picture drawn again
+ * by Adjust or swapped for the painted one).
  */
 internal fun AppModel.letGo(photo: Photo) {
     if (!isSaving(photo.result) && this.photo.held.none { it.result === photo.result }) photo.result.destroy()

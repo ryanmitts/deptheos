@@ -93,6 +93,8 @@ class AppModel(internal val context: Context) {
     val frames = FramesModel(this)
     /** Adjust's session and what it shows (`AdjustModel.kt`, `AppModelAdjust.kt`). */
     val adjust = AdjustModel(this)
+    /** Retouch, and each render's paint outside it (`PaintModel.kt`). */
+    val paint = PaintModel(this)
 
     private val engineStateState = mutableStateOf<EngineState>(EngineState.Idle)
     val engineState: EngineState get() = engineStateState.value
@@ -342,6 +344,12 @@ class AppModel(internal val context: Context) {
         modeState.value = to
     }
 
+    /** Retouch's data, changed in place by `PaintModel`, which logs its own states; nothing while not retouching. */
+    internal fun whileRetouching(change: (RetouchOpen) -> RetouchOpen) {
+        val now = mode as? RenderMode.Retouching ?: return
+        modeState.value = RenderMode.Retouching(change(now.open))
+    }
+
     internal fun setRunning(to: Running) {
         val changed = running.name != to.name
         if (changed) stateLog.debug { "running: ${running.name} → ${to.name}" }
@@ -394,6 +402,7 @@ class AppModel(internal val context: Context) {
             if (to.held.none { it === left }) letGo(left)
         }
         viewer.photoChanged(was.shown, to.shown)
+        paint.photoChanged(to.shown)
     }
 
     /** `result` is the one Stack is saving, which it lets go of itself. */

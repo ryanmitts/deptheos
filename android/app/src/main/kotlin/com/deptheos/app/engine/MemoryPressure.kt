@@ -19,7 +19,8 @@ private val stateLog = AppLog("state")
  * The system's memory pressure, as iOS's `Model/MemoryPressure.swift`
  * (ADR-164): the engine sheds at once (`shedMemory`), then the app. A
  * moderate shed (the window hidden, or memory getting short) trims the
- * Library's thumbnails to those in view; a critical one (memory short, or
+ * Library's thumbnails to those in view and Retouch's tiles to those
+ * drawn; a critical one (memory short, or
  * the process in the background list the system ends first), or any shed
  * while a stack runs, also lets go of the viewer's pictures while the
  * Library is over them, made again when Stacking is back. If memory keeps
@@ -46,6 +47,7 @@ class MemoryPressure(private val model: AppModel) : ComponentCallbacks2 {
         stateLog.info { "memory ${level.name.lowercase()}$during: ${memoryReading()}; dropping thumbnails out of view" }
         model.history.shedThumbnails()
         model.adjust.shed(level)
+        model.paint.shed()
         if ((stackRuns || level == MemoryShed.CRITICAL) && model.screen != Screen.Stacking) letGoOfViewer()
     }
 

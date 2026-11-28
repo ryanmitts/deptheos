@@ -55,9 +55,9 @@ class ViewerZoom {
         fit()
     }
 
-    /** `old`, if it is the picture fitted for, is now `new`: the same picture drawn again, its zoom kept. */
+    /** `old` made again as `new` (the same render with its paint): shown at the same zoom, not fitted. */
     fun replaced(old: Any, new: Any) {
-        if (old === shown.get()) shown = WeakReference(new)
+        if (shown.get() === old) shown = WeakReference(new)
     }
 
     /** What a gesture or a motion made it. */

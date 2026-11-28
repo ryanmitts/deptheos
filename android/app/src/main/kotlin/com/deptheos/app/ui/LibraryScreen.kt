@@ -83,6 +83,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.canTakeBurst
+import com.deptheos.app.model.openCamera
 import com.deptheos.app.model.DeleteUndo
 import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.LibraryDaySection
@@ -180,6 +182,16 @@ private fun LibraryActions(model: AppModel) {
             Icon(painterResource(R.drawable.ic_more), stringResource(R.string.library_more))
         }
         DropdownMenu(expanded = open && !samples, onDismissRequest = { open = false }) {
+            if (model.canTakeBurst) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.camera_take_burst)) },
+                    enabled = model.engine != null && !model.held,
+                    onClick = {
+                        open = false
+                        model.openCamera()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.library_new_batch)) },
                 enabled = model.engine != null && !model.libraryHeld,

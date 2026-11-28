@@ -40,7 +40,7 @@ fun SheetPresentations(model: AppModel) {
     when (val presented = model.presented) {
         is Presented.RenameRender -> RenameRenderDialog(model, presented)
         is Presented.ConfirmRevert -> ConfirmRevertDialog(model, presented)
-        Presented.None, is Presented.RenameStack, is Presented.RenderInfo, is Presented.Export, is Presented.Batch -> Unit
+        Presented.None, is Presented.RenameStack, is Presented.RenderInfo, is Presented.Export, is Presented.Batch, is Presented.Camera -> Unit
     }
 }
 

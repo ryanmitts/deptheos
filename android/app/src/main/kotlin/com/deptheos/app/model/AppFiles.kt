@@ -11,8 +11,8 @@ import java.util.Locale
 
 /**
  * Where the app keeps its files, all in its own storage: the Library, the
- * frames copied in (Imports) and the bundled samples unpacked from the
- * APK (ADR-173).
+ * frames copied in (Imports), the camera's bursts (Captures) and the
+ * bundled samples unpacked from the APK (ADR-173).
  */
 class AppFiles(private val context: Context) {
     /** The Library (ADR-140); the engine takes `library.lock` in it. */
@@ -23,6 +23,9 @@ class AppFiles(private val context: Context) {
 
     /** Frames copied into Deptheos: a sample's, the Photo Picker's, a share's and a folder's copy. */
     val imports: File get() = File(context.filesDir, "Imports").apply { mkdirs() }
+
+    /** The camera's bursts, a folder each (ADR-162): the frames' only copy, so a transfer to a new phone takes them. */
+    val captures: File get() = File(context.filesDir, "Captures").apply { mkdirs() }
 
     /**
      * A new copy in Imports, made whole before it is used: written into

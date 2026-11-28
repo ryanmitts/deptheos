@@ -97,7 +97,7 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
     suspend fun count() {
         setUsage(Usage.Counting)
         if (unused !is Unused.Deleting) setUnused(Unused.Counting)
-        val copied = Blocking.run(urgent = false) { folderSize(model.files.imports) }
+        val copied = Blocking.run(urgent = false) { folderSize(model.files.imports) + folderSize(model.files.captures) }
         val sizes = model.ask { engine, request -> engine.renderSizes(request) }
         val renders = sizes?.let { measured ->
             model.history.renders.map { measured[it.id] ?: return@let null }.sumOf { it.toLong() }
@@ -111,7 +111,7 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
     }
 
     /**
-     * The Imports folders the Library uses nothing of, with their size: in
+     * The Imports and Captures folders the Library uses nothing of, with their size: in
      * use is the engine's `foldersInUse` and the working version's frames.
      * None when the engine can't say: a wrong delete makes frames
      * unreadable. Copies under ten minutes old are left: one may be on its
@@ -124,11 +124,11 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
             return emptyList<File>() to 0L
         }
         val onScreen = model.rows.flatMap { it.files }.mapNotNull { File(it).parent }
-        val imports = model.files.imports
+        val roots = listOf(model.files.imports, model.files.captures)
         return Blocking.run(urgent = false) {
             val used = (inUse + onScreen).map { File(it).canonicalPath }.toSet()
             val recent = System.currentTimeMillis() - 10 * 60 * 1000
-            val folders = imports.listFiles().orEmpty().filter { folder ->
+            val folders = roots.flatMap { it.listFiles().orEmpty().asList() }.filter { folder ->
                 if (!folder.isDirectory || folder.name.startsWith(".")) return@filter false
                 val path = folder.canonicalPath
                 val made = try {

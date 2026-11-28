@@ -5,8 +5,8 @@
      the cache (logs, exports, unpacked samples) and Recently Deleted.
      The cloud backup holds the preferences alone: the Library is far over
      its quota, which would stop the whole backup. A transfer to a new phone
-     also takes the Library, as an iPhone's backup does, but for Recently
-     Deleted and its lock. -->
+     also takes the Library and the camera's Captures, as an iPhone's backup
+     does, but for Recently Deleted and the Library's lock. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="file" path="datastore/" />
@@ -14,6 +14,7 @@
     <device-transfer>
         <include domain="file" path="datastore/" />
         <include domain="file" path="Library/" />
+        <include domain="file" path="Captures/" />
         <exclude domain="file" path="Library/Deleted/" />
         <exclude domain="file" path="Library/library.lock" />
     </device-transfer>

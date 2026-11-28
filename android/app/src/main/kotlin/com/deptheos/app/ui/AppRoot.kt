@@ -44,6 +44,7 @@ import com.deptheos.app.model.SLIDE_MS
 import com.deptheos.app.model.Screen
 import com.deptheos.app.model.renameStack
 import com.deptheos.app.settings.SettingsScreen
+import com.deptheos.app.ui.camera.CameraScreen
 
 /** The window: the engine's start, then the screen up, what is presented over it, and the error alert. */
 @Composable
@@ -72,6 +73,7 @@ fun AppRoot(model: AppModel) {
         is Presented.RenameStack -> RenameStackDialog(model, presented)
         is Presented.Export -> ExportSheet(model, presented.sheet)
         is Presented.Batch -> BatchSheet(model, presented.sheet)
+        is Presented.Camera -> CameraScreen(model, presented.camera)
         // In Stacking's sheet (`StackingSheet`).
         is Presented.RenameRender, is Presented.RenderInfo, is Presented.ConfirmRevert -> Unit
     }

@@ -59,7 +59,7 @@ internal fun AppModel.sheetChanged(to: Panel) {
     val closes = when (presented) {
         is Presented.RenameRender, is Presented.ConfirmRevert -> !to.isOpen
         is Presented.RenderInfo -> (to as? Panel.Sources)?.tab != SourcesTab.RENDERS
-        Presented.None, is Presented.RenameStack, is Presented.Export, is Presented.Batch -> false
+        Presented.None, is Presented.RenameStack, is Presented.Export, is Presented.Batch, is Presented.Camera -> false
     }
     if (closes) present(Presented.None)
 }

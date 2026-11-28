@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Take Burst's camera, as the iOS app's (ADR-162). Wording follows
+     docs/terms-and-usage.md. -->
+<resources>
+    <!-- Opens the camera to take a burst: in the Library's menu and its empty state, and the Frames list's. -->
+    <string name="camera_take_burst">Take Burst</string>
+
+    <!-- TalkBack label of the camera screen's close button. -->
+    <string name="camera_close">Close</string>
+    <!-- TalkBack label of the camera screen's switch for focus peaking. -->
+    <string name="camera_peaking">Focus peaking</string>
+    <!-- TalkBack label of the camera screen's switch for the torch. -->
+    <string name="camera_light">Light</string>
+    <!-- TalkBack value of a camera screen switch (focus peaking, the light) that is on. -->
+    <string name="camera_on">On</string>
+    <!-- TalkBack value of a camera screen switch (focus peaking, the light) that is off. -->
+    <string name="camera_off">Off</string>
+    <!-- The camera screen's menu of how bright the light (torch) is, opened by holding the light's button. -->
+    <string name="camera_brightness">Brightness</string>
+    <!-- A choice in the light's Brightness menu. %1$d: the brightness in percent (25, 50 or 100). -->
+    <string name="camera_percent">%1$d%%</string>
+    <!-- The camera screen's menu of exposure compensation, in EV; also the exposure readout's TalkBack label. -->
+    <string name="camera_exposure">Exposure</string>
+    <!-- In the camera screen's Exposure menu after a tap metered a point: meters the whole picture again. -->
+    <string name="camera_meter_whole">Meter the Whole Picture</string>
+    <!-- Exposure compensation in the camera screen's Exposure menu. %1$s: the signed amount ("+0.5", "0", "−1"). -->
+    <string name="camera_bias">%1$s EV</string>
+    <!-- The camera's exposure readout. %1$s: the shutter time in seconds ("1/60"); %2$d: the ISO number. -->
+    <string name="camera_exposure_readout">%1$s s · ISO %2$d</string>
+    <!-- TalkBack label of the camera's exposure readout when a sweep's shutter time is slow enough to blur. -->
+    <string name="camera_slow_shutter">Slow shutter</string>
+    <!-- The camera screen's menu of the back cameras (0.6×, 1×, 3×). -->
+    <string name="camera_lens">Lens</string>
+    <!-- The lens in the camera screen's status pill: the one used as the macro lens. %1$s: its magnification, such as 3×. -->
+    <string name="camera_lens_macro">%1$s macro</string>
+
+    <!-- Camera status pill while the camera starts. -->
+    <string name="camera_status_starting">Starting camera</string>
+    <!-- Camera status pill after the camera stopped with an error. -->
+    <string name="camera_status_stopped">Camera stopped</string>
+    <!-- Camera status pill while the camera is interrupted (another app, the app sent away, heat). -->
+    <string name="camera_status_paused">Camera paused</string>
+    <!-- Camera status pill when ready. %1$s: the lens ("3× macro"); %2$d: the closest focus distance in millimeters. -->
+    <string name="camera_status_focus">%1$s · focus from %2$d mm</string>
+    <!-- Camera status pill while a bracket's delay counts down before its first frame. -->
+    <string name="camera_status_hold">Hold still</string>
+    <!-- Camera status pill while a canceled bracket's last photos land. -->
+    <string name="camera_status_canceling">Canceling</string>
+    <!-- Camera status pill while a bracket is taken. %1$d: the frames taken so far; %2$d: how many the bracket takes. -->
+    <string name="camera_status_of">%1$d of %2$d</string>
+    <!-- Camera status pill as a sweep starts, before its first frame is saved. -->
+    <string name="camera_status_no_frames">No frames</string>
+    <!-- Camera status pill while a sweep is taken, and the shutter's TalkBack value. %d: the frames saved so far. -->
+    <plurals name="camera_frames_count">
+        <item quantity="one">%d frame</item>
+        <item quantity="other">%d frames</item>
+    </plurals>
+    <!-- Camera status pill while a sweep's frames are saved. %d: how many. -->
+    <plurals name="camera_status_saving">
+        <item quantity="one">Saving %d frame</item>
+        <item quantity="other">Saving %d frames</item>
+    </plurals>
+    <!-- Camera status pill when the camera couldn't start. -->
+    <string name="camera_status_unavailable">Camera unavailable</string>
+
+    <!-- The camera screen's choice between Sweep and Bracket (read by TalkBack). -->
+    <string name="camera_mode">Camera mode</string>
+    <!-- A camera mode: hold the shutter while moving toward the subject. A name, capitalized. -->
+    <string name="camera_mode_sweep">Sweep</string>
+    <!-- A camera mode: the phone stays still and the lens steps its focus. A name, capitalized. -->
+    <string name="camera_mode_bracket">Bracket</string>
+    <!-- The camera screen's menu of how many frames a second a sweep takes. -->
+    <string name="camera_burst_rate">Burst Rate</string>
+    <!-- Burst rate in the camera screen's menu: as many frames a second as the camera can take. -->
+    <string name="camera_rate_max">Max fps</string>
+    <!-- Burst rate in the camera screen's menu. %1$d: frames a second. -->
+    <string name="camera_rate">%1$d fps</string>
+    <!-- The camera screen's menu of photo formats (JPEG, HEIC or RAW). -->
+    <string name="camera_format">Format</string>
+    <!-- A photo format in the camera's Format menu: the camera's processed photo. A file format's name. -->
+    <string name="camera_format_jpeg">JPEG</string>
+    <!-- A photo format in the camera's Format menu: the camera's processed photo in HEIF. A file format's name. -->
+    <string name="camera_format_heic">HEIC</string>
+    <!-- A photo format in the camera's Format menu: the sensor's data, saved as DNG. Always capitalized. -->
+    <string name="camera_format_raw">RAW</string>
+    <!-- The camera screen's menu of photo sizes (12 MP, 50 MP). -->
+    <string name="camera_photo_size">Photo Size</string>
+    <!-- A photo size in the camera's menu, and the stack menu's label. %1$d: the megapixels. -->
+    <string name="camera_size_mp">%1$d MP</string>
+    <!-- The camera screen's stack menu label for RAW or HEIC photos. %1$d: the megapixels; %2$s: the format (RAW, HEIC). -->
+    <string name="camera_size_format">%1$d MP %2$s</string>
+    <!-- The camera screen's menu of the stacking method a burst is stacked with. -->
+    <string name="camera_stack_with">Stack With</string>
+    <!-- The camera screen's stack menu label. %1$s: the photo size and format ("12 MP RAW"); %2$s: the method ("Pyramid"). -->
+    <string name="camera_stack_label">%1$s · %2$s</string>
+
+    <!-- Hint on the camera screen while a bracket counts down or is taken. -->
+    <string name="camera_hint_cancel">Tap the shutter to cancel.</string>
+    <!-- Hint on the camera screen while the bracket's first-frame slider is dragged and the lens shows the first frame's focus. -->
+    <string name="camera_hint_first">Showing the first frame\'s focus.</string>
+    <!-- Hint on the camera screen while the bracket's step slider is dragged and the lens shows the last frame's focus. -->
+    <string name="camera_hint_last">Showing the last frame\'s focus.</string>
+    <!-- Hint on the camera screen in Sweep mode. -->
+    <string name="camera_hint_sweep">Hold the shutter and move slowly toward the subject.</string>
+    <!-- Hint on the camera screen in Bracket mode on a camera whose lens can't be stepped. -->
+    <string name="camera_hint_no_bracket">This camera can\'t step its focus. Use Sweep instead.</string>
+    <!-- Hint on the camera screen in Bracket mode. -->
+    <string name="camera_hint_bracket">Hold still and tap the shutter.</string>
+
+    <!-- The camera screen's menu of how many frames a bracket takes. -->
+    <string name="camera_frames_menu">Frames</string>
+    <!-- A choice in the bracket's Frames menu, and its label. %d: the number of frames (5 to 20). -->
+    <plurals name="camera_bracket_frames">
+        <item quantity="one">%d frame</item>
+        <item quantity="other">%d frames</item>
+    </plurals>
+    <!-- The camera screen's menu of how long a bracket waits after the shutter before its first frame. -->
+    <string name="camera_delay">Delay</string>
+    <!-- A choice in the bracket's Delay menu: the bracket starts at once. -->
+    <string name="camera_no_delay">No delay</string>
+    <!-- A choice in the bracket's Delay menu. %d: the seconds waited (2 or 5). -->
+    <plurals name="camera_delay_seconds">
+        <item quantity="one">%d second</item>
+        <item quantity="other">%d seconds</item>
+    </plurals>
+    <!-- On the bracket's controls: where the first and the last frame focus, each a percentage of the lens's range from closest focus ("10%"). -->
+    <string name="camera_focus_range">Focus %1$s to %2$s</string>
+    <!-- Label of the bracket's slider for where its first frame focuses. -->
+    <string name="camera_first">First</string>
+    <!-- TalkBack label of the bracket's slider for where its first frame focuses. -->
+    <string name="camera_first_a11y">First frame\'s focus</string>
+    <!-- Label of the bracket's slider for the lens travel between frames. -->
+    <string name="camera_step">Step</string>
+    <!-- TalkBack label of the bracket's step slider: the lens travel between frames. -->
+    <string name="camera_step_a11y">Focus step</string>
+
+    <!-- TalkBack label of the camera screen's shutter button. -->
+    <string name="camera_shutter">Shutter</string>
+    <!-- TalkBack label of the camera's shutter while a bracket counts down or is taken. -->
+    <string name="camera_cancel_bracket">Cancel Bracket</string>
+    <!-- TalkBack label of the camera's shutter while a sweep is taken. -->
+    <string name="camera_end_sweep">End Sweep</string>
+    <!-- TalkBack hint of the shutter in Sweep mode. -->
+    <string name="camera_shutter_sweep">Starts a sweep; activate again to end it.</string>
+    <!-- TalkBack hint of the shutter in Bracket mode. -->
+    <string name="camera_shutter_bracket">Takes a bracket: one photo at each focus step.</string>
+
+    <!-- Camera screen title when the camera couldn't start or its access is off. -->
+    <string name="camera_unavailable">Camera Unavailable</string>
+    <!-- Camera screen button when camera access is off: opens Deptheos's page in the Settings app. -->
+    <string name="camera_open_settings">Open Settings</string>
+    <!-- Shown on the camera screen when Deptheos isn't allowed to use the camera. -->
+    <string name="camera_denied">Camera access is off. Turn it on for Deptheos in the Settings app.</string>
+    <!-- Shown on the camera screen on a device without a back camera. -->
+    <string name="camera_no_camera">This device has no back camera.</string>
+    <!-- Shown on the camera screen when the camera couldn't be set up. -->
+    <string name="camera_cannot_configure">The camera couldn\'t be set up. Close the camera and open it again.</string>
+    <!-- Hint on the camera screen after the camera stopped with an error it didn't recover from. -->
+    <string name="camera_stopped_hint">The camera stopped. Close it and open it again.</string>
+    <!-- Hint on the camera screen while another app has the camera. -->
+    <string name="camera_in_use">Another app is using the camera.</string>
+    <!-- Hint on the camera screen while the device's policy turns the camera off. -->
+    <string name="camera_disabled">The camera is turned off on this device.</string>
+    <!-- Hint on the camera screen while the camera is interrupted for another reason, such as the app being sent away. -->
+    <string name="camera_paused">The camera is paused.</string>
+
+    <!-- Error when a camera burst was cut short by another app, the app being sent away or the camera stopping. -->
+    <string name="camera_burst_interrupted">The burst was interrupted.</string>
+    <!-- Error when a camera burst was cut short because several of its frames in a row couldn't be taken. -->
+    <string name="camera_frames_dropped">The burst stopped because the camera dropped several frames in a row.</string>
+    <!-- Error when a camera burst was cut short because the device's free space ran low. -->
+    <string name="camera_out_of_space">The burst stopped because this device is almost full.</string>
+    <!-- Error when a camera burst was cut short with fewer than two frames, which are discarded. %1$s: the sentence saying what cut it short. -->
+    <string name="camera_cut_short">%1$s Too few frames were taken to stack.</string>
+    <!-- Error when a camera burst was canceled before it finished; its frames are discarded. -->
+    <string name="camera_burst_canceled">The burst was canceled.</string>
+    <!-- Shown on the camera screen when a burst's frame couldn't be written because the device is full. -->
+    <string name="camera_device_full">The burst stopped because this device is full. Free up space, then take the burst again.</string>
+    <!-- Shown on the camera screen when a burst's frame couldn't be written. %1$s: the system's own sentence about why. -->
+    <string name="camera_frame_not_saved">The burst stopped because a frame couldn\'t be saved. %1$s</string>
+    <!-- Error when the shutter is pressed while a burst is still running. -->
+    <string name="camera_burst_busy">A burst is already running.</string>
+
+    <!-- Title of the camera's alert when the device has too little room for a burst. -->
+    <string name="camera_no_space_title">Not Enough Space</string>
+    <!-- Message of the camera's Not Enough Space alert. %1$s and %2$s: sizes with their units ("260 MB"). -->
+    <string name="camera_no_space_text">This bracket needs about %1$s and %2$s is free.</string>
+    <!-- Title of the camera's alert when a burst failed and nothing was stacked. -->
+    <string name="camera_not_saved_title">Burst Not Saved</string>
+    <!-- Title of the camera's alert when a sweep stopped before it was let go, with frames to stack. -->
+    <string name="camera_partial_sweep">Sweep Cut Short</string>
+    <!-- Title of the camera's alert when a bracket ended without all its frames. -->
+    <string name="camera_partial_bracket">Bracket Cut Short</string>
+    <!-- Message of the camera's Bracket Cut Short alert. %1$d: the frames taken; %2$d: the frames the bracket was to take, which picks the plural. -->
+    <plurals name="camera_partial_of">
+        <item quantity="one">%1$d of %2$d frame was taken, so part of the focus range is missing.</item>
+        <item quantity="other">%1$d of %2$d frames were taken, so part of the focus range is missing.</item>
+    </plurals>
+    <!-- Message of the camera's Sweep Cut Short alert, after why it stopped. %d: how many frames were taken. -->
+    <plurals name="camera_partial_taken">
+        <item quantity="one">%d frame was taken.</item>
+        <item quantity="other">%d frames were taken.</item>
+    </plurals>
+    <!-- Button of the camera's Cut Short alert: stacks the frames that were taken. -->
+    <string name="camera_stack_them">Stack Them</string>
+    <!-- Button of the camera's Cut Short alert: deletes the frames that were taken. -->
+    <string name="camera_discard">Discard</string>
+    <!-- Alert text: a camera burst finished while a stack or batch ran, so its frames were not kept. -->
+    <string name="camera_busy">The burst wasn\'t stacked, because Deptheos was busy. Take it again once the stack finishes.</string>
+    <!-- Alert text: a camera burst's frames couldn't be listed to make a stack. %1$s: the engine's sentence saying why. -->
+    <string name="camera_unreadable">The burst couldn\'t be read to stack it. %1$s</string>
+    <!-- Alert text: a camera burst too short to stack. Sweep is the name of a camera mode. -->
+    <string name="camera_too_few">The burst had fewer than 2 frames, so it wasn\'t stacked. In Sweep, keep holding the shutter while you move.</string>
+</resources>

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.deptheos.app.R
+import com.deptheos.app.camera.CameraPreferences
 import com.deptheos.app.engine.AndroidFrameDecoder
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
@@ -82,6 +83,8 @@ class AppModel(internal val context: Context) {
     val files = AppFiles(context)
     /** Read at launch, before the engine starts. */
     val preferences = AppPreferences(context)
+    /** The camera's choices, read when it first opens (`AppModelCamera.kt`). */
+    internal val cameraPreferences = CameraPreferences(context)
 
     val history = HistoryModel(this)
     val library = LibraryModel(this)

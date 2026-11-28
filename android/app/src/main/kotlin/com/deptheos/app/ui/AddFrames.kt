@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.Adding
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.canTakeBurst
+import com.deptheos.app.model.openCamera
 import com.deptheos.app.model.Documents
 import com.deptheos.app.model.FetchProgress
 import com.deptheos.app.model.Picked
@@ -94,7 +96,7 @@ fun rememberFramePickers(model: AppModel, into: PickedInto): FramePickers {
     }
 }
 
-/** The Frames list's + menu: Add from Photos…, Add from Files…, Add Folder… */
+/** The Frames list's + menu: Add from Photos…, Add from Files…, Add Folder…, Take Burst. */
 @Composable
 fun AddMenu(model: AppModel, pickers: FramePickers) {
     var open by remember { mutableStateOf(false) }
@@ -115,20 +117,27 @@ fun AddMenu(model: AppModel, pickers: FramePickers) {
                 open = false
                 pickers.folder()
             }
+            if (model.canTakeBurst) {
+                AddItem(R.string.camera_take_burst, R.drawable.ic_camera, enabled = model.engine != null) {
+                    open = false
+                    model.openCamera()
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AddItem(label: Int, icon: Int, onClick: () -> Unit) {
+private fun AddItem(label: Int, icon: Int, enabled: Boolean = true, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(stringResource(label)) },
+        enabled = enabled,
         leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
         onClick = onClick,
     )
 }
 
-/** The three pickers as buttons: the empty Frames list's and the empty Library's. */
+/** The three pickers and Take Burst as buttons: the empty Frames list's and the empty Library's. */
 @Composable
 fun AddButtons(model: AppModel, pickers: FramePickers, enabled: Boolean) {
     val on = enabled && !model.adding.isActive
@@ -136,6 +145,7 @@ fun AddButtons(model: AppModel, pickers: FramePickers, enabled: Boolean) {
         AddButton(R.string.add_from_photos, R.drawable.ic_photo_library, on, pickers.photos)
         AddButton(R.string.add_from_files, R.drawable.ic_file, on, pickers.files)
         AddButton(R.string.add_folder, R.drawable.ic_folder, on, pickers.folder)
+        if (model.canTakeBurst) AddButton(R.string.camera_take_burst, R.drawable.ic_camera, on && model.engine != null) { model.openCamera() }
     }
 }
 

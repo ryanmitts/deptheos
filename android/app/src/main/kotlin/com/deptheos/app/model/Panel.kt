@@ -31,7 +31,7 @@ sealed interface Screen {
  * Lifecycle: none, renaming a stack (its id and the name it starts with),
  * renaming a render (likewise), Render Info (the render's id), asking
  * to revert (the engine's question), exporting (the Export sheet's
- * model) or New Batch (its sheet's model). Changed only by `AppModel.present` and `AppModel.dismiss`, and
+ * model), New Batch (its sheet's model) or the camera (its model). Changed only by `AppModel.present` and `AppModel.dismiss`, and
  * for the sheet's by `AppModel.setPanel` (`sheetChanged`).
  *
  *     none ──Rename Stack… (a tile's menu)──▶ renameStack(stack)
@@ -40,6 +40,8 @@ sealed interface Screen {
  *     none ──Revert that would lose changes──▶ confirmRevert(revert)
  *     none ──Export… (Stacking's bar, a tile's menu once its render loads)──▶ export(sheet), Stacking's sheet closed
  *     none ──New Batch… (the Library's menu)──▶ batch(sheet)
+ *     none ──Take Burst (the Library, the Frames list)──▶ camera(model), Stacking's sheet closed
+ *     camera ──closed, or its burst opened as a stack──▶ none
  *     any ──its buttons, Back, dismissed──▶ none
  *     export ──the file saved──▶ none
  *     renameRender, confirmRevert ──the sheet closed──▶ none
@@ -53,6 +55,8 @@ sealed interface Presented {
     data class RenderInfo(val render: String) : Presented
     data class ConfirmRevert(val revert: RevertInfo) : Presented
     data class Batch(val sheet: BatchSheetModel) : Presented
+    /** Take Burst's camera, over everything (`AppModelCamera.kt`). */
+    data class Camera(val camera: CameraModel) : Presented
 
     val logName: String
         get() = when (this) {
@@ -63,6 +67,7 @@ sealed interface Presented {
             is RenderInfo -> "render info"
             is ConfirmRevert -> "confirm revert"
             is Batch -> "new batch"
+            is Camera -> "camera"
         }
 }
 

@@ -36,7 +36,7 @@
     <!-- Settings ▸ Storage: the row showing how much the frames copied into Deptheos take. -->
     <string name="storage_copied">Copied into Deptheos</string>
     <!-- Settings ▸ Storage: the footer under Copied into Deptheos. -->
-    <string name="storage_copied_footer">Frames from the Photo Picker, and from folders that can\'t be read where they are, are copied into Deptheos\'s own storage; the originals are left as they were.</string>
+    <string name="storage_copied_footer">Frames from the Photo Picker, and from folders that can\'t be read where they are, are copied into Deptheos\'s own storage; the originals are left as they were. Bursts taken with the camera are kept there too.</string>
     <!-- Settings ▸ Storage: the row showing how many copied folders no stack or render uses, and their size. -->
     <string name="storage_unused">Unused copies</string>
     <!-- Settings ▸ Storage: the Unused copies row's value. %1$d: how many folders; %2$s: their size, such as "1.2 GB". -->

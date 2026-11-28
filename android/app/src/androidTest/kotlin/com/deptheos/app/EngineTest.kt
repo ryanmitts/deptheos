@@ -46,7 +46,11 @@ class EngineTest {
 
     @Test
     fun theEngineStartsAndStacksTheSample() = runBlocking {
-        val files = context.filesDir
+        // A Library of its own: the app's engine holds the phone's (ADR-140).
+        val files = File(context.cacheDir, "EngineTest").apply {
+            deleteRecursively()
+            mkdirs()
+        }
         val engine = Engine.start(
             AndroidFrameDecoder(), File(files, "Library").path, files.path, "en",
         )

@@ -35,6 +35,8 @@ class FileFacts(
     val cmyk: Boolean = false,
     /** The file ends before its image does. */
     val truncated: Boolean = false,
+    /** A HEIF's major brand, `heix` for 10-bit HEVC. */
+    val brand: String? = null,
 ) {
     enum class Format { JPEG, PNG, WEBP, HEIF, TIFF, OTHER }
 
@@ -48,7 +50,7 @@ class FileFacts(
                 got >= 3 && magic[0] == 0xFF.toByte() && magic[1] == 0xD8.toByte() -> jpeg(file, input)
                 got >= 8 && magic.copyOf(8).contentEquals(PNG) -> png(input)
                 got >= 12 && ascii(magic, 0) == "RIFF" && ascii(magic, 8) == "WEBP" -> webp(input)
-                got >= 12 && ascii(magic, 4) == "ftyp" -> heif(input)
+                got >= 12 && ascii(magic, 4) == "ftyp" -> heif(input, ascii(magic, 8))
                 got >= 4 && (ascii(magic, 0) == "II*\u0000" || ascii(magic, 0) == "MM\u0000*") ->
                     FileFacts(Format.TIFF)
                 else -> FileFacts(Format.OTHER)
@@ -343,7 +345,7 @@ class FileFacts(
          * `imir` as an EXIF orientation, and whether any item is an alpha
          * plane.
          */
-        private fun heif(input: RandomAccessFile): FileFacts {
+        private fun heif(input: RandomAccessFile, brand: String): FileFacts {
             var meta: ByteArray? = null
             var truncated = false
             val length = input.length()
@@ -367,7 +369,7 @@ class FileFacts(
                 if (type == "meta" && meta == null) meta = input.bytes(size - header)
                 at += size
             }
-            val body = meta ?: return FileFacts(Format.HEIF, truncated = truncated)
+            val body = meta ?: return FileFacts(Format.HEIF, truncated = truncated, brand = brand)
             val data = ByteBuffer.wrap(body).order(ByteOrder.BIG_ENDIAN)
             // `meta` is a full box: version and flags first.
             val children = boxes(data, 4, body.size)
@@ -381,7 +383,7 @@ class FileFacts(
                 }
             }
             val iprp = children.firstOrNull { it.type == "iprp" }
-                ?: return FileFacts(Format.HEIF, truncated = truncated)
+                ?: return FileFacts(Format.HEIF, truncated = truncated, brand = brand)
             val inner = boxes(data, iprp.start, iprp.end)
             val properties = inner.firstOrNull { it.type == "ipco" }?.let { boxes(data, it.start, it.end) }.orEmpty()
             val alpha = properties.any { it.type == "auxC" && auxIsAlpha(body, it) }
@@ -444,7 +446,7 @@ class FileFacts(
             }
             return FileFacts(
                 Format.HEIF, icc = icc, cicp = cicp, orientation = turn.exif,
-                alpha = alpha, truncated = truncated,
+                alpha = alpha, truncated = truncated, brand = brand,
             )
         }
 

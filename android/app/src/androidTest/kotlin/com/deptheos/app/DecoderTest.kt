@@ -168,11 +168,14 @@ class DecoderTest {
 
     @Test
     fun aTenBitHeicIsHalfFloatsInDisplayP3() {
+        // 512 × 384, the phone's HEVC decoder taking no smaller 10-bit
+        // image, and branded `heix`, which its HEIF reader refuses.
         val frame = decode("ten.heic")
+        assertEquals(512u, frame.header.width)
         assertEquals(SampleDepth.HALF, frame.header.depth)
         assertEquals(FrameLayout.RGBX, frame.header.layout)
         assertNear(red, frame.inSpace(8, 8, ColorSpace.Named.DISPLAY_P3), 0.03f)
-        assertNear(gray, frame.inSpace(56, 40, ColorSpace.Named.DISPLAY_P3), 0.03f)
+        assertNear(gray, frame.inSpace(448, 320, ColorSpace.Named.DISPLAY_P3), 0.03f)
     }
 
     @Test

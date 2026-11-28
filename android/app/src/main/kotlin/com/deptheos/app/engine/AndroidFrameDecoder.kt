@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import com.sun.jna.Pointer
 import java.io.File
 import java.io.FilterInputStream
@@ -52,20 +53,23 @@ class AndroidFrameDecoder : FrameDecoder {
 }
 
 /**
- * Where `BitmapFactory` reads a frame from: the file, or for a 10-bit
- * HEIF its bytes with the major brand `heix` read as `heic`, which the
- * platform's HEIF reader refuses while its HEVC decoder reads the image.
+ * Where `BitmapFactory` reads a frame from, opened through `FrameFiles`
+ * for each decode: the file, or for a 10-bit HEIF its bytes with the
+ * major brand `heix` read as `heic`, which the platform's HEIF reader
+ * refuses while its HEVC decoder reads the image.
  */
 private sealed interface Source {
     fun decode(options: BitmapFactory.Options): Bitmap?
 
     class Path(private val file: File) : Source {
-        override fun decode(options: BitmapFactory.Options): Bitmap? = BitmapFactory.decodeFile(file.path, options)
+        override fun decode(options: BitmapFactory.Options): Bitmap? =
+            FrameFiles.open(file.path).use { BitmapFactory.decodeFileDescriptor(it.fileDescriptor, null, options) }
     }
 
     class Rebranded(private val file: File) : Source {
         override fun decode(options: BitmapFactory.Options): Bitmap? =
-            BrandStream(file.inputStream().buffered()).use { BitmapFactory.decodeStream(it, null, options) }
+            BrandStream(ParcelFileDescriptor.AutoCloseInputStream(FrameFiles.open(file.path)).buffered())
+                .use { BitmapFactory.decodeStream(it, null, options) }
     }
 
     /** `from` with the bytes of the major brand read as `heic`. */

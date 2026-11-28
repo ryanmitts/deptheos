@@ -4,9 +4,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStream
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.Inflater
@@ -42,12 +40,12 @@ class FileFacts(
 
     companion object {
         /** Read `file`'s container. Throws on I/O errors. */
-        fun read(file: File): FileFacts = RandomAccessFile(file, "r").use { input ->
+        fun read(file: File): FileFacts = FrameFiles.input(file.path).use { input ->
             val magic = ByteArray(12)
             val got = input.read(magic)
             input.seek(0)
             when {
-                got >= 3 && magic[0] == 0xFF.toByte() && magic[1] == 0xD8.toByte() -> jpeg(file, input)
+                got >= 3 && magic[0] == 0xFF.toByte() && magic[1] == 0xD8.toByte() -> jpeg(input)
                 got >= 8 && magic.copyOf(8).contentEquals(PNG) -> png(input)
                 got >= 12 && ascii(magic, 0) == "RIFF" && ascii(magic, 8) == "WEBP" -> webp(input)
                 got >= 12 && ascii(magic, 4) == "ftyp" -> heif(input, ascii(magic, 8))
@@ -65,14 +63,14 @@ class FileFacts(
         private fun ascii(bytes: ByteArray, at: Int, length: Int = 4) =
             String(bytes, at, length, Charsets.ISO_8859_1)
 
-        private fun RandomAccessFile.bytes(length: Long): ByteArray {
+        private fun FrameInput.bytes(length: Long): ByteArray {
             if (length < 0 || length > MAX_BLOCK) throw EOFException("a block of $length bytes")
             return ByteArray(length.toInt()).also { readFully(it) }
         }
 
         // ------------------------------------------------------------ JPEG
 
-        private fun jpeg(file: File, input: RandomAccessFile): FileFacts {
+        private fun jpeg(input: FrameInput): FileFacts {
             input.seek(2)
             var exif: ByteArray? = null
             val icc = sortedMapOf<Int, ByteArray>()
@@ -113,7 +111,7 @@ class FileFacts(
                 adobeRgb = tags?.adobeRgb ?: false,
                 alpha = false,
                 cmyk = components == 4,
-                truncated = !jpegWhole(file, input),
+                truncated = !jpegWhole(input),
             )
         }
 
@@ -122,11 +120,11 @@ class FileFacts(
          * trailer (a phone's own data after the image), at the end of its
          * scans, found by walking them.
          */
-        private fun jpegWhole(file: File, input: RandomAccessFile): Boolean {
+        private fun jpegWhole(input: FrameInput): Boolean {
             if (input.length() < 4) return false
             input.seek(input.length() - 2)
             if (input.readUnsignedShort() == 0xFFD9) return true
-            BufferedInputStream(FileInputStream(file), 1 shl 16).use { stream ->
+            BufferedInputStream(input.stream(0), 1 shl 16).let { stream ->
                 return walkToEoi(stream)
             }
         }
@@ -210,7 +208,7 @@ class FileFacts(
 
         // ------------------------------------------------------------- PNG
 
-        private fun png(input: RandomAccessFile): FileFacts {
+        private fun png(input: FrameInput): FileFacts {
             input.seek(8)
             var alpha = false
             var icc: ByteArray? = null
@@ -277,7 +275,7 @@ class FileFacts(
 
         // ------------------------------------------------------------ WebP
 
-        private fun webp(input: RandomAccessFile): FileFacts {
+        private fun webp(input: FrameInput): FileFacts {
             val header = ByteArray(12).also { input.readFully(it) }
             val size = ByteBuffer.wrap(header, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
             var alpha = false
@@ -345,7 +343,7 @@ class FileFacts(
          * `imir` as an EXIF orientation, and whether any item is an alpha
          * plane.
          */
-        private fun heif(input: RandomAccessFile, brand: String): FileFacts {
+        private fun heif(input: FrameInput, brand: String): FileFacts {
             var meta: ByteArray? = null
             var truncated = false
             val length = input.length()

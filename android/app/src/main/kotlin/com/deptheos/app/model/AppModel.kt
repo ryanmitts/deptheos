@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.deptheos.app.R
 import com.deptheos.app.camera.CameraPreferences
 import com.deptheos.app.engine.AndroidFrameDecoder
+import com.deptheos.app.engine.FrameFiles
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import com.deptheos.app.engine.ask
@@ -194,6 +195,8 @@ class AppModel(internal val context: Context) {
                     Mirror.clearAll(context)
                     files.sweepParts()
                 }
+                // A folder read in place is read through its documents (ADR-174).
+                FrameFiles.install(context)
                 // The language of the engine's sentences: English (ADR-161).
                 val engine = Engine.start(AndroidFrameDecoder(), files.library.path, files.app.path, "en")
                 setEngineState(EngineState.Ready(engine, engine.words()))

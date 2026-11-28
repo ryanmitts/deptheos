@@ -1,9 +1,11 @@
 package com.deptheos.app.model
 
+import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
-import android.media.ThumbnailUtils
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
-import android.util.Size
 import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -11,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
+import com.deptheos.app.engine.FrameFiles
 import com.deptheos.app.engine.ask
 import java.io.File
 import java.io.IOException
@@ -166,10 +169,11 @@ class FramesModel(private val model: AppModel) {
     }
 
     /**
-     * Load each missing thumbnail, of a file that is there: the platform's
-     * embedded preview where the file has one (a RAW's or a JPEG's EXIF
-     * thumbnail), else a reduced decode, on the background lane. A failed
-     * one waits for its file to change.
+     * Load each missing thumbnail, of a file that is there: its EXIF
+     * thumbnail where it is big enough, else the platform's reduced decode
+     * (a RAW's embedded preview), on the background lane, the file opened
+     * through `FrameFiles` (ADR-174). A failed one waits for its file to
+     * change.
      */
     private fun loadThumbnails() {
         for (row in model.rows) {
@@ -204,13 +208,37 @@ class FramesModel(private val model: AppModel) {
         private const val SIDE = 160
 
         private fun readThumbnail(path: String): Bitmap? = try {
-            ThumbnailUtils.createImageThumbnail(File(path), Size(SIDE, SIDE), null)
+            exifThumbnail(path) ?: ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource { AssetFileDescriptor(FrameFiles.open(path), 0, AssetFileDescriptor.UNKNOWN_LENGTH) },
+            ) { decoder, info, _ ->
+                val sample = minOf(info.size.width, info.size.height) / SIDE
+                if (sample > 1) decoder.setTargetSampleSize(Integer.highestOneBit(sample))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
         } catch (e: IOException) {
             null
         } catch (e: RuntimeException) {
             // A decoder's refusal of a file it misreads.
             log.debug { "a frame's thumbnail couldn't be read: ${e.javaClass.simpleName}" }
             null
+        }
+
+        /** The EXIF thumbnail, upright, when its short side is at least `SIDE`. */
+        private fun exifThumbnail(path: String): Bitmap? = FrameFiles.open(path).use { descriptor ->
+            val exif = ExifInterface(descriptor.fileDescriptor)
+            val thumb = exif.thumbnailBitmap ?: return null
+            if (minOf(thumb.width, thumb.height) < SIDE) {
+                thumb.recycle()
+                return null
+            }
+            val degrees = when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> return thumb
+            }
+            val matrix = Matrix().apply { postRotate(degrees) }
+            Bitmap.createBitmap(thumb, 0, 0, thumb.width, thumb.height, matrix, true).also { if (it !== thumb) thumb.recycle() }
         }
 
         /** A file's size and modification time together, to tell it changed. */

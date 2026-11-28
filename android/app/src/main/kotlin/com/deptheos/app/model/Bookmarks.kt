@@ -9,8 +9,8 @@ import androidx.annotation.MainThread
 import androidx.core.net.toUri
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
+import com.deptheos.app.engine.FrameFiles
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -51,9 +51,10 @@ object TreeBookmark {
  * A folder's frames as paths the engine reads: a link per frame, in the
  * app's own storage outside the Library (`app_Folders`), to a descriptor
  * the app holds open (`/proc/self/fd/…`), since a content URI never
- * reaches the engine (ADR-173). The folder is named after the picked one,
- * under a key of its tree URI, so its path is the same each launch and
- * the engine's root stays where it was.
+ * reaches the engine (ADR-173). A link is listed and sized by its path but
+ * read through its document (`engine/FrameFiles.kt`, ADR-174). The folder
+ * is named after the picked one, under a key of its tree URI, so its path
+ * is the same each launch and the engine's root stays where it was.
  */
 class Mirror private constructor(
     val folder: File,
@@ -70,6 +71,7 @@ class Mirror private constructor(
      * stay.
      */
     fun close() {
+        for (link in links) FrameFiles.remove(link, made)
         for ((link, descriptor) in links.zip(held)) {
             try {
                 if (Os.readlink(link.path) == target(descriptor)) Files.deleteIfExists(link.toPath())
@@ -94,7 +96,7 @@ class Mirror private constructor(
         /** Its card or drive isn't mounted. */
         NOT_MOUNTED,
 
-        /** Its provider listed nothing, or gave descriptors the engine can't open again. */
+        /** Its provider listed nothing, or its first frame couldn't be read. */
         UNREADABLE,
 
         /** It didn't answer in time. */
@@ -115,8 +117,8 @@ class Mirror private constructor(
 
         /**
          * Build `tree`'s mirror: list its folder, open each frame's
-         * descriptor and link to it, then check that a link opens, since
-         * the engine opens each by its path. Blocking.
+         * descriptor and link to it, then check that the first frame reads
+         * as the engine will read it, through `FrameFiles`. Blocking.
          */
         fun build(context: Context, tree: Uri): Outcome {
             if (!Documents.granted(context, tree)) return Outcome.Failed(Why.NO_PERMISSION)
@@ -126,6 +128,7 @@ class Mirror private constructor(
             }
             val opened = mutableListOf<ParcelFileDescriptor>()
             val links = mutableListOf<File>()
+            val made = builds.incrementAndGet()
             try {
                 val name = Documents.describe(context, Documents.treeDocument(tree))?.first ?: return Outcome.Failed(Why.UNREADABLE)
                 val folder = folder(context, tree, name)
@@ -141,16 +144,18 @@ class Mirror private constructor(
                     val link = File(folder, safe(frame.name))
                     Os.symlink(target(descriptor), link.path)
                     links += link
+                    FrameFiles.add(link, frame.uri, made)
                     if (first == null) first = link
                 }
                 first?.let { link ->
-                    // As the engine will: a provider whose descriptors can't be opened again is copied from.
-                    FileInputStream(link).use { it.read() }
+                    // As the engine will: a provider whose frames can't be read is copied from.
+                    FrameFiles.input(link.path).use { it.read(ByteArray(1)) }
                 }
                 log.info { "a folder is read where it is: ${frames.size} frames" }
-                return Outcome.Built(Mirror(folder, opened, links, builds.incrementAndGet()))
+                return Outcome.Built(Mirror(folder, opened, links, made))
             } catch (e: Exception) {
                 log.info { "a folder can't be read where it is: ${e.javaClass.simpleName} ${e.message?.let { private(it) }}" }
+                links.forEach { FrameFiles.remove(it, made) }
                 opened.forEach { runCatching { it.close() } }
                 return Outcome.Failed(if (e is SecurityException) Why.NO_PERMISSION else Why.UNREADABLE)
             }

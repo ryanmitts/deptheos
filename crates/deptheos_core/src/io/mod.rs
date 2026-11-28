@@ -37,9 +37,9 @@ pub use input::{
 };
 pub use jpeg::{JPEG_QUALITY, JPEG_QUALITY_RANGE};
 pub use load::{
-    CameraRaw, Frame, Header, HostDecoder, LinearColor, LinearImage, decode_linear, header_info,
-    host_may_decode, is_dng, is_mosaic_dng, is_raw_file, is_raw_source, load_frame, load_image,
-    set_host_decoder, standard_header, supported_extensions,
+    CameraRaw, Frame, HOST_EXTENSIONS, Header, HostDecoder, LinearColor, LinearImage,
+    decode_linear, header_info, host_may_decode, is_dng, is_mosaic_dng, is_raw_file, is_raw_source,
+    load_frame, load_image, set_host_decoder, standard_header, supported_extensions,
 };
 pub use prefetch::{FramePrefetcher, Loader};
 pub use profile::{IccProfile, RgbConversion};

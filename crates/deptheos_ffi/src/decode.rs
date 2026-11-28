@@ -134,6 +134,16 @@ fn zeroed<T: Clone + Default>(n: usize) -> Option<Vec<T>> {
 }
 
 impl HostDecoder for HostAdapter {
+    /// Android's bitmap decoder reads WebP and no TIFF, which the engine's
+    /// own decoder takes.
+    fn extensions(&self) -> &'static [&'static str] {
+        if cfg!(target_os = "android") {
+            &["jpg", "jpeg", "png", "heic", "heif", "webp"]
+        } else {
+            io::HOST_EXTENSIONS
+        }
+    }
+
     fn open(&self, path: &Path) -> deptheos_core::Result<Box<dyn OpenFrame>> {
         let undecodable = |message: String| CoreError::Decode { path: path.to_path_buf(), message };
         let opened =

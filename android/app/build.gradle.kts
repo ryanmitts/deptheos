@@ -5,6 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The version every platform has (script/version.sh) and the build number
+// (script/build-number.sh): the release workflow's run number, which only
+// goes up, as Play requires; 1 elsewhere, as Play takes no 0.
+fun script(name: String) = providers.exec {
+    commandLine("bash", rootDir.parentFile.resolve("script/$name").path)
+}.standardOutput.asText.get().trim()
+
 android {
     namespace = "com.deptheos.app"
     // 37.2: what Compose's libraries compile against.
@@ -18,8 +25,8 @@ android {
         // SystemCleaner for the bindings (uniffi.toml). ADR-173.
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.2.1"
+        versionCode = maxOf(1, script("build-number.sh").toInt())
+        versionName = script("version.sh")
         // AndroidJUnitRunner, which also hands an end-to-end run to the app (`E2ERunner`).
         testInstrumentationRunner = "com.deptheos.app.E2ERunner"
         ndk {

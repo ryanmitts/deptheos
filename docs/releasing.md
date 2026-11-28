@@ -279,7 +279,8 @@ when a change makes a row better on purpose, with the date and commit.
 
 One version for every platform: `version` in the root `Cargo.toml`
 (`[workspace.package]`, read by `script/version.sh`). The desktop builds
-and the command line take it from Cargo; the iOS app's `MARKETING_VERSION`
+and the command line take it from Cargo, as does the Android app's
+`versionName` (`android/app/build.gradle.kts`); the iOS app's `MARKETING_VERSION`
 comes from it too, through `ios/Version.xcconfig`, which
 `ios/build-xcframework.sh` writes and the Xcode project's configurations
 are based on (it isn't checked in, and the project sets no version of its
@@ -287,7 +288,9 @@ own).
 
 The build number only goes up: it is the release workflow's run number
 (`BUILD_NUMBER`, read by `script/build-number.sh`), the Mac's
-`CFBundleVersion` and the iOS app's `CURRENT_PROJECT_VERSION` alike. A
+`CFBundleVersion`, the iOS app's `CURRENT_PROJECT_VERSION` and the Android
+app's `versionCode` alike (Android's is 1 where it would be 0, which Play
+refuses). A
 build made anywhere else is 0, so App Store Connect never takes a local
 archive over a workflow's. The workflow's `ios` job archives the app; on a
 tag, with the `ASC_API_KEY` secrets (below), it uploads it to TestFlight.
@@ -429,9 +432,78 @@ the same, and the two change together.
 - **Privacy manifest** (`PrivacyInfo.xcprivacy`): the required-reason
   APIs only; no tracking domains.
 
+## Google Play
+
+The Android app goes out as the bundle `just android-release` builds,
+signed with the upload key (ADR-175). Nothing is uploaded yet: the
+application id (Identifiers, below) is settled first, since the first
+upload fixes it for good.
+
+### One-time setup
+
+- **The upload key.** `~/DeptheosKeys/android-upload.jks` and
+  `android-upload.properties` beside it, which the release build reads.
+  Keep a copy of both somewhere safe; Play can replace a lost upload key,
+  but only after a request.
+- **Play App Signing.** On creating the app in the Play Console, let Google
+  generate and hold the app signing key, then register the upload key's
+  certificate (`keytool -export -rfc -keystore
+  ~/DeptheosKeys/android-upload.jks -alias upload`).
+
+### Store listing
+
+- **App name** (30 characters at most): Deptheos: Focus Stacking
+- **Short description** (80 at most): Stack focus brackets on your phone's GPU. RAW in, DNG out. Free, open source.
+- **Full description:**
+
+  > Deptheos stacks a focus bracket into one picture, sharp from front to back, on your phone's GPU. It is the same engine as the desktop app, and everything stays on the phone: nothing is uploaded, and there is no account.
+  >
+  > • Three methods: Pyramid, Depth, and Wavelet.
+  > • Automatic alignment for handheld brackets.
+  > • Camera RAW in (CR3, NEF, ARW, ORF, RAF, DNG and more), and JPEG, PNG, TIFF and HEIC.
+  > • Export a 16-bit linear DNG, TIFF, PNG or JPEG, in sRGB, Display P3, Adobe RGB or ProPhoto RGB.
+  > • Retouch a render by painting from any frame or another render.
+  > • Adjust exposure, white balance, tone and color, crop and turn, without changing the render.
+  > • A built-in camera that shoots a bracket, with focus peaking.
+  > • Read a folder of frames in place, from the phone or an SD card.
+  > • Batch: stack many brackets in one run.
+  >
+  > Try it with the two samples built in: a hornet shot handheld and a circuit board on a tripod.
+  >
+  > Deptheos is free software under the GNU General Public License version 3. The source is at github.com/ryanmitts/deptheos.
+
+- **Category:** Photography. **Contact:** the support address of
+  `https://deptheos.com/support/`. **Privacy policy:**
+  `https://deptheos.com/privacy/`.
+- **Graphics:** the 512 × 512 icon, a 1024 × 500 feature graphic, and at
+  least two phone screenshots (Stacking with a render, Retouch, Adjust,
+  the Library), plus 7- and 10-inch tablet screenshots if tablets are
+  listed.
+
+### App content answers
+
+- **Data safety: no data collected, no data shared.** The app asks for no
+  internet access (no `INTERNET` permission in its manifest), has no
+  analytics, advertising or crash reporting, and no account. Send
+  Diagnostics writes a file the user shares themselves, as on iOS (App
+  Store privacy answers, above). The cloud backup holds the preferences
+  alone (`android/app/src/main/res/xml/data_extraction_rules.xml`).
+- **Foreground services.** The app declares two types, and Play asks for a
+  description and a short video of each: `mediaProcessing` (Android 15
+  and later) and `dataSync` (before it), both for a stack, batch or export
+  that continues while the app is in the background, with a notification
+  that shows its progress and Cancel (`ContinuedWorkService.kt`).
+- **Camera:** for the built-in bracketing camera; nothing leaves the phone.
+- **Content rating:** the questionnaire's answers are all No (a utility
+  with no user content shared, no ads, no purchases).
+- **Target audience:** 13 and over; not designed for children.
+- **Ads:** none. **Price:** free.
+
 ## Identifiers
 
 - macOS: `com.deptheos.Deptheos` (never change it: an update replaces the installed app by it).
 - iOS: `com.deptheos.DeptheosApp` (`PRODUCT_BUNDLE_IDENTIFIER` in the Xcode project).
+- Android: `com.deptheos.app` (`applicationId` in `android/app/build.gradle.kts`), not yet
+  settled: the first upload to Play fixes it for good.
 - Windows installer AppId: `CFDC2FBF-1867-4001-86A4-09C2B657C283` (never
   change it: Windows matches upgrades by it).

@@ -1,8 +1,11 @@
-//! The Library's roots as iOS reaches them (ADR-145): the frame folders,
-//! each a root in `sources.json` with the bookmark Swift made when it was
-//! picked. Swift opens a root's scope from that bookmark to read frames (a
-//! lease), resolving it off the main thread with a timeout, and hands back
-//! where it led ([`Engine::find_again`]). Every relink returns the folders
+//! The Library's roots as a phone reaches them (ADR-145): the frame
+//! folders, each a root in `sources.json` with the bookmark the app made
+//! when it was picked. A bookmark is the app's own bytes, which the engine
+//! keeps and hands back unread: a security-scoped bookmark on iOS, a
+//! persisted Storage Access Framework tree URI on Android. The app opens a
+//! root's access from it to read frames (on iOS a lease), resolving it off
+//! the main thread with a timeout, and hands back where it led
+//! ([`Engine::find_again`]). Every relink returns the folders
 //! moved, which the app follows in one place (`AppModel.relinked`).
 //!
 //! Paths come back as the app named them this session, else as stored, so
@@ -41,13 +44,13 @@ pub struct RootInfo {
     pub volume: String,
     /// On a network share.
     pub share: bool,
-    /// Made by Swift when picked; none for a folder never picked (read in
+    /// Made by the app when picked; none for a folder never picked (read in
     /// place on the simulator).
     pub bookmark: Option<Vec<u8>>,
 }
 
-/// Where Swift's resolving of a bookmark led, and the bookmark remade when
-/// stale.
+/// Where the app's resolving of a bookmark led, and the bookmark remade
+/// when stale.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct BookmarkResolution {
     pub root: String,
@@ -87,7 +90,7 @@ fn count(n: usize) -> u32 {
 
 #[uniffi::export]
 impl Engine {
-    /// Keep `folder`, just picked in Files, with Swift's `bookmark`: roots
+    /// Keep `folder`, just picked in Files, with the app's `bookmark`: roots
     /// of its drive or share not where they were are looked for under it
     /// (picking a drive's top brings back every root on it), then it is a
     /// root unless one covers it, keeping the bookmark when at the top.
@@ -142,7 +145,7 @@ impl Engine {
         .await
     }
 
-    /// Find moved roots from `resolutions` (where Swift's bookmarks led, a
+    /// Find moved roots from `resolutions` (where the app's bookmarks led, a
     /// stale one remade): by bookmark unless it led into a trash, then by
     /// volume id, then by name and last path, proved by sampled frames. A
     /// partial match is never offered; the root stays missing until
@@ -169,7 +172,7 @@ impl Engine {
         .await
     }
 
-    /// Locate…: `old` is at `new`, picked in Files with Swift's bookmark.
+    /// Locate…: `old` is at `new`, picked with the app's bookmark.
     /// Frames are matched under `new` by name, size and fingerprint at the
     /// same paths, and the folder relinked whatever was found; `new` keeps
     /// the bookmark as [`Self::keep_folder`] does.

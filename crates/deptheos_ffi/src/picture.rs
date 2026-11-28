@@ -211,7 +211,7 @@ impl Picture {
     ) -> Result<Vec<TileFetched>> {
         let picture = Self { image: self.image.clone() };
         let levels = self.image.levels.len() as u32;
-        let words = deptheos_app::Words::english(deptheos_app::Platform::Ios);
+        let words = deptheos_app::Words::english(crate::PLATFORM);
         let fetch = move || Ok(fetch_tiles(&asked, levels, |l, x, y| picture.tile(l, x, y)));
         on_pool(&words, &request, Lane::Interactive, Ask::Own("picture-tiles"), fetch).await
     }

@@ -65,7 +65,7 @@ impl Engine {
     ) -> Result<Arc<Self>> {
         // The app installs the log at launch; without that, stderr only.
         logging::install_fallback();
-        let words = AppWords::new(&[language], Platform::Ios);
+        let words = AppWords::new(&[language], crate::PLATFORM);
         let open = move || {
             // One decoder for the process: a later engine's replaces this one.
             deptheos_core::io::set_host_decoder(Arc::new(HostAdapter(decoder)));
@@ -85,7 +85,7 @@ impl Engine {
                 stack_reads: Mutex::default(),
             }))
         };
-        let english = AppWords::english(Platform::Ios);
+        let english = AppWords::english(crate::PLATFORM);
         on_pool(&english, &Request::lasting(), Lane::Interactive, Ask::Own("engine-start"), open)
             .await
     }

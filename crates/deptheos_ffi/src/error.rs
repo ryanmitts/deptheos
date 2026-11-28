@@ -103,7 +103,7 @@ impl<T, E: Explain> Told<T> for std::result::Result<T, E> {
 /// language to hand, the fault is said in English.
 impl From<uniffi::UnexpectedUniFFICallbackError> for EngineError {
     fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        let words = AppWords::english(Platform::Ios);
+        let words = AppWords::english(crate::PLATFORM);
         Self::fault(&words, None, format!("callback failed: {}", e.reason))
     }
 }

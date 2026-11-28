@@ -300,7 +300,7 @@ pub async fn folders_inside(
     deep: bool,
 ) -> Result<Vec<PathBuf>> {
     let read = move || Ok(folder::folders_inside(&parent, deep));
-    let words = AppWords::english(Platform::Ios);
+    let words = AppWords::english(crate::PLATFORM);
     on_pool(&words, &request, Lane::Interactive, Ask::Own("batch-folders"), read).await
 }
 

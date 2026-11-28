@@ -114,7 +114,7 @@ pub async fn list_add(
             list.add(paths);
         }))
     };
-    let words = AppWords::english(Platform::Ios);
+    let words = AppWords::english(crate::PLATFORM);
     on_pool(&words, &request, Lane::Interactive, Ask::Own("list-add"), read).await
 }
 
@@ -134,7 +134,7 @@ pub async fn list_expand(
     paths: Vec<PathBuf>,
     words: Arc<Words>,
 ) -> Result<Listed> {
-    let english = AppWords::english(Platform::Ios);
+    let english = AppWords::english(crate::PLATFORM);
     let read = move || {
         let w = &words.words;
         let expanded = List::expand(paths);
@@ -273,7 +273,7 @@ pub async fn stack_problem(
         );
         Ok(problem.map(|problem| problem.text(&words.words)))
     };
-    let english = AppWords::english(Platform::Ios);
+    let english = AppWords::english(crate::PLATFORM);
     on_pool(&english, &request, Lane::Interactive, Ask::Own("stack-problem"), check).await
 }
 
@@ -282,7 +282,7 @@ pub async fn stack_problem(
 #[uniffi::export]
 pub async fn chooses_raw_decoder(request: Arc<Request>, paths: Vec<PathBuf>) -> Result<bool> {
     let check = move || Ok(paths.iter().any(|p| RawBackend::chooses(p)));
-    let english = AppWords::english(Platform::Ios);
+    let english = AppWords::english(crate::PLATFORM);
     on_pool(&english, &request, Lane::Interactive, Ask::Own("chooses-decoder"), check).await
 }
 

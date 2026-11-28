@@ -36,7 +36,7 @@ impl Words {
     /// lacks it.
     #[uniffi::constructor]
     pub fn new(language: String) -> Arc<Self> {
-        Arc::new(Self { words: AppWords::new(&[language], Platform::Ios) })
+        Arc::new(Self { words: AppWords::new(&[language], crate::PLATFORM) })
     }
 
     // ---- a stack's settings

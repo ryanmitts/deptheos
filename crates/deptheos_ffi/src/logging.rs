@@ -1,5 +1,6 @@
-//! The diagnostic log ([`deptheos_app::engine::logs`]) for iOS: installed at
-//! launch into `Library/Caches/Logs`, the app's lines forwarded in
+//! The diagnostic log ([`deptheos_app::engine::logs`]) for the phones:
+//! installed at launch into the app's cache (`Library/Caches/Logs` on iOS),
+//! the app's lines forwarded in
 //! ([`log_line`]), verbose on request, zipped for a bug report.
 //! [`crash_on_purpose`] tests what a crash leaves (`docs/crash-testing.md`).
 
@@ -17,12 +18,13 @@ use crate::request::{Ask, on_pool};
 use crate::{EngineError, Request, Result, Words};
 
 /// What each launch's header names the app.
-const APP_NAME: &str = "Deptheos (iOS)";
+const APP_NAME: &str =
+    if cfg!(target_os = "android") { "Deptheos (Android)" } else { "Deptheos (iOS)" };
 
-/// Set up the log on the pool: stderr (Xcode's console) and a file per
-/// launch in `directory`, headed with `version` and `build`. Call at
-/// launch, before the engine; only the first install counts (this or the
-/// engine's file-less fallback).
+/// Set up the log on the pool: stderr (Xcode's console; nowhere in an
+/// Android app) and a file per launch in `directory`, headed with `version`
+/// and `build`. Call at launch, before the engine; only the first install
+/// counts (this or the engine's file-less fallback).
 #[uniffi::export]
 pub async fn install_logging(directory: PathBuf, version: String, build: String) {
     let install = move || {
@@ -30,7 +32,7 @@ pub async fn install_logging(directory: PathBuf, version: String, build: String)
         logs::install(&app, Some(&directory));
         Ok(())
     };
-    let words = AppWords::english(Platform::Ios);
+    let words = AppWords::english(crate::PLATFORM);
     // Failing leaves stderr only, as the fallback does.
     let _ =
         on_pool(&words, &Request::lasting(), Lane::Interactive, Ask::Own("log-install"), install)

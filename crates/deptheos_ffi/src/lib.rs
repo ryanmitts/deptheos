@@ -1,5 +1,5 @@
-//! Swift bindings for the stacking engine (UniFFI, proc-macros only), for
-//! the iOS app in `ios/`.
+//! Swift and Kotlin bindings for the stacking engine (UniFFI, proc-macros
+//! only), for the iOS app in `ios/` and the Android app in `android/`.
 //!
 //! Deliberately coarse: a few long calls, each `async`, handed to the
 //! engine's threads at once and canceled through its [`Request`] (ADR-143,
@@ -63,6 +63,14 @@ pub use sample::*;
 pub use settings::*;
 pub use stacks::*;
 pub use view::*;
+
+/// The phone this library is built for, whose sentences the engine says
+/// (`deptheos_app::Platform`); iOS on the host, as for its tests.
+pub(crate) const PLATFORM: deptheos_app::Platform = if cfg!(target_os = "android") {
+    deptheos_app::Platform::Android
+} else {
+    deptheos_app::Platform::Ios
+};
 
 /// Lock `mutex` even when poisoned: that only means another thread panicked
 /// holding it, and one panic shouldn't crash every later call.

@@ -71,6 +71,7 @@ fun AppRoot(model: AppModel) {
         Presented.None -> Unit
         is Presented.RenameStack -> RenameStackDialog(model, presented)
         is Presented.Export -> ExportSheet(model, presented.sheet)
+        is Presented.Batch -> BatchSheet(model, presented.sheet)
         // In Stacking's sheet (`StackingSheet`).
         is Presented.RenameRender, is Presented.RenderInfo, is Presented.ConfirmRevert -> Unit
     }

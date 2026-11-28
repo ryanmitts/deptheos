@@ -60,7 +60,6 @@ import com.deptheos.app.model.Aligned
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.CompareSource
 import com.deptheos.app.model.Latest
-import com.deptheos.app.model.Running
 import com.deptheos.app.model.compareTarget
 import com.deptheos.app.model.comparing
 import com.deptheos.app.model.depthMapLabel
@@ -92,7 +91,7 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
     val viewer = model.viewer
     val state = viewer.state
     val result = model.photo.shown
-    val stacking = (model.running as? Running.Stacking)?.stack
+    val stacking = model.running.stack
     val live = stacking?.takeIf { !it.isSaving }?.liveMap
     val standIn = model.standIn
     val toggle = { model.toggleControls() }

@@ -62,7 +62,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
-import com.deptheos.app.model.Running
 import com.deptheos.app.model.StackingState
 import com.deptheos.app.model.canStack
 import com.deptheos.app.model.cancelStack
@@ -78,7 +77,8 @@ import uniffi.deptheos_ffi.StackPhase
 /**
  * Stacking: the photo full bleed on dark (`Viewer`), the stack's name
  * over it with Frames and Stack Settings, and under it the deck
- * (`ViewerDeck`) with Stack, or the run's progress and Cancel (ADR-163).
+ * (`ViewerDeck`) with Stack, or the run's progress and Cancel, a batch's
+ * over its stack's (ADR-163).
  * A tap on the photo hides the controls; the sheet over it is
  * `StackingSheet`.
  */
@@ -86,7 +86,7 @@ import uniffi.deptheos_ffi.StackPhase
 @Composable
 fun StackingScreen(model: AppModel) {
     BackHandler { model.showLibrary() }
-    val stacking = (model.running as? Running.Stacking)?.stack
+    val stacking = model.running.stack
     val controls = model.panel != Panel.PhotoOnly
     // Stacking is dark in its own views, not the window's.
     MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
@@ -147,7 +147,12 @@ fun StackingScreen(model: AppModel) {
                 ) {
                     Box(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
                         ViewerDeck(model) {
-                            if (stacking != null) StackProgressRow(model, stacking) else StackButton(model)
+                            val batch = model.running.batch
+                            when {
+                                batch != null -> BatchProgressRow(model, batch, stacking)
+                                stacking != null -> StackProgressRow(model, stacking)
+                                else -> StackButton(model)
+                            }
                         }
                     }
                 }
@@ -227,7 +232,7 @@ internal fun StackProgressRow(model: AppModel, stacking: StackingState) {
 }
 
 @Composable
-private fun progressLabel(stacking: StackingState): String {
+internal fun progressLabel(stacking: StackingState): String {
     val stage = stacking.stage
     if (stage is StackingState.Stage.Saving) return stringResource(R.string.progress_saving)
     val progress = (stage as StackingState.Stage.Stacking).progress

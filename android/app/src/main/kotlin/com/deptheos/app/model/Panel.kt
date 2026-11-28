@@ -30,8 +30,8 @@ sealed interface Screen {
  *
  * Lifecycle: none, renaming a stack (its id and the name it starts with),
  * renaming a render (likewise), Render Info (the render's id), asking
- * to revert (the engine's question), or exporting (the Export sheet's
- * model). Changed only by `AppModel.present` and `AppModel.dismiss`, and
+ * to revert (the engine's question), exporting (the Export sheet's
+ * model) or New Batch (its sheet's model). Changed only by `AppModel.present` and `AppModel.dismiss`, and
  * for the sheet's by `AppModel.setPanel` (`sheetChanged`).
  *
  *     none ──Rename Stack… (a tile's menu)──▶ renameStack(stack)
@@ -39,6 +39,7 @@ sealed interface Screen {
  *     none ──Render Info (a render's menu)──▶ renderInfo(render)
  *     none ──Revert that would lose changes──▶ confirmRevert(revert)
  *     none ──Export… (Stacking's bar, a tile's menu once its render loads)──▶ export(sheet), Stacking's sheet closed
+ *     none ──New Batch… (the Library's menu)──▶ batch(sheet)
  *     any ──its buttons, Back, dismissed──▶ none
  *     export ──the file saved──▶ none
  *     renameRender, confirmRevert ──the sheet closed──▶ none
@@ -51,6 +52,7 @@ sealed interface Presented {
     data class RenameRender(val render: String, val initial: String) : Presented
     data class RenderInfo(val render: String) : Presented
     data class ConfirmRevert(val revert: RevertInfo) : Presented
+    data class Batch(val sheet: BatchSheetModel) : Presented
 
     val logName: String
         get() = when (this) {
@@ -60,6 +62,7 @@ sealed interface Presented {
             is RenameRender -> "rename render"
             is RenderInfo -> "render info"
             is ConfirmRevert -> "confirm revert"
+            is Batch -> "new batch"
         }
 }
 

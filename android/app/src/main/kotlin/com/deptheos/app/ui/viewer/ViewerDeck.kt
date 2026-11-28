@@ -78,7 +78,7 @@ import uniffi.deptheos_ffi.runningLegend
  */
 @Composable
 fun ViewerDeck(model: AppModel, stackCorner: @Composable () -> Unit) {
-    val stacking = (model.running as? Running.Stacking)?.stack
+    val stacking = model.running.stack
     if (stacking != null) return RunningDeck(model, stacking, stackCorner)
     val hasResult = model.photo.shown != null
     val hasRender = hasResult || model.namedRender != null

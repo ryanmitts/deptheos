@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- New Batch and a batch's progress, as the iOS app's. Wording follows
+     docs/terms-and-usage.md. -->
+<resources>
+    <!-- Library menu item: opens the New Batch sheet, which stacks many folders. -->
+    <string name="library_new_batch">New Batch…</string>
+    <!-- The title of the sheet that sets up a batch. -->
+    <string name="batch_title">New Batch</string>
+    <!-- New Batch: starts the batch. -->
+    <string name="batch_start">Start</string>
+    <!-- New Batch: accessibility label of the button that closes the sheet without starting a batch. -->
+    <string name="batch_cancel">Cancel</string>
+
+    <!-- New Batch: the header of the section of folders to stack. -->
+    <string name="batch_folders">Folders</string>
+    <!-- New Batch: under a folder found with Add Subfolders of…. %1$s: the name of the folder it was found in. -->
+    <string name="batch_in_parent">in %1$s</string>
+    <!-- New Batch: accessibility label of the button beside a folder that takes it out of the batch. -->
+    <string name="batch_remove">Remove</string>
+    <!-- New Batch: the button that picks a folder in the system's file picker, stacked on its own. -->
+    <string name="batch_add_folder">Add Folder…</string>
+    <!-- New Batch: the button that picks one folder in the system's file picker and stacks each folder inside it. -->
+    <string name="batch_add_subfolders">Add Subfolders of…</string>
+    <!-- New Batch: the switch that also stacks the folders inside the subfolders. -->
+    <string name="batch_deeper">Include deeper folders</string>
+    <!-- New Batch: the switch that adds the frames in the list to the batch. %1$d: how many frames the list has. -->
+    <string name="batch_use_list">Use the list (%1$d)</string>
+    <!-- New Batch: the footer under the folders. -->
+    <string name="batch_folders_footer">The frames directly inside each folder are stacked; folders inside it are not. Add Subfolders of… stacks each folder inside the one you pick.</string>
+    <!-- New Batch: the footer under the folders, on how they are read. -->
+    <string name="batch_copied_footer">Folders found with Add Subfolders of… are copied into Deptheos first, as is a folder Deptheos can\'t read where it is.</string>
+    <!-- New Batch: a picked folder is being listed, or its access kept. -->
+    <string name="batch_reading_folder">Reading the folder…</string>
+
+    <!-- New Batch: the header of the section of how folders become stacks. -->
+    <string name="batch_split">How to Split</string>
+    <!-- New Batch, How to Split: each folder becomes one stack. -->
+    <string name="batch_per_folder">One stack per folder</string>
+    <!-- New Batch, How to Split: each folder is split into stacks by capture time. -->
+    <string name="batch_auto_sort">Auto sort</string>
+    <!-- New Batch: the footer under How to Split. -->
+    <string name="batch_split_footer">Auto sort splits each folder into stacks by capture time. It never mixes folders, and skips frames it can\'t place.</string>
+
+    <!-- New Batch: the summary line before any folder is added. -->
+    <string name="batch_add_prompt">Add the folders to stack</string>
+    <!-- New Batch: the summary line while the first plan is made. -->
+    <string name="batch_planning">Working out the stacks…</string>
+    <!-- New Batch: in the line of settings every stack uses ("Pyramid · S4 · aligned · cropped"). Lowercase. -->
+    <string name="batch_aligned">aligned</string>
+    <!-- New Batch: in the line of settings every stack uses ("Pyramid · S4 · not aligned"). Lowercase. -->
+    <string name="batch_not_aligned">not aligned</string>
+    <!-- New Batch: in the line of settings every stack uses ("Pyramid · S4 · aligned · cropped"). Lowercase. -->
+    <string name="batch_cropped">cropped</string>
+    <!-- New Batch: in the line of settings every stack uses ("Pyramid · S4 · aligned · uncropped"). Lowercase. -->
+    <string name="batch_uncropped">uncropped</string>
+    <!-- New Batch: the footer under the summary of what the batch will make. -->
+    <string name="batch_summary_footer">Every stack uses the method and alignment set in Stack Settings.</string>
+
+    <!-- New Batch: the name a batch gives the stacks made from the frames in the list, alone or before a folder's name ("The list · bee"). -->
+    <string name="batch_the_list">The list</string>
+    <!-- Notice after Start in New Batch when the plan has no stacks. %1$s: the engine's summary of the plan. -->
+    <string name="batch_nothing_to_stack">Nothing to stack: %1$s</string>
+    <!-- Alert text in New Batch: the folder picked with Add Folder… has no frames of its own. %1$s: its name. -->
+    <string name="batch_folder_empty">\"%1$s\" has no frames directly inside it. To stack the folders inside it, add it with Add Subfolders of… instead.</string>
+    <!-- Alert text in New Batch: no folder inside the one picked with Add Subfolders of… holds frames. %1$s: its name. -->
+    <string name="batch_no_subfolders">No folder inside \"%1$s\" holds frames.</string>
+
+    <!-- Accessibility action of the Library's bar with a batch's progress: shows the stack in the viewer. -->
+    <string name="batch_show">Show in the viewer</string>
+</resources>

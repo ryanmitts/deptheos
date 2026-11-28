@@ -346,9 +346,13 @@ class AppModel(internal val context: Context) {
         if (changed) viewer.runningChanged()
     }
 
-    /** The stack running's progress, map or stage. */
+    /** The stack running's progress, map or stage, alone or a batch's. */
     internal fun setStack(stack: StackingState) {
-        if (running is Running.Stacking) runningState.value = Running.Stacking(stack)
+        when (val now = running) {
+            Running.Idle -> Unit
+            is Running.Stacking -> runningState.value = Running.Stacking(stack)
+            is Running.Batch -> if (now.stack != null) runningState.value = now.copy(stack = stack)
+        }
     }
 
     internal fun setSampleCopy(to: SampleCopy) {
@@ -390,7 +394,7 @@ class AppModel(internal val context: Context) {
 
     /** `result` is the one Stack is saving, which it lets go of itself. */
     internal fun isSaving(result: StackResult): Boolean =
-        ((running as? Running.Stacking)?.stack?.stage as? StackingState.Stage.Saving)?.made === result
+        (running.stack?.stage as? StackingState.Stage.Saving)?.made === result
 
     /** Its settings filled where it has none, the other methods' values kept (`MethodValues`). */
     internal fun setWorking(to: WorkingInfo) {

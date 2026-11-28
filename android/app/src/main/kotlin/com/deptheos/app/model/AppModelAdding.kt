@@ -399,7 +399,7 @@ private fun AppModel.fetched(done: Int, cancel: FetchCancel) {
 private data class CopyJob(val from: Uri, val name: String, val into: AppFiles.Import)
 
 /** Where Add keeps the Copy into Deptheos choice for each kind of place. */
-private const val CHOICES = "adding"
+internal const val CHOICES = "adding"
 
 /** List and size what was picked. Blocking. */
 private fun plan(context: Context, picked: List<Picked>): PickPlan {
@@ -495,7 +495,7 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
         setAdding(Adding.Fetching(FetchProgress(0, jobs.size), cancel))
         for ((index, job) in jobs.withIndex()) {
             if (cancel.isCanceled) break
-            when (Blocking.run(urgent = false) { copy(context, job.from, job.into.unusedName(job.name), cancel) }) {
+            when (Blocking.run(urgent = false) { copyDocument(context, job.from, job.into.unusedName(job.name), cancel) }) {
                 Copied.DONE -> Unit
                 Copied.FAILED -> failed += 1
                 Copied.CANCELED -> break
@@ -535,10 +535,10 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
     if (!held) addPaths(paths)
 }
 
-private enum class Copied { DONE, FAILED, CANCELED }
+internal enum class Copied { DONE, FAILED, CANCELED }
 
 /** Copy `from` to `to`, a megabyte at a time, stopping when canceled. Blocking. */
-private fun copy(context: Context, from: Uri, to: File, cancel: FetchCancel): Copied = try {
+internal fun copyDocument(context: Context, from: Uri, to: File, cancel: FetchCancel): Copied = try {
     val input = context.contentResolver.openInputStream(from) ?: throw IOException("the provider gave nothing")
     input.use { source ->
         FileOutputStream(to).use { target ->
@@ -607,7 +607,7 @@ private suspend fun AppModel.copyPhotos(images: List<Uri>, someUnread: Int, none
         val result = Blocking.run(urgent = false) {
             val name = Documents.describe(context, image)?.first ?: "Photo"
             val frame = frameName(name, Documents.mime(context, image))
-            if (frame == null) Copied.FAILED else copy(context, image, into.unusedName(frame), cancel)
+            if (frame == null) Copied.FAILED else copyDocument(context, image, into.unusedName(frame), cancel)
         }
         if (result == Copied.CANCELED) break
         if (result == Copied.DONE) copied += 1

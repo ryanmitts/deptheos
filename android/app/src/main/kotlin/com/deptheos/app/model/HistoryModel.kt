@@ -142,6 +142,16 @@ class HistoryModel(private val app: AppModel) {
         app.scope.launch { measure() }
     }
 
+    /** A batch's stack that failed, kept to try again (`AppModelBatch.kt`). */
+    fun failureSaved(failure: FailureInfo) {
+        setFailures(failures.filter { it.id != failure.id } + failure)
+    }
+
+    /** A batch ended: the engine's failures, its stacks not made among them. */
+    fun batchEnded(listed: List<FailureInfo>) {
+        setFailures(listed)
+    }
+
     private suspend fun measure() {
         app.ask { engine, request -> engine.renderSizes(request) }?.let { sizes = it }
     }

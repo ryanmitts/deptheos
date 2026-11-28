@@ -160,7 +160,8 @@ fun AppModel.stack() {
     }
 }
 
-/** Stop the stack running; what it made before it stops is kept. */
+/** Stop the stack running, and its batch; what it made before it stops is kept. */
 fun AppModel.cancelStack() {
+    if (running is Running.Batch) return cancelBatch()
     (running as? Running.Stacking)?.stack?.request?.cancel()
 }

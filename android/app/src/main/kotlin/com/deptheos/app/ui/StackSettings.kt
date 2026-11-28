@@ -54,7 +54,6 @@ import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Method
 import com.deptheos.app.model.RenderMode
-import com.deptheos.app.model.Running
 import com.deptheos.app.model.aboutBase
 import com.deptheos.app.model.askRevert
 import com.deptheos.app.model.baseRender
@@ -93,7 +92,7 @@ internal val EditedColor = Color(0xFFC3C8CF)
 @Composable
 fun StackSettings(model: AppModel) {
     val words = model.words ?: return
-    val stacking = (model.running as? Running.Stacking)?.stack
+    val stacking = model.running.stack
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

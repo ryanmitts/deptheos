@@ -12,22 +12,48 @@ import uniffi.deptheos_ffi.StackProgress
 import uniffi.deptheos_ffi.StackResult
 
 /**
- * What is running, as iOS's and the desktop's `Running`.
+ * What is running, as iOS's and the desktop's `Running`. A batch runs its
+ * stacks one at a time; the stack's own state is its `StackingState`.
  *
- * Lifecycle: idle, or stacking (its `StackingState`). Changed only by
- * `AppModel.setRunning`, from `AppModel.stack` and its run.
+ * Lifecycle: idle, stacking (its `StackingState`) or batch (its run, with
+ * its stack, if any). Changed only by `AppModel.setRunning` and
+ * `setStack`, from `AppModel.stack` and the batch's driver
+ * (`AppModelBatch.kt`).
  *
  *     idle ──Stack──▶ stacking(s)
  *     stacking(s) ──kept, canceled or failed──▶ idle
+ *     idle ──Start in New Batch──▶ batch(run, none)
+ *     batch(run, none) ──its queue says stack──▶ batch(run, s)
+ *     batch(run, s) ──that stack kept, canceled or failed──▶ batch(run, none)
+ *     batch(run, none) ──its summary──▶ idle
  */
 sealed interface Running {
     data object Idle : Running
-    data class Stacking(val stack: StackingState) : Running
+    data class Stacking(override val stack: StackingState) : Running
+    /** Paused, or between stacks, while `stack` is none. */
+    data class Batch(val run: BatchRun, override val stack: StackingState?) : Running
+
+    /** The stack running, alone or as its batch's. */
+    val stack: StackingState? get() = null
+
+    val batch: BatchRun? get() = (this as? Batch)?.run
+
+    /** A stack or batch is under way: what keeps the app running in the background holds it. */
+    val isActive: Boolean get() = this !is Idle
+
+    /** The whole run's progress, 0 to 1: a batch's stacks done and the current one's share. */
+    val fraction: Double?
+        get() = when (this) {
+            Idle -> null
+            is Stacking -> stack.fraction
+            is Batch -> run.queue.fraction(stack?.fraction ?: 0.0)
+        }
 
     val name: String
         get() = when (this) {
             Idle -> "idle"
             is Stacking -> "a stack"
+            is Batch -> if (stack == null) "a batch, between stacks" else "a batch, stacking"
         }
 }
 

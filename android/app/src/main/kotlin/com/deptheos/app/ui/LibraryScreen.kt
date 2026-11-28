@@ -95,6 +95,7 @@ import com.deptheos.app.model.Screen
 import com.deptheos.app.model.deleteStacks
 import com.deptheos.app.model.dismissUndo
 import com.deptheos.app.model.newStack
+import com.deptheos.app.model.openNewBatch
 import com.deptheos.app.model.trySample
 import com.deptheos.app.model.undoDelete
 import java.util.Date
@@ -149,6 +150,8 @@ fun LibraryScreen(model: AppModel) {
             }
         },
         snackbarHost = { DeletedNotice(model) },
+        // A batch's progress shows in Stacking's viewer: the bar keeps it in view and goes there.
+        bottomBar = { LibraryBatchBar(model) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             val shown = library.shown
@@ -158,7 +161,7 @@ fun LibraryScreen(model: AppModel) {
     }
 }
 
-/** Search, Settings, and the menu with Try a Sample Stack and Select. */
+/** Search, Settings, and the menu with New Batch…, Try a Sample Stack and Select. */
 @Composable
 private fun LibraryActions(model: AppModel) {
     val library = model.library
@@ -177,6 +180,14 @@ private fun LibraryActions(model: AppModel) {
             Icon(painterResource(R.drawable.ic_more), stringResource(R.string.library_more))
         }
         DropdownMenu(expanded = open && !samples, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.library_new_batch)) },
+                enabled = model.engine != null && !model.libraryHeld,
+                onClick = {
+                    open = false
+                    model.openNewBatch()
+                },
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.try_sample_stack)) },
                 enabled = model.engine != null && !model.libraryHeld,

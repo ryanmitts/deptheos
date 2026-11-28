@@ -117,7 +117,7 @@ fn zip_logs(path: &Path, words: &AppWords) -> Result<()> {
     })
 }
 
-/// How much a line from the app matters, as `os.Logger`'s levels.
+/// How much a line from the app matters, as `os.Logger`'s and `android.util.Log`'s levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum LogLevel {
     Debug,
@@ -126,15 +126,18 @@ pub enum LogLevel {
     Error,
 }
 
-/// One line from the app (`category` is its `os.Logger` category) into the
-/// log under target `deptheos::ios`, so its debug lines show only while
-/// verbose.
+/// The target the app's own lines are logged under.
+const APP_TARGET: &str =
+    if cfg!(target_os = "android") { "deptheos::android" } else { "deptheos::ios" };
+
+/// One line from the app (`category` is its logger's category) into the
+/// log under [`APP_TARGET`], so its debug lines show only while verbose.
 #[uniffi::export]
 pub fn log_line(level: LogLevel, category: String, message: String) {
     match level {
-        LogLevel::Debug => tracing::debug!(target: "deptheos::ios", "{category}: {message}"),
-        LogLevel::Info => tracing::info!(target: "deptheos::ios", "{category}: {message}"),
-        LogLevel::Warning => tracing::warn!(target: "deptheos::ios", "{category}: {message}"),
-        LogLevel::Error => tracing::error!(target: "deptheos::ios", "{category}: {message}"),
+        LogLevel::Debug => tracing::debug!(target: APP_TARGET, "{category}: {message}"),
+        LogLevel::Info => tracing::info!(target: APP_TARGET, "{category}: {message}"),
+        LogLevel::Warning => tracing::warn!(target: APP_TARGET, "{category}: {message}"),
+        LogLevel::Error => tracing::error!(target: APP_TARGET, "{category}: {message}"),
     }
 }

@@ -4,9 +4,10 @@
 What it reads:
   - CLAUDE.md, README.md, CONTRIBUTING.md and every *.md under docs/: each
     path in backticks, and each relative Markdown link.
-  - Comments in *.rs and *.swift files: each mention shaped like a path
-    (`dir/file.rs`, `Model/AppModel.swift`, `crates/x/src/y.rs:120`), and
-    each bare `file.rs` or `file.swift`.
+  - Comments in *.rs, *.swift, *.kt and *.kts files: each mention shaped
+    like a path (`dir/file.rs`, `Model/AppModel.swift`,
+    `crates/x/src/y.rs:120`), and each bare `file.rs`, `file.swift` or
+    `file.kt`.
 
 A mention resolves when a tracked file (or folder, for one ending in `/`)
 is that path, or ends with it after a `/`, so a path given relative to its
@@ -34,7 +35,7 @@ os.chdir(ROOT)
 EXTENSIONS = (
     "rs swift md toml json wgsl sh ts mjs js html css cpp h hpp c mm m yml "
     "yaml ftl snap plist xcconfig ps1 iss py txt tsv entitlements xcprivacy "
-    "xcodeproj xcframework metal"
+    "xcodeproj xcframework metal kt kts"
 ).split()
 EXT = "|".join(EXTENSIONS)
 
@@ -42,8 +43,8 @@ EXT = "|".join(EXTENSIONS)
 COMMENT_PATH = re.compile(
     r"(?<![\w./{}+-])((?:[\w.{},+-]+/)+[\w.{},+-]+\.(?:" + EXT + r"))(?::[\d-]+)?(?![\w/])"
 )
-# A bare Rust or Swift file name in a comment.
-BARE_FILE = re.compile(r"(?<![\w./{}+-])([A-Za-z_][\w+-]*\.(?:rs|swift))(?![\w/])")
+# A bare Rust, Swift or Kotlin file name in a comment.
+BARE_FILE = re.compile(r"(?<![\w./{}+-])([A-Za-z_][\w+-]*\.(?:rs|swift|kt))(?![\w/])")
 BACKTICK = re.compile(r"`([^`\n]+)`")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
 
@@ -183,12 +184,16 @@ def check_doc(path):
 
 
 COMMENT = re.compile(r"//+!?\s?(.*)$")
+# A KDoc or block comment's line in Kotlin.
+BLOCK_LINE = re.compile(r"^\s*(?:/\*+|\*)\s?(.*)$")
 
 
 def check_source(path):
     with open(path, encoding="utf-8", errors="replace") as f:
         for n, line in enumerate(f, 1):
             m = COMMENT.search(line)
+            if not m and path.endswith((".kt", ".kts")):
+                m = BLOCK_LINE.match(line)
             if not m:
                 continue
             # Skip `//` inside a string literal, such as a URL.
@@ -223,7 +228,7 @@ for f in FILES:
         f.startswith("docs/") and f.endswith(".md")
     ):
         check_doc(f)
-    elif f.endswith((".rs", ".swift")):
+    elif f.endswith((".rs", ".swift", ".kt", ".kts")) and "/kotlin/uniffi/" not in f:
         check_source(f)
 
 if problems:

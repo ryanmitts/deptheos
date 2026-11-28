@@ -1,15 +1,19 @@
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.deptheos.app"
-    compileSdk = 37
+    // 37.2: what Compose's libraries compile against.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.deptheos.app"
         // Android 13: the Photo Picker, HEIC and per-app media access, and
-        // SystemCleaner for the bindings (uniffi.toml).
+        // SystemCleaner for the bindings (uniffi.toml). ADR-173.
         minSdk = 33
         targetSdk = 37
         versionCode = 1
@@ -18,6 +22,10 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+    }
+
+    buildFeatures {
+        compose = true
     }
 
     // The engine's samples, unpacked before a copy (`copy_sample`).
@@ -29,11 +37,38 @@ android {
     }
 }
 
+// The engine and its Kotlin bindings, built before the app by
+// `just android-engine`. `-Pdeptheos.engine=skip` builds the app alone.
+val buildEngine by tasks.registering(Exec::class) {
+    description = "Builds libdeptheos_ffi.so and the Kotlin bindings (just android-engine)"
+    val root = rootDir.parentFile
+    workingDir = root
+    // An IDE started from the Dock has no shell PATH.
+    val home = System.getProperty("user.home")
+    val path = listOf(
+        "$home/.cargo/bin", "/opt/homebrew/bin", "/opt/homebrew/opt/rustup/bin", "/usr/local/bin",
+        System.getenv("PATH") ?: "/usr/bin:/bin",
+    ).joinToString(":")
+    environment("PATH", path)
+    commandLine("just", "android-engine")
+    onlyIf { providers.gradleProperty("deptheos.engine").orNull != "skip" }
+}
+tasks.named("preBuild") { dependsOn(buildEngine) }
+
 dependencies {
     // The generated bindings call JNA, coroutines and AndroidX annotations.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.annotation:annotation:1.11.0")
+
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.lifecycle:lifecycle-process:2.11.1")
+    debugImplementation("androidx.compose.ui:ui-tooling")
 
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

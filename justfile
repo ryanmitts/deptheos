@@ -217,7 +217,7 @@ check-paths:
 # Every lifecycle in the code, by its `Lifecycle:` doc line
 [group('tidy')]
 lifecycles:
-    git grep -n 'Lifecycle:' -- crates ios web/src tools
+    git grep -n 'Lifecycle:' -- crates ios android/app/src web/src tools
 
 # ---------------------------------------------------------------- iOS
 
@@ -246,9 +246,20 @@ ios-layout device="iPad Pro 13-inch (M5)":
 android-engine:
     PROFILE=dev android/build-engine.sh
 
+# The app, built (the engine first), installed and opened on the connected phone
+[group('android')]
+android-app:
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:installDebug
+    "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb" shell am start -n com.deptheos.app/.MainActivity
+
+# Android lint over the app's own code (the engine built first)
+[group('android')]
+android-lint:
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:lintDebug
+
 # The engine on a connected phone through the Kotlin bindings: start, then stack the hornet sample
 [group('android')]
-android-test: android-engine
+android-test:
     cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:connectedDebugAndroidTest
 
 # ---------------------------------------------------------------- release

@@ -48,8 +48,9 @@ cargo ndk "${args[@]}" -P "$API_LEVEL" -o "$APP/jniLibs" \
 strip="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1)/llvm-strip"
 find "$APP/jniLibs" -name '*.so' -exec "$strip" --strip-debug {} +
 
-# The bindings come from the unstripped library's metadata. The folder holds
-# only generated bindings: clear the last run's, so a renamed file can't
+# The bindings come from the unstripped library's metadata. They replace the
+# folder only when they changed, so Gradle doesn't recompile the same
+# Kotlin; the folder holds only generated bindings, so a renamed file can't
 # linger beside its replacement.
 first_abi=${ABIS%% *}
 case "$first_abi" in
@@ -59,9 +60,17 @@ case "$first_abi" in
 esac
 LIB="${CARGO_TARGET_DIR:-$ROOT/target}/$triple/$TARGET_DIR_NAME/libdeptheos_ffi.so"
 echo "==> Kotlin bindings"
-rm -rf "$APP/kotlin/uniffi"
+fresh="$(mktemp -d)"
+trap 'rm -rf "$fresh"' EXIT
 cargo run -q -p deptheos_ffi --features bindgen --bin uniffi-bindgen-kotlin -- \
-    generate --library "$LIB" --language kotlin --no-format --out-dir "$APP/kotlin"
+    generate --library "$LIB" --language kotlin --no-format --out-dir "$fresh"
+if diff -rq "$fresh/uniffi" "$APP/kotlin/uniffi" >/dev/null 2>&1; then
+    echo "    unchanged"
+else
+    rm -rf "$APP/kotlin/uniffi"
+    mkdir -p "$APP/kotlin"
+    mv "$fresh/uniffi" "$APP/kotlin/uniffi"
+fi
 
 echo "==> Done"
 find "$APP/jniLibs" -name '*.so' -exec ls -la {} +

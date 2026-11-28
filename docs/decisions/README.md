@@ -25,7 +25,7 @@ of a record, cites only records in this folder.
 ## Platform and front ends
 
 - [100](100-the-engine-is-rust-on-a-headless-wgpu-device.md) The engine is Rust on one headless wgpu device; front ends get CPU pixels
-- [101](101-the-front-ends-are-shells-over-deptheos-app.md) The front ends are shells over `deptheos_app`: the desktop on GPUI, iOS in SwiftUI over UniFFI
+- [101](101-the-front-ends-are-shells-over-deptheos-app.md) The front ends are shells over `deptheos_app`: the desktop on GPUI, iOS in SwiftUI and Android in Compose over UniFFI
 - [102](102-releases-native-packages-on-tested-platforms.md) Releases are native packages for the platforms the owner tests on; the app points to updates and carries the CLI
 - [103](103-the-command-line.md) The command line: a command per method, paths on stdout, refusals before any work, never over an input
 
@@ -72,7 +72,7 @@ of a record, cites only records in this folder.
 - [152](152-a-renders-adjustments-are-a-file-of-their-own.md) A render's adjustments are a file of their own beside it, naming their process version; Library format 3
 - [153](153-the-adjust-session.md) Adjust is one pure state machine both apps share: a change is a set then a commit, one preview in flight, undo of whole values for the launch
 
-## Website, iOS, logs, localization and tools
+## Website, iOS, Android, logs, localization and tools
 
 - [160](160-website-and-design-tokens.md) The website is static Astro pages with the engine's numbers and the app's renders; one tokens file for both apps
 - [161](161-the-apps-words.md) One page of terms governs every string; English only, in Fluent files, a String Catalog and the CLI's code
@@ -87,6 +87,7 @@ of a record, cites only records in this folder.
 - [170](170-ios-backup-keeps-the-library-but-recently-deleted.md) iOS backs up the Library, all but Recently Deleted
 - [171](171-ios-adjust-screens.md) iOS Adjust is a mode beside Retouch, over Stacking, with the sliders under the photo or in a column, and the crop drawn as a window
 - [172](172-photos-show-in-the-screens-colors.md) Photos show in the screen's colors: iOS tags each picture with its space, and the desktop window follows its screen
+- [173](173-android-front-end.md) Android is Kotlin and Compose over the UniFFI bridge: one model on the main thread, the engine's calls as suspend functions, frames through the Storage Access Framework
 
 ## Earlier records
 

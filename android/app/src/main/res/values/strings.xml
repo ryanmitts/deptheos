@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's own words; the engine words its own sentences (ADR-161).
+     Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <string name="app_name" translatable="false">Deptheos</string>
+
+    <!-- Title of the Library, the home screen with every stack. -->
+    <string name="library">Library</string>
+    <!-- The name of a stack that has no name and no folder to be named after. -->
+    <string name="untitled_stack">Untitled stack</string>
+    <!-- Library empty-state title: there are no stacks yet. A focus bracket is the photos of one subject at stepped focus. -->
+    <string name="add_focus_bracket">Add a Focus Bracket</string>
+    <!-- Library empty-state text under Add a Focus Bracket: what a focus bracket is, and what the app makes of it. -->
+    <string name="add_focus_bracket_text">The photos of one subject, each focused a little nearer or farther than the one before. Deptheos stacks them into one picture, sharp throughout.</string>
+    <!-- Button of the empty Library and item of the Library's menu: a menu of the focus brackets that come with the app. -->
+    <string name="try_sample_stack">Try a Sample Stack</string>
+    <!-- Item of the Try a Sample Stack menu: the sample stack of a hornet. -->
+    <string name="sample_hornet">Hornet</string>
+    <!-- Under the Hornet item: how many frames the sample has, and that it was shot hand-held. -->
+    <string name="sample_hornet_detail">66 frames · handheld</string>
+    <!-- Item of the Try a Sample Stack menu: the sample stack of a circuit board. -->
+    <string name="sample_circuit_board">Circuit Board</string>
+    <!-- Under the Circuit Board item: how many frames the sample has, and that it was shot on a tripod. -->
+    <string name="sample_circuit_board_detail">200 frames · on a tripod</string>
+    <!-- Shown while Try a Sample Stack copies the sample into Deptheos. -->
+    <string name="copying_sample">Copying the sample…</string>
+    <!-- Alert text after Try a Sample Stack, when there is no reason to give. -->
+    <string name="sample_not_copied">The sample stack couldn\'t be copied into Deptheos.</string>
+    <!-- Shown while the engine starts. -->
+    <string name="starting">Starting…</string>
+    <!-- Title over why the engine couldn't start. -->
+    <string name="engine_failed">Deptheos couldn\'t start</string>
+    <!-- A Library tile's description for accessibility: a stack, by name. %1$s: the stack's name. -->
+    <string name="tile_description">Stack %1$s</string>
+
+    <!-- The button that stacks the working version's frames. -->
+    <string name="stack">Stack</string>
+    <!-- The button that stops a running stack. -->
+    <string name="cancel">Cancel</string>
+    <!-- Back to the Library from Stacking. -->
+    <string name="back_to_library">Library</string>
+    <!-- Under the photo before a first Stack: how many frames will be stacked. %1$d: the count. -->
+    <plurals name="frames_count">
+        <item quantity="one">%1$d frame</item>
+        <item quantity="other">%1$d frames</item>
+    </plurals>
+    <!-- Stacking's photo with nothing to show. -->
+    <string name="no_frames">No Frames</string>
+
+    <!-- Stack progress: the stack is starting. -->
+    <string name="progress_started">Starting</string>
+    <!-- Stack progress: frames are lined up and stacked. -->
+    <string name="progress_aligning">Aligning and stacking</string>
+    <!-- Stack progress: the result is being finished. -->
+    <string name="progress_finalizing">Finalizing</string>
+    <!-- Stack progress: the stack starts again from the last frame. -->
+    <string name="progress_reversed">Restarting in reverse order</string>
+    <!-- Stack progress: the frames are being blended. -->
+    <string name="progress_blending">Blending</string>
+    <!-- Stack progress: the stack is almost done. -->
+    <string name="progress_completed">Finishing</string>
+    <!-- Stack progress with a count: the step, then the frame's number and how many there are. %1$s: the step; %2$d: the number; %3$d: how many. -->
+    <string name="progress_count">%1$s %2$d of %3$d</string>
+    <!-- Stack progress: the result is made and being saved. -->
+    <string name="progress_saving">Saving</string>
+
+    <!-- Alert title when Stack is tapped and the frames can't be stacked. -->
+    <string name="stack_cant_start">The stack can\'t start</string>
+    <!-- Alert title when a stack fails; the text says why. -->
+    <string name="stack_didnt_finish">The stack didn\'t finish</string>
+    <!-- An alert's text: the work was stopped with Cancel. -->
+    <string name="canceled">Canceled.</string>
+    <!-- A fault the user can't fix. -->
+    <string name="unexpected_problem">Deptheos ran into an unexpected problem and stopped.</string>
+    <!-- The button that closes an alert. -->
+    <string name="ok">OK</string>
+</resources>

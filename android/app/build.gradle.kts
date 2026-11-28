@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -36,6 +38,41 @@ android {
     // The license and notices About Deptheos shows (`licenses` below).
     sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("generated/licenses").get().asFile.path)
 
+    // The upload key, kept outside the repository (ADR-175): a properties
+    // file with storeFile, storePassword, keyAlias and keyPassword, named
+    // by -Pdeptheos.signing or at ~/DeptheosKeys/android-upload.properties.
+    // Without it a release is built unsigned.
+    val upload = File(
+        providers.gradleProperty("deptheos.signing").orNull
+            ?: "${System.getProperty("user.home")}/DeptheosKeys/android-upload.properties",
+    )
+    if (upload.isFile) {
+        val key = Properties().apply { upload.inputStream().use { load(it) } }
+        signingConfigs.create("upload") {
+            storeFile = upload.parentFile.resolve(key.getProperty("storeFile"))
+            storePassword = key.getProperty("storePassword")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("keyPassword")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("upload")
+        }
+        // The release as built, to try on a phone beside the installed app:
+        // its own id and the debug key, so it never replaces the app or its Library.
+        create("check") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".check"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+    }
+
     // libdeptheos_ffi.so is stripped by android/build-engine.sh.
     packaging {
         jniLibs.keepDebugSymbols += "**/libdeptheos_ffi.so"
@@ -43,9 +80,11 @@ android {
 }
 
 // The engine and its Kotlin bindings, built before the app by
-// `just android-engine`. `-Pdeptheos.engine=skip` builds the app alone.
-val buildEngine by tasks.registering(Exec::class) {
-    description = "Builds libdeptheos_ffi.so and the Kotlin bindings (just android-engine)"
+// android/build-engine.sh: in Cargo's dev profile for a debug build (`just
+// android-engine`), its release profile for a release.
+// `-Pdeptheos.engine=skip` builds the app alone.
+fun engine(profile: String) = tasks.registering(Exec::class) {
+    description = "Builds libdeptheos_ffi.so ($profile) and the Kotlin bindings"
     val root = rootDir.parentFile
     workingDir = root
     // An IDE started from the Dock has no shell PATH.
@@ -55,10 +94,14 @@ val buildEngine by tasks.registering(Exec::class) {
         System.getenv("PATH") ?: "/usr/bin:/bin",
     ).joinToString(":")
     environment("PATH", path)
-    commandLine("just", "android-engine")
+    environment("PROFILE", profile)
+    commandLine("bash", "android/build-engine.sh")
     onlyIf { providers.gradleProperty("deptheos.engine").orNull != "skip" }
 }
-tasks.named("preBuild") { dependsOn(buildEngine) }
+val buildEngineDebug by engine("dev")
+val buildEngineRelease by engine("release")
+tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(buildEngineDebug) }
+tasks.matching { it.name == "preReleaseBuild" || it.name == "preCheckBuild" }.configureEach { dependsOn(buildEngineRelease) }
 
 // The rules the compiler doesn't hold, as the iOS build checks its own (check-rules.sh).
 val checkRules by tasks.registering(Exec::class) {

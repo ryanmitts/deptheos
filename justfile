@@ -256,6 +256,12 @@ ios-layout device="iPad Pro 13-inch (M5)":
 android-engine:
     PROFILE=dev android/build-engine.sh
 
+# The release: the bundle Play takes and an APK, signed with the upload key when there is one (ADR-175)
+[group('android')]
+android-release:
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:bundleRelease :app:assembleRelease
+    ls android/app/build/outputs/bundle/release/*.aab android/app/build/outputs/apk/release/*.apk
+
 # The app, built (the engine first), installed and opened on the connected phone
 [group('android')]
 android-app:
@@ -267,10 +273,10 @@ android-app:
 android-lint:
     cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:lintDebug
 
-# The engine on a connected phone through the Kotlin bindings: start, then stack the hornet sample
+# The instrumented tests on the connected phone, over the installed app, its Library kept (one class: just android-test EngineTest)
 [group('android')]
-android-test:
-    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:connectedDebugAndroidTest
+android-test class="":
+    script/android-test.sh {{quote(class)}}
 
 # ---------------------------------------------------------------- release
 

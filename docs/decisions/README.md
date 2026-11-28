@@ -89,6 +89,7 @@ of a record, cites only records in this folder.
 - [172](172-photos-show-in-the-screens-colors.md) Photos show in the screen's colors: iOS tags each picture with its space, and the desktop window follows its screen
 - [173](173-android-front-end.md) Android is Kotlin and Compose over the UniFFI bridge: one model on the main thread, the engine's calls as suspend functions, frames through the Storage Access Framework
 - [174](174-frames-open-through-one-route.md) Every read of a frame opens it through one route, which Android takes over with a descriptor of the frame's document
+- [175](175-android-release-build.md) An Android release is shrunk by R8, carries the engine's release build, and is signed with an upload key kept outside the repository for Play App Signing
 
 ## Earlier records
 

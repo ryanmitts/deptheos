@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- The iPhone and iPad app installs on any iPhone or iPad with an A12 Bionic chip
+  or newer, to try it on devices with less memory than an iPhone 15 Pro.
+
 ## 0.2.1
 
 - A new app icon, on every platform and the website.

@@ -149,6 +149,7 @@ fun PaintCanvas(
     val picksNow by rememberUpdatedState(open.touch == PaintTouch.PICKS_FRAME)
     val canPickNow by rememberUpdatedState(open.hasFrameMap)
     val fitterNow by rememberUpdatedState(fitter)
+    val openNow by rememberUpdatedState(open)
 
     Box(
         modifier
@@ -166,7 +167,8 @@ fun PaintCanvas(
 
                 /** One stroke of `id`, begun with `held`, to its lift; ended however the gesture ends. */
                 suspend fun AwaitPointerEventScope.stroke(id: PointerId, held: List<PaintSample>) {
-                    if (!paint.beginStroke(held.first())) return
+                    if (!paint.beginStroke(held.first())) return touchLog.debug { "stroke refused" }
+                    touchLog.debug { "stroke begun" }
                     try {
                         paint.addSamples(held.drop(1))
                         ring = held.last().let { Offset(it.x, it.y) }
@@ -174,7 +176,12 @@ fun PaintCanvas(
                             val event = awaitPointerEvent()
                             // Fingers landing meanwhile are ignored: the stroke goes on.
                             event.changes.forEach { it.consume() }
-                            val change = event.changes.firstOrNull { it.id == id } ?: continue
+                            // A pointer gone without a lift (a canceled touch) ends it, or every later touch waits on it.
+                            val change = event.changes.firstOrNull { it.id == id }
+                            if (change == null) {
+                                touchLog.debug { "stroke: its pointer went without a lift" }
+                                break
+                            }
                             if (!change.pressed) break
                             val samples = samplesOf(change)
                             paint.addSamples(samples)
@@ -189,6 +196,11 @@ fun PaintCanvas(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     zoom.stop()
+                    touchLog.debug {
+                        val f = fitterNow
+                        "down: ${if (paintsNow) "paints" else "moves the view"} (canvas ${openNow.canvas.logName}, " +
+                            "${openNow.stage}, ${openNow.touch}, ${if (f.hasSize) "sized" else "no size"}, view $view, ${down.type})"
+                    }
                     if (paintsNow && down.type == PointerType.Stylus) {
                         down.consume()
                         return@awaitEachGesture stroke(down.id, listOf(sampleOf(down.position, down)))
@@ -205,7 +217,11 @@ fun PaintCanvas(
                                 break
                             }
                             if (event.changes.count { it.pressed } >= 2) break
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                touchLog.debug { "touch: its pointer went without a lift" }
+                                return@awaitEachGesture
+                            }
                             held += samplesOf(change)
                             if (!change.pressed) {
                                 // A tap: one dab.
@@ -217,6 +233,7 @@ fun PaintCanvas(
                         if (committed) return@awaitEachGesture stroke(down.id, held)
                     }
                     moveView(zoom, slop, { fitterNow }) { at, fingers ->
+                        touchLog.debug { "tap, $fingers finger(s)" }
                         // Sharpest Frame's tap, or two fingers tapped together where the render can tell.
                         if ((fingers == 1 && picksNow) || (fingers == 2 && canPickNow)) {
                             val point = imagePoint(at)
@@ -268,6 +285,8 @@ fun PaintCanvas(
             },
     )
 }
+
+private val touchLog = com.deptheos.app.engine.AppLog("paint")
 
 private val floorPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 private val floorRect = android.graphics.RectF()

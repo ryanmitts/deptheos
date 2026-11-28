@@ -1,10 +1,10 @@
 //! The one memory policy (ADR-111): what the app may still use, the
 //! budgets made from it, and shedding when memory runs short.
 //!
-//! The limit exists so iOS never ends the app: there CPU and GPU share one
-//! pool, read live ([`left`]) less [`RESERVE`]. The desktop has none and
-//! checks only what the GPU can hold, its budgets scaled to RAM so a Mac
-//! doesn't page.
+//! The limit exists so a phone's system never ends the app: there CPU and
+//! GPU share one pool, read live ([`left`]) less [`RESERVE`]. The desktop
+//! has none and checks only what the GPU can hold, its budgets scaled to
+//! RAM so a Mac doesn't page.
 //!
 //! Budgets read from here each time: [`stack_budget`], [`prefetch_bytes`],
 //! [`Budget`] and [`DISPLAY_ATLAS`]. A [`shed`] asks every paint worker to
@@ -13,7 +13,7 @@
 
 use deptheos_gpu::{GpuContext, MemoryBudget, MemoryPool};
 
-/// Held back from what an iOS app has left when it plans, for what the
+/// Held back from what a phone app has left when it plans, for what the
 /// system and the rest of the app take that no estimate counts. Tuned from
 /// devices' logs ([`log`]).
 pub const RESERVE: u64 = 512 << 20;
@@ -26,9 +26,11 @@ pub const FLOOR: u64 = RESERVE / 2;
 /// lately are dropped (re-uploaded when painted again).
 pub const DISPLAY_ATLAS: usize = 256 << 20;
 
-/// What the app has left before iOS ends it, read now; `None` elsewhere,
-/// the Simulator included (where it reads 0). Freed GPU memory shows only
-/// once wgpu has been polled after its work.
+/// What the app has left before the system ends it, read now: iOS's own
+/// figure for the app, or on Android what the system has available, which
+/// its low-memory killer acts on (the foreground app last). `None`
+/// elsewhere, the Simulator included (where it reads 0). Freed GPU memory
+/// shows only once wgpu has been polled after its work.
 pub fn left() -> Option<u64> {
     #[cfg(target_os = "ios")]
     {
@@ -39,8 +41,21 @@ pub fn left() -> Option<u64> {
         let left = unsafe { os_proc_available_memory() } as u64;
         (left > 0).then_some(left)
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        proc_kilobytes("/proc/meminfo", "MemAvailable:")
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     None
+}
+
+/// A `key:  N kB` line's bytes in a `/proc` file.
+#[cfg(target_os = "android")]
+fn proc_kilobytes(file: &str, key: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let line = text.lines().find(|line| line.starts_with(key))?;
+    let kb: u64 = line[key.len()..].trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some(kb << 10)
 }
 
 /// [`left`] less [`RESERVE`], where there is a limit.
@@ -49,14 +64,16 @@ pub fn limit() -> Option<u64> {
 }
 
 /// What a stack may plan on: the GPU's budget, capped by the app's limit
-/// where there is one ([`MemoryPool::Shared`]). A test's budget is its own.
+/// where there is one ([`MemoryPool::Shared`]), or the limit alone where
+/// the GPU reports none (Android). A test's budget is its own.
 pub fn stack_budget(ctx: &GpuContext) -> Option<MemoryBudget> {
-    let gpu = ctx.memory_budget()?;
-    match (gpu.pool, limit()) {
-        (MemoryPool::Gpu, Some(limit)) => {
-            Some(MemoryBudget { usable: gpu.usable.min(limit), pool: MemoryPool::Shared })
+    let shared = |usable| MemoryBudget { usable, pool: MemoryPool::Shared };
+    match (ctx.memory_budget(), limit()) {
+        (Some(gpu), Some(limit)) if gpu.pool == MemoryPool::Gpu => {
+            Some(shared(gpu.usable.min(limit)))
         }
-        _ => Some(gpu),
+        (Some(gpu), _) => Some(gpu),
+        (None, limit) => limit.map(shared),
     }
 }
 
@@ -138,7 +155,8 @@ pub fn log(when: &str) {
 }
 
 /// The physical footprint on Apple platforms: what iOS ends the app over
-/// and what Activity Monitor shows.
+/// and what Activity Monitor shows. On Android the resident set, which
+/// leaves out GPU memory the CPU hasn't mapped.
 pub fn footprint() -> Option<u64> {
     #[cfg(target_vendor = "apple")]
     {
@@ -167,7 +185,11 @@ pub fn footprint() -> Option<u64> {
         };
         (status == 0).then_some(info.phys_footprint)
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(target_os = "android")]
+    {
+        proc_kilobytes("/proc/self/status", "VmRSS:")
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
     None
 }
 
@@ -191,7 +213,7 @@ pub(crate) fn physical() -> u64 {
             return bytes;
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         // SAFETY: sysconf has no preconditions.
         let (pages, size) =
@@ -255,7 +277,7 @@ mod tests {
 
     #[test]
     fn the_desktop_has_no_limit_and_its_budgets_scale_with_ram() {
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             assert_eq!(limit(), None);
             assert_eq!(prefetch_bytes(1200 << 20), 1200 << 20);
@@ -263,7 +285,9 @@ mod tests {
             assert!((512 << 20..=4 << 30).contains(&Budget::PaintHistory.bytes(0)));
         }
         assert_eq!(Budget::Fixed(7).bytes(1 << 30), 7);
-        #[cfg(target_vendor = "apple")]
+        #[cfg(any(target_vendor = "apple", target_os = "android"))]
         assert!(footprint().is_some_and(|f| f > 1 << 20), "{}", reading());
+        #[cfg(target_os = "android")]
+        assert!(limit().is_some_and(|l| l < physical()), "{}", reading());
     }
 }

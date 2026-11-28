@@ -505,7 +505,9 @@ fn forget(state: &mut State, job: &Job) {
     }
 }
 
-/// The thread's quality of service on Apple platforms follows the lane.
+/// The thread's quality of service on Apple platforms follows the lane; on
+/// Android its priority, the background lane at Android's background
+/// priority (nice 10) and the interactive one at the default.
 fn set_quality_of_service(lane: Lane) {
     #[cfg(target_vendor = "apple")]
     {
@@ -516,7 +518,17 @@ fn set_quality_of_service(lane: Lane) {
         // SAFETY: sets this thread's own class; no pointers.
         unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(target_os = "android")]
+    {
+        let nice = match lane {
+            Lane::Interactive => 0,
+            Lane::Background => 10,
+        };
+        // SAFETY: sets this thread's own priority (Linux's are per thread);
+        // no pointers.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, nice) };
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
     let _ = lane;
 }
 

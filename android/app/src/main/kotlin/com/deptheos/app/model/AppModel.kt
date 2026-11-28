@@ -114,6 +114,10 @@ class AppModel(internal val context: Context) {
     private val workingState = mutableStateOf(emptyWorking())
     val working: WorkingInfo get() = workingState.value
     val rows: List<ListRow> by derivedStateOf { listRows(working.list) }
+    /** Every method's values, kept while another is chosen (`MethodValues.kt`). */
+    val methodValues = MethodValues()
+    /** Stack Settings' and the renders' engine answers (`AppModelSettings.kt`). */
+    internal val memos = StackingMemos(scope)
 
     /** Numbers each open, so what an older one finds is dropped (`Opening`). */
     internal var generation = 0
@@ -308,6 +312,7 @@ class AppModel(internal val context: Context) {
         if (to == panel) return
         stateLog.debug { "panel: $panel → $to" }
         panelState.value = to
+        sheetChanged(to)
     }
 
     /** The one place `mode` changes. */
@@ -357,8 +362,9 @@ class AppModel(internal val context: Context) {
     internal fun isSaving(result: StackResult): Boolean =
         ((running as? Running.Stacking)?.stack?.stage as? StackingState.Stage.Saving)?.made === result
 
+    /** Its settings filled where it has none, the other methods' values kept (`MethodValues`). */
     internal fun setWorking(to: WorkingInfo) {
-        workingState.value = to
+        workingState.value = methodValues.filled(to, settings)
     }
 
     internal fun emptyWorking() = WorkingInfo(newStackId(), null, ListInfo(emptyList(), emptyList(), Source.RAW), null)

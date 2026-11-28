@@ -71,6 +71,7 @@ import com.deptheos.app.model.Latest
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.Running
 import com.deptheos.app.model.StackingState
+import com.deptheos.app.model.canStack
 import com.deptheos.app.model.cancelStack
 import com.deptheos.app.model.named
 import com.deptheos.app.model.showLibrary
@@ -154,6 +155,10 @@ fun StackingScreen(model: AppModel) {
                         if (stacking != null) StackProgressRow(model, stacking) else StackRow(model)
                     }
                 }
+            }
+            if (controls && stacking == null) {
+                val above = with(LocalDensity.current) { bottomBar.toDp() } + 12.dp
+                StackNotice(model, Modifier.align(Alignment.BottomCenter).padding(bottom = above))
             }
         }
         SystemBars(shown = controls)
@@ -243,14 +248,14 @@ private fun StackRow(model: AppModel) {
 @Composable
 internal fun StackButton(model: AppModel) {
     val included = model.rows.count { it.included }
-    Button(onClick = { model.stack() }, enabled = included > 0 && !model.busy) {
+    Button(onClick = { model.stack() }, enabled = included > 0 && model.canStack) {
         Text(stringResource(R.string.stack))
     }
 }
 
 /** "Aligning and stacking 12 of 66", its bar, and Cancel. */
 @Composable
-private fun StackProgressRow(model: AppModel, stacking: StackingState) {
+internal fun StackProgressRow(model: AppModel, stacking: StackingState) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(progressLabel(stacking), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)

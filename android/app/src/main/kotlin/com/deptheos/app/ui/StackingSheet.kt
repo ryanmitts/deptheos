@@ -1,7 +1,5 @@
 package com.deptheos.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,8 +29,7 @@ import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.SourcesTab
-import com.deptheos.app.model.showRender
-import com.deptheos.app.model.shownRender
+import com.deptheos.app.model.renderInfoRender
 import java.io.File
 
 /**
@@ -68,11 +65,12 @@ fun StackingSheet(model: AppModel) {
     }
     ModalBottomSheet(onDismissRequest = { model.setPanel(Panel.Closed) }, sheetState = sheet) {
         ErrorAlert(model)
+        SheetPresentations(model)
         // Its full height, so the low height is the sheet partly expanded.
         Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             when (panel) {
                 is Panel.Sources -> SourcesSheet(model, panel)
-                is Panel.Settings -> SettingsSheet(model)
+                is Panel.Settings -> StackSettings(model)
                 Panel.Closed, Panel.PhotoOnly -> Unit
             }
         }
@@ -83,6 +81,9 @@ fun StackingSheet(model: AppModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SourcesSheet(model: AppModel, panel: Panel.Sources) {
+    // Render Info goes into the sheet in place of the renders.
+    val info = model.renderInfoRender
+    if (panel.tab == SourcesTab.RENDERS && info != null) return RenderInfoPage(model, info)
     val tabs = listOf(SourcesTab.FRAMES to R.string.sheet_frames, SourcesTab.RENDERS to R.string.sheet_renders)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         tabs.forEachIndexed { index, (tab, label) ->
@@ -126,51 +127,6 @@ private fun FramesList(model: AppModel) {
             }
         }
     }
-}
-
-/** The stack's renders, newest first; a tap shows one, the sheet dropping low. */
-@Composable
-private fun RendersList(model: AppModel) {
-    val words = model.words ?: return
-    val renders = model.history.renders.filter { it.stack == model.working.stack }.asReversed()
-    if (renders.isEmpty()) return EmptySheet(stringResource(R.string.sheet_no_renders))
-    val shown = model.shownRender
-    LazyColumn(Modifier.padding(top = 8.dp)) {
-        items(renders, key = { it.id }) { render ->
-            Text(
-                // The engine's title: "#4 ★ · Pyramid".
-                words.renderMenuTitle(render.number, render.name, render.picked, render.settings.algorithm),
-                Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        model.revealViewer()
-                        model.launch { model.showRender(render.id) }
-                    }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                color = if (render.id == shown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
-}
-
-/** Stack Settings: the method the next Stack uses, and Stack in its bar. */
-@Composable
-private fun SettingsSheet(model: AppModel) {
-    val words = model.words ?: return
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.sheet_stack_settings), style = MaterialTheme.typography.titleLarge)
-        StackButton(model)
-    }
-    // The engine's name for the method.
-    Text(
-        words.algorithmSummary(model.settings.algorithm),
-        Modifier.padding(16.dp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable

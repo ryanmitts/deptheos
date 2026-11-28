@@ -76,6 +76,8 @@ fun AppModel.stack() {
     setPanel(Panel.Closed)
     setRunning(Running.Stacking(StackingState(request, StackingState.Stage.Stacking(StackingState.starting(stacked.size)))))
     notice = null
+    // Kept as it is stacked, so the render and the working version agree.
+    keepWorking()
     launch {
         val problem = try {
             stackProblem(request, considered.size.toUInt(), stacked, 0u, settings.rawDecoder, words)
@@ -109,6 +111,8 @@ fun AppModel.stack() {
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = ErrorMessage(string(R.string.stack_didnt_finish), message(e))
+            // The error is over the photo: its controls come back.
+            showControls()
             null
         } finally {
             news.finish()
@@ -150,7 +154,9 @@ fun AppModel.stack() {
         }
         stateLog.debug { "stack: ended, kept" }
         setRunning(Running.Idle)
+        // Frames left out, said over the photo, its controls shown.
         notice = left
+        if (left != null) showControls()
     }
 }
 

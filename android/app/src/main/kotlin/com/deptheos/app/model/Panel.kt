@@ -1,5 +1,7 @@
 package com.deptheos.app.model
 
+import uniffi.deptheos_ffi.RevertInfo
+
 /**
  * Which screen is up: the Library, home; the pages reached from it; and
  * Stacking, one stack over it with a way back.
@@ -22,25 +24,42 @@ sealed interface Screen {
 /**
  * What is presented over the screen, one at a time, each modal.
  *
- * Lifecycle: none, renaming a stack (its id and the name it starts
- * with), or exporting (the Export sheet's model). Changed only by
- * `AppModel.present` and `AppModel.dismiss`.
+ * Those of a render are drawn in Stacking's sheet, over it; Render Info
+ * goes into the sheet in place of the renders, as nothing is over a
+ * sheet (ADR-163).
+ *
+ * Lifecycle: none, renaming a stack (its id and the name it starts with),
+ * renaming a render (likewise), Render Info (the render's id), asking
+ * to revert (the engine's question), or exporting (the Export sheet's
+ * model). Changed only by `AppModel.present` and `AppModel.dismiss`, and
+ * for the sheet's by `AppModel.setPanel` (`sheetChanged`).
  *
  *     none ──Rename Stack… (a tile's menu)──▶ renameStack(stack)
- *     renameStack ──Rename, Cancel, dismissed──▶ none
+ *     none ──Rename Render… (a render's menu)──▶ renameRender(render)
+ *     none ──Render Info (a render's menu)──▶ renderInfo(render)
+ *     none ──Revert that would lose changes──▶ confirmRevert(revert)
  *     none ──Export… (Stacking's bar, a tile's menu once its render loads)──▶ export(sheet), Stacking's sheet closed
- *     export ──Close, Back, dragged down, the file saved──▶ none
+ *     any ──its buttons, Back, dismissed──▶ none
+ *     export ──the file saved──▶ none
+ *     renameRender, confirmRevert ──the sheet closed──▶ none
+ *     renderInfo ──the sheet off the renders──▶ none
  */
 sealed interface Presented {
     data object None : Presented
     data class RenameStack(val stack: String, val initial: String) : Presented
     data class Export(val sheet: ExportSheetModel) : Presented
+    data class RenameRender(val render: String, val initial: String) : Presented
+    data class RenderInfo(val render: String) : Presented
+    data class ConfirmRevert(val revert: RevertInfo) : Presented
 
     val logName: String
         get() = when (this) {
             None -> "none"
             is RenameStack -> "rename stack"
             is Export -> "export"
+            is RenameRender -> "rename render"
+            is RenderInfo -> "render info"
+            is ConfirmRevert -> "confirm revert"
         }
 }
 

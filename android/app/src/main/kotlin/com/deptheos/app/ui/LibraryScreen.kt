@@ -620,12 +620,13 @@ private fun EmptyLibrary(model: AppModel) {
     }
 }
 
-/** After a delete: the engine's "Bee #2 moved to Recently Deleted." with Undo. */
+/** After a delete: the engine's "Bee #2 moved to Recently Deleted." with Undo, here and in Renders. */
 @Composable
-private fun DeletedNotice(model: AppModel) {
+internal fun DeletedNotice(model: AppModel, modifier: Modifier = Modifier) {
     val offer = model.deleteUndo.offer
     AnimatedVisibility(
         visible = offer != null,
+        modifier = modifier,
         enter = slideInVertically { it } + fadeIn(),
         exit = slideOutVertically { it } + fadeOut(),
     ) {

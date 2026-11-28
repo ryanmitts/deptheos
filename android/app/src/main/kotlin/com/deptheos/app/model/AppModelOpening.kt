@@ -40,6 +40,8 @@ sealed interface Opening {
         data class Failure(val id: String) : Target
         /** A render of the stack on screen, its picture alone: the list stays. */
         data class Result(val id: String) : Target
+        /** Revert to a render of the stack on screen: its frames and settings, then its picture. */
+        data class Revert(val id: String) : Target
 
         /** The switch makes the stack, so it is the switch's fallback. */
         val makesStack: Boolean
@@ -61,6 +63,7 @@ sealed interface Opening {
                 is Target.Sample -> "a sample"
                 is Target.Failure -> "a failed stack"
                 is Target.Result -> "a render of this stack"
+                is Target.Revert -> "a revert"
             } + " ($generation)"
         }
 }

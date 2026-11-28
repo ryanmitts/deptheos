@@ -22,5 +22,9 @@ fn main() {
     let limits = ctx.device.limits();
     println!("max texture dim:   {}", limits.max_texture_dimension_2d);
     println!("max buffer size:   {} MiB", limits.max_buffer_size / (1024 * 1024));
+    // What caps a frame's size: one accumulator level is one binding.
+    println!("max storage binding: {} MiB", limits.max_storage_buffer_binding_size >> 20);
+    println!("max workgroup invocations: {}", limits.max_compute_invocations_per_workgroup);
+    println!("max storage buffers/stage: {}", limits.max_storage_buffers_per_shader_stage);
     println!("max storage textures/stage: {}", limits.max_storage_textures_per_shader_stage);
 }

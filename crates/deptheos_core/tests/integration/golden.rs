@@ -2,6 +2,8 @@
 //! picture in `tests/goldens/` within a tolerance a GPU's rounding stays
 //! inside (ADR-113). `DEPTHEOS_BLESS_GOLDENS=1` (`just bless-goldens`)
 //! writes the references from this machine's outputs instead.
+//! `DEPTHEOS_GOLDENS` names another folder of them, for a test binary run
+//! off this checkout (on a phone, over adb).
 
 use std::path::PathBuf;
 
@@ -93,7 +95,11 @@ pub fn check(outputs: &[Output]) {
 }
 
 fn reference_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("{name}.png"))
+    let folder = std::env::var_os("DEPTHEOS_GOLDENS").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens"),
+        PathBuf::from,
+    );
+    folder.join(format!("{name}.png"))
 }
 
 fn bless(output: &Output) {

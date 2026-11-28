@@ -595,7 +595,10 @@ impl<T> Future for Request<T> {
     type Output = Result<T, Ended>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.reply).poll(cx).map(|r| r.unwrap_or(Err(Ended::Canceled)))
+        let out = std::task::ready!(Pin::new(&mut self.reply).poll(cx));
+        // Answered: dropping it now leaves nothing to cancel.
+        self.member.left.store(true, Ordering::Release);
+        Poll::Ready(out.unwrap_or(Err(Ended::Canceled)))
     }
 }
 

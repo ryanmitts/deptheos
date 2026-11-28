@@ -7,13 +7,15 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Swift bindings (UniFFI) over the stacking engine, for the iOS app"
+description = "Swift and Kotlin bindings (UniFFI) over the stacking engine, for the iOS and Android apps"
 publish = false
 
 [lib]
 # staticlib: linked into the iOS app through an XCFramework
-# (ios/build-xcframework.sh). lib: for the bindgen binary and tests.
-crate-type = ["staticlib", "lib"]
+# (ios/build-xcframework.sh). cdylib: the Android app's libdeptheos_ffi.so,
+# which JNA loads (`just android-engine`). lib: for the bindgen binaries and
+# tests.
+crate-type = ["staticlib", "cdylib", "lib"]
 
 [dependencies]
 # LibRaw demosaics mosaic DNGs (the camera's Bayer bursts among them) and
@@ -30,14 +32,21 @@ tracing = { workspace = true }
 uniffi = "0.32.2"
 
 [features]
-# The Swift binding generator, run on the host by build-xcframework.sh:
+# The binding generators, run on the host: Swift by build-xcframework.sh,
+# Kotlin by `just android-engine`:
 #   cargo run -p deptheos_ffi --features bindgen --bin uniffi-bindgen-swift -- ...
+#   cargo run -p deptheos_ffi --features bindgen --bin uniffi-bindgen-kotlin -- generate ...
 bindgen = ["uniffi/cli"]
 examples = []
 
 [[bin]]
 name = "uniffi-bindgen-swift"
 path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[[bin]]
+name = "uniffi-bindgen-kotlin"
+path = "src/bin/uniffi-bindgen-kotlin.rs"
 required-features = ["bindgen"]
 
 [dev-dependencies]

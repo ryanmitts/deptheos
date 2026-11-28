@@ -239,6 +239,13 @@ ios-layout device="iPad Pro 13-inch (M5)":
         -destination 'platform=iOS Simulator,name={{device}}' \
         -only-testing:DeptheosMobileUITests/LayoutTests test -quiet
 
+# ---------------------------------------------------------------- Android
+
+# Rebuild the Rust engine for Android and its Kotlin bindings (after any engine change)
+[group('android')]
+android-engine:
+    PROFILE=dev android/build-engine.sh
+
 # ---------------------------------------------------------------- release
 
 # The workspace version

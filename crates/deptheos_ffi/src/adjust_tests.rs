@@ -77,7 +77,7 @@ impl AdjustObserver for Heard {
 
 fn engine(dir: &Path) -> Option<Arc<Engine>> {
     let history = dir.join("history");
-    let engine = now(Engine::new(
+    let engine = now(Engine::start(
         Arc::new(crate::paint::tests::ImageCrate),
         PathBuf::from(&history),
         None,

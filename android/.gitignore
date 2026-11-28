@@ -1,0 +1,3 @@
+# Build outputs of build-engine.sh.
+app/src/main/jniLibs/
+app/src/main/kotlin/uniffi/

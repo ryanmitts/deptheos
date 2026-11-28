@@ -368,7 +368,7 @@ pub(crate) fn req() -> Arc<Request> {
 }
 
 pub(crate) fn engine(dir: &Path) -> Arc<Engine> {
-    now(Engine::new(
+    now(Engine::start(
         Arc::new(crate::paint::tests::ImageCrate),
         dir.join("History"),
         None,
@@ -386,7 +386,7 @@ fn an_engine_whose_library_wont_open_says_why() {
     let history = dir.path().join("History");
     let start = || {
         let decoder = Arc::new(crate::paint::tests::ImageCrate);
-        match now(Engine::new(decoder, history.clone(), None, "en".into())) {
+        match now(Engine::start(decoder, history.clone(), None, "en".into())) {
             Err(EngineError::Failed { message }) => message,
             Err(EngineError::Canceled) => panic!("canceled"),
             Ok(_) => panic!("started"),
@@ -416,7 +416,7 @@ fn a_frame_in_the_app_follows_its_container() {
         let history = app.join("Library/History");
         std::fs::create_dir_all(&history).unwrap();
         let decoder = Arc::new(crate::paint::tests::ImageCrate);
-        now(Engine::new(decoder, history, Some(PathBuf::from(app)), "en".into())).unwrap()
+        now(Engine::start(decoder, history, Some(PathBuf::from(app)), "en".into())).unwrap()
     };
     let app = dir.path().join("Container-1");
     let imports = app.join("Documents/Imports/Bee");

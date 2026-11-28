@@ -54,9 +54,10 @@ impl Engine {
     /// Sentences are worded in `language`, the one iOS chose for the app
     /// (`Bundle.main.preferredLocalizations.first`, such as "en" or
     /// "pt-BR"), or English when the engine lacks it. Opened on the pool:
-    /// the GPU and history take a moment.
+    /// the GPU and history take a moment. Named, not `new`: Kotlin's
+    /// primary constructor can't suspend, a named one can.
     #[uniffi::constructor]
-    pub async fn new(
+    pub async fn start(
         decoder: Arc<dyn FrameDecoder>,
         history_directory: PathBuf,
         app_directory: Option<PathBuf>,

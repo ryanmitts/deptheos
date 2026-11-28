@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use native_build::build_sources::collect_sources;
-use native_build::flags::Flags;
+use native_build::flags::{self, Flags};
 use native_build::native_cache;
 
 /// LibRaw's placeholder stubs for builds without postprocessing. They define
@@ -51,9 +51,74 @@ fn main() {
         libraw_build(&manifest, &libraw, Code::LibRaw).files(&sources).compile("deptheos_libraw");
     });
     // After LibRaw, which uses it, and on a cached build too.
-    if is_linux_gcc(cc::Build::new().cpp(true)) {
-        println!("cargo:rustc-link-lib=gomp");
+    OpenMp::of(cc::Build::new().cpp(true)).link();
+    flags::link_android_libcxx();
+}
+
+/// Where LibRaw's OpenMP comes from. LibRaw parallelizes decoding and
+/// demosaicing with it (GCD on Apple, no flag); without it a 45 MP CR3
+/// takes about 1.1 s on one core.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMp {
+    /// MSVC's, `vcomp140.dll`, which the Windows installer ships with the
+    /// VC++ runtime.
+    Msvc,
+    /// GCC's libgomp on Linux, which ships with GCC. Clang there would need
+    /// LLVM's libomp, so a clang build stays on one core.
+    Gomp,
+    /// The NDK's static `libomp.a`, linked into the one native library.
+    NdkStatic,
+    /// None: Apple, and Linux with clang.
+    Off,
+}
+
+impl OpenMp {
+    fn of(build: &cc::Build) -> Self {
+        let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+        let compiler = build.get_compiler();
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            Self::Msvc
+        } else if os == "linux" && compiler.is_like_gnu() {
+            Self::Gomp
+        } else if os == "android" {
+            Self::NdkStatic
+        } else {
+            Self::Off
+        }
     }
+
+    fn compile_flag(self) -> Option<&'static str> {
+        match self {
+            Self::Msvc => Some("/openmp"),
+            Self::Gomp | Self::NdkStatic => Some("-fopenmp"),
+            Self::Off => None,
+        }
+    }
+
+    /// Prints the runtime's link lines.
+    fn link(self) {
+        match self {
+            Self::Gomp => println!("cargo:rustc-link-lib=gomp"),
+            Self::NdkStatic => {
+                let lib = ndk_libomp(&cc::Build::new().cpp(true).get_compiler());
+                println!("cargo:rustc-link-search=native={}", lib.parent().unwrap().display());
+                println!("cargo:rustc-link-lib=static=omp");
+            }
+            Self::Msvc | Self::Off => {}
+        }
+    }
+}
+
+/// The NDK's `libomp.a` for the target, which its clang knows the path of.
+fn ndk_libomp(compiler: &cc::Tool) -> PathBuf {
+    let out = compiler
+        .to_command()
+        .arg("-print-file-name=libomp.a")
+        .output()
+        .expect("the NDK's clang runs");
+    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    assert!(path.is_absolute() && path.is_file(), "the NDK has no libomp.a: {}", path.display());
+    path
 }
 
 /// Whose code a build compiles, which decides its warnings
@@ -80,25 +145,8 @@ fn libraw_build(manifest: &Path, libraw: &Path, code: Code) -> cc::Build {
         build.define("LIBRAW_NODLL", None);
         build.define("NOMINMAX", None);
     }
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        // LibRaw parallelizes decoding and demosaicing with OpenMP (GCD on
-        // Apple, no flag); without it a 45 MP CR3 takes about 1.1 s on one
-        // core. The binaries then load vcomp140.dll, which the Windows
-        // installer must ship with the VC++ runtime.
-        build.flag("/openmp");
-    }
-    if is_linux_gcc(&build) {
-        // The same OpenMP on Linux, through GCC's libgomp, which ships with
-        // GCC (`main` links it). Clang would need LLVM's libomp, so a
-        // clang build stays on one core.
-        build.flag("-fopenmp");
+    if let Some(flag) = OpenMp::of(&build).compile_flag() {
+        build.flag(flag);
     }
     build
-}
-
-/// Whether this is a Linux build compiled by GCC, the one that gets OpenMP
-/// through libgomp.
-fn is_linux_gcc(build: &cc::Build) -> bool {
-    std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
-        && build.get_compiler().is_like_gnu()
 }

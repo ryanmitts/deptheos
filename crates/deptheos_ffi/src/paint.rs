@@ -962,7 +962,7 @@ pub(crate) mod tests {
     fn engine(dir: &std::path::Path) -> Option<Arc<Engine>> {
         let history = dir.join("history");
         let engine =
-            now(Engine::new(Arc::new(ImageCrate), PathBuf::from(&history), None, "en".into()));
+            now(Engine::start(Arc::new(ImageCrate), PathBuf::from(&history), None, "en".into()));
         if let Err(e) = &engine {
             deptheos_app::GpuContext::skip_test(&format!("no GPU engine ({e})"));
         }

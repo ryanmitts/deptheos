@@ -78,7 +78,8 @@ fn main() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| temp.path().to_path_buf());
     let engine =
-        block_on(Engine::new(Arc::new(ImageCrateDecoder), store_path, None, "en".into())).unwrap();
+        block_on(Engine::start(Arc::new(ImageCrateDecoder), store_path, None, "en".into()))
+            .unwrap();
     // The app's preferences as a fresh install has them.
     let preferences = default_preferences();
 

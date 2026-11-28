@@ -14,9 +14,9 @@
 //! [`RawBackend`] (Core Image), arriving as 16-bit Display P3 and stacking
 //! as standard images (ADR-131).
 //!
-//! What comes back is CPU pixels: display images as 8-bit BGRA (Core
-//! Graphics reads little-endian 32-bit, alpha first), and files written by
-//! the engine's savers.
+//! What comes back is CPU pixels: display images as 8-bit BGRA on iOS (Core
+//! Graphics reads little-endian 32-bit, alpha first) and RGBA on Android (a
+//! `Bitmap`'s `ARGB_8888`), and files written by the engine's savers.
 
 uniffi::setup_scaffolding!();
 

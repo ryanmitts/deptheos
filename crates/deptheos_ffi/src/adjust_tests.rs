@@ -51,7 +51,7 @@ impl AdjustObserver for Heard {
     }
     fn previewed(&self, preview: Arc<AdjustPreview>, histogram: AdjustHistogram) {
         assert_eq!(preview.byte_count(), u64::from(preview.width() * preview.height() * 4));
-        assert_ne!(preview.bgra_address(), 0);
+        assert_ne!(preview.pixels_address(), 0);
         assert_eq!(preview.space(), ScreenSpace::Srgb);
         self.push(format!("preview {}x{} {}", preview.width(), preview.height(), histogram.pixels));
     }
@@ -324,7 +324,7 @@ fn a_display_made_again_after_the_background_keeps_the_adjustments() {
     assert_eq!((size.width, size.height), (H, W), "turned a quarter");
     let mean = |p: &Picture| {
         let base = p.base(128).unwrap();
-        base.bgra.iter().skip(1).step_by(4).map(|&g| f64::from(g)).sum::<f64>()
+        base.pixels.iter().skip(1).step_by(4).map(|&g| f64::from(g)).sum::<f64>()
             / f64::from(base.width * base.height)
     };
     assert!(mean(&made) > mean(&plain) + 20.0, "{} {}", mean(&made), mean(&plain));

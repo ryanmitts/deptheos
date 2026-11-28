@@ -138,7 +138,7 @@ fn main() {
             let display =
                 block_on(result.clone().picture(Request::new(), PictureOf::Display, 4096));
             let display = display.unwrap().unwrap().base.unwrap();
-            assert_eq!(display.bgra.len(), (display.width * display.height * 4) as usize);
+            assert_eq!(display.pixels.len(), (display.width * display.height * 4) as usize);
             let map = block_on(result.clone().picture(Request::new(), PictureOf::Map, 512));
             assert!(map.unwrap().is_some());
             for format in result.export_formats() {

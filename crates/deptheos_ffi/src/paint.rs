@@ -764,8 +764,8 @@ impl PaintSession {
             } else {
                 tiled.tiles.get((ty * tiled.cols + tx) as usize)?
             };
-            let (width, height, bgra) = (tile.width, tile.height, tile.pixels.clone());
-            Some(DisplayImage { width, height, bgra, space: mirror.space })
+            let (width, height, pixels) = (tile.width, tile.height, tile.pixels.clone());
+            Some(DisplayImage { width, height, pixels, space: mirror.space })
         })
     }
 
@@ -1106,10 +1106,10 @@ pub(crate) mod tests {
         // A kept tile is updated by the stroke; one never asked for is
         // rendered, painted, when it is.
         let kept = session.one_tile(0, 0, 0).expect("kept since it was asked for");
-        assert!(kept.bgra != before.bgra, "the stroke shows");
+        assert!(kept.pixels != before.pixels, "the stroke shows");
         let at = |tile: &DisplayImage, x: u32, y: u32| {
             let i = (((y + 1) * tile.width + x + 1) * 4) as usize;
-            tile.bgra[i..i + 3].to_vec()
+            tile.pixels[i..i + 3].to_vec()
         };
         assert_eq!(at(&kept, width / 2, height / 2), [255; 3]);
         assert!(session.one_tile(0, 1, 0).is_none());
@@ -1161,7 +1161,7 @@ pub(crate) mod tests {
             let PaintLevel { width: w, height: h, .. } = levels.1[1];
             assert_eq!((canvas.width, canvas.height), (w, h));
             let i = ((h / 2 * w + w / 2) * 4) as usize;
-            assert_eq!(canvas.bgra[i..i + 3], [255; 3], "the paint shows");
+            assert_eq!(canvas.pixels[i..i + 3], [255; 3], "the paint shows");
         } else {
             assert!(session.canvas_image().is_none(), "no level whose tiles are all kept");
         }
@@ -1219,7 +1219,7 @@ pub(crate) mod tests {
         let canvas = session.canvas_image().expect("open, with smaller levels");
         assert_eq!((canvas.width, canvas.height), (1024, 683));
         let i = ((341 * 1024 + 512) * 4) as usize;
-        assert_eq!(canvas.bgra[i..i + 3], [128; 3]);
+        assert_eq!(canvas.pixels[i..i + 3], [128; 3]);
         // Full-size tiles not kept, asked together, are rendered together.
         session.keep_full_tiles(3);
         let asked = (0..3).map(|tx| TileAsk { level: 0, tx, ty: 0, stand_in: false }).collect();

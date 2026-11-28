@@ -30,8 +30,13 @@ use crate::engine::colormap::PLASMA;
 use crate::runs::session::Gray16Image;
 use crate::{Error, Result};
 
-/// The display's channel order (GPUI's and Core Graphics').
-pub(crate) const DISPLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+/// The display's channel order: BGRA for GPUI and Core Graphics, RGBA for
+/// an Android `Bitmap`, so no app reorders a pixel.
+pub(crate) const DISPLAY_FORMAT: wgpu::TextureFormat = if cfg!(target_os = "android") {
+    wgpu::TextureFormat::Rgba8Unorm
+} else {
+    wgpu::TextureFormat::Bgra8Unorm
+};
 
 /// Packed opaque 8-bit pixels in [`DISPLAY_FORMAT`].
 #[derive(Clone)]
@@ -513,9 +518,10 @@ pub(crate) fn present_rgb16(
 }
 
 /// Where red, green and blue sit in a [`DISPLAY_FORMAT`] pixel.
-const DISPLAY_RGB: [usize; 3] = {
-    assert!(matches!(DISPLAY_FORMAT, wgpu::TextureFormat::Bgra8Unorm));
-    [2, 1, 0]
+const DISPLAY_RGB: [usize; 3] = match DISPLAY_FORMAT {
+    wgpu::TextureFormat::Bgra8Unorm => [2, 1, 0],
+    wgpu::TextureFormat::Rgba8Unorm => [0, 1, 2],
+    _ => panic!("a display format is 8-bit RGBA or BGRA"),
 };
 
 /// An opaque display pixel, in [`DISPLAY_FORMAT`]'s channel order.
@@ -1019,7 +1025,9 @@ mod tests {
     fn rgb_goes_to_the_display_and_back() {
         let rgb = image::RgbImage::from_raw(2, 1, vec![10, 20, 30, 200, 100, 0]).unwrap();
         let shown = CpuImage::from_rgb(&rgb);
-        assert_eq!(shown.pixels, [30, 20, 10, 255, 0, 100, 200, 255], "BGRA, opaque");
+        let expected = [display_pixel([10, 20, 30]), display_pixel([200, 100, 0])].concat();
+        assert_eq!(shown.pixels, expected, "the display's order, opaque");
+        assert_eq!(display_pixel([10, 20, 30])[3], 255);
         assert_eq!(shown.to_rgb(), rgb);
     }
 
@@ -1144,8 +1152,8 @@ mod tests {
         assert_eq!((shown.width(), shown.height(), shown.first_level), (w, h, 0));
         let sizes: Vec<_> = shown.levels.iter().map(|l| (l.width, l.height)).collect();
         assert_eq!(sizes, [(2049, 65), (1025, 33), (513, 17)]);
-        // R 0, G 0x7fff → 127, B 0xfffe → 255, in BGRA order.
-        assert_eq!(&shown.levels[0].assemble().pixels[..4], &[255, 127, 0, 255]);
+        // R 0, G 0x7fff → 127, B 0xfffe → 255.
+        assert_eq!(shown.levels[0].assemble().pixels[..4], display_pixel([0, 127, 255]));
         assert_eq!(&shown.levels[1].assemble().pixels[..4], &[255, 127, 0, 255]);
     }
 

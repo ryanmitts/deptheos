@@ -231,8 +231,8 @@ impl Picture {
             return None;
         }
         let tile = tiled.tiles.get((ty * tiled.cols + tx) as usize)?;
-        let (width, height, bgra) = (tile.width, tile.height, tile.pixels.clone());
-        Some(DisplayImage { width, height, bgra, space: self.image.space().into() })
+        let (width, height, pixels) = (tile.width, tile.height, tile.pixels.clone());
+        Some(DisplayImage { width, height, pixels, space: self.image.space().into() })
     }
 }
 
@@ -350,7 +350,7 @@ mod tests {
     fn from_tiles(picture: &Picture, level: u32) -> DisplayImage {
         let l = picture.levels()[level as usize];
         let (w, h) = (l.width as usize, l.height as usize);
-        let mut bgra = vec![0u8; w * h * 4];
+        let mut pixels = vec![0u8; w * h * 4];
         for ty in 0..l.rows {
             for tx in 0..l.cols {
                 let tile = picture.tile(level, tx, ty).unwrap();
@@ -359,12 +359,17 @@ mod tests {
                 let core_h = (l.height - ty * TILE_CORE).min(TILE_CORE) as usize;
                 assert_eq!((tile.width as usize, tile.height as usize), (core_w + 2, core_h + 2));
                 for y in 0..core_h {
-                    let src = &tile.bgra[((y + 1) * tile.width as usize + 1) * 4..][..core_w * 4];
-                    bgra[((y0 + y) * w + x0) * 4..][..core_w * 4].copy_from_slice(src);
+                    let src = &tile.pixels[((y + 1) * tile.width as usize + 1) * 4..][..core_w * 4];
+                    pixels[((y0 + y) * w + x0) * 4..][..core_w * 4].copy_from_slice(src);
                 }
             }
         }
-        DisplayImage { width: l.width, height: l.height, bgra, space: picture.image.space().into() }
+        DisplayImage {
+            width: l.width,
+            height: l.height,
+            pixels,
+            space: picture.image.space().into(),
+        }
     }
 
     /// Every level's tiles together are that level, odd sizes and short
@@ -385,7 +390,7 @@ mod tests {
             let tiled = from_tiles(&picture, k as u32);
             let whole = level.assemble();
             assert_eq!((tiled.width, tiled.height), (whole.width, whole.height), "level {k}");
-            assert!(tiled.bgra == whole.pixels, "level {k}");
+            assert!(tiled.pixels == whole.pixels, "level {k}");
         }
 
         let full = image.levels[0].assemble();
@@ -393,7 +398,7 @@ mod tests {
         let corner = picture.tile(0, 4, 2).unwrap();
         assert_eq!((corner.width, corner.height), (7 + 2, 9 + 2));
         let at = |t: &DisplayImage, x: u32, y: u32| {
-            t.bgra[((y * t.width + x) * 4) as usize..][..4].to_vec()
+            t.pixels[((y * t.width + x) * 4) as usize..][..4].to_vec()
         };
         assert_eq!(at(&corner, corner.width - 1, 1), px(width - 1, 1020), "edge repeated");
         assert_eq!(at(&corner, 0, 1), px(2039, 1020), "neighbor's pixel in the gutter");
@@ -419,7 +424,7 @@ mod tests {
         );
         assert_eq!((levels[1].width, levels[1].height, levels[1].halvings), (513, 301, 2));
         let tiled = from_tiles(&picture, 0);
-        assert!(tiled.bgra == image.levels[0].assemble().pixels);
+        assert!(tiled.pixels == image.levels[0].assemble().pixels);
         let base = picture.base(256).unwrap();
         assert_eq!(base.width, 256);
     }
@@ -454,10 +459,10 @@ mod tests {
             let held = result.held(false).unwrap();
             let (old, new) = (level_image(&held, side).unwrap(), display.base(side).unwrap());
             assert_eq!((old.width, old.height), (new.width, new.height), "{side}");
-            assert!(old.bgra == new.bgra, "{side}");
+            assert!(old.pixels == new.pixels, "{side}");
             let held = result.held(true).unwrap();
             let (old, new) = (level_image(&held, side).unwrap(), map.base(side).unwrap());
-            assert!((old.width, old.height, &old.bgra) == (new.width, new.height, &new.bgra));
+            assert!((old.width, old.height, &old.pixels) == (new.width, new.height, &new.pixels));
         }
         assert_eq!(map.levels()[0].halvings, 1);
         let lit = result.picture_of(&PictureOf::LitMap { frame: "a.png".into() }).unwrap().unwrap();
@@ -478,12 +483,12 @@ mod tests {
         );
         assert!(!Arc::ptr_eq(&again.image, &display.image), "made again, not held");
         assert_eq!((again.size(), again.levels()), (display.size(), display.levels()));
-        assert!(again.tile(0, 2, 1).unwrap().bgra == before.bgra);
-        assert!(again.base(4096).unwrap().bgra == display.base(4096).unwrap().bgra);
+        assert!(again.tile(0, 2, 1).unwrap().pixels == before.pixels);
+        assert!(again.base(4096).unwrap().pixels == display.base(4096).unwrap().pixels);
         assert_eq!((map_again.size(), map_again.levels()), (map.size(), map.levels()));
-        assert!(map_again.tile(0, 1, 0).unwrap().bgra == map.tile(0, 1, 0).unwrap().bgra);
+        assert!(map_again.tile(0, 1, 0).unwrap().pixels == map.tile(0, 1, 0).unwrap().pixels);
         let after = display.tile(0, 2, 1).unwrap();
-        assert!(before.bgra == after.bgra);
+        assert!(before.pixels == after.pixels);
         assert_eq!(display.size(), PictureSize { width, height });
         assert!(map.tile(0, 1, 0).is_some() && map.base(4096).is_some());
         drop(result);
@@ -508,7 +513,7 @@ mod tests {
         let tile = picture.tile(0, 1, 0).unwrap();
         // Level pixel (510, 0) at gutter offset (1, 1): BGRA of (510 % 256, 0, 9).
         let i = ((tile.width + 1) * 4) as usize;
-        assert_eq!(&tile.bgra[i..i + 4], &[9, 0, (510 % 256) as u8, 255]);
+        assert_eq!(&tile.pixels[i..i + 4], &[9, 0, (510 % 256) as u8, 255]);
         assert!(decode(&dir.path().join("none.png")).is_err());
     }
 }

@@ -54,7 +54,7 @@ fun AppModel.deleteRenders(ids: List<String>) {
         if (shownRender in ids) {
             generation += 1
             setPhoto(Latest.None)
-            baseRender?.let { showPhoto(PhotoOf.Render(it)) } ?: showFirstFrame()
+            baseRender?.let { showPhoto(it) } ?: showFirstFrame()
         }
         offerUndo(deletion.records)
     }

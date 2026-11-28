@@ -98,12 +98,12 @@ class ExportModel internal constructor(private val model: AppModel) {
 
     /** A render is shown, and nothing is stacking, opening or presented. */
     val canExport: Boolean
-        get() = model.photo.shown is Photo.Result && model.running is Running.Idle &&
+        get() = model.photo.shown != null && model.running is Running.Idle &&
             model.opening is Opening.None && model.presented is Presented.None
 
     /** Stacking's Export…: the sheet for the render shown, its sheet closed first. */
     fun exportShown() {
-        val shown = model.photo.shown as? Photo.Result ?: return
+        val shown = model.photo.shown ?: return
         if (!canExport) return
         model.setPanel(Panel.Closed)
         present(ExportTarget(shown.result, shown.render, owned = false))

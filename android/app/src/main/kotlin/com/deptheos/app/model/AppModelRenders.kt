@@ -6,9 +6,9 @@ import uniffi.deptheos_ffi.RenderInfo
 // nothing else; its menu has Render Info, Revert, Rename, the star and
 // the deletes, which go into Recently Deleted with Undo (ADR-140, ADR-142).
 
-/** The stack on screen's renders, newest first. */
+/** The stack on screen's renders, oldest first. */
 val AppModel.stackRenders: List<RenderInfo>
-    get() = history.renders.filter { it.stack == working.stack }.asReversed()
+    get() = history.renders.filter { it.stack == working.stack }
 
 /** The render on its way to the screen, if one of this stack is. */
 val AppModel.renderLoading: String?

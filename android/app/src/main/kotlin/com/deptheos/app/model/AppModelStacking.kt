@@ -145,7 +145,7 @@ fun AppModel.stack() {
             // Landing here, the new render replaces any load on its way.
             val picture = picture(made)
             if (picture != null) {
-                setPhoto(Latest.Loaded(Photo.Result(photoLoads.ticket(), render.id, made, picture)))
+                setPhoto(Latest.Loaded(Photo(photoLoads.ticket(), render.id, made, picture)))
             } else {
                 made.destroy()
             }

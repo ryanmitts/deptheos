@@ -48,7 +48,8 @@ import kotlin.math.abs
  * fit at once, and zoomed past it the level for the zoom in tiles for the
  * part in view (`PictureTiles`). Pinch zooms about the fingers, a drag
  * pans and flings, a double tap goes from fit to 100% at the point tapped
- * and back (`ZoomToFit`); a single tap is `onTap`.
+ * and back (`ZoomToFit`); a single tap is `onImageTap`'s, given the point as
+ * fractions of the picture, unless it returns false, then `onTap`'s.
  *
  * The zoom is `zoom`'s, which outlives the pane and which a second pane
  * given the same one follows. A new `picture` is fitted unless
@@ -65,6 +66,7 @@ fun TiledPicture(
     panMargins: PaddingValues = fitInsets,
     fitsNewPicture: Boolean = true,
     onTap: (() -> Unit)? = null,
+    onImageTap: ((Offset) -> Boolean)? = null,
 ) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -102,6 +104,8 @@ fun TiledPicture(
     }
 
     val onTapNow by rememberUpdatedState(onTap)
+    val onImageTapNow by rememberUpdatedState(onImageTap)
+    val sizeNow by rememberUpdatedState(picture.size)
     Box(
         modifier
             .clipToBounds()
@@ -115,7 +119,15 @@ fun TiledPicture(
                             zoom.animate(scope, relative, center)
                         }
                     },
-                    onTap = { onTapNow?.invoke() },
+                    onTap = { at ->
+                        val f = currentFitter
+                        val handled = onImageTapNow?.let { tap ->
+                            if (!f.hasSize) return@let false
+                            val point = f.place(zoom.relative, zoom.center).toImage(at)
+                            tap(Offset(point.x / sizeNow.width, point.y / sizeNow.height))
+                        } ?: false
+                        if (!handled) onTapNow?.invoke()
+                    },
                 )
             }
             .pointerInput(zoom) {

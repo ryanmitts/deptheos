@@ -166,7 +166,7 @@ fun AppModel.revert(id: String) {
             stateLog.debug { "revert: to a render of this stack" }
             setWorking(reverted)
             keepWorking()
-            if (shownRender != id) showPhoto(PhotoOf.Render(id))
+            if (shownRender != id) showPhoto(id)
         } finally {
             endOpening(request)
         }
@@ -185,7 +185,7 @@ private fun AppModel.canRevert(id: String): Boolean = showing(id)?.revert?.rende
 /** The result shown's frames left out and why, by file. */
 val AppModel.leftOut: Map<String, String>
     get() {
-        val result = (photo.shown as? Photo.Result)?.result ?: return emptyMap()
+        val result = photo.shown?.result ?: return emptyMap()
         memos.leftOut?.let { (of, kept) -> if (of === result) return kept }
         val read = result.leftOut().associate { it.path to it.reason }
         memos.leftOut = result to read
@@ -206,7 +206,7 @@ fun AppModel.showLeftOut() {
     if (held) return
     val first = leftOutRows.firstOrNull() ?: return
     setPanel(Panel.Sources(SourcesTab.FRAMES, Panel.Height.LOW))
-    launch { showPhoto(PhotoOf.Frame(first.file)) }
+    viewer.select(first.file)
 }
 
 // ------------------------------------------------------------ Render Info

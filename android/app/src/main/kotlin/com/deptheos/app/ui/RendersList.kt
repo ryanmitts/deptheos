@@ -73,7 +73,8 @@ import uniffi.deptheos_ffi.Words
 @Composable
 fun RendersList(model: AppModel) {
     val words = model.words ?: return
-    val renders = model.stackRenders
+    // Newest first.
+    val renders = model.stackRenders.asReversed()
     // Asked once for the list: the base's row says it whatever is shown.
     val edits = model.editedBaseLine
     Box(Modifier.fillMaxSize()) {
@@ -159,8 +160,9 @@ private fun Lines(lines: List<String>) {
 }
 
 /**
- * Its menu: Render Info, Revert to #n, then Rename and the star, then
- * what deletes, at once into Recently Deleted with Undo.
+ * Its menu: Render Info, Compare with Result (through the viewer's
+ * view), Revert to #n, then Rename and the star, then what deletes, at
+ * once into Recently Deleted with Undo.
  */
 @Composable
 private fun RenderMenu(model: AppModel, render: RenderInfo, open: Boolean, close: () -> Unit) {
@@ -168,6 +170,13 @@ private fun RenderMenu(model: AppModel, render: RenderInfo, open: Boolean, close
         MenuItem(R.string.render_info, R.drawable.ic_info) {
             close()
             model.present(Presented.RenderInfo(render.id))
+        }
+        if (model.photo.shown != null && model.shownRender != render.id) {
+            MenuItem(R.string.render_compare_with_result, R.drawable.ic_view_split, enabled = !model.busy) {
+                close()
+                model.revealViewer()
+                model.viewer.compareWithRender(render.id)
+            }
         }
         // As the change line's Revert would, were this render shown.
         val revert = model.showing(render.id)?.revert

@@ -3,12 +3,10 @@ package com.deptheos.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,12 +27,11 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,14 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,7 +61,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.model.Latest
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.Running
 import com.deptheos.app.model.StackingState
@@ -77,16 +70,17 @@ import com.deptheos.app.model.named
 import com.deptheos.app.model.showLibrary
 import com.deptheos.app.model.stack
 import com.deptheos.app.model.stackName
-import com.deptheos.app.model.standIn
-import com.deptheos.app.ui.viewer.PanePicture
-import com.deptheos.app.ui.viewer.TiledPicture
+import com.deptheos.app.model.viewerSubtitle
+import com.deptheos.app.ui.viewer.Viewer
+import com.deptheos.app.ui.viewer.ViewerDeck
 import uniffi.deptheos_ffi.StackPhase
 
 /**
- * Stacking: the photo full bleed on dark, the stack's name over it, and
- * the bar under it with Frames, Stack Settings and Stack, or the run's
- * progress and Cancel (ADR-163). A tap on the photo hides the controls;
- * the sheet over it is `StackingSheet`.
+ * Stacking: the photo full bleed on dark (`Viewer`), the stack's name
+ * over it with Frames and Stack Settings, and under it the deck
+ * (`ViewerDeck`) with Stack, or the run's progress and Cancel (ADR-163).
+ * A tap on the photo hides the controls; the sheet over it is
+ * `StackingSheet`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,32 +105,32 @@ fun StackingScreen(model: AppModel) {
                     bottom = bottomBar.toDp(),
                 )
             }
-            val live = stacking?.takeIf { !it.isSaving }?.liveMap
-            val picture = model.photo.shown?.picture
-            val standIn = model.standIn
             Box(
                 Modifier
                     .fillMaxSize()
                     .clickable(remember { MutableInteractionSource() }, indication = null) { model.toggleControls() },
             ) {
-                when {
-                    live != null -> AtFit(live, clear)
-                    picture != null -> StackingPhoto(model, picture, clear)
-                    standIn != null -> AtFit(standIn, clear)
-                    model.photo is Latest.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    model.rows.isEmpty() ->
-                        Text(stringResource(R.string.no_frames), Modifier.align(Alignment.Center), color = Color.White)
-                }
+                Viewer(model, clear, labels = controls)
             }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
                 TopAppBar(
-                    title = { Text(model.named(model.stackName), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = {
+                        Column {
+                            Text(model.named(model.stackName), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            model.viewerSubtitle?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    },
                     navigationIcon = {
                         IconButton(onClick = { model.showLibrary() }) {
                             Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.back_to_library))
                         }
                     },
-                    actions = { ExportButton(model) },
+                    actions = {
+                        SheetButtons(model)
+                        ExportButton(model)
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.4f)),
                     modifier = Modifier.onSizeChanged { if (controls) topBar = it.height },
                 )
@@ -151,8 +145,10 @@ fun StackingScreen(model: AppModel) {
                     Modifier.fillMaxWidth().onSizeChanged { if (controls) bottomBar = it.height },
                     color = Color.Black.copy(alpha = 0.6f),
                 ) {
-                    Box(Modifier.navigationBarsPadding().padding(16.dp)) {
-                        if (stacking != null) StackProgressRow(model, stacking) else StackRow(model)
+                    Box(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        ViewerDeck(model) {
+                            if (stacking != null) StackProgressRow(model, stacking) else StackButton(model)
+                        }
                     }
                 }
             }
@@ -164,32 +160,6 @@ fun StackingScreen(model: AppModel) {
         SystemBars(shown = controls)
         StackingSheet(model)
     }
-}
-
-/**
- * The photo, through the tiled, zoomable viewer (`TiledPicture`), fitted
- * between the bars; a tap hides or shows the controls.
- */
-@Composable
-private fun StackingPhoto(model: AppModel, picture: PanePicture, clear: PaddingValues) {
-    TiledPicture(
-        picture,
-        model.viewerZoom,
-        Modifier.fillMaxSize(),
-        fitInsets = clear,
-        onTap = { model.toggleControls() },
-    )
-}
-
-/** A plain bitmap at fit between the bars: the live map, or a thumbnail standing in. */
-@Composable
-private fun AtFit(bitmap: Bitmap, clear: PaddingValues) {
-    Image(
-        bitmap.asImageBitmap(),
-        contentDescription = null,
-        modifier = Modifier.fillMaxSize().padding(clear),
-        contentScale = ContentScale.Fit,
-    )
 }
 
 /** The status and navigation bars, hidden with the controls; a swipe from an edge shows them a while. */
@@ -213,34 +183,20 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     else -> null
 }
 
-/** Frames and Stack Settings, each opening its sheet, then Stack with how many frames it stacks. */
+/** Frames and Stack Settings in the bar, each opening its sheet and closing it again. */
 @Composable
-private fun StackRow(model: AppModel) {
-    val included = model.rows.count { it.included }
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun SheetButtons(model: AppModel) {
+    IconToggleButton(
+        checked = model.panel.side == Panel.Side.SOURCES,
+        onCheckedChange = { model.togglePanel(Panel.Side.SOURCES) },
     ) {
-        FilledTonalIconToggleButton(
-            checked = model.panel.side == Panel.Side.SOURCES,
-            onCheckedChange = { model.togglePanel(Panel.Side.SOURCES) },
-        ) {
-            Icon(painterResource(R.drawable.ic_photo_library), stringResource(R.string.sheet_frames))
-        }
-        FilledTonalIconToggleButton(
-            checked = model.panel.side == Panel.Side.SETTINGS,
-            onCheckedChange = { model.togglePanel(Panel.Side.SETTINGS) },
-        ) {
-            Icon(painterResource(R.drawable.ic_tune), stringResource(R.string.sheet_stack_settings))
-        }
-        Text(
-            pluralStringResource(R.plurals.frames_count, included, included),
-            Modifier.weight(1f).padding(start = 8.dp),
-            color = Color.White,
-            maxLines = 1,
-        )
-        StackButton(model)
+        Icon(painterResource(R.drawable.ic_photo_library), stringResource(R.string.sheet_frames))
+    }
+    IconToggleButton(
+        checked = model.panel.side == Panel.Side.SETTINGS,
+        onCheckedChange = { model.togglePanel(Panel.Side.SETTINGS) },
+    ) {
+        Icon(painterResource(R.drawable.ic_tune), stringResource(R.string.sheet_stack_settings))
     }
 }
 

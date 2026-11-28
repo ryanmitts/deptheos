@@ -1,5 +1,6 @@
 package com.deptheos.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,14 +103,22 @@ private fun SourcesSheet(model: AppModel, panel: Panel.Sources) {
     }
 }
 
-/** The working version's frames, in stacking order. */
+/** The working version's frames, in stacking order; a tap shows one alone above the sheet. */
 @Composable
 private fun FramesList(model: AppModel) {
     val rows = model.rows
     if (rows.isEmpty()) return EmptySheet(stringResource(R.string.no_frames))
     LazyColumn(Modifier.padding(top = 8.dp)) {
         items(rows, key = { it.file }) { row ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !model.held) {
+                        model.revealViewer()
+                        model.viewer.select(row.file)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
                 Text(
                     File(row.file).name,
                     Modifier.weight(1f),

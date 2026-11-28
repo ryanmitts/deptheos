@@ -150,7 +150,7 @@ private fun AppModel.landing(id: String) = Opening.Landing(id, history.thumbnail
 /** Stacking comes in for open `request` on `base`; a base that fails to load leaves its first frame. */
 private suspend fun AppModel.land(base: String, request: Int) {
     slideIn(landingPanel)
-    showPhoto(PhotoOf.Render(base))
+    showPhoto(base)
     if (generation == request && photo.shown == null) showFirstFrame()
 }
 
@@ -213,7 +213,7 @@ suspend fun AppModel.showRender(id: String) {
     if (held || shownRender == id) return
     val request = beginOpening(Opening.Target.Result(id))
     try {
-        showPhoto(PhotoOf.Render(id))
+        showPhoto(id)
     } finally {
         endOpening(request)
     }

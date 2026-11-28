@@ -68,8 +68,9 @@ data class ErrorMessage(val title: String?, val text: String)
  * One per process, on the main thread; every engine call is the bridge's
  * suspend function, canceled with its coroutine (ADR-173). It owns the
  * app-wide lifecycles, each changed only by its `set…` method here, and
- * the models of its areas: `history` (the Library's records) and
- * `library` (the Library's filter, search and selection). Opening a
+ * the models of its areas: `history` (the Library's records),
+ * `library` (the Library's filter, search and selection) and `viewer`
+ * (the engine's view of the photo and what it loads). Opening a
  * stack, the photo, the Library's writes, Recently Deleted, samples and
  * Stack are in the files named after them (`AppModelOpening.kt` and its
  * kin).
@@ -85,6 +86,8 @@ class AppModel(internal val context: Context) {
     val library = LibraryModel(this)
     /** Export… and its sheet (`AppModelExport.kt`). */
     val exports = ExportModel(this)
+    /** What the viewer shows: the engine's view and the loads beside the photo (`ViewerModel.kt`). */
+    val viewer = ViewerModel(this)
 
     private val engineStateState = mutableStateOf<EngineState>(EngineState.Idle)
     val engineState: EngineState get() = engineStateState.value
@@ -323,8 +326,10 @@ class AppModel(internal val context: Context) {
     }
 
     internal fun setRunning(to: Running) {
-        if (running.name != to.name) stateLog.debug { "running: ${running.name} → ${to.name}" }
+        val changed = running.name != to.name
+        if (changed) stateLog.debug { "running: ${running.name} → ${to.name}" }
         runningState.value = to
+        if (changed) viewer.runningChanged()
     }
 
     /** The stack running's progress, map or stage. */
@@ -348,7 +353,7 @@ class AppModel(internal val context: Context) {
         deleteUndoState.value = to
     }
 
-    /** The photo, letting go of each result and picture it no longer holds (ADR-164). */
+    /** The photo, letting go of each result and picture it no longer holds (ADR-164); the viewer follows. */
     internal fun setPhoto(to: Latest<PhotoAsk, Photo>) {
         val was = photo
         if (was.logName != to.logName) stateLog.debug { "photo: ${was.logName} → ${to.logName}" }
@@ -356,6 +361,7 @@ class AppModel(internal val context: Context) {
         for (left in was.held) {
             if (to.held.none { it === left }) letGo(left)
         }
+        viewer.photoChanged(was.shown, to.shown)
     }
 
     /** `result` is the one Stack is saving, which it lets go of itself. */
@@ -365,6 +371,7 @@ class AppModel(internal val context: Context) {
     /** Its settings filled where it has none, the other methods' values kept (`MethodValues`). */
     internal fun setWorking(to: WorkingInfo) {
         workingState.value = methodValues.filled(to, settings)
+        viewer.refresh()
     }
 
     internal fun emptyWorking() = WorkingInfo(newStackId(), null, ListInfo(emptyList(), emptyList(), Source.RAW), null)

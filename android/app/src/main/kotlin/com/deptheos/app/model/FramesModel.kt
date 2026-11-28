@@ -3,8 +3,6 @@ package com.deptheos.app.model
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
@@ -169,11 +167,10 @@ class FramesModel(private val model: AppModel) {
     }
 
     /**
-     * Load each missing thumbnail, of a file that is there: its EXIF
-     * thumbnail where it is big enough, else the platform's reduced decode
-     * (a RAW's embedded preview), on the background lane, the file opened
-     * through `FrameFiles` (ADR-174). A failed one waits for its file to
-     * change.
+     * Load each missing thumbnail, of a file that is there: the platform's
+     * decode at a reduced sample size (a RAW's embedded preview), on the
+     * background lane, the file opened through `FrameFiles` (ADR-174). A
+     * failed one waits for its file to change.
      */
     private fun loadThumbnails() {
         for (row in model.rows) {
@@ -208,7 +205,7 @@ class FramesModel(private val model: AppModel) {
         private const val SIDE = 160
 
         private fun readThumbnail(path: String): Bitmap? = try {
-            exifThumbnail(path) ?: ImageDecoder.decodeBitmap(
+            ImageDecoder.decodeBitmap(
                 ImageDecoder.createSource { AssetFileDescriptor(FrameFiles.open(path), 0, AssetFileDescriptor.UNKNOWN_LENGTH) },
             ) { decoder, info, _ ->
                 val sample = minOf(info.size.width, info.size.height) / SIDE
@@ -221,24 +218,6 @@ class FramesModel(private val model: AppModel) {
             // A decoder's refusal of a file it misreads.
             log.debug { "a frame's thumbnail couldn't be read: ${e.javaClass.simpleName}" }
             null
-        }
-
-        /** The EXIF thumbnail, upright, when its short side is at least `SIDE`. */
-        private fun exifThumbnail(path: String): Bitmap? = FrameFiles.open(path).use { descriptor ->
-            val exif = ExifInterface(descriptor.fileDescriptor)
-            val thumb = exif.thumbnailBitmap ?: return null
-            if (minOf(thumb.width, thumb.height) < SIDE) {
-                thumb.recycle()
-                return null
-            }
-            val degrees = when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> return thumb
-            }
-            val matrix = Matrix().apply { postRotate(degrees) }
-            Bitmap.createBitmap(thumb, 0, 0, thumb.width, thumb.height, matrix, true).also { if (it !== thumb) thumb.recycle() }
         }
 
         /** A file's size and modification time together, to tell it changed. */

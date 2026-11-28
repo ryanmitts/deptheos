@@ -4,10 +4,11 @@
 What it reads:
   - CLAUDE.md, README.md, CONTRIBUTING.md and every *.md under docs/: each
     path in backticks, and each relative Markdown link.
-  - Comments in *.rs, *.swift, *.kt and *.kts files: each mention shaped
-    like a path (`dir/file.rs`, `Model/AppModel.swift`,
-    `crates/x/src/y.rs:120`), and each bare `file.rs`, `file.swift` or
-    `file.kt`.
+  - Comments in *.rs, *.swift, *.kt and *.kts files, the whole-line `#`
+    comments of shell scripts under android/ and script/, and the
+    `<!-- -->` comments of Android's XML: each mention shaped like a path
+    (`dir/file.rs`, `Model/AppModel.swift`, `crates/x/src/y.rs:120`), and
+    each bare `file.rs`, `file.swift` or `file.kt`.
 
 A mention resolves when a tracked file (or folder, for one ending in `/`)
 is that path, or ends with it after a `/`, so a path given relative to its
@@ -188,35 +189,67 @@ COMMENT = re.compile(r"//+!?\s?(.*)$")
 BLOCK_LINE = re.compile(r"^\s*(?:/\*+|\*)\s?(.*)$")
 
 
-def check_source(path):
+# A shell script's whole-line comment.
+SHELL_LINE = re.compile(r"^\s*#(?!!)\s?(.*)$")
+
+
+def comments(path):
+    """Each comment's text in `path` with its line number."""
     with open(path, encoding="utf-8", errors="replace") as f:
-        for n, line in enumerate(f, 1):
-            m = COMMENT.search(line)
-            if not m and path.endswith((".kt", ".kts")):
-                m = BLOCK_LINE.match(line)
-            if not m:
+        lines = list(enumerate(f, 1))
+    if path.endswith(".sh"):
+        for n, line in lines:
+            m = SHELL_LINE.match(line)
+            if m:
+                yield n, m.group(1)
+        return
+    if path.endswith(".xml"):
+        inside = False
+        for n, line in lines:
+            rest = line
+            while rest:
+                if not inside:
+                    start = rest.find("<!--")
+                    if start < 0:
+                        break
+                    rest, inside = rest[start + 4 :], True
+                end = rest.find("-->")
+                yield n, rest if end < 0 else rest[:end]
+                if end < 0:
+                    break
+                rest, inside = rest[end + 3 :], False
+        return
+    for n, line in lines:
+        m = COMMENT.search(line)
+        if not m and path.endswith((".kt", ".kts")):
+            m = BLOCK_LINE.match(line)
+        if not m:
+            continue
+        # Skip `//` inside a string literal, such as a URL.
+        before = line[: m.start()]
+        if before.count('"') % 2 == 1:
+            continue
+        yield n, m.group(1)
+
+
+def check_source(path):
+    for n, text in comments(path):
+        if "://" in text:
+            text = re.sub(r"\S+://\S+", "", text)
+        seen = set()
+        for pm in COMMENT_PATH.finditer(text):
+            mention = pm.group(1)
+            seen.add(pm.start(1))
+            if is_pattern(mention) or mention.startswith(("~", "/")):
                 continue
-            # Skip `//` inside a string literal, such as a URL.
-            before = line[: m.start()]
-            if before.count('"') % 2 == 1:
+            if not resolves(mention):
+                report(path, n, mention)
+        for bm in BARE_FILE.finditer(text):
+            if bm.start(1) in seen:
                 continue
-            text = m.group(1)
-            if "://" in text:
-                text = re.sub(r"\S+://\S+", "", text)
-            seen = set()
-            for pm in COMMENT_PATH.finditer(text):
-                mention = pm.group(1)
-                seen.add(pm.start(1))
-                if is_pattern(mention) or mention.startswith(("~", "/")):
-                    continue
-                if not resolves(mention):
-                    report(path, n, mention)
-            for bm in BARE_FILE.finditer(text):
-                if bm.start(1) in seen:
-                    continue
-                mention = bm.group(1)
-                if not resolves(mention):
-                    report(path, n, mention)
+            mention = bm.group(1)
+            if not resolves(mention):
+                report(path, n, mention)
 
 
 SKIP_DIRS = ("target/", "vendor/", "node_modules/", "native/vendor/", "LibRaw/")
@@ -229,6 +262,10 @@ for f in FILES:
     ):
         check_doc(f)
     elif f.endswith((".rs", ".swift", ".kt", ".kts")) and "/kotlin/uniffi/" not in f:
+        check_source(f)
+    elif f.endswith(".sh") and f.startswith(("android/", "script/")):
+        check_source(f)
+    elif f.endswith(".xml") and f.startswith("android/"):
         check_source(f)
 
 if problems:

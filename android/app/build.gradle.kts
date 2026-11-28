@@ -18,7 +18,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.2.1"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // AndroidJUnitRunner, which also hands an end-to-end run to the app (`E2ERunner`).
+        testInstrumentationRunner = "com.deptheos.app.E2ERunner"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -59,6 +60,13 @@ val buildEngine by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild") { dependsOn(buildEngine) }
 
+// The rules the compiler doesn't hold, as the iOS build checks its own (check-rules.sh).
+val checkRules by tasks.registering(Exec::class) {
+    description = "Checks the app's threads and dispatchers (ADR-143, ADR-173)"
+    commandLine("bash", rootDir.resolve("check-rules.sh").path)
+}
+tasks.named("preBuild") { dependsOn(checkRules) }
+
 // The repository's LICENSE.md and THIRD_PARTY_NOTICES.txt, as assets.
 val licenses by tasks.registering(Copy::class) {
     from(rootDir.parentFile.resolve("LICENSE.md"), rootDir.parentFile.resolve("THIRD_PARTY_NOTICES.txt"))
@@ -86,4 +94,9 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    // The end-to-end test drives the app through Compose (`EndToEndTest`).
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

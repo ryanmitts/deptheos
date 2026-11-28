@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.deptheos.app.model.AppModel
@@ -153,6 +154,7 @@ fun PaintCanvas(
 
     Box(
         modifier
+            .testTag("paint-canvas")
             .clipToBounds()
             .onSizeChanged { view = it.toSize() }
             .pointerInput(zoom) {

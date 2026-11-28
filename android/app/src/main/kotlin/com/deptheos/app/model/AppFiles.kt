@@ -2,6 +2,7 @@ package com.deptheos.app.model
 
 import android.content.Context
 import android.os.storage.StorageManager
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.deptheos.app.engine.Blocking
 import java.io.File
 import java.io.IOException
@@ -12,20 +13,25 @@ import java.util.Locale
 /**
  * Where the app keeps its files, all in its own storage: the Library, the
  * frames copied in (Imports), the camera's bursts (Captures) and the
- * bundled samples unpacked from the APK (ADR-173).
+ * bundled samples unpacked from the APK (ADR-173). An end-to-end run
+ * keeps its own under `E2E` (`model/E2E.kt`).
  */
 class AppFiles(private val context: Context) {
-    /** The Library (ADR-140); the engine takes `library.lock` in it. */
-    val library: File get() = File(context.filesDir, "Library")
-
     /** The app's own folder, which the engine keeps its state under. */
-    val app: File get() = context.filesDir
+    val app: File = E2E.run?.let { File(context.filesDir, "E2E") } ?: context.filesDir
+
+    /** The Library (ADR-140); the engine takes `library.lock` in it. */
+    val library: File get() = File(app, "Library")
 
     /** Frames copied into Deptheos: a sample's, the Photo Picker's, a share's and a folder's copy. */
-    val imports: File get() = File(context.filesDir, "Imports").apply { mkdirs() }
+    val imports: File get() = File(app, "Imports").apply { mkdirs() }
 
     /** The camera's bursts, a folder each (ADR-162): the frames' only copy, so a transfer to a new phone takes them. */
-    val captures: File get() = File(context.filesDir, "Captures").apply { mkdirs() }
+    val captures: File get() = File(app, "Captures").apply { mkdirs() }
+
+    /** The app's preferences (`AppPreferences`). */
+    val preferences: File
+        get() = if (app == context.filesDir) context.preferencesDataStoreFile("preferences") else File(app, "preferences.preferences_pb")
 
     /**
      * A new copy in Imports, made whole before it is used: written into

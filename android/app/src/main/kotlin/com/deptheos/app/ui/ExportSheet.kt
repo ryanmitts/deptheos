@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.E2E
 import com.deptheos.app.model.ExportDestination
 import com.deptheos.app.model.ExportModel
 import com.deptheos.app.model.ExportSheetModel
@@ -86,7 +88,7 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
                 when (send.destination) {
                     ExportDestination.SHARE -> share.launch(shareIntent(context, send.file, mime))
                     ExportDestination.FILES -> document.launch(send.file.name to mime)
-                    ExportDestination.PHOTOS -> Unit
+                    ExportDestination.PHOTOS, ExportDestination.TEST_FOLDER -> Unit
                 }
                 sheet.handed(send)
             } catch (_: ActivityNotFoundException) {
@@ -107,6 +109,7 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
                     }
                 }
                 Options(sheet, words)
+                if (E2E.run != null) TestFolderRow(sheet)
                 Destination(sheet, ExportDestination.PHOTOS, R.string.export_save_to_photos, R.drawable.ic_image)
                 Destination(sheet, ExportDestination.SHARE, R.string.export_share, R.drawable.ic_share)
                 Destination(sheet, ExportDestination.FILES, R.string.export_save_to_files, R.drawable.ic_folder)
@@ -118,7 +121,7 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
 /** Stacking's Export…: the sheet for the render shown, once nothing is stacking or opening. */
 @Composable
 internal fun ExportButton(model: AppModel) {
-    IconButton(onClick = { model.exports.exportShown() }, enabled = model.exports.canExport) {
+    IconButton(onClick = { model.exports.exportShown() }, enabled = model.exports.canExport, modifier = Modifier.testTag("export")) {
         Icon(painterResource(R.drawable.ic_upload), stringResource(R.string.export_button))
     }
 }
@@ -149,6 +152,7 @@ private fun Options(sheet: ExportSheetModel, words: Words) {
         ExportFormat.JPEG -> Quality(sheet, words)
         ExportFormat.PNG, ExportFormat.TIFF -> SwitchRow(
             stringResource(R.string.export_sixteen_bit), null, sheet.sixteenWritten, enabled = !sheet.depthFixed,
+            modifier = Modifier.testTag("export-16"),
         ) { sheet.pickSixteenBit(it) }
         ExportFormat.DNG -> SectionFooter(stringResource(R.string.export_dng_note))
     }
@@ -211,6 +215,20 @@ private fun Destination(sheet: ExportSheetModel, destination: ExportDestination,
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(enabled = enabled, role = Role.Button) { sheet.send(destination) },
+    )
+}
+
+/** Save to Test Folder, in an end-to-end run (`E2E.kt`): not translated, as debug builds alone show it. */
+@Composable
+private fun TestFolderRow(sheet: ExportSheetModel) {
+    val enabled = sheet.send.destination == null && sheet.send != ExportSheetModel.Send.Closed
+    ListItem(
+        headlineContent = { Text("Save to Test Folder") },
+        leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.testTag("export-test-folder").clickable(enabled = enabled, role = Role.Button) {
+            sheet.send(ExportDestination.TEST_FOLDER)
+        },
     )
 }
 

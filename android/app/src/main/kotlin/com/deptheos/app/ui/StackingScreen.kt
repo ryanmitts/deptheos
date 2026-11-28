@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,7 +220,7 @@ private fun SheetButtons(model: AppModel) {
 @Composable
 internal fun StackButton(model: AppModel) {
     val included = model.rows.count { it.included }
-    Button(onClick = { model.stack() }, enabled = included > 0 && model.canStack) {
+    Button(onClick = { model.stack() }, enabled = included > 0 && model.canStack, modifier = Modifier.testTag("stack")) {
         Text(stringResource(R.string.stack))
     }
 }

@@ -29,6 +29,7 @@ pub struct Config {
 pub enum Platform {
     Desktop,
     Ios,
+    Android,
 }
 
 /// How often a case runs: `just e2e` runs smoke and full, the others only
@@ -104,7 +105,7 @@ pub struct Case {
     #[serde(default)]
     pub paint: bool,
     /// The frame painted from, by file name. By default (and always on
-    /// iOS) the app picks the one with the least detail under the stroke,
+    /// the phones) the app picks the one with the least detail under the stroke,
     /// so the stroke shows.
     pub paint_from: Option<String>,
     /// The desktop's RAW decoder, named so the case runs the same on every
@@ -479,24 +480,38 @@ impl Case {
         config.sets_dir().join(self.check_set.as_ref().unwrap_or(&self.set))
     }
 
-    /// The case as JSON, for the iOS app and its test.
+    /// The case as JSON, for the phone apps and their tests.
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("a case is plain data")
     }
 
-    /// The case for `script/e2e-ios.sh`: its JSON as iOS runs it
-    /// ([`Case::on_ios`]) plus the Simulator's set folder (`setDir`) and
-    /// that set's readable frames in name order (`frames`), which the
+    /// The case for `script/e2e-ios.sh` or `script/e2e-android.sh`: its
+    /// JSON as `phone` runs it ([`Case::run_on`]) plus the set's folder
+    /// it stacks (`setDir`: the Simulator's `ios_set`, the phone's `set`)
+    /// and that set's readable frames in name order (`frames`), which the
     /// script copies.
-    pub fn for_ios(&self, config: &Config) -> Result<String, String> {
-        let case = self.on_ios(config)?;
-        let dir = config.sets_dir().join(self.ios_set.as_ref().unwrap_or(&self.set));
+    pub fn for_phone(&self, config: &Config, phone: Platform) -> Result<String, String> {
+        let case = self.run_on(config, phone)?;
+        let set = match phone {
+            Platform::Ios => self.ios_set.as_ref().unwrap_or(&self.set),
+            Platform::Desktop | Platform::Android => &self.set,
+        };
+        let dir = config.sets_dir().join(set);
         let set = crate::Set::open_checked(&dir)?;
         let mut json: serde_json::Value =
             serde_json::from_str(&case.to_json()).expect("a case is plain data");
         json["setDir"] = dir.display().to_string().into();
         json["frames"] = set.frames.iter().map(|f| f.display().to_string()).collect();
         Ok(json.to_string())
+    }
+
+    /// The case as `platform` runs it: iOS's is [`Case::on_ios`]; the
+    /// others stack `set` as it is.
+    pub fn run_on(&self, config: &Config, platform: Platform) -> Result<Case, String> {
+        match platform {
+            Platform::Ios => self.on_ios(config),
+            Platform::Desktop | Platform::Android => Ok(self.clone()),
+        }
     }
 
     /// The case as iOS runs it: on its `ios_set`, the crop scaled from
@@ -558,11 +573,15 @@ impl Case {
         if self.ios_set.is_some() && !self.on.contains(&Platform::Ios) {
             return Err("ios_set without on = [\"ios\", …]".into());
         }
-        if self.check_set.is_some() && self.on.contains(&Platform::Ios) {
+        let phones = self.on.contains(&Platform::Ios) || self.on.contains(&Platform::Android);
+        if self.check_set.is_some() && phones {
             return Err("check_set is the desktop's: give on = [\"desktop\"]".into());
         }
         if self.decoder.is_some() && self.on.contains(&Platform::Ios) && self.ios_set.is_none() {
             return Err("decoder is the desktop's: give on = [\"desktop\"] or an ios_set".into());
+        }
+        if self.decoder.is_some() && self.on.contains(&Platform::Android) {
+            return Err("decoder is the desktop's: give on = [\"desktop\"] or [\"desktop\", \"ios\"] with an ios_set".into());
         }
         let dng = self.exports.iter().any(|e| e.format == ExportFormat::Dng);
         if let Some(adjust) = &self.adjust {
@@ -781,7 +800,7 @@ mod tests {
         let case = &config.cases[0];
         assert_eq!(case.on_ios(&config).unwrap().reframe.unwrap().crop, Some([20, 15, 100, 50]));
         let json: serde_json::Value =
-            serde_json::from_str(&case.for_ios(&config).unwrap()).unwrap();
+            serde_json::from_str(&case.for_phone(&config, Platform::Ios).unwrap()).unwrap();
         assert_eq!(json["reframe"]["crop"], serde_json::json!([20, 15, 100, 50]));
         assert_eq!(json["reframe"]["turn"], 90);
         assert_eq!(case.reframe.unwrap().crop, Some([40, 30, 200, 100]));
@@ -845,7 +864,8 @@ mod tests {
         );
         let config = parse(&text).unwrap();
         let json: serde_json::Value =
-            serde_json::from_str(&config.cases[0].for_ios(&config).unwrap()).unwrap();
+            serde_json::from_str(&config.cases[0].for_phone(&config, Platform::Ios).unwrap())
+                .unwrap();
         let frames: Vec<&str> = json["frames"]
             .as_array()
             .unwrap()

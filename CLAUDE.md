@@ -142,8 +142,9 @@ request: check after every `await`, before changing anything.
   `Request.ask` (`engine/Requests.kt`), which cancels its `Request` with its
   coroutine; a Library write runs `NonCancellable`. The app's own blocking
   work goes through `Blocking` (`engine/Blocking.kt`); no `GlobalScope` or
-  `Dispatchers.IO`, and no thread of its own but the camera's peaking. Observers are one conflated `Channel` each, read on the
-  main thread (ADR-173).
+  `Dispatchers.IO`, and no thread of its own but the camera's peaking,
+  which `android/check-rules.sh` checks on every build. Observers are one
+  conflated `Channel` each, read on the main thread (ADR-173).
 
 ## Logs
 
@@ -189,6 +190,7 @@ just web-smoke      # the pages in a real browser, with `just web` running
 just e2e            # e2e.toml's cases through the desktop app, each export checked
 just e2e canon1     # one case
 just e2e-ios canon1 # one case in the Simulator (minutes)
+just e2e-android canon1 # one case on the connected phone (minutes)
 just bless canon1   # accept a case's current pictures as its references
 just lifecycles     # every lifecycle's doc comment
 ```
@@ -205,4 +207,6 @@ resolve the local engine package.
 
 Android's Gradle build runs `just android-engine` before it builds the app.
 `just android-app` builds, installs and opens it on the connected phone;
-`just android-test` runs its instrumented test there.
+`just android-test` runs its instrumented tests there. The end-to-end test
+(`EndToEndTest`) runs only under `script/e2e-android.sh`, in a Library of
+its own, so the phone's is never touched.

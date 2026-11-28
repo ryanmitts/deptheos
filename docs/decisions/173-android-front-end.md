@@ -65,6 +65,12 @@ Android differs from iOS where those rules touch the platform. An activity is to
 - **Focus peaking runs on GLES compute shaders** on one thread of its own, `camera-peaking` (`camera/FocusPeaking.kt`): iOS's thresholds need each frame's mean and variance, which a runtime shader can't reduce to. Camera2's own callbacks run on the main thread, and frames are written through `Blocking`.
 - **A burst's photos go into the app's Captures**, not Imports: they are the frames' only copy. Storage counts them and sweeps those no stack uses, as it does Imports, since nothing else on Android reaches that folder. The camera's preview feeds a texture the model owns, so a burst outlasts its activity.
 
+### Tests and checks
+
+- **The end-to-end test drives the app as iOS's does** (`script/e2e-android.sh`, `EndToEndTest`): Stack, each export, a stroke in Retouch, then `e2e-check` checks the exports against Android's own references. The run is handed over by the test's runner (`E2ERunner`) before the app starts, in place of iOS's launch environment, since the engine starts with the process, before any activity's intent. Its hooks are debug-only (`model/E2E.kt`).
+- **A run keeps a Library and preferences of its own**, emptied as it starts, so the test needs no fresh install and never touches the phone's Library. The frames reach the app through `run-as` into its cache: a folder adb makes on shared storage is the shell's, which the app can't read.
+- **`android/check-rules.sh` runs before every build**: no `GlobalScope` or `Dispatchers.IO` outside `Blocking`, and no thread of the app's own but its pools and the camera's peaking.
+
 ## Alternatives considered
 
 ### A cross-platform UI shared with iOS
@@ -92,7 +98,8 @@ Simpler, but it doubles the space a large bracket takes and loses reading in pla
 
 ## Code
 
-- `android/app/build.gradle.kts`, `android/build-engine.sh`, `crates/deptheos_ffi/uniffi.toml`.
+- `android/app/build.gradle.kts`, `android/build-engine.sh`, `android/check-rules.sh`, `crates/deptheos_ffi/uniffi.toml`.
+- Tests: `script/e2e-android.sh`, `android/app/src/androidTest/kotlin/com/deptheos/app/EndToEndTest.kt`, `android/app/src/androidTest/kotlin/com/deptheos/app/E2ERunner.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/E2E.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/DeptheosApp.kt`, `android/app/src/main/kotlin/com/deptheos/app/MainActivity.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/model/AppModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Panel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/LatestLoad.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelOpening.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Running.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/model/LibraryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/HistoryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelDeleted.kt`.

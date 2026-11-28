@@ -4,6 +4,7 @@
 #   just e2e                 every desktop case
 #   just e2e canon1          one (or several: canon1,canon1-depth)
 #   just e2e-ios canon1      one in the iOS Simulator
+#   just e2e-android canon1  one on the connected Android phone
 #   just bless canon1        accept its current pictures as the references
 #
 # A case:
@@ -38,7 +39,8 @@
 #   check_set     the set the exports are checked against when not `set`:
 #                 the same frames, one for one by name, as another decoder
 #                 makes them (desktop only)
-#   on            ["desktop", "ios"] (default both)
+#   on            of "desktop", "ios" and "android" (default desktop and
+#                 iOS); Android stacks `set` as it is
 #   tier          smoke, full (default), stress or converter: `just e2e`
 #                 runs smoke and full, `just e2e-smoke` and `just e2e-tier`
 #                 the others; a case named runs whatever its tier
@@ -100,6 +102,7 @@ stack_bits = 8
 method = "pyramid"
 exports = ["jpeg", "tiff-8"]
 paint = true
+on = ["desktop", "ios", "android"]
 
 [[case]]
 name = "canon1-depth"

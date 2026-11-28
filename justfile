@@ -181,6 +181,11 @@ e2e-clean exports="~/DeptheosE2E/exports" review="~/DeptheosE2E/review":
 e2e-ios case="canon1":
     script/e2e-ios.sh {{quote(case)}}
 
+# Real frames through the Android app on the connected phone: one case of e2e.toml
+[group('end to end')]
+e2e-android case="canon1":
+    script/e2e-android.sh {{quote(case)}}
+
 # Accept the desktop's current pictures as the references: every desktop case, or those named (comma-separated)
 [group('end to end')]
 bless case="":
@@ -190,6 +195,11 @@ bless case="":
 [group('end to end')]
 bless-ios case="canon1":
     script/e2e-ios.sh {{quote(case)}} --bless
+
+# Accept the Android app's current pictures as the references for a case
+[group('end to end')]
+bless-android case="canon1":
+    script/e2e-android.sh {{quote(case)}} --bless
 
 # List the end-to-end cases
 [group('end to end')]

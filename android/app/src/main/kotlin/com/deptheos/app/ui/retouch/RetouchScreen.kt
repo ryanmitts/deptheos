@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -197,7 +198,7 @@ fun RetouchScreen(model: AppModel, open: RetouchOpen) {
 /** Stacking's bar: Retouch the result shown. */
 @Composable
 fun RetouchButton(model: AppModel) {
-    IconButton(onClick = { model.paint.start() }, enabled = model.canRetouch) {
+    IconButton(onClick = { model.paint.start() }, enabled = model.canRetouch, modifier = Modifier.testTag("retouch")) {
         Icon(painterResource(R.drawable.ic_brush), stringResource(R.string.retouch))
     }
 }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import uniffi.deptheos_ffi.ExportFormat
 import uniffi.deptheos_ffi.ExportSpace
 import uniffi.deptheos_ffi.Request
+import uniffi.deptheos_ffi.SourceKind
 import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.exportDepthFixed
 import uniffi.deptheos_ffi.exportSixteenBit
@@ -46,8 +47,8 @@ import uniffi.deptheos_ffi.exportSpaceForFormat
  */
 class ExportTarget(val result: StackResult, val renderId: String, internal val owned: Boolean)
 
-/** Where a written file goes. */
-enum class ExportDestination { PHOTOS, SHARE, FILES }
+/** Where a written file goes; the test's folder only in an end-to-end run (`E2E.kt`). */
+enum class ExportDestination { PHOTOS, SHARE, FILES, TEST_FOLDER }
 
 /** As written: the bits and space the format and stack allow. */
 data class ExportOptions(val format: ExportFormat, val quality: Int, val sixteenBit: Boolean, val space: ExportSpace)
@@ -424,6 +425,13 @@ class ExportSheetModel internal constructor(
         when (to) {
             ExportDestination.PHOTOS -> copy(file, options, to) { exports.saveToPhotos(file, options.format) }
             ExportDestination.SHARE, ExportDestination.FILES -> set(Send.Handing(file, options, to))
+            ExportDestination.TEST_FOLDER -> {
+                // The frame painted from, while Retouch has the render open.
+                val paintedFrom = model.paint.takeIf { it.painted }?.status?.paintedFrom
+                    ?.filterIsInstance<SourceKind.Frame>()?.map { it.path }?.sorted()?.firstOrNull()?.let { File(it).name }
+                val bits = if (options.sixteenBit) 16 else 8
+                copy(file, options, to) { Blocking.run { E2E.keep(file, options.format, bits, paintedFrom) } }
+            }
         }
     }
 

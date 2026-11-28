@@ -1,6 +1,5 @@
 package com.deptheos.app.settings
 
-import android.content.Context
 import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,9 +12,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStoreFile
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
+import java.io.File
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -39,7 +38,7 @@ private val log = AppLog("settings")
  * newest value only.
  */
 @MainThread
-class AppPreferences(context: Context) {
+class AppPreferences(file: File) {
     /** The kinds of stack the Export sheet remembers a format for. */
     enum class ExportKind(val stored: String) {
         /** JPEG, PNG and TIFF frames. */
@@ -51,9 +50,7 @@ class AppPreferences(context: Context) {
     private data class Stored(val shared: SharedPreferences, val formats: Map<ExportKind, ExportFormat>)
 
     private val scope = Blocking.backgroundScope()
-    private val store = PreferenceDataStoreFactory.create(scope = scope) {
-        context.preferencesDataStoreFile("preferences")
-    }
+    private val store = PreferenceDataStoreFactory.create(scope = scope) { file }
     private var stored by mutableStateOf(Stored(defaultPreferences(), emptyMap()))
     private val pending = Channel<Stored>(Channel.CONFLATED)
 

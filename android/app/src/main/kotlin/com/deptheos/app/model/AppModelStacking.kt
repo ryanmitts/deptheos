@@ -1,0 +1,161 @@
+package com.deptheos.app.model
+
+import com.deptheos.app.R
+import com.deptheos.app.engine.Blocking
+import com.deptheos.app.engine.ask
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import uniffi.deptheos_ffi.EngineException
+import uniffi.deptheos_ffi.ListInfo
+import uniffi.deptheos_ffi.RenderMade
+import uniffi.deptheos_ffi.Request
+import uniffi.deptheos_ffi.WorkingInfo
+import uniffi.deptheos_ffi.defaultPreferences
+import uniffi.deptheos_ffi.listAdd
+import uniffi.deptheos_ffi.newStackId
+import uniffi.deptheos_ffi.sampleFolder
+import uniffi.deptheos_ffi.stackProblem
+
+// Stack, and Try a Sample Stack, which opens a sample ready to stack.
+
+/** Copy `sample` in once and open it as a new stack, ready to stack. */
+fun AppModel.trySample(sample: SampleStack) {
+    if (engine == null || busy) return
+    setSampleCopy(SampleCopy.Copying(sample))
+    launch {
+        val started = System.nanoTime()
+        val bundled = try {
+            files.unpacked(sampleFolder(sample.bridged))
+        } catch (e: Exception) {
+            appLog.error { "the sample ${sample.name} couldn't be unpacked: ${e.message}" }
+            setSampleCopy(SampleCopy.Idle)
+            error = ErrorMessage(null, string(R.string.sample_not_copied))
+            return@launch
+        }
+        val free = files.free().coerceAtLeast(0).toULong()
+        val copied = ask { engine, request ->
+            engine.copySample(request, sample.bridged, bundled.path, files.imports.path, free)
+        }
+        if (copied == null) {
+            setSampleCopy(SampleCopy.Idle)
+            return@launch
+        }
+        val took = (System.nanoTime() - started) / 1e9
+        appLog.info {
+            "sample ${sample.name} ${if (copied.reused) "found in Imports" else "copied into Imports"} in ${"%.2f".format(took)} s"
+        }
+        // The unpacked assets were only the copy's source.
+        launch { Blocking.run(urgent = false) { bundled.deleteRecursively() } }
+        val empty = ListInfo(emptyList(), emptyList(), working.list.source)
+        val listed = ask { _, request -> listAdd(request, empty, listOf(copied.folder)) }
+        // Nothing else could start meanwhile (`busy`); the copy is ours.
+        setSampleCopy(SampleCopy.Idle)
+        listed ?: return@launch
+        val fresh = WorkingInfo(newStackId(), null, listed, working.settings)
+        switchStack(fresh.stack, Opening.Target.Sample(fresh.stack), fresh) {
+            slideIn(Panel.Closed)
+            showFirstFrame()
+        }
+    }
+}
+
+/** Stack the working version's included frames and keep the render. */
+fun AppModel.stack() {
+    val engine = engine ?: return
+    val words = words ?: return
+    if (busy) return
+    val considered = rows
+    val stacked = considered.filter { it.included }.map { it.file }
+    // Both files of a pair, so the render's list brings the pair back.
+    val listed = considered.flatMap { it.files }
+    val settings = settings
+    val stack = working.stack
+    val base = working.base
+    val request = Request.lasting()
+    val news = StackNews()
+    setPanel(Panel.Closed)
+    setRunning(Running.Stacking(StackingState(request, StackingState.Stage.Stacking(StackingState.starting(stacked.size)))))
+    notice = null
+    launch {
+        val problem = try {
+            stackProblem(request, considered.size.toUInt(), stacked, 0u, settings.rawDecoder, words)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            message(e)
+        }
+        if (problem != null) {
+            setRunning(Running.Idle)
+            error = ErrorMessage(string(R.string.stack_cant_start), problem)
+            return@launch
+        }
+        val listening = launch {
+            for (n in news.news) {
+                val now = (running as? Running.Stacking)?.stack ?: continue
+                if (now.request !== request || now.isSaving) continue
+                setStack(
+                    now.copy(
+                        stage = n.progress?.let { StackingState.Stage.Stacking(it) } ?: now.stage,
+                        liveMap = n.liveMap ?: now.liveMap,
+                    ),
+                )
+            }
+        }
+        val alignment = defaultPreferences().alignment
+        val made = try {
+            request.ask { engine.stack(stacked, settings, alignment, AppModel.LIVE_SIDE, it, news) }
+        } catch (e: EngineException.Canceled) {
+            stateLog.debug { "stack: canceled" }
+            null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            error = ErrorMessage(string(R.string.stack_didnt_finish), message(e))
+            null
+        } finally {
+            news.finish()
+            listening.join()
+        }
+        if (made == null) {
+            setRunning(Running.Idle)
+            return@launch
+        }
+        (running as? Running.Stacking)?.stack?.let { setStack(it.copy(stage = StackingState.Stage.Saving(made))) }
+        // A Library write is never canceled (ADR-143).
+        val render = withContext(NonCancellable) {
+            try {
+                engine.saveRender(listed, made, stack, RenderMade.Stacked(base))
+            } catch (e: Exception) {
+                error = ErrorMessage(string(R.string.stack_didnt_finish), message(e))
+                null
+            }
+        }
+        if (render == null) {
+            made.destroy()
+            setRunning(Running.Idle)
+            return@launch
+        }
+        val left = made.notice()
+        history.saved(render)
+        if (render.stack == working.stack) {
+            setWorking(working.copy(base = render.id))
+            keepWorking()
+            // Landing here, the new render replaces any load on its way.
+            val bitmap = picture(made)
+            if (bitmap != null) {
+                setPhoto(Latest.Loaded(Photo.Result(photoLoads.ticket(), render.id, made, bitmap)))
+            } else {
+                made.destroy()
+            }
+        } else {
+            made.destroy()
+        }
+        stateLog.debug { "stack: ended, kept" }
+        setRunning(Running.Idle)
+        notice = left
+    }
+}
+
+/** Stop the stack running; what it made before it stops is kept. */
+fun AppModel.cancelStack() {
+    (running as? Running.Stacking)?.stack?.request?.cancel()
+}

@@ -22,8 +22,8 @@ Android differs from iOS where those rules touch the platform. An activity is to
 ### State: one model, on the main thread
 
 - **One `AppModel` per process**, made by the `Application` (`DeptheosApp`) and started there, so an activity made again finds the engine, a stack running and every load where they were. No Jetpack `ViewModel` and no Navigation library: their scopes are an activity's, and the screens are few.
-- **Each lifecycle is one sealed interface** (`EngineState`, `Screen`, `Running`, `PhotoLoad`, `SampleCopy`, `Opening`), held in Compose state the model alone writes, through one `set…` method each that logs the transition at debug. Data that belongs to one state lives in its variant. These are iOS's `EngineState`, `AppScreen` and `Running` (ADR-163) under the same names where they mean the same.
-- **A load applies only while current.** The state holds the request in flight (`PhotoLoad.Loading` holds what it loads and its job); after every suspension the load checks that the state still holds it before changing anything, and a newer load cancels the older one.
+- **Each lifecycle is one sealed interface** (`EngineState`, `Screen`, `Presented`, `Panel`, `Running`, `SampleCopy`, `Opening`, `DeleteUndo`, the photo's `Latest`), held in Compose state the model alone writes, through one `set…` method each that logs the transition at debug. Data that belongs to one state lives in its variant. These are iOS's `EngineState`, `AppScreen`, `Panel`, `Running` and `Opening` (ADR-163) under the same names where they mean the same.
+- **A load applies only while current.** Every viewer load goes through a `LatestLoad`, as iOS's: the state holds the request in flight (`Latest.Loading`, by its ticket); the load checks as it starts and as it lands that the state still awaits that ticket before changing anything, and an overtaken render load is canceled.
 
 ### Threads
 
@@ -68,5 +68,6 @@ Simpler, but it doubles the space a large bracket takes and loses reading in pla
 
 - `android/app/build.gradle.kts`, `android/build-engine.sh`, `crates/deptheos_ffi/uniffi.toml`.
 - `android/app/src/main/kotlin/com/deptheos/app/DeptheosApp.kt`, `android/app/src/main/kotlin/com/deptheos/app/MainActivity.kt`.
-- `android/app/src/main/kotlin/com/deptheos/app/model/AppModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Running.kt`.
+- `android/app/src/main/kotlin/com/deptheos/app/model/AppModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Panel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/LatestLoad.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelOpening.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Running.kt`.
+- `android/app/src/main/kotlin/com/deptheos/app/model/LibraryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/HistoryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelDeleted.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/engine/Requests.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/Blocking.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/AppLog.kt`.

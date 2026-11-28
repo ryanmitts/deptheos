@@ -30,8 +30,6 @@
     <string name="starting">Starting…</string>
     <!-- Title over why the engine couldn't start. -->
     <string name="engine_failed">Deptheos couldn\'t start</string>
-    <!-- A Library tile's description for accessibility: a stack, by name. %1$s: the stack's name. -->
-    <string name="tile_description">Stack %1$s</string>
 
     <!-- The button that stacks the working version's frames. -->
     <string name="stack">Stack</string>

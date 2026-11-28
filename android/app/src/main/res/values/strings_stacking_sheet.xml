@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stacking's sheet: the sources and Stack Settings, as the iOS app's.
+     Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- Button that shows or hides the stack's frames and renders, and the switch's side for frames. -->
+    <string name="sheet_frames">Frames</string>
+    <!-- The sources switch's side for the stack's renders. -->
+    <string name="sheet_renders">Renders</string>
+    <!-- Button that shows or hides the stack's settings, and its sheet's title. -->
+    <string name="sheet_stack_settings">Stack Settings</string>
+    <!-- A frame row in the sources sheet: the frame is excluded from the stack. -->
+    <string name="sheet_excluded">Excluded</string>
+    <!-- The sources sheet's renders side, for a stack with none yet. -->
+    <string name="sheet_no_renders">No Renders</string>
+</resources>

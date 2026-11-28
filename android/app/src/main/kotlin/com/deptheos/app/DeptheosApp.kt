@@ -13,4 +13,10 @@ class DeptheosApp : Application() {
         model = AppModel(this)
         model.start()
     }
+
+    /** Memory is short: the Library keeps only the thumbnails in view. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) model.history.shedThumbnails()
+    }
 }

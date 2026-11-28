@@ -106,7 +106,8 @@ names its states and what changes it, followed by its transitions.
   in `ios/DeptheosMobile/Model/Panel.swift`, changed only by `setRunning`
   and `setPanel` and their kin in `AppModel.swift` (ADR-163).
 - Android: sealed interfaces in `android/app/src/main/kotlin/com/deptheos/app/model/`
-  (`Screen`, `Running`, `PhotoLoad` and their kin), owned by `AppModel` and
+  (`Screen`, `Panel`, `Running`, `Opening` and their kin; every viewer
+  load through a `LatestLoad`), owned by `AppModel` and
   changed only by its `set…` methods (ADR-173).
 
 Call order is enforced by types where callers already follow it: the

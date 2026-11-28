@@ -86,8 +86,11 @@ internal suspend fun AppModel.picture(result: StackResult): PanePicture? {
     return pictured?.let { PanePicture.of(it) }
 }
 
-/** A photo made and never shown, or shown no longer: its result and picture go. */
+/**
+ * A photo made and never shown, or shown no longer: its picture goes, and
+ * its result unless the photo still holds it (a picture Adjust drew again).
+ */
 internal fun AppModel.letGo(photo: Photo) {
-    if (!isSaving(photo.result)) photo.result.destroy()
+    if (!isSaving(photo.result) && this.photo.held.none { it.result === photo.result }) photo.result.destroy()
     photo.picture.release()
 }

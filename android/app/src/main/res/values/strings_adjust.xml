@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adjust: the sliders and the Crop on a render, as the iOS app's. The
+     sliders' names, help and values are the engine's. Wording follows
+     docs/terms-and-usage.md. -->
+<resources>
+    <!-- Stacking's bar: opens Adjust on the result, its sliders and crop. -->
+    <string name="adjust_button">Adjust</string>
+    <!-- The title in Adjust. %1$d: the number of the render being adjusted. -->
+    <string name="adjust_title_number">Adjusting #%1$d</string>
+    <!-- The title in Adjust, when the render's number isn't known. -->
+    <string name="adjust_title">Adjusting</string>
+    <!-- Adjust's bar: takes back the last adjustment. -->
+    <string name="adjust_undo">Undo</string>
+    <!-- Adjust's bar: puts back the adjustment taken back. -->
+    <string name="adjust_redo">Redo</string>
+    <!-- Adjust's bar: the menu of Zoom to Fit, Export, Copy and Paste Adjustments and Reset All. -->
+    <string name="adjust_more">More</string>
+    <!-- Adjust's bar: leaves Adjust, its adjustments kept. -->
+    <string name="adjust_done">Done</string>
+    <!-- Adjust's menu: the photo back to fit. -->
+    <string name="adjust_zoom_to_fit">Zoom to Fit</string>
+    <!-- Adjust's menu: copies the adjustments of the render adjusted, to paste onto another. -->
+    <string name="adjust_copy">Copy Adjustments</string>
+    <!-- Adjust's menu: sets the copied sliders on the render adjusted, its crop kept. -->
+    <string name="adjust_paste">Paste Adjustments</string>
+    <!-- Adjust's menu, with the sliders under the photo: the histogram over the photo's corner. -->
+    <string name="adjust_show_histogram">Show Histogram</string>
+    <!-- Adjust's menu: every slider back to its start, as one undoable change. -->
+    <string name="adjust_reset_all">Reset All</string>
+
+    <!-- Adjust's tool switch: the sliders. -->
+    <string name="adjust_tool_sliders">Adjust</string>
+    <!-- Adjust's tool switch: crop, turn and flip. -->
+    <string name="adjust_tool_crop">Crop</string>
+    <!-- Adjust: held, the photo shows without its adjustments. -->
+    <string name="adjust_before">Before</string>
+    <!-- TalkBack hint on Adjust's Before button. -->
+    <string name="adjust_before_hint">Touch and hold to see the photo without its adjustments</string>
+    <!-- Over Adjust's sliders while the render opens. -->
+    <string name="adjust_opening">Opening the render…</string>
+    <!-- Over Adjust's sliders while the app is away and Adjust has let go of the GPU. -->
+    <string name="adjust_away">Adjust picks up where it was when you\'re back</string>
+    <!-- Adjust: opens the render again after a failure. -->
+    <string name="adjust_try_again">Try Again</string>
+    <!-- TalkBack label of Adjust's menu of slider headings, such as Tone or Presence. -->
+    <string name="adjust_heading">Heading</string>
+    <!-- Adjust: a tap on something neutral gray in the photo then sets the white balance. -->
+    <string name="adjust_eyedropper">White Balance Eyedropper</string>
+    <!-- Over the photo while the eyedropper is on. -->
+    <string name="adjust_eyedropper_tap">Tap something neutral gray in the photo</string>
+    <!-- TalkBack action on an Adjust slider, and its name's double tap: back to its start. -->
+    <string name="adjust_reset">Reset</string>
+    <!-- TalkBack label of Adjust's histogram. -->
+    <string name="adjust_histogram">Histogram</string>
+    <!-- TalkBack value of Adjust's histogram. -->
+    <string name="adjust_clipped_both">Shadows and highlights clipped</string>
+    <!-- TalkBack value of Adjust's histogram. -->
+    <string name="adjust_clipped_shadows">Shadows clipped</string>
+    <!-- TalkBack value of Adjust's histogram. -->
+    <string name="adjust_clipped_highlights">Highlights clipped</string>
+    <!-- TalkBack value of Adjust's histogram. -->
+    <string name="adjust_clipped_none">Nothing clipped</string>
+
+    <!-- Adjust's Crop tool: the crop keeps the photo's own shape. -->
+    <string name="adjust_crop_original">Original</string>
+    <!-- Adjust's Crop tool: the crop takes any shape. -->
+    <string name="adjust_crop_free">Free</string>
+    <!-- Adjust's Crop tool: a crop shape. %1$d and %2$d: its sides, as in 4:5. -->
+    <string name="adjust_crop_ratio">%1$d:%2$d</string>
+    <!-- Adjust's Crop tool: turns the crop's shape, 4:5 to 5:4. -->
+    <string name="adjust_crop_swap">Swap Width and Height</string>
+    <!-- Adjust's Crop tool: a quarter turn counterclockwise. -->
+    <string name="adjust_turn_left">Turn Left</string>
+    <!-- Adjust's Crop tool: a quarter turn clockwise. -->
+    <string name="adjust_turn_right">Turn Right</string>
+    <!-- Adjust's Crop tool: mirrors the photo left to right. -->
+    <string name="adjust_flip_horizontal">Flip Horizontal</string>
+    <!-- Adjust's Crop tool: mirrors the photo top to bottom. -->
+    <string name="adjust_flip_vertical">Flip Vertical</string>
+    <!-- Adjust's Crop tool: the whole photo, unturned and unflipped. -->
+    <string name="adjust_reset_crop">Reset Crop</string>
+</resources>

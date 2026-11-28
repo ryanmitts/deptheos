@@ -91,6 +91,8 @@ class AppModel(internal val context: Context) {
     val viewer = ViewerModel(this)
     /** The Frames list's thumbnails and reach, and the folders' access (`FramesModel.kt`). */
     val frames = FramesModel(this)
+    /** Adjust's session and what it shows (`AdjustModel.kt`, `AppModelAdjust.kt`). */
+    val adjust = AdjustModel(this)
 
     private val engineStateState = mutableStateOf<EngineState>(EngineState.Idle)
     val engineState: EngineState get() = engineStateState.value
@@ -190,6 +192,7 @@ class AppModel(internal val context: Context) {
                 // The language of the engine's sentences: English (ADR-161).
                 val engine = Engine.start(AndroidFrameDecoder(), files.library.path, files.app.path, "en")
                 setEngineState(EngineState.Ready(engine, engine.words()))
+                adjust.start(engine)
                 // Lasting: a launch the app leaves at once still reads its list.
                 val saved = Request.lasting().ask { engine.readWorking(it) }
                 setWorking(saved)
@@ -332,10 +335,10 @@ class AppModel(internal val context: Context) {
         sheetChanged(to)
     }
 
-    /** The one place `mode` changes. */
+    /** The one place `mode` changes; a change inside a mode isn't logged here. */
     internal fun setMode(to: RenderMode) {
         if (to == mode) return
-        stateLog.debug { "mode: ${mode.logName} → ${to.logName}" }
+        if (to.logName != mode.logName) stateLog.debug { "mode: ${mode.logName} → ${to.logName}" }
         modeState.value = to
     }
 
@@ -383,6 +386,7 @@ class AppModel(internal val context: Context) {
 
     /** The photo, letting go of each result and picture it no longer holds (ADR-164); the viewer follows. */
     internal fun setPhoto(to: Latest<PhotoAsk, Photo>) {
+        adjustPhotoChanging(to)
         val was = photo
         if (was.logName != to.logName) stateLog.debug { "photo: ${was.logName} → ${to.logName}" }
         photoState.value = to

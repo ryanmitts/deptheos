@@ -1,4 +1,4 @@
-# ADR-139: On iOS, Adjust's flat pictures are read where the engine holds them, lent to an image until it lets go
+# ADR-139: On iOS, Adjust's flat pictures are read where the engine holds them, lent to an image until it lets go; on Android, copied once from there into a reused bitmap
 
 ## Status
 
@@ -25,6 +25,14 @@ The copy alone is past the budget, and it grows with the screen.
 - **A preview names its colors** (`ScreenSpace`: sRGB or Display P3), and its image is tagged from it.
 - **Everything else still crosses as bytes.** A settled picture is one per drag, and the viewer's base and tiles are made off the main thread (ADR-164), so their copies are off the drag's path.
 
+### On Android, one copy into a reused bitmap
+
+- **A preview's pixels are copied once, from where the engine holds them, into a bitmap the app keeps** (`PreviewBitmaps`, `android/app/src/main/kotlin/com/deptheos/app/engine/PreviewBitmaps.kt`). The engine's RGBA is a bitmap's own order, so `copyPixelsFromBuffer` reads a direct buffer over `pixels_address` (JNA's `Pointer.getByteBuffer`) with no reordering, on `Blocking`, and the preview is let go of as soon as the copy ends: its buffer is back in the session's slot before the next tick, whatever the screen still shows.
+- **The bitmaps are a pool of two per size**, the one on screen and the one written. A bitmap replaced on screen comes back to the pool two frames later, once the render thread no longer draws it, so no copy writes under a frame in flight. A size no longer drawn is dropped.
+- **Reports queue in order, a preview waiting behind another replacing it** (`AdjustReports`, `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`), so a slow screen lets go of a tick it would never show.
+
+A `Bitmap` owns its pixels: Android has no image over memory the app doesn't allocate short of a `HardwareBuffer`, which wgpu can't read back into (the same reason as the IOSurface below). One copy of 11 MB is a few milliseconds, off the main thread; the drag's other copies (the bridge's buffer, a `ByteArray`) are avoided as on iOS.
+
 ## Alternatives considered
 
 ### Copy fewer times
@@ -49,5 +57,6 @@ The app hands the engine a buffer to read back into. The same copies are avoided
 
 - `crates/deptheos_ffi/src/adjust.rs`, `crates/deptheos_ffi/src/adjust_tests.rs`.
 - `ios/DeptheosMobile/Engine/EngineBridge.swift`.
+- Android: `android/app/src/main/kotlin/com/deptheos/app/engine/PreviewBitmaps.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`.
 - `crates/deptheos_app/src/adjust/preview.rs` (`FlatSlot`).
 - The probe: `crates/deptheos_app/src/runs/probe.rs`, `crates/deptheos_ffi/src/bench.rs`, `ios/DeptheosMobile/Model/E2E.swift`.

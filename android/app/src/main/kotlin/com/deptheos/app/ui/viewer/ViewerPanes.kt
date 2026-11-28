@@ -61,6 +61,7 @@ import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.CompareSource
 import com.deptheos.app.model.Latest
 import com.deptheos.app.model.compareTarget
+import com.deptheos.app.model.cropWindow
 import com.deptheos.app.model.comparing
 import com.deptheos.app.model.depthMapLabel
 import com.deptheos.app.model.frameLabel
@@ -78,7 +79,8 @@ import uniffi.deptheos_ffi.ViewState
  * The photo as the engine's view says (ADR-149), as iOS's
  * `Views/ViewerView.swift`: the result alone, a frame alone (with
  * Contribution once lined up), the result laid out with what it is
- * compared with, or the depth map, whole or lit. While a stack runs, the
+ * compared with, or the depth map, whole or lit; the result under its
+ * crop where the view's pane is the result. While a stack runs, the
  * live map shows in place of all but a frame alone; while a stack opens,
  * its thumbnail stands in. Panes share `AppModel.viewerZoom`; every
  * picture is a `PanePicture` its load holds.
@@ -113,7 +115,14 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                 }
                 ViewState.Result ->
                     if (result != null) {
-                        TiledPicture(result.picture, model.viewerZoom, Modifier.fillMaxSize(), clear, onTap = toggle)
+                        TiledPicture(
+                            result.picture,
+                            model.viewerZoom,
+                            Modifier.fillMaxSize(),
+                            clear,
+                            onTap = toggle,
+                            window = model.cropWindow(result.picture),
+                        )
                     } else {
                         Waiting(model)
                     }

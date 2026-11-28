@@ -45,6 +45,7 @@ class MemoryPressure(private val model: AppModel) : ComponentCallbacks2 {
         val during = if (stackRuns) " while stacking" else ""
         stateLog.info { "memory ${level.name.lowercase()}$during: ${memoryReading()}; dropping thumbnails out of view" }
         model.history.shedThumbnails()
+        model.adjust.shed(level)
         if ((stackRuns || level == MemoryShed.CRITICAL) && model.screen != Screen.Stacking) letGoOfViewer()
     }
 

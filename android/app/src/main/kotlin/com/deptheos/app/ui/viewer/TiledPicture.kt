@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import kotlin.math.abs
@@ -56,6 +58,11 @@ import kotlin.math.abs
  * `fitsNewPicture` is false (a pane following another's zoom). `fitInsets`
  * is what the controls cover, the picture fitting between; `panMargins`
  * how far past the edge a zoomed picture can be dragged to clear them.
+ *
+ * With a `window` (a crop, in the picture's pixels) only that part shows,
+ * fitted and zoomed as a picture of its own (ADR-171). `drawOver` draws on
+ * the picture at its placement, under the window; a press that `drag`
+ * takes moves it rather than the picture; `onView` hears each placement.
  */
 @Composable
 fun TiledPicture(
@@ -67,6 +74,10 @@ fun TiledPicture(
     fitsNewPicture: Boolean = true,
     onTap: (() -> Unit)? = null,
     onImageTap: ((Offset) -> Boolean)? = null,
+    window: IntRect? = null,
+    drawOver: ((android.graphics.Canvas, Placement) -> Unit)? = null,
+    drag: PictureDrag? = null,
+    onView: ((Placement, Size) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -83,7 +94,10 @@ fun TiledPicture(
     val fitEdges = edges(fitInsets)
     val panEdges = edges(panMargins)
     var view by remember { mutableStateOf(Size.Zero) }
-    val imageSize = Size(picture.size.width.toFloat(), picture.size.height.toFloat())
+    val shown = window ?: IntRect(0, 0, picture.size.width, picture.size.height)
+    val imageSize = Size(shown.width.toFloat(), shown.height.toFloat())
+    // The whole picture's placement, from the window's.
+    val whole = { p: Placement -> Placement(p.scale, p.left - shown.left * p.scale, p.top - shown.top * p.scale) }
     val fitter = remember(view, imageSize, fitEdges, panEdges) { ZoomToFit(view, imageSize, fitEdges, panEdges) }
     val currentFitter by rememberUpdatedState(fitter)
     val scope = rememberCoroutineScope()
@@ -98,12 +112,18 @@ fun TiledPicture(
     }
     val tiles = remember(picture) { PictureTiles(picture, scope) }
     DisposableEffect(tiles) { onDispose { tiles.leave() } }
-    LaunchedEffect(tiles, fitter) {
+    val onViewNow by rememberUpdatedState(onView)
+    LaunchedEffect(tiles, fitter, shown) {
         if (!fitter.hasSize) return@LaunchedEffect
-        snapshotFlow { fitter.place(zoom.relative, zoom.center) }.collect { tiles.update(it, view) }
+        snapshotFlow { whole(fitter.place(zoom.relative, zoom.center)) }.collect {
+            tiles.update(it, view)
+            onViewNow?.invoke(it, view)
+        }
     }
 
     val onTapNow by rememberUpdatedState(onTap)
+    val dragNow by rememberUpdatedState(drag)
+    val wholeNow by rememberUpdatedState(whole)
     val onImageTapNow by rememberUpdatedState(onImageTap)
     val sizeNow by rememberUpdatedState(picture.size)
     Box(
@@ -123,7 +143,7 @@ fun TiledPicture(
                         val f = currentFitter
                         val handled = onImageTapNow?.let { tap ->
                             if (!f.hasSize) return@let false
-                            val point = f.place(zoom.relative, zoom.center).toImage(at)
+                            val point = wholeNow(f.place(zoom.relative, zoom.center)).toImage(at)
                             tap(Offset(point.x / sizeNow.width, point.y / sizeNow.height))
                         } ?: false
                         if (!handled) onTapNow?.invoke()
@@ -132,8 +152,35 @@ fun TiledPicture(
             }
             .pointerInput(zoom) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     zoom.stop()
+                    // A press the drag takes moves what it holds, until let go or a second finger comes.
+                    val f0 = currentFitter
+                    val taken = f0.hasSize && dragNow?.let { d ->
+                        val placement = wholeNow(f0.place(zoom.relative, zoom.center))
+                        d.begins(placement.toImage(down.position), placement.scale)
+                    } == true
+                    if (taken) {
+                        val d = dragNow!!
+                        val scale = f0.place(zoom.relative, zoom.center).scale
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (event.changes.count { it.pressed } > 1 || change == null) {
+                                d.ended()
+                                break
+                            }
+                            val by = (change.position - down.position) / scale
+                            if (change.positionChanged()) {
+                                d.moved(by)
+                                change.consume()
+                            }
+                            if (!change.pressed) {
+                                d.ended()
+                                return@awaitEachGesture
+                            }
+                        }
+                    }
                     var moving = false
                     var slopZoom = 1f
                     var slopPan = Offset.Zero
@@ -181,9 +228,34 @@ fun TiledPicture(
                 tiles.version.intValue
                 if (!fitter.hasSize) return@drawBehind
                 val placement = fitter.place(zoom.relative, zoom.center)
-                drawIntoCanvas { tiles.draw(it.nativeCanvas, placement, size) }
+                val all = whole(placement)
+                val draw = {
+                    drawIntoCanvas {
+                        tiles.draw(it.nativeCanvas, all, size)
+                        drawOver?.invoke(it.nativeCanvas, all)
+                    }
+                }
+                if (window == null) {
+                    draw()
+                } else {
+                    val (w, h) = shown.width * placement.scale to shown.height * placement.scale
+                    clipRect(placement.left, placement.top, placement.left + w, placement.top + h) { draw() }
+                }
             },
     )
+}
+
+/**
+ * A press on a picture that something on it takes (a crop handle) rather
+ * than the pan: `begins` is given the press in the picture's pixels and
+ * the screen pixels per picture pixel, and takes it or not; `moved` the
+ * drag since the press, in the picture's pixels; `ended` once let go, or
+ * when a second finger turns it into a pinch.
+ */
+interface PictureDrag {
+    fun begins(at: Offset, scale: Float): Boolean
+    fun moved(by: Offset)
+    fun ended()
 }
 
 /** A drag let go at `velocity`, slowing as a list does, until it stops or meets an edge. */

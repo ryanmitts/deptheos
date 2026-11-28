@@ -130,15 +130,22 @@ sealed interface Panel {
 enum class SourcesTab { FRAMES, RENDERS }
 
 /**
- * What is being done to the render shown (ADR-163).
+ * What is being done to the render shown (ADR-163, ADR-171).
  *
- * Lifecycle: viewing. Changed only by `AppModel.setMode`.
+ * Lifecycle: viewing, or adjusting a render (Adjust's status, pictures
+ * and Before, `AdjustOpen`). Changed only by `AppModel.setMode`; inside
+ * Adjust only `AdjustModel` changes anything, through
+ * `AppModel.whileAdjusting`:
+ *
+ *     viewing ──Adjust──▶ adjusting ──Done, Back, or its render no longer shown──▶ viewing
  */
 sealed interface RenderMode {
     data object Viewing : RenderMode
+    data class Adjusting(val open: AdjustOpen) : RenderMode
 
     val logName: String
         get() = when (this) {
             Viewing -> "viewing"
+            is Adjusting -> "adjusting"
         }
 }

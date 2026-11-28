@@ -1,0 +1,459 @@
+package com.deptheos.app.model
+
+import android.graphics.Bitmap
+import android.os.PowerManager
+import androidx.annotation.MainThread
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.deptheos.app.engine.PreviewBitmaps
+import com.deptheos.app.engine.ask
+import com.deptheos.app.ui.viewer.PanePicture
+import com.deptheos.app.ui.viewer.Placement
+import java.util.ArrayDeque
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.AdjustHistogram
+import uniffi.deptheos_ffi.AdjustObserver
+import uniffi.deptheos_ffi.AdjustPanel
+import uniffi.deptheos_ffi.AdjustPhase
+import uniffi.deptheos_ffi.AdjustPreview
+import uniffi.deptheos_ffi.AdjustSession
+import uniffi.deptheos_ffi.AdjustStatus
+import uniffi.deptheos_ffi.AdjustValue
+import uniffi.deptheos_ffi.CropAspect
+import uniffi.deptheos_ffi.DisplayImage
+import uniffi.deptheos_ffi.Engine
+import uniffi.deptheos_ffi.EngineException
+import uniffi.deptheos_ffi.Flip
+import uniffi.deptheos_ffi.MemoryShed
+import uniffi.deptheos_ffi.Pane
+import uniffi.deptheos_ffi.PaneFraming
+import uniffi.deptheos_ffi.Picture
+import uniffi.deptheos_ffi.PicturePoint
+import uniffi.deptheos_ffi.PictureRegion
+import uniffi.deptheos_ffi.Pictured
+import uniffi.deptheos_ffi.Reframe
+import uniffi.deptheos_ffi.Request
+import uniffi.deptheos_ffi.Slider
+import uniffi.deptheos_ffi.StackResult
+import uniffi.deptheos_ffi.Turn
+import uniffi.deptheos_ffi.ViewEvent
+
+/** A drag's picture over the settled one, and the shown pixels it covers (turned and flipped, uncropped). */
+data class AdjustOverlay(val bitmap: Bitmap, val covers: IntRect)
+
+/** Before, asked under a turn and flip. */
+data class BeforeAsked(override val ticket: Ticket, val turn: Turn, val flip: Flip) : LoadRequest
+
+/** Before drawn: the render as stored with its paint, turned and flipped. */
+data class BeforeMade(override val request: Ticket, val picture: PanePicture, val turn: Turn, val flip: Flip) : LoadMade {
+    override val loadName get() = "before"
+}
+
+/**
+ * Adjust on one render: `RenderMode.Adjusting`'s data, entered by
+ * `AdjustModel.open` and left by `close`; inside it only `AdjustModel`
+ * changes anything, through `AppModel.whileAdjusting` (ADR-153, ADR-171).
+ *
+ * Lifecycle: the case's own data. The session's status (opening, ready,
+ * away or failed) and pictures are the engine's, read as it tells;
+ * Before is a `Latest`:
+ *
+ *     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
+ *     overlay: none ──a tick, or the view on screen──▶ shown ──settled──▶ none
+ */
+data class AdjustOpen(
+    val render: String,
+    val result: StackResult,
+    /** The reframe the viewer's pictures came under as Adjust opened. */
+    val opened: Reframe,
+    val status: AdjustStatus? = null,
+    val panel: AdjustPanel? = null,
+    val overlay: AdjustOverlay? = null,
+    val histogram: AdjustHistogram? = null,
+    val before: Latest<BeforeAsked, BeforeMade> = Latest.None,
+)
+
+/**
+ * Adjust: the sliders and the reframe on a render, as on iOS
+ * (`ios/DeptheosMobile/Model/AdjustModel.swift`). The engine's session
+ * (`AdjustSession`, ADR-153) holds the value, its undo, the drawing and
+ * the writes; this shows what it says and sends it each change. No adjust
+ * rule is here. Main thread only.
+ */
+@MainThread
+class AdjustModel(private val app: AppModel) {
+    private var session: AdjustSession? = null
+    private val reports = AdjustReports()
+    private val previews = PreviewBitmaps()
+    private val beforeLoad = LatestLoad("adjust before", app.scope)
+    /** The viewer's last view, told again as the value turns. */
+    private var viewArgs: (() -> Unit)? = null
+    /** The last view told, so a pan that moves nothing tells nothing. */
+    private var toldView: Pair<Float, PictureRegion>? = null
+    /** Renders whose thumbnail rewrite hasn't landed: asked again once back in front. */
+    private val unrewritten = mutableSetOf<String>()
+
+    /** The reframe Adjust last showed, kept past its close, for the viewer to tell whether its pictures still match. */
+    var lastReframe: Reframe? = null
+        private set
+
+    /** What Copy Adjustments holds, for Paste. */
+    var copied: AdjustValue? by mutableStateOf(null)
+        internal set
+    /** Said briefly over the photo (the eyedropper's refusal). */
+    var notice: String? by mutableStateOf(null)
+    /** The strip's histogram over the photo's corner. */
+    var histogramShown by mutableStateOf(false)
+    /** A tap on the photo picks the white balance. */
+    var eyedropping by mutableStateOf(false)
+    /** The crop's shape while dragging it. */
+    var aspect: CropAspect by mutableStateOf(CropAspect.Original)
+
+    val open: AdjustOpen? get() = (app.mode as? RenderMode.Adjusting)?.open
+    val render: String? get() = open?.render
+    val status: AdjustStatus? get() = open?.status
+    val value: AdjustValue? get() = open?.status?.value
+    val before: PanePicture? get() = open?.before?.shown?.picture
+
+    /** `change` to what is open, letting go of the overlay and Before it no longer holds. */
+    private fun whileOpen(change: (AdjustOpen) -> AdjustOpen) {
+        val was = open ?: return
+        app.whileAdjusting(change)
+        val now = open ?: return
+        letGo(was, now)
+    }
+
+    private fun letGo(was: AdjustOpen, now: AdjustOpen?) {
+        val bitmap = was.overlay?.bitmap
+        if (bitmap != null && bitmap !== now?.overlay?.bitmap) previews.retire(bitmap)
+        for (left in was.before.held) {
+            if (now?.before?.held.orEmpty().none { it === left }) left.picture.release()
+        }
+    }
+
+    // ------------------------------------------------------------ the session
+
+    /** The session, its updates read on the main thread in order; the app's going away and the device's heat told. */
+    fun start(engine: Engine) {
+        if (session != null) return
+        session = engine.adjustSession(reports, app.displaySide)
+        app.launch {
+            while (true) {
+                reports.signal.receive()
+                while (true) take(reports.next() ?: break)
+            }
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onStop(owner: LifecycleOwner) = away()
+                override fun onStart(owner: LifecycleOwner) = back()
+            },
+        )
+        val power = app.context.getSystemService(PowerManager::class.java)
+        if (power != null) {
+            power.addThermalStatusListener(app.context.mainExecutor) { thermalChanged(it) }
+            thermalChanged(power.currentThermalStatus)
+        }
+    }
+
+    private suspend fun take(report: AdjustReport) {
+        when (report) {
+            AdjustReport.State -> refresh()
+            is AdjustReport.Preview -> {
+                if (open == null) return report.preview.destroy()
+                val copied = try {
+                    previews.copy(report.preview)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    stateLog.error { "adjust: a preview couldn't be read: ${e.message}" }
+                    null
+                }
+                val bitmap = copied ?: return
+                if (open == null) return previews.retire(bitmap)
+                whileOpen { it.copy(overlay = AdjustOverlay(bitmap, report.covers), histogram = report.histogram) }
+                app.viewer.on(ViewEvent.Previewed)
+            }
+            is AdjustReport.Settled -> {
+                if (open?.render != report.render) return report.picture.destroy()
+                val pane = PanePicture.of(Pictured(report.picture, report.image))
+                whileOpen { it.copy(histogram = report.histogram, overlay = null) }
+                if (pane != null) app.adjustSettled(report.render, pane)
+                app.viewer.on(ViewEvent.Settled)
+            }
+            is AdjustReport.Counted -> if (open?.render == report.render) whileOpen { it.copy(histogram = report.histogram) }
+            is AdjustReport.Closed -> app.adjustClosed(report.render, report.redraw)
+            is AdjustReport.Rewritten -> {
+                unrewritten.remove(report.render)
+                app.history.thumbnailRewritten(report.render)
+            }
+            is AdjustReport.Notice -> notice = report.message
+        }
+    }
+
+    /** The session's status, Before drawn again on a turn or flip. */
+    private fun refresh() {
+        val session = session ?: return
+        val open = open ?: return
+        val status = session.status()
+        if (status != null && status.renderId != open.render) return
+        whileOpen { it.copy(status = status, panel = it.panel ?: session.panel()) }
+        if (status != null) lastReframe = status.value.reframe()
+        (status?.phase as? AdjustPhase.Failed)?.let { stateLog.debug { "adjust: failed: ${it.message}" } }
+        // The view as last told, now in the stored pixels of this value's turn.
+        viewArgs?.invoke()
+        askBefore()
+    }
+
+    // ------------------------------------------------------------ open and close
+
+    /** Adjust render `render` of `result`. Another mode must be closed first. */
+    fun open(result: StackResult, render: String) {
+        val session = session
+        if (session == null || app.mode != RenderMode.Viewing) {
+            stateLog.debug { "adjust: not opened: ${if (session == null) "no session" else "another mode"}" }
+            return
+        }
+        try {
+            session.open(result, render)
+        } catch (e: EngineException) {
+            stateLog.info { "adjust: open refused: ${e.message}" }
+            app.report(e)
+            return
+        }
+        toldView = null
+        viewArgs = null
+        lastReframe = null
+        eyedropping = false
+        previews.reopen()
+        app.setMode(RenderMode.Adjusting(AdjustOpen(render, result, result.reframe())))
+        refresh()
+    }
+
+    /** Leave Adjust, a change in progress committed: the mode goes at once, `adjustClosed` once its write is in. */
+    fun close() {
+        val open = open ?: return
+        // Changed: its thumbnail is drawn again, asked again if refused.
+        if ((open.status?.undo ?: 0u) > 0u) unrewritten += open.render
+        session?.leave()
+        app.setMode(RenderMode.Viewing)
+        letGo(open, null)
+        previews.close()
+        eyedropping = false
+        notice = null
+    }
+
+    // ------------------------------------------------------------ changes
+
+    fun set(slider: Slider, value: Double) = session?.setSlider(slider, value)
+    fun setReframe(reframe: Reframe) = session?.setReframe(reframe)
+
+    /** The change ends: written and undoable if the value moved. */
+    fun commit() = session?.commit()
+    fun undo() = session?.undo()
+    fun redo() = session?.redo()
+    fun reset(slider: Slider) = session?.reset(slider)
+    fun resetAll() = session?.resetAll()
+    fun paste(copied: AdjustValue) = session?.paste(copied)
+    fun retry() = session?.retry()
+
+    /** White balance from the stored pixel under `x`, `y` (fractions of the uncropped picture as shown, `size`). */
+    fun eyedrop(x: Float, y: Float, size: IntSize): Boolean {
+        val open = open ?: return false
+        val reframe = open.status?.value?.reframe() ?: return false
+        val pixel = framing(open.result, reframe).use {
+            it.storedPixel(PicturePoint(x.toDouble() * size.width, y.toDouble() * size.height))
+        } ?: return false
+        session?.eyedrop(pixel.x.toDouble() + 0.5, pixel.y.toDouble() + 0.5)
+        eyedropping = false
+        return true
+    }
+
+    /**
+     * The viewer's picture at `placement` (whole, uncropped, in a pane of
+     * `width` × `height`), within `window` if cropped: told in stored
+     * pixels, for the next preview.
+     */
+    fun viewChanged(placement: Placement, width: Float, height: Float, window: IntRect?, size: IntSize) {
+        viewArgs = { viewChanged(placement, width, height, window, size) }
+        val session = session ?: return
+        val open = open ?: return
+        val reframe = open.status?.value?.reframe() ?: return
+        var x0 = maxOf(-placement.left / placement.scale, 0f)
+        var y0 = maxOf(-placement.top / placement.scale, 0f)
+        var x1 = minOf((width - placement.left) / placement.scale, size.width.toFloat())
+        var y1 = minOf((height - placement.top) / placement.scale, size.height.toFloat())
+        if (window != null) {
+            x0 = maxOf(x0, window.left.toFloat())
+            y0 = maxOf(y0, window.top.toFloat())
+            x1 = minOf(x1, window.right.toFloat())
+            y1 = minOf(y1, window.bottom.toFloat())
+        }
+        if (x1 <= x0 || y1 <= y0) return
+        val stored = open.result.width().toDouble() to open.result.height().toDouble()
+        val corners = framing(open.result, reframe).use { f ->
+            listOf(x0 to y0, x1 to y0, x0 to y1, x1 to y1).map { (x, y) -> f.toStored(PicturePoint(x.toDouble(), y.toDouble())) }
+        }
+        val sx0 = maxOf(corners.minOf { it.x }, 0.0)
+        val sy0 = maxOf(corners.minOf { it.y }, 0.0)
+        val sx1 = minOf(corners.maxOf { it.x }, stored.first)
+        val sy1 = minOf(corners.maxOf { it.y }, stored.second)
+        if (sx1 <= sx0 || sy1 <= sy0) return
+        val left = floor(sx0)
+        val top = floor(sy0)
+        val region = PictureRegion(
+            left.toUInt(),
+            top.toUInt(),
+            ceil(sx1 - left).toUInt(),
+            ceil(sy1 - top).toUInt(),
+        )
+        val zoom = placement.scale
+        val last = toldView
+        if (last != null && last.second == region && abs(last.first - zoom) < 0.001f) return
+        toldView = zoom to region
+        session.view(zoom, region)
+    }
+
+    /** Before held up: drawn as Adjust opens and on each turn or flip. */
+    private fun askBefore() {
+        val open = open ?: return
+        val reframe = open.status?.value?.reframe() ?: return
+        val current = open.before.asked ?: open.before.shown?.let { BeforeAsked(it.request, it.turn, it.flip) }
+        if (current != null && current.turn == reframe.turn && current.flip == reframe.flip) return
+        val session = session ?: return
+        val asked = BeforeAsked(beforeLoad.ticket(), reframe.turn, reframe.flip)
+        val (result, id) = open.result to open.render
+        whileOpen { it.copy(before = it.before.asking(asked) { false }) }
+        stateLog.debug { "adjust: Before asked ${asked.ticket.number}" }
+        beforeLoad.load(
+            asked,
+            latest = { this.open?.takeIf { it.render == id }?.before ?: Latest.None },
+            set = { state -> whileOpen { it.copy(before = state) } },
+            release = { it.picture.release() },
+        ) {
+            val whole = Reframe(null, asked.flip, asked.turn)
+            val pictured = Request().ask { session.before(it, result, id, whole, app.displaySide) }
+            PanePicture.of(pictured)?.let { BeforeMade(asked.ticket, it, asked.turn, asked.flip) }
+        }
+    }
+
+    // ------------------------------------------------------------ away and back
+
+    /** To the background: a drag ends and keeps its write; the GPU copies go until `back`. */
+    fun away() {
+        session?.away()
+    }
+
+    /** In front again: the copies are made again, and thumbnails the background refused are drawn again. */
+    fun back() {
+        session?.back()
+        val engine = app.engine ?: return
+        for (id in unrewritten.toList()) {
+            app.launch {
+                val written = try {
+                    engine.rewriteThumbnail(id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: EngineException) {
+                    false
+                }
+                if (!written) return@launch
+                unrewritten.remove(id)
+                app.history.thumbnailRewritten(id)
+            }
+        }
+    }
+
+    /** Memory is short (ADR-153): moderate frees the preview's copies, critical goes away until `back`. */
+    fun shed(level: MemoryShed) {
+        session?.shed(level)
+    }
+
+    /** The render's stored pixels changed (its paint): drawn again. */
+    fun storedChanged() {
+        session?.storedChanged()
+    }
+
+    /** Severe or worse: a drag's ticks at fit draw smaller. */
+    private fun thermalChanged(status: Int) {
+        session?.setHot(status >= PowerManager.THERMAL_STATUS_SEVERE)
+    }
+
+    companion object {
+        /** How `result`'s uncropped panes show it under `reframe`. */
+        fun framing(result: StackResult, reframe: Reframe) =
+            PaneFraming(result.width(), result.height(), reframe, Pane.UNCROPPED)
+    }
+}
+
+/** What the session said, in order. */
+private sealed interface AdjustReport {
+    /** Only that it changed: the model reads the status then. */
+    data object State : AdjustReport
+    class Preview(val preview: AdjustPreview, val covers: IntRect, val histogram: AdjustHistogram) : AdjustReport
+    class Settled(val render: String, val image: DisplayImage, val picture: Picture, val histogram: AdjustHistogram) :
+        AdjustReport
+    class Counted(val render: String, val histogram: AdjustHistogram) : AdjustReport
+    class Closed(val render: String, val redraw: Boolean) : AdjustReport
+    class Rewritten(val render: String) : AdjustReport
+    class Notice(val message: String) : AdjustReport
+}
+
+/**
+ * The session's updates, on the engine's threads, queued in order for the
+ * main thread. A preview queued behind another still waiting replaces it,
+ * which is let go of, so a slow screen doesn't hold buffers back.
+ */
+private class AdjustReports : AdjustObserver {
+    private val queue = ArrayDeque<AdjustReport>()
+    /** Something is queued. */
+    val signal = Channel<Unit>(Channel.CONFLATED)
+
+    fun next(): AdjustReport? = synchronized(queue) { queue.pollFirst() }
+
+    private fun send(report: AdjustReport) {
+        synchronized(queue) {
+            val last = queue.peekLast()
+            if (report is AdjustReport.Preview && last is AdjustReport.Preview) {
+                queue.pollLast()
+                last.preview.destroy()
+            }
+            queue.addLast(report)
+        }
+        signal.trySend(Unit)
+    }
+
+    override fun stateChanged() = send(AdjustReport.State)
+
+    override fun previewed(preview: AdjustPreview, histogram: AdjustHistogram) = overlay(preview, histogram)
+
+    override fun onScreen(preview: AdjustPreview, histogram: AdjustHistogram) = overlay(preview, histogram)
+
+    private fun overlay(preview: AdjustPreview, histogram: AdjustHistogram) {
+        val c = preview.covers()
+        val covers = IntRect(c.x.toInt(), c.y.toInt(), (c.x + c.width).toInt(), (c.y + c.height).toInt())
+        send(AdjustReport.Preview(preview, covers, histogram))
+    }
+
+    override fun settled(renderId: String, image: DisplayImage, picture: Picture, histogram: AdjustHistogram) =
+        send(AdjustReport.Settled(renderId, image, picture, histogram))
+
+    override fun counted(renderId: String, histogram: AdjustHistogram) = send(AdjustReport.Counted(renderId, histogram))
+
+    override fun closed(renderId: String, redraw: Boolean) = send(AdjustReport.Closed(renderId, redraw))
+
+    override fun rewritten(renderId: String) = send(AdjustReport.Rewritten(renderId))
+
+    override fun notice(message: String) = send(AdjustReport.Notice(message))
+}

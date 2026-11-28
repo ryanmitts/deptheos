@@ -10,6 +10,7 @@ import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.ask
 import com.deptheos.app.ui.viewer.PanePicture
 import kotlinx.coroutines.CancellationException
+import uniffi.deptheos_ffi.AdjustView
 import uniffi.deptheos_ffi.CompareWith
 import uniffi.deptheos_ffi.ContributionToggle
 import uniffi.deptheos_ffi.EngineException
@@ -18,6 +19,7 @@ import uniffi.deptheos_ffi.FramePick
 import uniffi.deptheos_ffi.Look
 import uniffi.deptheos_ffi.MapBack
 import uniffi.deptheos_ffi.Overlay
+import uniffi.deptheos_ffi.Pane
 import uniffi.deptheos_ffi.PictureOf
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.StackResult
@@ -55,6 +57,12 @@ class ViewerModel(private val app: AppModel) {
         private set
     /** Contribution's toggle over the frame on screen; none with no frame on screen. */
     var contribution: ContributionToggle? by mutableStateOf(null)
+        private set
+    /** In Adjust, what it shows: its tool, a drag's preview, Before held; none outside it. */
+    var adjustView: AdjustView? by mutableStateOf(null)
+        private set
+    /** What the result's pane draws: reframed, uncropped with the crop marked, or stored (ADR-171). */
+    var pane: Pane by mutableStateOf(Pane.RESULT)
         private set
     private var selection: Selection? by mutableStateOf(null)
     /** What is read of the result shown, once as it lands. */
@@ -124,6 +132,8 @@ class ViewerModel(private val app: AppModel) {
         val answer = control.on(event)
         for (action in answer.actions) if (action is ViewAction.Show) setSelected(action.path)
         setState(answer.now, answer.contribution)
+        adjustView = answer.adjust
+        pane = answer.pane
         for (action in answer.actions) {
             when (action) {
                 is ViewAction.Light -> light(action.frame, action.token)

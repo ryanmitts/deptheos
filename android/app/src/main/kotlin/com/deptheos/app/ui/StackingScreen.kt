@@ -62,6 +62,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
+import com.deptheos.app.model.RenderMode
 import com.deptheos.app.model.StackingState
 import com.deptheos.app.model.canStack
 import com.deptheos.app.model.cancelStack
@@ -70,6 +71,8 @@ import com.deptheos.app.model.showLibrary
 import com.deptheos.app.model.stack
 import com.deptheos.app.model.stackName
 import com.deptheos.app.model.viewerSubtitle
+import com.deptheos.app.ui.adjust.AdjustButton
+import com.deptheos.app.ui.adjust.AdjustScreen
 import com.deptheos.app.ui.viewer.Viewer
 import com.deptheos.app.ui.viewer.ViewerDeck
 import uniffi.deptheos_ffi.StackPhase
@@ -85,6 +88,7 @@ import uniffi.deptheos_ffi.StackPhase
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StackingScreen(model: AppModel) {
+    if (model.mode is RenderMode.Adjusting) return AdjustScreen(model)
     BackHandler { model.showLibrary() }
     val stacking = model.running.stack
     val controls = model.panel != Panel.PhotoOnly
@@ -129,6 +133,7 @@ fun StackingScreen(model: AppModel) {
                     },
                     actions = {
                         SheetButtons(model)
+                        AdjustButton(model)
                         ExportButton(model)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.4f)),

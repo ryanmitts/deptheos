@@ -52,6 +52,13 @@ Android differs from iOS where those rules touch the platform. An activity is to
 - **Memory pressure** (`engine/MemoryPressure.kt`) sheds the engine first (`shedMemory`), then the app, as iOS's (ADR-164): the window hidden or memory getting short trims the Library's thumbnails to those in view; memory short or the process in the system's background list, or any shed while a stack runs, also lets go of the viewer's pictures while the Library is over them, made again when Stacking shows.
 - **Backup takes the preferences, and a transfer to a new phone the Library too** (`res/xml/data_extraction_rules.xml`): the cloud backup's quota is far under a Library's size, and going over it stops the whole backup. Left out everywhere: Imports (copies of frames that are in Photos or Files too, as on iOS), the folders' mirrors (links to one launch's descriptors), the cache and Recently Deleted (as on iOS, ADR-170). With minSdk 33 the older `fullBackupContent` rules, read only before Android 12, are left out.
 
+### Adjust
+
+- **Adjust is a mode over Stacking, as on iOS (ADR-171)**: `RenderMode.Adjusting` holds what it shows (`AdjustOpen`), changed only by `AdjustModel` through `AppModel.whileAdjusting`, and the session (ADR-153) decides every rule. Its screen takes Stacking's place, the deck under the photo in a window taller than wide and in a column beside it otherwise; system Back is Done.
+- **The crop is a window of the picture**: `TiledPicture` fits and zooms only the window, the rest clipped, in the viewer and in Adjust, wherever the view's pane is the result.
+- **A preview reaches a bitmap in one copy** (ADR-139). A settled picture becomes the photo's, its result kept and its zoom too.
+- **The background and the heat**: the process going to the background is Adjust's away and coming back its back (`ProcessLifecycleOwner`); a thermal status of severe or worse is the session's hot.
+
 ## Alternatives considered
 
 ### A cross-platform UI shared with iOS
@@ -85,4 +92,5 @@ Simpler, but it doubles the space a large bracket takes and loses reading in pla
 - `android/app/src/main/kotlin/com/deptheos/app/model/LibraryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/HistoryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelDeleted.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/engine/Requests.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/Blocking.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/AppLog.kt`.
 - Work that outlasts the screen, memory and backup: `android/app/src/main/kotlin/com/deptheos/app/model/ContinuedWork.kt`, `android/app/src/main/kotlin/com/deptheos/app/ContinuedWorkService.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/MemoryPressure.kt`, `android/app/src/main/res/xml/data_extraction_rules.xml`.
+- Adjust: `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelAdjust.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/adjust/AdjustScreen.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/viewer/TiledPicture.kt`.
 - Frames: `android/app/src/main/kotlin/com/deptheos/app/model/Bookmarks.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/FileSource.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppFiles.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelAdding.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelFiles.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/FramesModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/AddFrames.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/FramesList.kt`, `android/app/src/main/kotlin/com/deptheos/app/settings/FoldersPage.kt`.

@@ -177,7 +177,7 @@ class FramesModel(private val model: AppModel) {
             if (thumbs[file] != null || unavailable[file] != null) continue
             val job = model.launch {
                 val read = Blocking.run(urgent = false) {
-                    val bitmap = thumbnail(file)
+                    val bitmap = readThumbnail(file)
                     bitmap to (if (bitmap == null) stamp(file) else null)
                 }
                 // Its row gone meanwhile: nothing applied.
@@ -203,7 +203,7 @@ class FramesModel(private val model: AppModel) {
         /** About the list's 36 dp at the densest screens. */
         private const val SIDE = 160
 
-        private fun thumbnail(path: String): Bitmap? = try {
+        private fun readThumbnail(path: String): Bitmap? = try {
             ThumbnailUtils.createImageThumbnail(File(path), Size(SIDE, SIDE), null)
         } catch (e: IOException) {
             null

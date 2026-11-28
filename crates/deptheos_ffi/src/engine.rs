@@ -13,8 +13,7 @@ use deptheos_app::preferences::AlignmentPreferences;
 use deptheos_app::runs::session::Progress;
 use deptheos_app::words::ios::Line;
 use deptheos_app::{
-    CompletedStack, Engine as AppEngine, Explain, Platform, RawBackend, SessionOptions,
-    Words as AppWords,
+    CompletedStack, Engine as AppEngine, Explain, RawBackend, SessionOptions, Words as AppWords,
 };
 
 use crate::request::{Ask, on_pool, on_store, on_thread};

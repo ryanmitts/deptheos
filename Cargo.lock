@@ -1840,6 +1840,7 @@ dependencies = [
  "deptheos_render",
  "fast_image_resize",
  "futures",
+ "half",
  "image",
  "tempfile",
  "thiserror 2.0.21",

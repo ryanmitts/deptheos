@@ -7,7 +7,7 @@ use deptheos_app::engine::work::{self, Lane};
 use deptheos_app::frames::folder::{self, Source};
 use deptheos_app::runs::batch::sources::Sources;
 use deptheos_app::runs::batch::{self, Input, Split};
-use deptheos_app::{Platform, RawBackend, Words as AppWords};
+use deptheos_app::{RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
 use crate::{ListInfo, Request, Result, Told, Words};

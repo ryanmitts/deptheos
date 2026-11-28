@@ -37,6 +37,7 @@ encase = { version = "0.10", features = ["glam"] }
 # ShaderType for — a newer glam is a different crate to the trait system.
 glam = "0.29"
 bytemuck = "1.21"
+half = "2.7"
 # No default features here, so `deptheos_aligner` does not pull in the
 # image codecs; every crate that decodes or encodes asks for the formats
 # Deptheos reads and writes (JPEG, PNG, TIFF) and rayon, never the

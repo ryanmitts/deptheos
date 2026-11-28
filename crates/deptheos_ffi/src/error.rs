@@ -3,7 +3,7 @@
 
 use deptheos_app::library::history::{RenderId, StackId};
 use deptheos_app::words::ios::Line;
-use deptheos_app::{Explain, Explanation, ExplanationKind, Platform, Words as AppWords};
+use deptheos_app::{Explain, Explanation, ExplanationKind, Words as AppWords};
 
 /// What a call tells the app went wrong. `Failed`'s message is what the
 /// user reads: full sentences in the app's language

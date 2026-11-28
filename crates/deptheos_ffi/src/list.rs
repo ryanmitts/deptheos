@@ -9,7 +9,7 @@ use deptheos_app::frames::folder::{self, Source};
 use deptheos_app::frames::list::add;
 use deptheos_app::frames::list::{Expanded, List};
 use deptheos_app::library::history::StackId;
-use deptheos_app::{Explain, Platform, RawBackend, Words as AppWords};
+use deptheos_app::{Explain, RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
 use crate::{Request, Result, Words, shown};

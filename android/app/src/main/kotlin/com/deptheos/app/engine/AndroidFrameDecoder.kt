@@ -102,7 +102,7 @@ private class StandardFrame(
             val facts = FileFacts.read(file)
             when {
                 facts.format == FileFacts.Format.TIFF ->
-                    throw EngineException.Failed("$name: TIFF isn't read on Android")
+                    throw EngineException.Failed("$name: a TIFF named as another kind of image")
                 facts.truncated -> throw EngineException.Failed("$name: ends before its picture does")
             }
             // High precision decodes to half floats; everything else to 8 bits.

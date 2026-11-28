@@ -80,10 +80,13 @@ notify=android.permission.POST_NOTIFICATIONS
 allowed=$("$adb" shell dumpsys package "$package" | grep -c "$notify: granted=true" || true)
 "$adb" shell pm grant "$package" "$notify"
 "$adb" logcat -c
+# Read as it comes: a long run outgrows the phone's log buffer.
+"$adb" logcat -s Deptheos >"$out/log.txt" &
+logcat=$!
 status=0
 "$adb" shell am instrument -w -r -e e2e "$device" -e class "$package.EndToEndTest" \
     "$package.test/$package.E2ERunner" >"$out/instrument.txt" || status=$?
-"$adb" logcat -d -s Deptheos >"$out/log.txt" || true
+kill "$logcat" 2>/dev/null || true
 "$adb" exec-out run-as "$package" tar -cf - -C cache/e2e/exports . | tar -xf - -C "$out/exports"
 # The run's frames and Library go; the phone's own Library stays.
 "$adb" shell run-as "$package" rm -rf cache/e2e files/E2E || true

@@ -6,9 +6,14 @@ import com.deptheos.app.engine.Blocking
 import java.io.File
 import java.io.IOException
 import org.json.JSONObject
+import uniffi.deptheos_ffi.AdjustPhase
 import uniffi.deptheos_ffi.Algorithm
 import uniffi.deptheos_ffi.ExportFormat
+import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.ListInfo
+import uniffi.deptheos_ffi.Rect
+import uniffi.deptheos_ffi.Reframe
+import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.WorkingInfo
 import uniffi.deptheos_ffi.algorithmRanges
 import uniffi.deptheos_ffi.listAdd
@@ -30,6 +35,8 @@ private val log = AppLog("files")
  * - `exports`: the Export sheet gains Save to Test Folder, writing the
  *   export there with a note of what was asked (`e2e-check notes` reads
  *   them).
+ * - The case's adjustments and reframe are set once Adjust is first
+ *   ready (`adjust`), standing in for setting each slider by hand.
  */
 object E2E {
     /** A run: the case as `e2e-check case NAME --android` gives it (JSON). */
@@ -56,6 +63,55 @@ object E2E {
             )
             "wavelet" -> Algorithm.Wavelet(value("denoise", ranges.denoise.defaultValue), 0u)
             else -> Algorithm.Pyramid(value("smoothness", ranges.smoothness.defaultValue))
+        }
+    }
+
+    /** Whether the case's adjustments were set: once a run. */
+    private var adjusted = false
+
+    /** The case has adjustments or a reframe to set. */
+    val adjusts: Boolean get() = run?.case?.let { !it.isNull("adjust") || !it.isNull("reframe") } == true
+
+    /**
+     * Each of the case's sliders set and committed, then its reframe, the
+     * first time Adjust is ready: as `e2e.toml` writes them, each slider
+     * by its key, the crop in the stored picture's pixels, the turn in
+     * degrees (`CaseReframe::reframe` in `crates/deptheos_e2e/src/cases.rs`).
+     */
+    fun adjust(model: AdjustModel) {
+        val case = run?.case ?: return
+        if (adjusted || model.status?.phase !is AdjustPhase.Ready) return
+        val sliders = model.open?.panel?.groups?.flatMap { it.sliders } ?: return
+        adjusted = true
+        log.info { "e2e: adjusting as the case says" }
+        case.optJSONObject("adjust")?.let { values ->
+            for (key in values.keys()) {
+                if (values.isNull(key)) continue
+                val name = if (key == "kelvin") "temperature" else key.replace("_", "")
+                val info = sliders.firstOrNull { it.slider.name.replace("_", "").lowercase() == name }
+                if (info == null) {
+                    log.error { "e2e: no slider $key" }
+                    continue
+                }
+                model.set(info.slider, values.getDouble(key))
+                model.commit()
+            }
+        }
+        case.optJSONObject("reframe")?.let { reframe ->
+            val crop = reframe.optJSONArray("crop")?.takeIf { it.length() == 4 }?.let { c ->
+                Rect(c.getLong(0).toUInt(), c.getLong(1).toUInt(), c.getLong(2).toUInt(), c.getLong(3).toUInt())
+            }
+            var quarter = reframe.optInt("turn") / 90 % 4
+            var flip = Flip.NONE
+            when (reframe.optString("flip")) {
+                "horizontal" -> flip = Flip.HORIZONTAL
+                "vertical" -> {
+                    flip = Flip.HORIZONTAL
+                    quarter = (quarter + 2) % 4
+                }
+            }
+            model.setReframe(Reframe(crop, flip, Turn.entries[quarter]))
+            model.commit()
         }
     }
 

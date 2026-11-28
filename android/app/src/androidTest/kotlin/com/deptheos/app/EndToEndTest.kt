@@ -1,6 +1,7 @@
 package com.deptheos.app
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -21,14 +22,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.deptheos_ffi.ExportFormat
+import uniffi.deptheos_ffi.ExportSpace
 import uniffi.deptheos_ffi.exportFormatLabel
 
 /**
  * End to end on Android, as iOS's `EndToEndTests`: the app, driven as a
  * user would, takes real frames to exported files as an `e2e.toml` case
- * says: the case's method and settings, Stack, each export through the
- * Export sheet, then, if the case paints, a drag in Retouch and a TIFF
- * export.
+ * says: the case's method and settings, Stack, its adjustments, each
+ * export through the Export sheet, then, if the case paints, a drag in
+ * Retouch and a TIFF export.
  *
  * Run by `script/e2e-android.sh CASE`, which hands the run over through
  * `E2ERunner` and checks the exports with `e2e-check`.
@@ -52,7 +54,7 @@ class EndToEndTest {
             // Stacked, and saved as render #1.
             waitFor(hasText("#1"), "render #1", LONG_MS)
 
-            require(case.isNull("adjust") && case.isNull("reframe")) { "adjust and reframe: not on Android yet" }
+            if (E2E.adjusts) adjust()
             val exports = case.getJSONArray("exports").let { a -> List(a.length()) { a.getString(it) } }
             for (export in exports) exportAs(export, case)
             if (!case.optBoolean("paint")) return
@@ -91,10 +93,23 @@ class EndToEndTest {
             "dng" -> ExportFormat.DNG
             else -> error("export $export")
         }
-        require(format == ExportFormat.DNG || case.isNull("space")) { "space: not on Android yet" }
         val sixteen = parts.getOrNull(1) == "16"
         click(hasTestTag("export"), "Export…", 30_000)
         click(hasText(exportFormatLabel(format)), "$format in Format", 30_000)
+        // The space, before the bits: ProPhoto holds them at 16.
+        if (format != ExportFormat.DNG && !case.isNull("space")) {
+            val space = when (val key = case.getString("space")) {
+                "srgb" -> ExportSpace.SRGB
+                "display-p3" -> ExportSpace.DISPLAY_P3
+                "adobe-rgb" -> ExportSpace.ADOBE_RGB
+                "prophoto" -> ExportSpace.PRO_PHOTO
+                else -> error("space $key")
+            }
+            val name = words.exportSpaceLabel(space)
+            // Shown once the sheet has read that the render is adjusted.
+            click(hasTestTag("export-space"), "the Export sheet's Color", 30_000)
+            click(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton), "$name in Color", 10_000)
+        }
         // 16 Bits, where the format and the stack leave it to choose.
         val bits = hasTestTag("export-16") and isEnabled()
         if (compose.onAllNodes(bits).fetchSemanticsNodes().isNotEmpty()) {
@@ -105,11 +120,31 @@ class EndToEndTest {
         compose.waitUntil(LONG_MS) { compose.onAllNodes(hasTestTag("export-test-folder")).fetchSemanticsNodes().isEmpty() }
     }
 
+    /** Adjust: the case's sliders and reframe set by the app's hook as it opens (`E2E.adjust`), then Done once saved. */
+    private fun adjust() {
+        click(hasTestTag("adjust"), "Adjust", 30_000)
+        waitFor(hasContentDescription(context.getString(R.string.adjust_undo)) and isEnabled(), "Undo after the adjustments", LONG_MS)
+        // Settled and saved before Done.
+        Thread.sleep(5_000)
+        click(hasTestTag("adjust-done"), "Done", 30_000)
+        compose.waitUntil(LONG_MS) { compose.onAllNodes(hasTestTag("adjust-done")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private val model get() = (context.applicationContext as DeptheosApp).model
+
+    private val words get() = model.words ?: error("no engine")
+
     private fun isOn() = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
 
+    /** Wait for `matcher`, failing at once if the app shows an error alert instead. */
     private fun waitFor(matcher: SemanticsMatcher, what: String, timeout: Long) {
         try {
-            compose.waitUntil(timeout) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(timeout) {
+                model.error?.let { throw AssertionError("waiting for $what: ${it.title}: ${it.text}") }
+                compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: AssertionError) {
+            throw e
         } catch (e: Throwable) {
             throw AssertionError("$what didn't come in ${timeout / 1000} s", e)
         }

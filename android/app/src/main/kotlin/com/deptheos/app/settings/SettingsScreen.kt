@@ -247,6 +247,7 @@ internal fun <T> ChoiceRow(
     options: List<T>,
     selected: T,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     label: (T) -> String,
     onPick: (T) -> Unit,
 ) {
@@ -259,7 +260,7 @@ internal fun <T> ChoiceRow(
                 help?.let { Text(it) }
             }
         },
-        modifier = Modifier.clickable(enabled = enabled, role = Role.DropdownList) { choosing = true },
+        modifier = modifier.clickable(enabled = enabled, role = Role.DropdownList) { choosing = true },
     )
     if (choosing) {
         AlertDialog(

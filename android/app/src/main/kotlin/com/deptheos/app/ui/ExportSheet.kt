@@ -162,6 +162,7 @@ private fun Options(sheet: ExportSheetModel, words: Words) {
             words.exportSpaceProphotoNote(),
             sheet.spaces,
             sheet.spaceWritten,
+            modifier = Modifier.testTag("export-space"),
             // The engine's name for the space.
             label = { words.exportSpaceLabel(it) },
         ) { sheet.pickSpace(it) }

@@ -42,12 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.E2E
 import com.deptheos.app.model.adjustTitle
 import com.deptheos.app.model.canAdjust
 import com.deptheos.app.model.copyAdjustments
@@ -68,6 +70,12 @@ import kotlinx.coroutines.delay
 fun AdjustScreen(model: AppModel) {
     BackHandler { model.stopAdjusting() }
     val adjust = model.adjust
+    // The end-to-end test's sliders, once Adjust is ready (`E2E.kt`).
+    if (E2E.adjusts) {
+        val phase = adjust.status?.phase
+        val panel = adjust.open?.panel != null
+        LaunchedEffect(phase, panel) { E2E.adjust(adjust) }
+    }
     // Adjust is dark, as Stacking is.
     MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
@@ -184,7 +192,7 @@ private fun AdjustBar(model: AppModel, column: Boolean) {
                     )
                 }
             }
-            FilledTonalButton(onClick = { model.stopAdjusting() }, Modifier.padding(horizontal = 8.dp)) {
+            FilledTonalButton(onClick = { model.stopAdjusting() }, Modifier.padding(horizontal = 8.dp).testTag("adjust-done")) {
                 Text(stringResource(R.string.adjust_done))
             }
         },
@@ -211,7 +219,7 @@ private const val NOTICE_MS = 4000L
 /** Stacking's bar: Adjust on the render shown. */
 @Composable
 internal fun AdjustButton(model: AppModel) {
-    IconButton(onClick = { model.startAdjusting() }, enabled = model.canAdjust) {
+    IconButton(onClick = { model.startAdjusting() }, enabled = model.canAdjust, modifier = Modifier.testTag("adjust")) {
         Icon(painterResource(R.drawable.ic_adjust), stringResource(R.string.adjust_button))
     }
 }

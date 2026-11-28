@@ -91,9 +91,10 @@ internal suspend fun AppModel.picture(result: StackResult): PanePicture? {
 /**
  * A photo made and never shown, or shown no longer: its picture goes, and
  * its result unless the photo shown now holds it (its picture drawn again
- * by Adjust or swapped for the painted one).
+ * by Adjust or swapped for the painted one) or the Export sheet does.
  */
 internal fun AppModel.letGo(photo: Photo) {
-    if (!isSaving(photo.result) && this.photo.held.none { it.result === photo.result }) photo.result.destroy()
+    val kept = isSaving(photo.result) || isExporting(photo.result) || this.photo.held.any { it.result === photo.result }
+    if (!kept) photo.result.destroy()
     photo.picture.release()
 }

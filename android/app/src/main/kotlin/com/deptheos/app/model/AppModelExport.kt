@@ -43,7 +43,8 @@ import uniffi.deptheos_ffi.exportSpaceForFormat
 /**
  * What an Export sheet writes: a render's result. `owned` when the sheet
  * loaded it (the Library's Export…) and lets go of it as it closes; else
- * it is Stacking's photo's.
+ * it is Stacking's photo's, and the sheet lets go of it as it closes only
+ * if the photo shown no longer holds it.
  */
 class ExportTarget(val result: StackResult, val renderId: String, internal val owned: Boolean)
 
@@ -510,7 +511,9 @@ class ExportSheetModel internal constructor(
             // The copy ends on its own, then deletes the file.
             is Send.Copying, Send.Idle, Send.Closed -> Unit
         }
-        if (target.owned) target.result.destroy()
+        // Stacking's photo may have moved on while the sheet was open (Adjust's close reads the render again).
+        val held = !target.owned && (model.photo.held.any { it.result === target.result } || model.isSaving(target.result))
+        if (!held) target.result.destroy()
     }
 
     private fun discard(file: File) {

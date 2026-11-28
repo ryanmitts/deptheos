@@ -418,6 +418,10 @@ class AppModel(internal val context: Context) {
     internal fun isSaving(result: StackResult): Boolean =
         (running.stack?.stage as? StackingState.Stage.Saving)?.made === result
 
+    /** `result` is the open Export sheet's, which lets go of it as it closes. */
+    internal fun isExporting(result: StackResult): Boolean =
+        (presented as? Presented.Export)?.sheet?.target?.result === result
+
     /** Its settings filled where it has none, the other methods' values kept (`MethodValues`). */
     internal fun setWorking(to: WorkingInfo) {
         val listed = workingState.value.list

@@ -56,8 +56,12 @@ fn every_decoder_reads_through_the_hosts_descriptor() {
 
     // The engine's decoders.
     for name in ["chart-p3.jpg", "chart-16.tif", "chart-16.png"] {
-        let loaded =
-            deptheos_core::io::load_frame(&frame(name), FileCache::Use, CameraRaw::LibRaw, Target::Own);
+        let loaded = deptheos_core::io::load_frame(
+            &frame(name),
+            FileCache::Use,
+            CameraRaw::LibRaw,
+            Target::Own,
+        );
         assert!(loaded.is_ok(), "{name}: {:?}", loaded.err());
         assert!(opened(name) > 0, "{name}: not through the host");
     }

@@ -1241,9 +1241,9 @@ struct Source {
 
 impl Source {
     fn open(path: &Path) -> Result<Self> {
-        let hosted = deptheos_open::hosted(path).transpose().map_err(|e| {
-            read_failed(path, Cause::Other { code: 0, message: e.to_string() })
-        })?;
+        let hosted = deptheos_open::hosted(path)
+            .transpose()
+            .map_err(|e| read_failed(path, Cause::Other { code: 0, message: e.to_string() }))?;
         Ok(Self { path: c_path(path)?, hosted })
     }
 

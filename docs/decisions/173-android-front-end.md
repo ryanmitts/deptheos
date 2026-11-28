@@ -31,7 +31,7 @@ Android differs from iOS where those rules touch the platform. An activity is to
 - **Cancel is explicit**, as on iOS: UniFFI's Kotlin side frees the Rust future when a coroutine is canceled, which drops the wait but not the work. `Request.ask` (`engine/Requests.kt`) wraps each call and cancels its `Request` when the coroutine is canceled, so a load left behind, a composable leaving or the model canceling a job stops the engine's work.
 - **A Library write is never canceled.** Writes run under `NonCancellable` and take no `Request`; a stack's run is `Request.lasting`.
 - **Observers deliver through one conflated `Channel` each**, read on the main thread (`StackNews`): progress and the live map keep the newest only, and the run's end is its call's return.
-- **The app's own blocking work goes through `Blocking`** (`engine/Blocking.kt`): two small pools, interactive and background, of threads with the engine's 8 MiB stack. No `GlobalScope`, no `Dispatchers.IO` and no thread of the app's own outside it.
+- **The app's own blocking work goes through `Blocking`** (`engine/Blocking.kt`): two small pools, interactive and background, of threads with the engine's 8 MiB stack. No `GlobalScope`, no `Dispatchers.IO` and no thread of the app's own outside it, but the camera's focus peaking (below), whose GL context can't move between threads.
 
 ### Storage
 
@@ -58,6 +58,12 @@ Android differs from iOS where those rules touch the platform. An activity is to
 - **The crop is a window of the picture**: `TiledPicture` fits and zooms only the window, the rest clipped, in the viewer and in Adjust, wherever the view's pane is the result.
 - **A preview reaches a bitmap in one copy** (ADR-139). A settled picture becomes the photo's, its result kept and its zoom too.
 - **The background and the heat**: the process going to the background is Adjust's away and coming back its back (`ProcessLifecycleOwner`); a thermal status of severe or worse is the session's hot.
+
+### The camera
+
+- **Take Burst is on Camera2** (`camera/`, `model/AppModelCamera.kt`), as iOS's bursts (ADR-162): a bracket steps `LENS_FOCUS_DISTANCE` from closest focus out, one photo per settled step, which CameraX doesn't expose; a sweep holds focus while the shutter is held. Exposure and white balance lock for a burst. JPEG, HEIC and RAW (DNG through `DngCreator`) where the camera offers them.
+- **Focus peaking runs on GLES compute shaders** on one thread of its own, `camera-peaking` (`camera/FocusPeaking.kt`): iOS's thresholds need each frame's mean and variance, which a runtime shader can't reduce to. Camera2's own callbacks run on the main thread, and frames are written through `Blocking`.
+- **A burst's photos go into the app's Captures**, not Imports: they are the frames' only copy. Storage counts them and sweeps those no stack uses, as it does Imports, since nothing else on Android reaches that folder. The camera's preview feeds a texture the model owns, so a burst outlasts its activity.
 
 ## Alternatives considered
 
@@ -92,5 +98,6 @@ Simpler, but it doubles the space a large bracket takes and loses reading in pla
 - `android/app/src/main/kotlin/com/deptheos/app/model/LibraryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/HistoryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelDeleted.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/engine/Requests.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/Blocking.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/AppLog.kt`.
 - Work that outlasts the screen, memory and backup: `android/app/src/main/kotlin/com/deptheos/app/model/ContinuedWork.kt`, `android/app/src/main/kotlin/com/deptheos/app/ContinuedWorkService.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/MemoryPressure.kt`, `android/app/src/main/res/xml/data_extraction_rules.xml`.
+- Camera: `android/app/src/main/kotlin/com/deptheos/app/camera/CameraController.kt`, `android/app/src/main/kotlin/com/deptheos/app/camera/CameraBurst.kt`, `android/app/src/main/kotlin/com/deptheos/app/camera/FocusPeaking.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelCamera.kt`.
 - Adjust: `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelAdjust.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/adjust/AdjustScreen.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/viewer/TiledPicture.kt`.
 - Frames: `android/app/src/main/kotlin/com/deptheos/app/model/Bookmarks.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/FileSource.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppFiles.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelAdding.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelFiles.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/FramesModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/AddFrames.kt`, `android/app/src/main/kotlin/com/deptheos/app/ui/FramesList.kt`, `android/app/src/main/kotlin/com/deptheos/app/settings/FoldersPage.kt`.

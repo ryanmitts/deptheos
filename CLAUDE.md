@@ -140,7 +140,7 @@ request: check after every `await`, before changing anything.
   `Request.ask` (`engine/Requests.kt`), which cancels its `Request` with its
   coroutine; a Library write runs `NonCancellable`. The app's own blocking
   work goes through `Blocking` (`engine/Blocking.kt`); no `GlobalScope` or
-  `Dispatchers.IO`. Observers are one conflated `Channel` each, read on the
+  `Dispatchers.IO`, and no thread of its own but the camera's peaking. Observers are one conflated `Channel` each, read on the
   main thread (ADR-173).
 
 ## Logs

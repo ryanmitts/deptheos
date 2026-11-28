@@ -246,6 +246,11 @@ ios-layout device="iPad Pro 13-inch (M5)":
 android-engine:
     PROFILE=dev android/build-engine.sh
 
+# The engine on a connected phone through the Kotlin bindings: start, then stack the hornet sample
+[group('android')]
+android-test: android-engine
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:connectedDebugAndroidTest
+
 # ---------------------------------------------------------------- release
 
 # The workspace version

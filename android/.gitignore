@@ -1,3 +1,9 @@
 # Build outputs of build-engine.sh.
 app/src/main/jniLibs/
 app/src/main/kotlin/uniffi/
+# Gradle's own.
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties

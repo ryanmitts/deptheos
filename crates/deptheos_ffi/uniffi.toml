@@ -4,3 +4,9 @@
 [bindings.kotlin]
 android = true
 android_cleaner = true
+
+# Names Kotlin's own types already hold: AutoCloseable's close() and
+# Throwable's message.
+[bindings.kotlin.rename]
+"PaintSession.close" = "finish"
+"EngineError.Failed.message" = "reason"

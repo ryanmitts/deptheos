@@ -8,7 +8,7 @@
 #import deptheos::warp::{WarpParams, warp_lanczos, footprint_weight}
 #import deptheos::color::linear_to_srgb3
 #import deptheos::metric::{BlurParams, gaussian_weight}
-#import deptheos::laplacian::{gaussian_tap, gaussian_upsample, focus_metric}
+#import deptheos::laplacian::{GAUSSIAN, gaussian_upsample, focus_metric}
 #import deptheos::accum::{FinishParams, finish_rgb}
 
 // =============================================================================
@@ -78,9 +78,9 @@ fn downsample(
     var sum = vec4f(0.0);
     for (var j: i32 = -2; j <= 2; j++) {
         let row = u32(c.y + j) * DS_TILE;
-        let wy = gaussian_tap(j);
+        let wy = GAUSSIAN[j + 2];
         for (var i: i32 = -2; i <= 2; i++) {
-            sum += ds_tile[row + u32(c.x + i)] * (wy * gaussian_tap(i));
+            sum += ds_tile[row + u32(c.x + i)] * (wy * GAUSSIAN[i + 2]);
         }
     }
 
@@ -495,7 +495,7 @@ fn prior_downsample(@builtin(global_invocation_id) gid: vec3u) {
     for (var j: i32 = -2; j <= 2; j++) {
         for (var i: i32 = -2; i <= 2; i++) {
             let p = clamp(2 * vec2i(gid.xy) + vec2i(i, j), vec2i(0), src_max);
-            sum += textureLoad(prior_src, vec2u(p), 0).r * gaussian_tap(i) * gaussian_tap(j);
+            sum += textureLoad(prior_src, vec2u(p), 0).r * GAUSSIAN[i + 2] * GAUSSIAN[j + 2];
         }
     }
     textureStore(prior_dst, gid.xy, vec4f(sum, 0.0, 0.0, 0.0));

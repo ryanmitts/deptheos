@@ -6,12 +6,8 @@
 
 #import deptheos::metric::DARK_FLOOR
 
-// Separable 5-tap binomial Gaussian, [1 4 6 4 1] / 16: tap `i` of −2…2.
-// Selected, not read from an array by a variable index, which Adreno's
-// compiler gets wrong.
-fn gaussian_tap(i: i32) -> f32 {
-    return select(select(0.0625, 0.25, abs(i) == 1), 0.375, i == 0);
-}
+// Separable 5-tap binomial Gaussian, [1 4 6 4 1] / 16.
+const GAUSSIAN: array<f32, 5> = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
 
 // Burt & Adelson's EXPAND: only taps on even fine positions exist in the
 // coarse level, and per axis they sum to 0.5, so the result is scaled by 4.
@@ -35,12 +31,14 @@ fn gaussian_upsample(gid: vec2u, coarse: texture_2d<f32>) -> vec4f {
 }
 
 // EXPAND's weight of coarse tap `i` (0…2) along an axis: (1, 6, 1) / 16 at
-// an even fine position, (0, 4, 4) / 16 at an odd one.
+// an even fine position, (0, 4, 4) / 16 at an odd one. Read from GAUSSIAN
+// by index, not from a function's array chosen in a branch, which Adreno's
+// compiler gets wrong (ADR-110).
 fn parity_weight(odd: bool, i: i32) -> f32 {
     if (odd) {
-        return select(gaussian_tap(2 * i - 3), 0.0, i == 0);
+        return select(GAUSSIAN[max(2 * i - 1, 0)], 0.0, i == 0);
     }
-    return gaussian_tap(2 * i - 2);
+    return GAUSSIAN[2 * i];
 }
 
 // The focus metric: the mean per-channel relative Laplacian

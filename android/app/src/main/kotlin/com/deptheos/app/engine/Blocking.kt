@@ -5,6 +5,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -24,6 +26,9 @@ object Blocking {
     /** `work` on a lane; a canceled caller stops waiting, not the work. */
     suspend fun <T> run(urgent: Boolean = true, work: () -> T): T =
         withContext(if (urgent) interactive else background) { work() }
+
+    /** A scope on the background lane, for a library that runs its own coroutines (DataStore). */
+    fun backgroundScope(): CoroutineScope = CoroutineScope(SupervisorJob() + background)
 
     private fun lane(name: String, threads: Int, priority: Int): CoroutineDispatcher {
         val count = AtomicInteger()

@@ -26,10 +26,14 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig.DEBUG: Crash on Purpose in debug builds only.
+        buildConfig = true
     }
 
     // The engine's samples, unpacked before a copy (`copy_sample`).
     sourceSets["main"].assets.directories.add("../../samples")
+    // The license and notices About Deptheos shows (`licenses` below).
+    sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("generated/licenses").get().asFile.path)
 
     // libdeptheos_ffi.so is stripped by android/build-engine.sh.
     packaging {
@@ -55,6 +59,13 @@ val buildEngine by tasks.registering(Exec::class) {
 }
 tasks.named("preBuild") { dependsOn(buildEngine) }
 
+// The repository's LICENSE.md and THIRD_PARTY_NOTICES.txt, as assets.
+val licenses by tasks.registering(Copy::class) {
+    from(rootDir.parentFile.resolve("LICENSE.md"), rootDir.parentFile.resolve("THIRD_PARTY_NOTICES.txt"))
+    into(layout.buildDirectory.dir("generated/licenses"))
+}
+tasks.named("preBuild") { dependsOn(licenses) }
+
 dependencies {
     // The generated bindings call JNA, coroutines and AndroidX annotations.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
@@ -68,6 +79,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-process:2.11.1")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     androidTestImplementation("androidx.test:runner:1.7.0")

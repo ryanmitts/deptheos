@@ -11,6 +11,7 @@ import com.deptheos.app.R
 import com.deptheos.app.engine.AndroidFrameDecoder
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.ask
+import com.deptheos.app.settings.AppPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -75,6 +76,8 @@ data class ErrorMessage(val title: String?, val text: String)
 class AppModel(internal val context: Context) {
     internal val scope: CoroutineScope = MainScope()
     val files = AppFiles(context)
+    /** Read at launch, before the engine starts. */
+    val preferences = AppPreferences(context)
 
     val history = HistoryModel(this)
     val library = LibraryModel(this)
@@ -158,6 +161,7 @@ class AppModel(internal val context: Context) {
         scope.launch {
             try {
                 AppLog.install(context)
+                preferences.load()
                 // The language of the engine's sentences: English (ADR-161).
                 val engine = Engine.start(AndroidFrameDecoder(), files.library.path, files.app.path, "en")
                 setEngineState(EngineState.Ready(engine, engine.words()))

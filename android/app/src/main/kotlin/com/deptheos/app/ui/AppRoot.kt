@@ -43,6 +43,7 @@ import com.deptheos.app.model.Presented
 import com.deptheos.app.model.SLIDE_MS
 import com.deptheos.app.model.Screen
 import com.deptheos.app.model.renameStack
+import com.deptheos.app.settings.SettingsScreen
 
 /** The window: the engine's start, then the screen up, what is presented over it, and the error alert. */
 @Composable

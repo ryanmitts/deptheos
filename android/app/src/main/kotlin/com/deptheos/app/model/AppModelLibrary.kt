@@ -2,6 +2,8 @@ package com.deptheos.app.model
 
 import com.deptheos.app.R
 import java.io.File
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import uniffi.deptheos_ffi.RenderInfo
 
 // The Library's writes as they change the screen: a delete moves what it
@@ -65,4 +67,33 @@ fun AppModel.renameStack(stack: String, name: String) {
 
 fun AppModel.togglePicked(render: RenderInfo) {
     launch { history.togglePicked(render) }
+}
+
+/**
+ * Delete the whole Library (Settings asks first): every stack and the
+ * working version, which an empty stack replaces; settings stay, and so
+ * do the frames. Never canceled. What went wrong, if not all went.
+ */
+suspend fun AppModel.deleteLibrary(): String? = withContext(NonCancellable) {
+    val engine = engine ?: return@withContext null
+    if (busy) return@withContext null
+    val fresh = newWorking()
+    appLog.info { "deleting the Library: ${history.renders.size} renders, ${history.failures.size} failed stacks" }
+    val failure = try {
+        engine.deleteLibrary()
+        null
+    } catch (e: Exception) {
+        message(e)
+    }
+    // As at a first launch, whatever stayed: what did is listed again.
+    generation += 1
+    setPhoto(Latest.None)
+    history.libraryDeleted()
+    library.setSelecting(LibrarySelecting.Off)
+    // Recently Deleted went with it: nothing is left to undo.
+    setDeleteUndo(DeleteUndo.None)
+    setWorking(fresh)
+    keepWorking()
+    history.refresh()
+    failure
 }

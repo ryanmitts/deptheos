@@ -45,3 +45,4 @@ Grid search's limits would then be per stack and count as edits, so changing a p
 - `crates/deptheos_gpui/src/prefs.rs`, `crates/deptheos_gpui/src/prefs_window.rs`.
 - `crates/deptheos_ffi/src/preferences.rs`, `crates/deptheos_ffi/src/engine.rs`.
 - iOS: `ios/DeptheosMobile/Model/AppPreferences.swift`, shown in `ios/DeptheosMobile/Views/SettingsSheet.swift`.
+- Android: `android/app/src/main/kotlin/com/deptheos/app/settings/AppPreferences.kt` (DataStore, under iOS's keys), shown in `android/app/src/main/kotlin/com/deptheos/app/settings/PreferencePages.kt`.

@@ -182,6 +182,16 @@ class HistoryModel(private val app: AppModel) {
         return Deletion(emptyList(), renderIds, deleted.records) to deleted.base
     }
 
+    /** After `AppModel.deleteLibrary`: nothing here until `refresh` lists what stayed. */
+    fun libraryDeleted() {
+        setRenders(emptyList())
+        setFailures(emptyList())
+        unstacked = emptyList()
+        deleted = emptyList()
+        sizes = emptyMap()
+        apply(thumbs.cleared())
+    }
+
     /** A blank name goes back to its folder's. */
     suspend fun renameStack(stack: String, name: String) {
         val trimmed = name.trim().ifEmpty { null }

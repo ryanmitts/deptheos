@@ -11,7 +11,6 @@ import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.RenderMade
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.WorkingInfo
-import uniffi.deptheos_ffi.defaultPreferences
 import uniffi.deptheos_ffi.listAdd
 import uniffi.deptheos_ffi.newStackId
 import uniffi.deptheos_ffi.sampleFolder
@@ -101,7 +100,7 @@ fun AppModel.stack() {
                 )
             }
         }
-        val alignment = defaultPreferences().alignment
+        val alignment = preferences.alignment
         val made = try {
             request.ask { engine.stack(stacked, settings, alignment, AppModel.LIVE_SIDE, it, news) }
         } catch (e: EngineException.Canceled) {

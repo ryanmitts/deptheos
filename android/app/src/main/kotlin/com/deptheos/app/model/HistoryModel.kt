@@ -1,5 +1,6 @@
 package com.deptheos.app.model
 
+import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
@@ -118,7 +119,7 @@ class HistoryModel(private val app: AppModel) {
         } else if (read == Read.UNREAD) {
             log.error { "the history could not be read" }
         }
-        app.ask { engine, request -> engine.renderSizes(request) }?.let { sizes = it }
+        measure()
         refreshUnstacked()
         refreshDeleted()
     }
@@ -137,6 +138,12 @@ class HistoryModel(private val app: AppModel) {
         setRenders(renders + render)
         setFailures(failures.filter { it.stack != render.stack })
         unstacked = unstacked.filter { it.stack != render.stack }
+        // Its size, so the count line keeps the Library's total.
+        app.scope.launch { measure() }
+    }
+
+    private suspend fun measure() {
+        app.ask { engine, request -> engine.renderSizes(request) }?.let { sizes = it }
     }
 
     /**

@@ -66,9 +66,9 @@ enum OpenMp {
     /// GCC's libgomp on Linux, which ships with GCC. Clang there would need
     /// LLVM's libomp, so a clang build stays on one core.
     Gomp,
-    /// The NDK's static `libomp.a`, linked into the one native library.
-    NdkStatic,
-    /// None: Apple, and Linux with clang.
+    /// None: Apple, Linux with clang, and Android, where the NDK's static
+    /// libomp crashes in LibRaw's `omp critical` on a second read, once the
+    /// thread that first used it has exited.
     Off,
 }
 
@@ -80,8 +80,6 @@ impl OpenMp {
             Self::Msvc
         } else if os == "linux" && compiler.is_like_gnu() {
             Self::Gomp
-        } else if os == "android" {
-            Self::NdkStatic
         } else {
             Self::Off
         }
@@ -90,7 +88,7 @@ impl OpenMp {
     fn compile_flag(self) -> Option<&'static str> {
         match self {
             Self::Msvc => Some("/openmp"),
-            Self::Gomp | Self::NdkStatic => Some("-fopenmp"),
+            Self::Gomp => Some("-fopenmp"),
             Self::Off => None,
         }
     }
@@ -99,26 +97,9 @@ impl OpenMp {
     fn link(self) {
         match self {
             Self::Gomp => println!("cargo:rustc-link-lib=gomp"),
-            Self::NdkStatic => {
-                let lib = ndk_libomp(&cc::Build::new().cpp(true).get_compiler());
-                println!("cargo:rustc-link-search=native={}", lib.parent().unwrap().display());
-                println!("cargo:rustc-link-lib=static=omp");
-            }
             Self::Msvc | Self::Off => {}
         }
     }
-}
-
-/// The NDK's `libomp.a` for the target, which its clang knows the path of.
-fn ndk_libomp(compiler: &cc::Tool) -> PathBuf {
-    let out = compiler
-        .to_command()
-        .arg("-print-file-name=libomp.a")
-        .output()
-        .expect("the NDK's clang runs");
-    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    assert!(path.is_absolute() && path.is_file(), "the NDK has no libomp.a: {}", path.display());
-    path
 }
 
 /// Whose code a build compiles, which decides its warnings

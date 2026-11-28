@@ -1,8 +1,7 @@
 package com.deptheos.app.model
 
 import android.graphics.Bitmap
-import com.deptheos.app.engine.Blocking
-import com.deptheos.app.engine.toBitmap
+import com.deptheos.app.ui.viewer.PanePicture
 import kotlinx.coroutines.CompletableDeferred
 import uniffi.deptheos_ffi.PictureOf
 import uniffi.deptheos_ffi.StackResult
@@ -20,10 +19,11 @@ sealed interface PhotoOf {
 
 /** What Stacking's photo shows, once its picture has landed. */
 sealed interface Photo : LoadMade {
-    val bitmap: Bitmap
+    /** What the viewer draws (ADR-164), let go of with the photo (`AppModel.setPhoto`). */
+    val picture: PanePicture
 
     /** A frame of the working version, before its stack has a render. */
-    data class Frame(override val request: Ticket, val path: String, override val bitmap: Bitmap) : Photo {
+    data class Frame(override val request: Ticket, val path: String, override val picture: PanePicture) : Photo {
         override val loadName get() = "a frame"
     }
 
@@ -32,7 +32,7 @@ sealed interface Photo : LoadMade {
         override val request: Ticket,
         val render: String,
         val result: StackResult,
-        override val bitmap: Bitmap,
+        override val picture: PanePicture,
     ) : Photo {
         override val loadName get() = "render $render"
     }
@@ -41,7 +41,10 @@ sealed interface Photo : LoadMade {
 /** The render on screen, if a render is. */
 val AppModel.shownRender: String? get() = (photo.shown as? Photo.Result)?.render
 
-/** While a stack's open has its picture on the way: its thumbnail; never once a picture shows. */
+/**
+ * While a stack's open has its picture on the way: its thumbnail, a plain
+ * bitmap at fit; never once a picture shows.
+ */
 val AppModel.standIn: Bitmap?
     get() = if (photo.shown == null) ((opening as? Opening.Of)?.target as? Opening.Target.Stack)?.landing?.standIn else null
 
@@ -58,7 +61,7 @@ internal suspend fun AppModel.showPhoto(of: PhotoOf, keeps: (Photo) -> Boolean =
         asked,
         latest = { photo },
         set = ::setPhoto,
-        release = { (it as? Photo.Result)?.result?.destroy() },
+        release = ::letGo,
         landed = { done.complete(it) },
         ended = { done.complete(null) },
     ) { makePhoto(asked) }
@@ -79,36 +82,37 @@ private suspend fun AppModel.makePhoto(asked: PhotoAsk): Photo? {
             val pictured = ask { engine, request ->
                 engine.framePicture(request, of.path, settings.rawDecoder, displaySide)
             }
-            // The tiled viewer's pyramid isn't used at fit.
-            pictured?.picture?.destroy()
-            val bitmap = pictured?.base?.let { Blocking.run { it.toBitmap() } }
-            bitmap?.let { Photo.Frame(asked.ticket, of.path, it) }
+            pictured?.let { PanePicture.of(it) }?.let { Photo.Frame(asked.ticket, of.path, it) }
         }
         is PhotoOf.Render -> {
             val result = ask { engine, request -> engine.loadRender(request, of.id) } ?: return null
-            val bitmap = try {
+            val picture = try {
                 if (current()) picture(result) else null
             } catch (e: Throwable) {
                 result.destroy()
                 throw e
             }
-            if (bitmap == null) {
+            if (picture == null) {
                 result.destroy()
                 return null
             }
-            Photo.Result(asked.ticket, of.id, result, bitmap)
+            Photo.Result(asked.ticket, of.id, result, picture)
         }
     }
 }
 
 /**
- * `result`'s picture at the screen's size, as a bitmap in its color
- * space (`engine/Pictures.kt`). The one place a result becomes what
- * Stacking draws.
+ * `result`'s picture, its base at the screen's size in its color space
+ * (`engine/Pictures.kt`) and its tiles for the zoom. The one place a
+ * result becomes what Stacking draws.
  */
-internal suspend fun AppModel.picture(result: StackResult): Bitmap? {
+internal suspend fun AppModel.picture(result: StackResult): PanePicture? {
     val pictured = ask { _, request -> result.picture(request, PictureOf.Display, displaySide) }
-    // The tiled viewer's pyramid isn't used at fit.
-    pictured?.picture?.destroy()
-    return pictured?.base?.let { Blocking.run { it.toBitmap() } }
+    return pictured?.let { PanePicture.of(it) }
+}
+
+/** A photo made and never shown, or shown no longer: its result and picture go. */
+internal fun AppModel.letGo(photo: Photo) {
+    if (photo is Photo.Result && !isSaving(photo.result)) photo.result.destroy()
+    photo.picture.release()
 }

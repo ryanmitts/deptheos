@@ -27,6 +27,13 @@ object Blocking {
     suspend fun <T> run(urgent: Boolean = true, work: () -> T): T =
         withContext(if (urgent) interactive else background) { work() }
 
+    /**
+     * An engine call whose result is large (a picture's tiles), awaited on
+     * a lane so the bridge copies it out there, not on the main thread.
+     */
+    suspend fun <T> await(urgent: Boolean = true, call: suspend () -> T): T =
+        withContext(if (urgent) interactive else background) { call() }
+
     /** A scope on the background lane, for a library that runs its own coroutines (DataStore). */
     fun backgroundScope(): CoroutineScope = CoroutineScope(SupervisorJob() + background)
 

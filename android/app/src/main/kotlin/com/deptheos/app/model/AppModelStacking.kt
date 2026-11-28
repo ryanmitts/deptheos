@@ -139,9 +139,9 @@ fun AppModel.stack() {
             setWorking(working.copy(base = render.id))
             keepWorking()
             // Landing here, the new render replaces any load on its way.
-            val bitmap = picture(made)
-            if (bitmap != null) {
-                setPhoto(Latest.Loaded(Photo.Result(photoLoads.ticket(), render.id, made, bitmap)))
+            val picture = picture(made)
+            if (picture != null) {
+                setPhoto(Latest.Loaded(Photo.Result(photoLoads.ticket(), render.id, made, picture)))
             } else {
                 made.destroy()
             }

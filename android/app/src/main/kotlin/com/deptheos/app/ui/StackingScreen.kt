@@ -1,5 +1,8 @@
 package com.deptheos.app.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -12,11 +15,19 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,17 +43,28 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Latest
@@ -55,6 +77,8 @@ import com.deptheos.app.model.showLibrary
 import com.deptheos.app.model.stack
 import com.deptheos.app.model.stackName
 import com.deptheos.app.model.standIn
+import com.deptheos.app.ui.viewer.PanePicture
+import com.deptheos.app.ui.viewer.TiledPicture
 import uniffi.deptheos_ffi.StackPhase
 
 /**
@@ -72,19 +96,35 @@ fun StackingScreen(model: AppModel) {
     // Stacking is dark in its own views, not the window's.
     MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
+            // What the bars cover: the photo fits between them, and zoomed in drags clear of them.
+            // Measured while they show, so hiding them doesn't refit the photo.
+            var topBar by remember { mutableIntStateOf(0) }
+            var bottomBar by remember { mutableIntStateOf(0) }
+            val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
+            val direction = LocalLayoutDirection.current
+            val clear = with(LocalDensity.current) {
+                PaddingValues(
+                    start = sides.calculateStartPadding(direction),
+                    top = topBar.toDp(),
+                    end = sides.calculateEndPadding(direction),
+                    bottom = bottomBar.toDp(),
+                )
+            }
             val live = stacking?.takeIf { !it.isSaving }?.liveMap
-            val bitmap = live ?: model.photo.shown?.bitmap ?: model.standIn
+            val picture = model.photo.shown?.picture
+            val standIn = model.standIn
             Box(
                 Modifier
                     .fillMaxSize()
                     .clickable(remember { MutableInteractionSource() }, indication = null) { model.toggleControls() },
             ) {
-                if (bitmap != null) {
-                    StackingPhoto(bitmap)
-                } else if (model.photo is Latest.Loading) {
-                    CircularProgressIndicator(Modifier.align(Alignment.Center))
-                } else if (model.rows.isEmpty()) {
-                    Text(stringResource(R.string.no_frames), Modifier.align(Alignment.Center), color = Color.White)
+                when {
+                    live != null -> AtFit(live, clear)
+                    picture != null -> StackingPhoto(model, picture, clear)
+                    standIn != null -> AtFit(standIn, clear)
+                    model.photo is Latest.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    model.rows.isEmpty() ->
+                        Text(stringResource(R.string.no_frames), Modifier.align(Alignment.Center), color = Color.White)
                 }
             }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
@@ -96,6 +136,7 @@ fun StackingScreen(model: AppModel) {
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.4f)),
+                    modifier = Modifier.onSizeChanged { if (controls) topBar = it.height },
                 )
             }
             AnimatedVisibility(
@@ -104,26 +145,66 @@ fun StackingScreen(model: AppModel) {
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
-                Surface(Modifier.fillMaxWidth(), color = Color.Black.copy(alpha = 0.6f)) {
+                Surface(
+                    Modifier.fillMaxWidth().onSizeChanged { if (controls) bottomBar = it.height },
+                    color = Color.Black.copy(alpha = 0.6f),
+                ) {
                     Box(Modifier.navigationBarsPadding().padding(16.dp)) {
                         if (stacking != null) StackProgressRow(model, stacking) else StackRow(model)
                     }
                 }
             }
         }
+        SystemBars(shown = controls)
         StackingSheet(model)
     }
 }
 
-/** The photo at fit: what the tiled, zoomable viewer draws in its place. */
+/**
+ * The photo, through the tiled, zoomable viewer (`TiledPicture`), fitted
+ * between the bars; a tap hides or shows the controls.
+ */
 @Composable
-private fun StackingPhoto(bitmap: Bitmap) {
+private fun StackingPhoto(model: AppModel, picture: PanePicture, clear: PaddingValues) {
+    TiledPicture(
+        picture,
+        model.viewerZoom,
+        Modifier.fillMaxSize(),
+        fitInsets = clear,
+        onTap = { model.toggleControls() },
+    )
+}
+
+/** A plain bitmap at fit between the bars: the live map, or a thumbnail standing in. */
+@Composable
+private fun AtFit(bitmap: Bitmap, clear: PaddingValues) {
     Image(
         bitmap.asImageBitmap(),
         contentDescription = null,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(clear),
         contentScale = ContentScale.Fit,
     )
+}
+
+/** The status and navigation bars, hidden with the controls; a swipe from an edge shows them a while. */
+@Composable
+private fun SystemBars(shown: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, shown) {
+        val window = view.context.activity()?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (bars != null) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (shown) bars.show(WindowInsetsCompat.Type.systemBars()) else bars.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+private tailrec fun Context.activity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
 }
 
 /** Frames and Stack Settings, each opening its sheet, then Stack with how many frames it stacks. */

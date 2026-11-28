@@ -12,6 +12,7 @@ import com.deptheos.app.engine.AndroidFrameDecoder
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.ask
 import com.deptheos.app.settings.AppPreferences
+import com.deptheos.app.ui.viewer.ViewerZoom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,6 +29,7 @@ import uniffi.deptheos_ffi.ListRow
 import uniffi.deptheos_ffi.RawBackend
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.Source
+import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.StackSettings
 import uniffi.deptheos_ffi.WorkingInfo
 import uniffi.deptheos_ffi.Words
@@ -116,6 +118,9 @@ class AppModel(internal val context: Context) {
 
     /** Every photo load, one at a time, the newest only. */
     internal val photoLoads = LatestLoad("photo", scope, cancelsOvertaken = true)
+
+    /** The viewer's zoom, kept across a configuration change. */
+    val viewerZoom = ViewerZoom()
 
     /** The error alert, until dismissed. */
     var error: ErrorMessage? by mutableStateOf(null)
@@ -336,17 +341,19 @@ class AppModel(internal val context: Context) {
         deleteUndoState.value = to
     }
 
-    /** The photo, letting go of each result it no longer holds (ADR-164). */
+    /** The photo, letting go of each result and picture it no longer holds (ADR-164). */
     internal fun setPhoto(to: Latest<PhotoAsk, Photo>) {
         val was = photo
         if (was.logName != to.logName) stateLog.debug { "photo: ${was.logName} → ${to.logName}" }
         photoState.value = to
-        val kept = to.held.mapNotNull { (it as? Photo.Result)?.result }
-        val saving = ((running as? Running.Stacking)?.stack?.stage as? StackingState.Stage.Saving)?.made
-        for (left in was.held.mapNotNull { (it as? Photo.Result)?.result }) {
-            if (kept.none { it === left } && left !== saving) left.destroy()
+        for (left in was.held) {
+            if (to.held.none { it === left }) letGo(left)
         }
     }
+
+    /** `result` is the one Stack is saving, which it lets go of itself. */
+    internal fun isSaving(result: StackResult): Boolean =
+        ((running as? Running.Stacking)?.stack?.stage as? StackingState.Stage.Saving)?.made === result
 
     internal fun setWorking(to: WorkingInfo) {
         workingState.value = to

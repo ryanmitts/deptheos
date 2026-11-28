@@ -195,6 +195,7 @@ class AppModel(internal val context: Context) {
                 setWorking(saved)
                 history.refresh()
                 findRootsAgain()
+                viewer.foldersOpened()
                 receiveWaitingShares()
             } catch (e: CancellationException) {
                 throw e

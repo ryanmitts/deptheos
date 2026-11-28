@@ -19,7 +19,9 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -53,12 +55,28 @@ object TreeBookmark {
  * under a key of its tree URI, so its path is the same each launch and
  * the engine's root stays where it was.
  */
-class Mirror private constructor(val folder: File, private val held: List<ParcelFileDescriptor>) {
+class Mirror private constructor(
+    val folder: File,
+    private val held: List<ParcelFileDescriptor>,
+    private val links: List<File>,
+    /** The build's order: of two mirrors of one folder, the later one's links are the folder's. */
+    val made: Long,
+) {
     val frames: Int get() = held.size
 
-    /** The links go first, so none outlives its descriptor (whose number the process reuses). */
+    /**
+     * Its own links go first, so none outlives its descriptor (whose
+     * number the process reuses); a later mirror's links in the folder
+     * stay.
+     */
     fun close() {
-        clear(folder)
+        for ((link, descriptor) in links.zip(held)) {
+            try {
+                if (Os.readlink(link.path) == target(descriptor)) Files.deleteIfExists(link.toPath())
+            } catch (e: Exception) {
+                // Gone already, or replaced by a later mirror's build.
+            }
+        }
         for (descriptor in held) {
             try {
                 descriptor.close()
@@ -107,6 +125,7 @@ class Mirror private constructor(val folder: File, private val held: List<Parcel
                 return Outcome.Failed(Why.NOT_MOUNTED)
             }
             val opened = mutableListOf<ParcelFileDescriptor>()
+            val links = mutableListOf<File>()
             try {
                 val name = Documents.describe(context, Documents.treeDocument(tree))?.first ?: return Outcome.Failed(Why.UNREADABLE)
                 val folder = folder(context, tree, name)
@@ -120,7 +139,8 @@ class Mirror private constructor(val folder: File, private val held: List<Parcel
                     val descriptor = context.contentResolver.openFileDescriptor(frame.uri, "r") ?: continue
                     opened += descriptor
                     val link = File(folder, safe(frame.name))
-                    Os.symlink("/proc/self/fd/${descriptor.fd}", link.path)
+                    Os.symlink(target(descriptor), link.path)
+                    links += link
                     if (first == null) first = link
                 }
                 first?.let { link ->
@@ -128,13 +148,17 @@ class Mirror private constructor(val folder: File, private val held: List<Parcel
                     FileInputStream(link).use { it.read() }
                 }
                 log.info { "a folder is read where it is: ${frames.size} frames" }
-                return Outcome.Built(Mirror(folder, opened))
+                return Outcome.Built(Mirror(folder, opened, links, builds.incrementAndGet()))
             } catch (e: Exception) {
                 log.info { "a folder can't be read where it is: ${e.javaClass.simpleName} ${e.message?.let { private(it) }}" }
                 opened.forEach { runCatching { it.close() } }
                 return Outcome.Failed(if (e is SecurityException) Why.NO_PERMISSION else Why.UNREADABLE)
             }
         }
+
+        private val builds = AtomicLong(0)
+
+        private fun target(descriptor: ParcelFileDescriptor) = "/proc/self/fd/${descriptor.fd}"
 
         /** Every mirror left by another launch: its links point at descriptors no longer this process's. */
         fun clearAll(context: Context) {
@@ -184,7 +208,9 @@ class Mirror private constructor(val folder: File, private val held: List<Parcel
  * `OPEN_LIMIT` the least recently used no lease holds are closed. Keyed
  * by tree URI, so a folder picked and a root resolved share one mirror.
  * On the main thread; mirrors are built on `Blocking`, one at a time per
- * folder, so a late build never clears a newer one's links.
+ * folder, leases sharing a build under way. Of two mirrors of a folder
+ * the later one's links are there, and a mirror closing removes only its
+ * own.
  *
  * A root's access:
  *
@@ -211,6 +237,8 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
 
     private val scopes = mutableMapOf<String, Access>()
     private val building = mutableMapOf<String, Mutex>()
+    /** A lease's build under way, by folder, which another lease awaits rather than building again. */
+    private val pending = mutableMapOf<String, Deferred<Mirror.Outcome>>()
     /** Counts leases, to order mirrors by last need. */
     private var clock = 0L
     /** Folders held open, by how many leases hold each. */
@@ -237,19 +265,25 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
             if (open != null) scopes[tree.toString()] = open.copy(used = clock)
             open == null
         }
-        val outcomes = wanted.map { (_, tree) -> scope.async { build(tree) } }.awaitAll()
+        val outcomes = wanted.map { (_, tree) -> pendingBuild(tree) }.awaitAll()
         val resolutions = mutableListOf<BookmarkResolution>()
         wanted.zip(outcomes).forEach { (pair, outcome) ->
             val (root, tree) = pair
             val key = tree.toString()
             when (outcome) {
                 is Mirror.Outcome.Built -> {
-                    if (scopes[key] is Access.Open) {
-                        // Opened by another lease meanwhile: this one is extra.
-                        Blocking.run(urgent = false) { outcome.mirror.close() }
-                    } else {
-                        setAccess(key, Access.Open(outcome.mirror, clock))
-                        resolutions += BookmarkResolution(root.root, outcome.mirror.folder.path, null)
+                    val other = (scopes[key] as? Access.Open)?.mirror
+                    when {
+                        // Built for another lease too, which opened it.
+                        other === outcome.mirror -> Unit
+                        // A later build opened it meanwhile: this one is extra.
+                        other != null && other.made > outcome.mirror.made -> Blocking.run(urgent = false) { outcome.mirror.close() }
+                        else -> {
+                            setAccess(key, Access.Open(outcome.mirror, clock))
+                            resolutions += BookmarkResolution(root.root, outcome.mirror.folder.path, null)
+                            // Built after the one open, so its links are the folder's now.
+                            if (other != null) Blocking.run(urgent = false) { other.close() }
+                        }
                     }
                 }
                 is Mirror.Outcome.Failed -> if (scopes[key] !is Access.Open) setAccess(key, Access.Unreachable(outcome.why))
@@ -314,6 +348,16 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
             val mirror = (access as Access.Open).mirror
             scope.launch { Blocking.run(urgent = false) { mirror.close() } }
         }
+    }
+
+    /** `tree`'s build for a lease: the one under way, or a new one. */
+    private fun pendingBuild(tree: Uri): Deferred<Mirror.Outcome> {
+        val key = tree.toString()
+        pending[key]?.let { return it }
+        val made = scope.async { build(tree) }
+        pending[key] = made
+        made.invokeOnCompletion { if (pending[key] === made) pending.remove(key) }
+        return made
     }
 
     /**

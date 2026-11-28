@@ -98,6 +98,13 @@ class ViewerModel(private val app: AppModel) {
         selection = to
     }
 
+    /** The frames' folders opened at launch, after the first loads: what failed is asked again. */
+    internal fun foldersOpened() {
+        if (frame.latest is Latest.Failed) frame.clear()
+        if (aligned.latest is Latest.Failed) aligned.clear()
+        refresh()
+    }
+
     /** The list changed under the selection: a frame selected among `from` gives way to `to`, or with none to the first included frame. */
     internal fun reselect(from: Collection<String>, to: String?) {
         if (selection?.takeIf { it.stack == app.working.stack }?.path !in from) return

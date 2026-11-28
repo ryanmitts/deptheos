@@ -123,6 +123,7 @@ ios_set = "sim/p3/hornet"
 stack_bits = 8
 method = "wavelet"
 exports = ["jpeg", "tiff-8"]
+on = ["desktop", "ios", "android"]
 
 # One channel, in a gray profile (sips): stacked and exported as stored.
 [[case]]

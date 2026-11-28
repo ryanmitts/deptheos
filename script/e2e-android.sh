@@ -75,6 +75,10 @@ echo "== the frames, to the phone"
 "$adb" shell rm -rf "$staging"
 
 echo "== the test, on $case_name"
+# A stack asks to post its progress the first time: allowed for the run, as the phone had it after.
+notify=android.permission.POST_NOTIFICATIONS
+allowed=$("$adb" shell dumpsys package "$package" | grep -c "$notify: granted=true" || true)
+"$adb" shell pm grant "$package" "$notify"
 "$adb" logcat -c
 status=0
 "$adb" shell am instrument -w -r -e e2e "$device" -e class "$package.EndToEndTest" \
@@ -83,6 +87,7 @@ status=0
 "$adb" exec-out run-as "$package" tar -cf - -C cache/e2e/exports . | tar -xf - -C "$out/exports"
 # The run's frames and Library go; the phone's own Library stays.
 "$adb" shell run-as "$package" rm -rf cache/e2e files/E2E || true
+((allowed > 0)) || "$adb" shell pm revoke "$package" "$notify" || true
 if ((status != 0)) || ! grep -q '^OK (1 test)' "$out/instrument.txt" || grep -q 'AssumptionViolated' "$out/instrument.txt"; then
     grep -E 'INSTRUMENTATION_STATUS: stack=|Error|Exception|FAILURES' "$out/instrument.txt" | head -20 >&2 || true
     echo "the test failed: $out/instrument.txt, the app's log in $out/log.txt" >&2

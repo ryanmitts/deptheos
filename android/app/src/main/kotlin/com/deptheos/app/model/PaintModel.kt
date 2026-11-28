@@ -349,7 +349,7 @@ class PaintModel(private val app: AppModel) {
         leaveWait?.cancel()
         leaveWait = null
         lastLayout = open.view.layout
-        session?.close()
+        session?.finish()
         app.setMode(RenderMode.Viewing)
         // The render's stored pixels changed: Adjust's copies of it are stale.
         if (open.edits > 0) app.adjust.storedChanged()

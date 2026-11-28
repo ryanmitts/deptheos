@@ -9,6 +9,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.deptheos.app.ContinuedWorkService
 import com.deptheos.app.R
 import kotlinx.coroutines.delay
@@ -32,6 +35,7 @@ data class LongWork(
 ) {
     sealed interface Kind {
         data object Stack : Kind
+        data object Batch : Kind
         data class Export(val sheet: ExportSheetModel) : Kind
         /** A run this file has no line for: it is kept alive, with no Cancel. */
         data object Other : Kind
@@ -47,6 +51,7 @@ val AppModel.longWork: LongWork?
     get() {
         val run = running
         if (run is Running.Stacking) return stackWork(run.stack)
+        if (run is Running.Batch) return batchWork(run)
         if (run !is Running.Idle) return LongWork(LongWork.Kind.Other, string(R.string.continued_working), null, null, false)
         val sheet = (presented as? Presented.Export)?.sheet ?: return null
         val title = string(R.string.continued_exporting)
@@ -56,6 +61,13 @@ val AppModel.longWork: LongWork?
             else -> null
         }
     }
+
+/** The batch's name over the engine's "Batch 2 of 14 · …", the whole run's bar; Cancel unless a render is being saved. */
+private fun AppModel.batchWork(run: Running.Batch): LongWork {
+    val saving = run.stack?.stage is StackingState.Stage.Saving
+    val percent = run.fraction?.let { (it.coerceIn(0.0, 1.0) * 100).toInt() }
+    return LongWork(LongWork.Kind.Batch, run.run.title, run.run.progress, percent, !saving)
+}
 
 /** "Aligning and stacking 12 of 66", as Stacking's progress row says it. */
 private fun AppModel.stackWork(stack: StackingState): LongWork {
@@ -222,7 +234,7 @@ class ContinuedWork(private val context: Context, private val model: AppModel) {
         if (!now.cancelable) return
         stateLog.debug { "continued work: Cancel from the notification" }
         when (val kind = now.kind) {
-            LongWork.Kind.Stack -> model.cancelStack()
+            LongWork.Kind.Stack, LongWork.Kind.Batch -> model.cancelStack()
             is LongWork.Kind.Export -> model.exports.close(kind.sheet)
             LongWork.Kind.Other -> Unit
         }
@@ -244,6 +256,11 @@ class ContinuedWork(private val context: Context, private val model: AppModel) {
                 model.cancelStack()
                 model.error = ErrorMessage(null, model.string(R.string.continued_stack_expired))
             }
+            // As iOS: the batch pauses, and goes on once the app is in front again.
+            LongWork.Kind.Batch -> {
+                model.pauseBatch()
+                resumeInFront()
+            }
             is LongWork.Kind.Export -> {
                 model.exports.close(kind.sheet)
                 model.error = ErrorMessage(null, model.string(R.string.continued_export_expired))
@@ -251,6 +268,18 @@ class ContinuedWork(private val context: Context, private val model: AppModel) {
             // A run with no line here goes on without the service.
             LongWork.Kind.Other -> Unit
         }
+    }
+
+    /** A paused batch resumed the next time the app comes to the front. */
+    private fun resumeInFront() {
+        val lifecycle = ProcessLifecycleOwner.get().lifecycle
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                lifecycle.removeObserver(this)
+                stateLog.debug { "continued work: in front again, the batch resumed" }
+                model.resumeBatch()
+            }
+        })
     }
 
     /** The answer to the system's question: granted, the notification shows from now. */

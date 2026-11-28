@@ -503,7 +503,15 @@ private fun BatchCard(model: AppModel, run: LibraryDaySection.Group.BatchRun, co
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text(pluralStringResource(R.plurals.delete_failed_stacks, failed.size, failed.size)) },
+                            text = {
+                                Text(
+                                    if (failed.isEmpty()) {
+                                        stringResource(R.string.delete_failed_stacks_none)
+                                    } else {
+                                        pluralStringResource(R.plurals.delete_failed_stacks, failed.size, failed.size)
+                                    },
+                                )
+                            },
                             enabled = !model.libraryHeld && failed.isNotEmpty(),
                             onClick = {
                                 menu = false

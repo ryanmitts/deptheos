@@ -71,6 +71,8 @@
         <item quantity="one">Delete %1$d Failed Stack</item>
         <item quantity="other">Delete %1$d Failed Stacks</item>
     </plurals>
+    <!-- Batch card menu item, off, when the batch has no failed stacks. -->
+    <string name="delete_failed_stacks_none">Delete Failed Stacks</string>
     <!-- Library button in the Failed filter: moves every failed stack to Recently Deleted. -->
     <string name="delete_all_failed_stacks">Delete All Failed Stacks</string>
     <!-- Batch card menu item: moves every stack the batch made to Recently Deleted. %1$d: how many. -->

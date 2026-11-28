@@ -17,7 +17,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Send Diagnostics…'s zip and the benchmark's JSON, to the share sheet. -->
+        <!-- Send Diagnostics…'s zip, the benchmark's JSON and Export's files, to the share sheet. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

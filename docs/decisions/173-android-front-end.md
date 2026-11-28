@@ -38,6 +38,7 @@ Android differs from iOS where those rules touch the platform. An activity is to
 - **The Library, Imports and the log are in the app's own storage**: the Library under `filesDir`, the log file under the cache's `Logs` (ADR-166). The engine takes `library.lock` there as on every platform (ADR-140).
 - **Frames outside the app come through the Storage Access Framework.** A folder is opened as a document tree whose permission is persisted; its tree URI is the root's bookmark, the app's own opaque bytes (ADR-145). The engine reads a frame through a `/proc/self/fd` path the app opens for it, and frames from a provider that gives no file descriptor, or none that stays valid, are copied into Imports. Removable storage and cloud providers are told apart by the provider's authority.
 - **Photos come through the Photo Picker** and are copied in, as iOS copies from the Photos library.
+- **An export is written into the cache's `Exports`, then handed on**: into MediaStore's Pictures/Deptheos (pending while copied, no permission asked), into a document the system's picker creates, or to the share sheet through the app's FileProvider. The Export sheet's state is the model's (`model/AppModelExport.kt`), so a write outlasts its activity; a file shared stays until the next launch empties `Exports`, since its target may read it after the share sheet returns.
 
 ## Alternatives considered
 

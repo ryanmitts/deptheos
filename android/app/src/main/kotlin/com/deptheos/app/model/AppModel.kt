@@ -83,6 +83,8 @@ class AppModel(internal val context: Context) {
 
     val history = HistoryModel(this)
     val library = LibraryModel(this)
+    /** Export… and its sheet (`AppModelExport.kt`). */
+    val exports = ExportModel(this)
 
     private val engineStateState = mutableStateOf<EngineState>(EngineState.Idle)
     val engineState: EngineState get() = engineStateState.value

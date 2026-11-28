@@ -70,6 +70,7 @@ fun AppRoot(model: AppModel) {
     when (val presented = model.presented) {
         Presented.None -> Unit
         is Presented.RenameStack -> RenameStackDialog(model, presented)
+        is Presented.Export -> ExportSheet(model, presented.sheet)
     }
     ErrorAlert(model)
 }

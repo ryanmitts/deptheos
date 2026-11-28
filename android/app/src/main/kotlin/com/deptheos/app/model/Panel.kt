@@ -22,20 +22,25 @@ sealed interface Screen {
 /**
  * What is presented over the screen, one at a time, each modal.
  *
- * Lifecycle: none, or renaming a stack (its id and the name it starts
- * with). Changed only by `AppModel.present` and `AppModel.dismiss`.
+ * Lifecycle: none, renaming a stack (its id and the name it starts
+ * with), or exporting (the Export sheet's model). Changed only by
+ * `AppModel.present` and `AppModel.dismiss`.
  *
  *     none ──Rename Stack… (a tile's menu)──▶ renameStack(stack)
  *     renameStack ──Rename, Cancel, dismissed──▶ none
+ *     none ──Export… (Stacking's bar, a tile's menu once its render loads)──▶ export(sheet), Stacking's sheet closed
+ *     export ──Close, Back, dragged down, the file saved──▶ none
  */
 sealed interface Presented {
     data object None : Presented
     data class RenameStack(val stack: String, val initial: String) : Presented
+    data class Export(val sheet: ExportSheetModel) : Presented
 
     val logName: String
         get() = when (this) {
             None -> "none"
             is RenameStack -> "rename stack"
+            is Export -> "export"
         }
 }
 

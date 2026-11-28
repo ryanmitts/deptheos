@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the app shares through its FileProvider: Send Diagnostics…'s zip
-     and the benchmark's JSON, each in its own folder of the cache. -->
+<!-- What the app shares through its FileProvider: Send Diagnostics…'s zip,
+     the benchmark's JSON and Export's files, each in its own folder of the cache. -->
 <paths>
     <cache-path name="diagnostics" path="Diagnostics/" />
     <cache-path name="benchmark" path="Benchmark/" />
+    <cache-path name="exports" path="Exports/" />
 </paths>

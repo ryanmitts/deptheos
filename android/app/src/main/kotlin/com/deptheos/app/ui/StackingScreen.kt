@@ -135,6 +135,7 @@ fun StackingScreen(model: AppModel) {
                             Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.back_to_library))
                         }
                     },
+                    actions = { ExportButton(model) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.4f)),
                     modifier = Modifier.onSizeChanged { if (controls) topBar = it.height },
                 )

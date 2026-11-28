@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -109,6 +110,13 @@ private fun StackTile(model: AppModel, tile: LibraryStack, cover: RenderInfo) {
                 close()
                 model.togglePicked(cover)
             }
+            MenuItem(
+                if (numbered) stringResource(R.string.tile_export_number, cover.number.toInt()) else stringResource(R.string.tile_export),
+                R.drawable.ic_upload,
+            ) {
+                close()
+                model.exports.exportRender(cover.id)
+            }
             MenuItem(R.string.tile_rename_stack, R.drawable.ic_edit) {
                 close()
                 model.present(Presented.RenameStack(tile.stack, name))
@@ -147,6 +155,7 @@ private fun StackTile(model: AppModel, tile: LibraryStack, cover: RenderInfo) {
             )
         }
         tile.badge?.let { CountBadge(it, Modifier.align(Alignment.TopEnd)) }
+        if (model.exports.open.isLoading(cover.id)) ExportOpening(Modifier.align(Alignment.Center))
     }
 }
 
@@ -330,6 +339,18 @@ private fun Tile(
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             menu { menuOpen = false }
         }
+    }
+}
+
+/** Over a tile while its render loads for Export. */
+@Composable
+private fun ExportOpening(modifier: Modifier) {
+    val label = stringResource(R.string.tile_opening_to_export)
+    Surface(modifier, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
+        CircularProgressIndicator(
+            Modifier.padding(10.dp).size(24.dp).semantics { contentDescription = label },
+            strokeWidth = 2.dp,
+        )
     }
 }
 

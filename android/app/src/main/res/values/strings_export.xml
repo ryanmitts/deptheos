@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Export: the sheet, its buttons in Stacking and on a Library tile, as the
+     iOS app's. Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- Toolbar button: opens the Export sheet for the result shown. -->
+    <string name="export_button">Export…</string>
+    <!-- Library tile menu item: opens the Export sheet for the stack's one render. -->
+    <string name="tile_export">Export…</string>
+    <!-- Library tile menu item: opens the Export sheet for the render the tile shows. %1$d: its number. -->
+    <string name="tile_export_number">Export #%1$d…</string>
+    <!-- TalkBack label of the spinner on a tile while its render loads for Export. -->
+    <string name="tile_opening_to_export">Opening to export</string>
+    <!-- Title of the Export sheet. -->
+    <string name="export_title">Export</string>
+    <!-- Export sheet: the picker of the file format. -->
+    <string name="export_format">Format</string>
+    <!-- Export sheet: the JPEG quality slider's label. %1$d: the quality, from 1 to 100. -->
+    <string name="export_quality">Quality %1$d</string>
+    <!-- Export sheet: the note shown when DNG is the format. -->
+    <string name="export_dng_note">DNG keeps the linear camera data, with the frames\' camera profile, for your RAW editor to develop.</string>
+    <!-- Export sheet: the picker of the color space an adjusted RAW render is written in. -->
+    <string name="export_color">Color</string>
+    <!-- Export sheet footer: the exported picture's size. %1$s and %2$s: its width and height in pixels, as numbers in the user's locale. -->
+    <string name="export_size">%1$s × %2$s pixels</string>
+    <!-- Export sheet: saves the exported file to the phone's photos, in Pictures/Deptheos. -->
+    <string name="export_save_to_photos">Save to Photos</string>
+    <!-- Export sheet: opens the system's share sheet with the exported file. -->
+    <string name="export_share">Share…</string>
+    <!-- Export sheet: saves the exported file in a place picked in the system's file picker. -->
+    <string name="export_save_to_files">Save to Files…</string>
+    <!-- Notice after saving an exported render to the phone's photos. -->
+    <string name="export_saved_to_photos">Saved to Photos.</string>
+    <!-- Export sheet: the button that closes it. -->
+    <string name="export_close">Close</string>
+    <!-- Error when the phone's photos refused an exported file, or it couldn't be copied there. -->
+    <string name="export_photos_failed">The file couldn\'t be saved to Photos. Try Save to Files… or another format.</string>
+    <!-- Error when the exported file couldn't be written where the user picked in the file picker. -->
+    <string name="export_files_failed">The file couldn\'t be written there. Pick another place.</string>
+    <!-- Error when no app can take the exported file (no file picker, or nothing to share with). -->
+    <string name="export_no_app">No app on this phone can take the file.</string>
+</resources>

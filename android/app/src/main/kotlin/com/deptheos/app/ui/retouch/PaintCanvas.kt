@@ -229,8 +229,10 @@ fun PaintCanvas(
                 // Read so a tile landing redraws.
                 tiles?.version?.intValue
                 sourceTiles?.version?.intValue
-                if (!fitter.hasSize) return@drawBehind
-                val placement = fitter.place(zoom.relative, zoom.center)
+                // The first frame draws before `view` is measured: fitted to the size drawn, not left black.
+                val fit = if (fitter.hasSize) fitter else ZoomToFit(size, imageSize, fitEdges, panEdges)
+                if (!fit.hasSize) return@drawBehind
+                val placement = fit.place(zoom.relative, zoom.center)
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     if (tiles != null) {

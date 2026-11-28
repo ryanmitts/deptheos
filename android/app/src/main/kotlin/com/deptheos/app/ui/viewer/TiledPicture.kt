@@ -226,8 +226,10 @@ fun TiledPicture(
             .drawBehind {
                 // Read so a tile landing redraws.
                 tiles.version.intValue
-                if (!fitter.hasSize) return@drawBehind
-                val placement = fitter.place(zoom.relative, zoom.center)
+                // The first frame draws before `view` is measured: fitted to the size drawn, not left black.
+                val fit = if (fitter.hasSize) fitter else ZoomToFit(size, imageSize, fitEdges, panEdges)
+                if (!fit.hasSize) return@drawBehind
+                val placement = fit.place(zoom.relative, zoom.center)
                 val all = whole(placement)
                 val draw = {
                     drawIntoCanvas {

@@ -265,6 +265,8 @@ class ViewerModel(private val app: AppModel) {
         if (shownStack != stack) {
             shownStack = stack
             app.viewerZoom.fit()
+            // Another stack's pictures: none stands in while this one's load.
+            listOf(frame, aligned, map, lit).forEach { it.clear() }
         }
         val result = app.photo.shown?.result
         val idle = app.running is Running.Idle

@@ -1,7 +1,8 @@
-//! Stack each folder given through the FFI as the iOS app does: the `image`
-//! crate stands in for Apple's decoder (non-DNG), the DNG SDK reads DNGs.
-//! Each stack is exported in every format it allows, kept as a render and
-//! loaded back. Every call is the bridge's async one, awaited as Swift does.
+//! Stack each folder given through the FFI with each stacker, as the apps
+//! do: the `image` crate stands in for the app's decoder (non-DNG), the DNG
+//! SDK reads DNGs. Each stack is exported in every format it allows, kept
+//! as a render and loaded back. Every call is the bridge's async one,
+//! awaited as Swift and Kotlin do.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -99,11 +100,13 @@ fn main() {
         println!("{folder}: {} frames", frames.len());
 
         let before = block_on(engine.clone().list_renders(Request::new())).unwrap().len();
-        // Both renders of a folder are one stack, #1 and #2.
+        // A folder's renders, one per stacker, are one stack, #1 to #3.
         let stack = new_stack_id();
+        let wavelet = deptheos_app::WaveletConfig::default();
         for algorithm in [
             Algorithm::Pyramid { smoothness: 4.0 },
             Algorithm::Depth { radius: 8.0, smoothing: 5.0, blend_range: 3.0 },
+            Algorithm::Wavelet { denoise: wavelet.denoise, consistency: wavelet.consistency },
         ] {
             let settings = StackSettings {
                 algorithm,
@@ -173,9 +176,9 @@ fn main() {
             assert_eq!(list_rows(working.unwrap().list).len(), frames.len());
         }
         let renders = block_on(engine.clone().list_renders(Request::new())).unwrap();
-        assert_eq!(renders.len(), before + 2);
+        assert_eq!(renders.len(), before + 3);
         let numbers: Vec<u32> = renders[before..].iter().map(|r| r.number).collect();
-        assert_eq!(numbers, [1, 2]);
+        assert_eq!(numbers, [1, 2, 3]);
         let name = renders[before].stack_name.as_deref().unwrap_or("an untitled stack");
         println!("  {name} has {} renders", renders.len() - before);
     }

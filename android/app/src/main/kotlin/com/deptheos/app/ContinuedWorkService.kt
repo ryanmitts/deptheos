@@ -1,5 +1,6 @@
 package com.deptheos.app
 
+import android.app.InvalidForegroundServiceTypeException
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -12,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.deptheos.app.model.ContinuedWork
 import com.deptheos.app.model.LongWork
+import com.deptheos.app.model.stateLog
 
 /**
  * Keeps the process alive while a stack, a batch or an export runs, its
@@ -36,7 +38,7 @@ class ContinuedWorkService : Service() {
             return START_NOT_STICKY
         }
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION, continued.notification(), type())
+            startForeground(type())
         } catch (e: IllegalStateException) {
             // Refused: started too late from the background, or the type's time used up.
             continued.refused(e)
@@ -49,6 +51,22 @@ class ContinuedWorkService : Service() {
         }
         if (!continued.started(this)) end()
         return START_NOT_STICKY
+    }
+
+    /**
+     * In the foreground as `type`; a system that strips media processing
+     * (it reaches the system as none) is asked for data sync instead.
+     */
+    private fun startForeground(type: Int) {
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION, continued.notification(), type)
+        } catch (e: IllegalStateException) {
+            val stripped = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                e is InvalidForegroundServiceTypeException
+            if (!stripped || type != ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING) throw e
+            stateLog.info { "continued work: media processing refused, data sync instead" }
+            startForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {

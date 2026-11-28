@@ -309,6 +309,11 @@ upstream *rev:
 notices:
     script/notices.sh
 
+# List the Android app's Java and Kotlin libraries for the notices (then `just notices`)
+[group('release')]
+android-licenses:
+    script/android-licenses.sh
+
 # Check THIRD_PARTY_NOTICES.txt is up to date
 [group('release')]
 notices-check:

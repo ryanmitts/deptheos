@@ -10,8 +10,11 @@
 # native/vendor/ and licenses/ (which also holds the licenses of the projects
 # our own code is derived from: focus-stack, OpenCV, lightcraft and craft-libs). Part 2 (the Rust crates) comes from
 # cargo-about (`cargo install cargo-about --locked --features cli`), configured
-# by licenses/about.toml. Rerun after adding a crate or updating a vendored
-# library; a crate under a license not yet accepted in about.toml fails here.
+# by licenses/about.toml. Part 3 (the Android app's own libraries) comes from
+# licenses/android-libraries.txt (script/android-licenses.sh) and the license
+# texts beside it. Rerun after adding a crate, updating a vendored library or
+# changing an Android dependency; a crate under a license not yet accepted in
+# about.toml fails here.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -62,7 +65,8 @@ Deptheos is free software, licensed under the GNU General Public License
 version 3 with additional permissions for the Adobe DNG SDK and Adobe XMP
 Toolkit, for LibRaw and for app stores (see LICENSE.md). It includes the
 third-party software below, each under its own license. Part 1 lists the C
-and C++ libraries, Part 2 the Rust crates.
+and C++ libraries, Part 2 the Rust crates, Part 3 what the Android app alone
+includes.
 
 The source code of Deptheos and of every library below is available at
 https://github.com/ryanmitts/deptheos.
@@ -188,6 +192,32 @@ PART 2: RUST CRATES
 Each license below is followed by the crates that use it.
 EOF
   cat "$crates"
+
+  rule
+  cat <<'EOF'
+PART 3: THE ANDROID APP'S LIBRARIES
+EOF
+
+  heading "LLVM libc++ and libc++abi, from the Android NDK r30" \
+    "Linked statically into the Android app's engine." \
+    "Used under the Apache License v2.0 with LLVM Exceptions, below."
+  cat licenses/llvm-LICENSE.txt
+
+  heading "Java Native Access (JNA) 5.19.1" \
+    "Used under the Apache License 2.0, one of the two licenses JNA offers" \
+    "(its text is at the end of this part)."
+  cat licenses/jna-LICENSE.txt
+
+  heading "Protocol Buffers (in AndroidX DataStore)" \
+    "Copyright 2008 Google Inc. All rights reserved."
+  cat licenses/protobuf-LICENSE.txt
+
+  heading "Kotlin, kotlinx, AndroidX and the libraries they use" \
+    "Each used under the Apache License 2.0, below (JNA and Protocol Buffers" \
+    "under the licenses above)."
+  grep -v '^#' licenses/android-libraries.txt | cut -f1
+  printf '\nApache License 2.0:\n\n'
+  cat licenses/apache-2.0.txt
 } > "$tmp"
 
 if [[ "$check" == 1 ]]; then

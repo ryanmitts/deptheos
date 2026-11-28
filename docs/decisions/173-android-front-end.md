@@ -70,6 +70,7 @@ Android differs from iOS where those rules touch the platform. An activity is to
 - **The end-to-end test drives the app as iOS's does** (`script/e2e-android.sh`, `EndToEndTest`): Stack, each export, a stroke in Retouch, then `e2e-check` checks the exports against Android's own references. The run is handed over by the test's runner (`E2ERunner`) before the app starts, in place of iOS's launch environment, since the engine starts with the process, before any activity's intent. Its hooks are debug-only (`model/E2E.kt`).
 - **A run keeps a Library and preferences of its own**, emptied as it starts, so the test needs no fresh install and never touches the phone's Library. The frames reach the app through `run-as` into its cache: a folder adb makes on shared storage is the shell's, which the app can't read.
 - **`android/check-rules.sh` runs before every build**: no `GlobalScope` or `Dispatchers.IO` outside `Blocking`, and no thread of the app's own but its pools and the camera's peaking.
+- **A release build checks its libraries are in the notices**: `licenses/android-libraries.txt` must list every library the release ships (`script/android-licenses.sh` writes it), and `script/notices.sh` puts them, the NDK's static libc++ and JNA in the notices' Part 3.
 
 ## Alternatives considered
 

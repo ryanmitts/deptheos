@@ -74,6 +74,30 @@ val licenses by tasks.registering(Copy::class) {
 }
 tasks.named("preBuild") { dependsOn(licenses) }
 
+// A release ships only libraries the notices list (script/android-licenses.sh).
+val checkLicenses by tasks.registering {
+    description = "Checks licenses/android-libraries.txt lists the release build's libraries"
+    val listed = rootDir.parentFile.resolve("licenses/android-libraries.txt")
+    val shipped = configurations.named("releaseRuntimeClasspath").flatMap { c ->
+        c.incoming.resolutionResult.rootComponent.map {
+            c.incoming.resolutionResult.allComponents.mapNotNull { component ->
+                (component.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier)?.let { "${it.group}:${it.module}:${it.version}" }
+            }.toSortedSet().toList()
+        }
+    }
+    inputs.file(listed)
+    doLast {
+        val names = listed.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.substringBefore('\t') }.toSortedSet().toList()
+        if (names != shipped.get()) {
+            throw GradleException(
+                "licenses/android-libraries.txt is out of date: run script/android-licenses.sh, then script/notices.sh\n" +
+                    "  not listed: ${shipped.get() - names.toSet()}\n  no longer shipped: ${names - shipped.get().toSet()}",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkLicenses) }
+
 dependencies {
     // The generated bindings call JNA, coroutines and AndroidX annotations.
     implementation("net.java.dev.jna:jna:5.19.1@aar")

@@ -103,9 +103,8 @@ internal fun AdjustDeck(model: AppModel, compact: Boolean) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToolPicker(model, enabled = ready)
-            Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToolPicker(model, enabled = ready, Modifier.weight(1f))
             BeforeButton(model, enabled = ready)
         }
         if (phase != null && !ready) PhaseLine(model, phase)
@@ -133,10 +132,10 @@ internal fun AdjustDeck(model: AppModel, compact: Boolean) {
 /** Adjust or Crop, the engine's view's tool. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToolPicker(model: AppModel, enabled: Boolean) {
+private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = Modifier) {
     val tool = model.viewer.adjustView?.tool ?: Tool.SLIDERS
     val tools = listOf(Tool.SLIDERS to R.string.adjust_tool_sliders, Tool.CROP to R.string.adjust_tool_crop)
-    SingleChoiceSegmentedButtonRow {
+    SingleChoiceSegmentedButtonRow(modifier) {
         tools.forEachIndexed { i, (each, label) ->
             SegmentedButton(
                 selected = tool == each,
@@ -146,7 +145,9 @@ private fun ToolPicker(model: AppModel, enabled: Boolean) {
                 },
                 shape = SegmentedButtonDefaults.itemShape(i, tools.size),
                 enabled = enabled,
-            ) { Text(stringResource(label)) }
+                // The fill says which; a check would crowd the words in a column.
+                icon = {},
+            ) { Text(stringResource(label), maxLines = 1) }
         }
     }
 }
@@ -176,7 +177,13 @@ private fun BeforeButton(model: AppModel, enabled: Boolean) {
                 stateDescription = hint
             },
     ) {
-        Text(label, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+        Text(
+            label,
+            Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

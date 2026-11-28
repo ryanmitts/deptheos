@@ -4,6 +4,10 @@ import android.content.Context
 import android.os.storage.StorageManager
 import com.deptheos.app.engine.Blocking
 import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Where the app keeps its files, all in its own storage: the Library, the
@@ -17,8 +21,62 @@ class AppFiles(private val context: Context) {
     /** The app's own folder, which the engine keeps its state under. */
     val app: File get() = context.filesDir
 
-    /** Frames copied into Deptheos: a sample's, and later a picker's. */
+    /** Frames copied into Deptheos: a sample's, the Photo Picker's, a share's and a folder's copy. */
     val imports: File get() = File(context.filesDir, "Imports").apply { mkdirs() }
+
+    /**
+     * A new copy in Imports, made whole before it is used: written into
+     * `part`, then renamed to `folder` (`Import.commit`), so a copy stopped
+     * or cut short never leaves half a folder to be listed. `named` for a
+     * folder's copy, which names its stack as the original would; else
+     * "Import" and the time. Blocking.
+     */
+    fun newImport(named: String? = null): Import {
+        val name = named ?: SimpleDateFormat("'Import' yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
+        val root = imports
+        var n = 1
+        while (true) {
+            val candidate = if (n == 1) name else "$name $n"
+            val folder = File(root, candidate)
+            val part = File(root, "$candidate$PART")
+            if (!folder.exists() && !part.exists()) {
+                if (part.mkdirs()) return Import(folder, part)
+                throw IOException("a folder couldn't be made in Imports")
+            }
+            n += 1
+        }
+    }
+
+    /** A copy on its way into Imports: `part` until committed as `folder`. */
+    data class Import(val folder: File, val part: File) {
+        /** `name` in the copy, numbered when taken (two cameras' DSC_0001.JPG). */
+        fun unusedName(name: String): File {
+            val dot = name.lastIndexOf('.')
+            val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+            var file = File(part, name)
+            var n = 2
+            while (file.exists()) {
+                file = File(part, "$stem $n$ext")
+                n += 1
+            }
+            return file
+        }
+
+        /** The copy is whole: renamed into place. `false` when it couldn't be. */
+        fun commit(): Boolean = part.renameTo(folder)
+
+        /** Stopped or empty: what was copied goes. */
+        fun discard() {
+            part.deleteRecursively()
+        }
+
+        val isEmpty: Boolean get() = part.listFiles().isNullOrEmpty()
+    }
+
+    /** Copies an earlier launch left unfinished. Blocking; nothing copies at launch. */
+    fun sweepParts() {
+        imports.listFiles()?.filter { it.isDirectory && it.name.endsWith(PART) }?.forEach { it.deleteRecursively() }
+    }
 
     /** Bytes the app may write where it keeps its files, the system's cache it can clear counted in. */
     suspend fun free(): Long = Blocking.run {
@@ -43,5 +101,9 @@ class AppFiles(private val context: Context) {
         }
         check(part.renameTo(to)) { "the sample couldn't be unpacked" }
         to
+    }
+
+    private companion object {
+        const val PART = ".part"
     }
 }

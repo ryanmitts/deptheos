@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
@@ -24,14 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
+import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.SourcesTab
 import com.deptheos.app.model.renderInfoRender
-import java.io.File
 
 /**
  * Stacking's sheet: one `ModalBottomSheet` whose content follows
@@ -42,6 +42,8 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StackingSheet(model: AppModel) {
+    // Composed while Stacking is, so a picker's result lands whatever the sheet did meanwhile.
+    val pickers = rememberFramePickers(model, PickedInto.STACK_ON_SCREEN)
     val panel = model.panel
     val height = panel.height ?: return
     // Until the sheet has come up at the panel's height, its own animation isn't a drag.
@@ -54,7 +56,8 @@ fun StackingSheet(model: AppModel) {
                 SheetValue.PartiallyExpanded -> model.setPanel(model.panel.at(Panel.Height.LOW))
                 SheetValue.Hidden -> Unit
             }
-            true
+            // The Add Frames page stays up until Cancel, Add or OK.
+            value != SheetValue.Hidden || !model.adding.showsSheet
         },
     )
     LaunchedEffect(height) {
@@ -64,13 +67,17 @@ fun StackingSheet(model: AppModel) {
         }
         settled[0] = true
     }
-    ModalBottomSheet(onDismissRequest = { model.setPanel(Panel.Closed) }, sheetState = sheet) {
+    ModalBottomSheet(
+        onDismissRequest = { if (!model.adding.showsSheet) model.setPanel(Panel.Closed) },
+        sheetState = sheet,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !model.adding.showsSheet),
+    ) {
         ErrorAlert(model)
         SheetPresentations(model)
         // Its full height, so the low height is the sheet partly expanded.
         Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             when (panel) {
-                is Panel.Sources -> SourcesSheet(model, panel)
+                is Panel.Sources -> if (model.adding.showsSheet) AddFramesPage(model) else SourcesSheet(model, panel, pickers)
                 is Panel.Settings -> StackSettings(model)
                 Panel.Closed, Panel.PhotoOnly -> Unit
             }
@@ -81,7 +88,7 @@ fun StackingSheet(model: AppModel) {
 /** The stack's frames or renders, as the switch at their head picks. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SourcesSheet(model: AppModel, panel: Panel.Sources) {
+private fun SourcesSheet(model: AppModel, panel: Panel.Sources, pickers: FramePickers) {
     // Render Info goes into the sheet in place of the renders.
     val info = model.renderInfoRender
     if (panel.tab == SourcesTab.RENDERS && info != null) return RenderInfoPage(model, info)
@@ -98,43 +105,8 @@ private fun SourcesSheet(model: AppModel, panel: Panel.Sources) {
         }
     }
     when (panel.tab) {
-        SourcesTab.FRAMES -> FramesList(model)
+        SourcesTab.FRAMES -> FramesList(model, pickers)
         SourcesTab.RENDERS -> RendersList(model)
-    }
-}
-
-/** The working version's frames, in stacking order; a tap shows one alone above the sheet. */
-@Composable
-private fun FramesList(model: AppModel) {
-    val rows = model.rows
-    if (rows.isEmpty()) return EmptySheet(stringResource(R.string.no_frames))
-    LazyColumn(Modifier.padding(top = 8.dp)) {
-        items(rows, key = { it.file }) { row ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !model.held) {
-                        model.revealViewer()
-                        model.viewer.select(row.file)
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    File(row.file).name,
-                    Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (row.included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!row.included) {
-                    Text(
-                        stringResource(R.string.sheet_excluded),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
     }
 }
 

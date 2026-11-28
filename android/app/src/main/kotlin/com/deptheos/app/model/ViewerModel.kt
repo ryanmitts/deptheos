@@ -98,6 +98,14 @@ class ViewerModel(private val app: AppModel) {
         selection = to
     }
 
+    /** The list changed under the selection: a frame selected among `from` gives way to `to`, or with none to the first included frame. */
+    internal fun reselect(from: Collection<String>, to: String?) {
+        if (selection?.takeIf { it.stack == app.working.stack }?.path !in from) return
+        selection = to?.let { Selection(app.working.stack, it) }
+        stateLog.debug { "selection: ${to?.let { app.frameNumber(it) } ?: "the first included frame"}" }
+        refresh()
+    }
+
     // ------------------------------------------------------------ events
 
     /**

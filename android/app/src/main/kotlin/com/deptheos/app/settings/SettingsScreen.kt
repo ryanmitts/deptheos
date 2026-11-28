@@ -57,6 +57,7 @@ enum class SettingsPage(@StringRes val title: Int) {
     EXPORT(R.string.settings_export),
     ALIGNMENT(R.string.settings_alignment),
     STORAGE(R.string.settings_storage),
+    FOLDERS(R.string.settings_folders),
     BENCHMARK(R.string.settings_benchmark),
     DIAGNOSTICS(R.string.settings_diagnostics),
     ABOUT(R.string.settings_about),
@@ -132,7 +133,8 @@ fun SettingsScreen(model: AppModel) {
                 SettingsPage.HOME -> Home(navigation)
                 SettingsPage.EXPORT -> ExportPage(model)
                 SettingsPage.ALIGNMENT -> AlignmentPage(model)
-                SettingsPage.STORAGE -> StoragePage(model)
+                SettingsPage.STORAGE -> StoragePage(model, navigation)
+                SettingsPage.FOLDERS -> FoldersPage(model)
                 SettingsPage.BENCHMARK -> BenchmarkPage(model)
                 SettingsPage.DIAGNOSTICS -> DiagnosticsPage(model)
                 SettingsPage.ABOUT -> AboutPage(navigation)

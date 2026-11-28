@@ -136,7 +136,13 @@ val AppModel.railFrames: List<RailFrame>
 
 /** The frame on screen by its rail place: none for the result, a render or the whole map. */
 fun AppModel.railSelection(frames: List<RailFrame>): Int? {
-    val file = when (val now = viewer.state) {
+    val file = shownFrame ?: return null
+    return frames.indexOfFirst { it.path == file }.takeIf { it >= 0 }
+}
+
+/** The frame the viewer shows: alone, compared with, or lit on the map; none for the result, a render or the whole map. */
+val AppModel.shownFrame: String?
+    get() = when (val now = viewer.state) {
         is ViewState.Frame -> viewer.selected
         is ViewState.Compare -> if (now.compare.target is CompareWith.Frame) viewer.compareFrame else null
         is ViewState.Map -> when (val light = now.light) {
@@ -145,6 +151,4 @@ fun AppModel.railSelection(frames: List<RailFrame>): Int? {
             ViewLight.Whole -> null
         }
         ViewState.Result -> null
-    } ?: return null
-    return frames.indexOfFirst { it.path == file }.takeIf { it >= 0 }
-}
+    }

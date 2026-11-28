@@ -213,7 +213,7 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
 }
 
 @Composable
-internal fun StoragePage(model: AppModel) {
+internal fun StoragePage(model: AppModel, navigation: SettingsNavigation) {
     val words = model.words ?: return
     val context = LocalContext.current
     val storage = remember { StorageModel(context.applicationContext, model, words) }
@@ -225,6 +225,7 @@ internal fun StoragePage(model: AppModel) {
     SettingsColumn {
         SectionHeader(stringResource(R.string.storage_frames))
         ValueRow(stringResource(R.string.storage_copied), usage?.let { storage.size(it.copied) } ?: counting)
+        FoldersRow(model, navigation)
         SectionFooter(stringResource(R.string.storage_copied_footer))
 
         SectionHeader(stringResource(R.string.storage_library))

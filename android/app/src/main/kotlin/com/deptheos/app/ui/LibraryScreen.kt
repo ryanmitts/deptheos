@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.DeleteUndo
+import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.LibraryDaySection
 import com.deptheos.app.model.LibrarySelecting
 import com.deptheos.app.model.LibraryShown
@@ -601,6 +602,10 @@ private fun EmptyLibrary(model: AppModel) {
         val enabled = model.engine != null && !model.libraryHeld
         Button(onClick = { model.newStack() }, enabled = enabled) {
             Text(stringResource(R.string.library_new_stack))
+        }
+        // Into a new stack, as New Stack then the picker.
+        Box(Modifier.padding(top = 8.dp)) {
+            AddButtons(model, rememberFramePickers(model, PickedInto.NEW_STACK), enabled)
         }
         var open by remember { mutableStateOf(false) }
         Box(Modifier.padding(top = 8.dp)) {

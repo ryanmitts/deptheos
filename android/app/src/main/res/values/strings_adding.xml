@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adding frames, the Frames list and Settings ▸ Storage ▸ Folders, as the
+     iOS app's. Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- The Frames list's + menu: content description of its button. -->
+    <string name="add_menu">Add</string>
+    <!-- Add menu item, and a button of the empty Frames list and of the empty Library (there into a new stack): picks photos in the system's Photo Picker, which are copied into Deptheos. -->
+    <string name="add_from_photos">Add from Photos…</string>
+    <!-- Add menu item, and a button of the empty Frames list and of the empty Library (there into a new stack): picks single frames in the system's file picker, which are copied into Deptheos. -->
+    <string name="add_from_files">Add from Files…</string>
+    <!-- Add menu item, and a button of the empty Frames list and of the empty Library (there into a new stack): picks one folder, whose frames are used where they are. -->
+    <string name="add_folder">Add Folder…</string>
+
+    <!-- The title of the page in the Frames sheet for what was picked with Add from Files… or Add Folder… -->
+    <string name="add_frames_title">Add Frames</string>
+    <!-- Add Frames page: adds the frames picked. -->
+    <string name="add_add">Add</string>
+    <!-- Add Frames page: the switch that copies the picked folders into Deptheos instead of reading them where they are. -->
+    <string name="add_copy_into">Copy into Deptheos</string>
+    <!-- Add Frames page: where a picked folder is, in the line under its name ("214 frames · 14.2 GB · on SanDisk SD card"). %1$s: the card's or drive's name. -->
+    <string name="add_on_place">on %1$s</string>
+    <!-- Add Frames page: a picked folder is on a card or drive with no name, in the line under its name ("214 frames · 14.2 GB · on the drive"). -->
+    <string name="add_on_drive">on the drive</string>
+    <!-- Add Frames page: the footer under the folders while they are copied. -->
+    <string name="add_footer_copied">The frames are copied, so they stay available whatever happens to the photos.</string>
+    <!-- Add Frames page: the footer under the folders while they are copied. %1$s: the copy's size, such as "14.2 GB". -->
+    <string name="add_footer_copied_size">The frames are copied, so they stay available whatever happens to the photos. Uses %1$s on this device.</string>
+    <!-- Add Frames page: the footer under the folders while Copy into Deptheos is off, for folders on the device. -->
+    <string name="add_footer_in_place">Deptheos reads the frames from where they are each time. Stacking again and retouching need them there.</string>
+    <!-- Add Frames page: the footer under the folders while Copy into Deptheos is off. %1$s: the card's or drive's name. -->
+    <string name="add_footer_in_place_named">Deptheos reads the frames from %1$s each time. Stacking again and retouching need them there.</string>
+    <!-- Add Frames page: the footer under the folders while Copy into Deptheos is off, for folders on a card or drive with no name. -->
+    <string name="add_footer_in_place_drive">Deptheos reads the frames from the drive each time. Stacking again and retouching need them there.</string>
+    <!-- Add Frames page: about the frames picked one by one. %1$d: how many. -->
+    <plurals name="add_loose_line">
+        <item quantity="one">%1$d frame will be copied into Deptheos.</item>
+        <item quantity="other">%1$d frames will be copied into Deptheos.</item>
+    </plurals>
+    <!-- Add Frames page: about the frames picked one by one. %1$d: how many; %2$s: their size, such as "1.2 GB". -->
+    <plurals name="add_loose_line_size">
+        <item quantity="one">%1$d frame will be copied into Deptheos (%2$s).</item>
+        <item quantity="other">%1$d frames will be copied into Deptheos (%2$s).</item>
+    </plurals>
+    <!-- Add Frames page: the button under the line about single frames, all from one folder. It opens the folder picker at that folder, so the frames are read from it and not copied. -->
+    <string name="add_use_where_they_are">Use Them Where They Are…</string>
+    <!-- Add Frames page: the footer under the line about single frames, from more than one folder. -->
+    <string name="add_loose_footer">Frames picked one by one are always copied. To use them where they are, add their folder instead.</string>
+    <!-- Add Frames page: the footer under the line about single frames, all from one folder, and Use Them Where They Are… %1$s: the folder's name. -->
+    <string name="add_loose_footer_folder">Frames picked one by one are copied. To use these where they are, choose their folder, "%1$s": Deptheos then reads them from it each time.</string>
+    <!-- Add Frames page: about frames picked one by one from inside a folder whose frames Deptheos already uses where they are. %1$d: how many. -->
+    <plurals name="add_covered">
+        <item quantity="one">%1$d frame is in a folder Deptheos already reads, and is used where it is.</item>
+        <item quantity="other">%1$d frames are in a folder Deptheos already reads, and are used where they are.</item>
+    </plurals>
+    <!-- Add Frames page: the warning when the device hasn't room for the copy. %1$s: what the copy needs; %2$s: what is free; both sizes such as "14.2 GB". -->
+    <string name="add_short">Not enough space: the copy needs %1$s, and %2$s is free.</string>
+    <!-- Progress on the Add Frames page: frames are copied into Deptheos. %1$d: the file's number; %2$d: how many. -->
+    <string name="add_copying">Copying %1$d of %2$d</string>
+    <!-- Add Frames page: the heading when adding frames failed, over the sentence saying why. -->
+    <string name="add_failed_title">Couldn\'t Add Frames</string>
+
+    <!-- Alert text after Add from Files… or Add Folder…: nothing picked is an image Deptheos reads. -->
+    <string name="add_none_readable">None of the files you picked are ones Deptheos reads.</string>
+    <!-- Alert text after Add from Files… or Add Folder…: what was picked couldn't be listed. -->
+    <string name="add_unreadable">The files you picked couldn\'t be read. Pick them again.</string>
+    <!-- Alert text after a folder is picked: Android did not let Deptheos keep reading it. %1$s: its name. -->
+    <string name="add_access_not_kept">Deptheos couldn\'t keep access to "%1$s", so it wasn\'t used. Pick it again.</string>
+    <!-- Alert text after Add: the copy won't fit. %1$s: what the copy needs; %2$s: what is free; both sizes such as "2.1 GB". -->
+    <string name="add_not_enough_space">There isn\'t enough space to copy these frames into Deptheos: they need %1$s and %2$s is free. Free up space, then add them again.</string>
+    <!-- Alert text after Add: frames picked couldn't be copied into Deptheos. %1$d: how many. -->
+    <plurals name="add_copy_failed">
+        <item quantity="one">%1$d frame couldn\'t be copied.</item>
+        <item quantity="other">%1$d frames couldn\'t be copied.</item>
+    </plurals>
+    <!-- Alert text: none of the photos picked in the Photo Picker could be copied into Deptheos. -->
+    <string name="add_photos_none_read">None of the photos could be read.</string>
+    <!-- Alert text: some of the photos picked in the Photo Picker couldn't be copied. %1$d: how many. -->
+    <plurals name="add_photos_some_unread">
+        <item quantity="one">%1$d photo couldn\'t be read; the others were added.</item>
+        <item quantity="other">%1$d photos couldn\'t be read; the others were added.</item>
+    </plurals>
+    <!-- Alert text: none of the images shared to Deptheos, or opened with it, could be copied in. -->
+    <string name="add_shared_none_read">None of the images could be read.</string>
+    <!-- Alert text: some of the images shared to Deptheos, or opened with it, couldn't be copied in. %1$d: how many. -->
+    <plurals name="add_shared_some_unread">
+        <item quantity="one">%1$d image couldn\'t be read; the others were added.</item>
+        <item quantity="other">%1$d images couldn\'t be read; the others were added.</item>
+    </plurals>
+    <!-- Alert text on the Add Frames page after Use Them Where They Are…: the folder picked is not the one the picked frames are in. -->
+    <string name="add_folder_not_theirs">That folder doesn\'t hold the frames you picked. Choose the folder they are in, or add them as copies.</string>
+
+    <!-- Alert text after Locate…: the renders couldn't follow the folder picked. %1$s: the engine's sentence saying why. -->
+    <string name="locate_failed">The renders couldn\'t be pointed at the new folder. %1$s</string>
+    <!-- Alert text after Locate…: none of the frames looked for are in the folder picked as they were (by name, size and contents). %1$d: how many; %2$s: the folder's name. -->
+    <plurals name="locate_none">
+        <item quantity="one">The frame wasn\'t found in "%2$s" as it was. It may have been moved, renamed or changed.</item>
+        <item quantity="other">None of the %1$d frames were found in "%2$s" as they were. They may have been moved, renamed or changed.</item>
+    </plurals>
+    <!-- Alert text after Locate…: some of the frames looked for are in the folder picked as they were. %1$d: how many were found; %2$d: how many were looked for, which picks the plural; %3$s: the folder's name. -->
+    <plurals name="locate_some">
+        <item quantity="one">Found %1$d of %2$d frame in "%3$s". The rest may have been moved, renamed or changed.</item>
+        <item quantity="other">Found %1$d of %2$d frames in "%3$s". The rest may have been moved, renamed or changed.</item>
+    </plurals>
+
+    <!-- Under the switch at the head of the Frames list: how many frames are included, of how many. %1$d: included; %2$d: all, which picks the plural. -->
+    <plurals name="frames_head_included">
+        <item quantity="one">%1$d of %2$d included</item>
+        <item quantity="other">%1$d of %2$d included</item>
+    </plurals>
+    <!-- The Frames list's menu of its other commands: content description of its button. -->
+    <string name="frames_more">More</string>
+    <!-- Frames list's menu item: includes every frame. -->
+    <string name="frames_include_all">Include All</string>
+    <!-- Frames list's menu item: excludes every frame. -->
+    <string name="frames_exclude_all">Exclude All</string>
+    <!-- Frames list's menu item: empties the list. -->
+    <string name="frames_remove_all">Remove All Frames</string>
+    <!-- Frames list's menu item: starts a new, empty stack. -->
+    <string name="frames_new_stack">New Stack</string>
+    <!-- Title of the dialog after Remove All Frames, for a stack never stacked. -->
+    <string name="frames_remove_all_title">Remove all frames?</string>
+    <!-- Text of the Remove all frames? dialog. -->
+    <string name="frames_remove_all_text">These frames were never stacked, so the list can\'t be brought back. The files stay where they are.</string>
+    <!-- Destructive button of the Remove all frames? dialog. -->
+    <string name="frames_remove_all_button">Remove All</string>
+    <!-- Includes a frame in the stack: its menu item, and the content description of its eye button. -->
+    <string name="frames_include">Include</string>
+    <!-- Excludes a frame from the stack, which stays in the list: its menu item, and the content description of its eye button. -->
+    <string name="frames_exclude">Exclude</string>
+    <!-- A frame's menu item: takes it out of the list. -->
+    <string name="frames_remove">Remove</string>
+    <!-- Frames list empty-state text, over its Add from Photos…, Add from Files… and Add Folder… buttons. -->
+    <string name="frames_empty_text">Add frames from Photos or Files.</string>
+    <!-- Frames list: the last row while frames added are being read into the list. -->
+    <string name="frames_reading">Reading Frames…</string>
+    <!-- Frames list banner heading: frames whose files aren't where the list says, or whose folder Deptheos may no longer read. %1$d: how many. -->
+    <plurals name="frames_missing">
+        <item quantity="one">%1$d frame can\'t be found</item>
+        <item quantity="other">%1$d frames can\'t be found</item>
+    </plurals>
+    <!-- Frames list banner, under how many frames can't be found. %1$d: how many, which only picks the wording; %2$s: the name of the folder the first was in. -->
+    <plurals name="frames_missing_folder">
+        <item quantity="one">It was in "%2$s".</item>
+        <item quantity="other">They were in "%2$s".</item>
+    </plurals>
+    <!-- Frames list banner button: points the list and renders at a folder that moved, or picks it again. -->
+    <string name="frames_locate">Locate…</string>
+    <!-- Closes the Added frames notice: its button's content description. -->
+    <string name="frames_dismiss">Dismiss</string>
+    <!-- Button on the Added frames notice: moves the newly added frames into a new stack of their own. -->
+    <string name="frames_new_stack_instead">New Stack Instead</string>
+    <!-- Pairs switch: stack the RAW file of each shot that has both a RAW and a JPEG. -->
+    <string name="frames_use_raw">Use RAW</string>
+    <!-- Pairs switch: stack the JPEG file of each shot that has both a RAW and a JPEG. -->
+    <string name="frames_use_jpeg">Use JPEG</string>
+    <!-- Under a frame in the list whose file isn't where the list says. -->
+    <string name="frame_missing">Missing</string>
+    <!-- Under a frame in the list whose card or drive isn't connected. -->
+    <string name="frame_not_connected">Not Connected</string>
+    <!-- Accessibility label of a frame in the list. %1$d: its number; %2$s: its file's name. -->
+    <string name="frame_label">Frame %1$d, %2$s</string>
+    <!-- The badge at the head of the Frames list: where its frames are read from. %1$s: a card's or drive's name. -->
+    <string name="place_on">On %1$s</string>
+    <!-- The badge at the head of the Frames list: its frames are read from a card or drive with no name. -->
+    <string name="place_on_drive">On the drive</string>
+    <!-- The badge at the head of the Frames list: the card or drive its frames are on isn't connected. %1$s: its name. -->
+    <string name="place_not_connected">%1$s Not Connected</string>
+    <!-- The badge at the head of the Frames list: the card or drive with no name its frames are on isn't connected. -->
+    <string name="place_not_connected_drive">Drive Not Connected</string>
+
+    <!-- Settings ▸ Storage: the row that opens the list of folders Deptheos reads frames from where they are, and that list's title. -->
+    <string name="settings_folders">Folders</string>
+    <!-- Settings ▸ Storage ▸ Folders: the footer under the list of folders. -->
+    <string name="folders_footer">Deptheos reads the frames in these folders where they are. Forget a folder to take back Deptheos\'s access to it; the stacks that use its frames then show them as missing until the folder is added again.</string>
+    <!-- Settings ▸ Storage ▸ Folders: the empty-state title. -->
+    <string name="folders_empty_title">No Folders</string>
+    <!-- Settings ▸ Storage ▸ Folders: the empty-state text. Add Folder… is the Frames list's command. -->
+    <string name="folders_empty_text">A folder added with Add Folder… is read where it is and listed here.</string>
+    <!-- Settings ▸ Storage ▸ Folders: how many stacks use a folder's frames, under its name. %1$d: how many. -->
+    <plurals name="folders_stacks">
+        <item quantity="one">%1$d stack</item>
+        <item quantity="other">%1$d stacks</item>
+    </plurals>
+    <!-- Settings ▸ Storage ▸ Folders: under a folder no stack uses. -->
+    <string name="folders_no_stacks">No stacks</string>
+    <!-- Settings ▸ Storage ▸ Folders: under a folder that isn't where it was, or that Deptheos may no longer read. -->
+    <string name="folders_missing">Missing</string>
+    <!-- Settings ▸ Storage ▸ Folders: content description of the menu button on a folder's row. -->
+    <string name="folders_actions">Folder Actions</string>
+    <!-- Settings ▸ Storage ▸ Folders, a folder's menu: takes back Deptheos's access to the folder. -->
+    <string name="folders_forget">Forget Folder…</string>
+    <!-- Title of the dialog after Forget Folder… %1$s: the folder's name. -->
+    <string name="folders_forget_title">Forget "%1$s"?</string>
+    <!-- Text of the Forget dialog. -->
+    <string name="folders_forget_text">Deptheos will no longer read this folder. The stacks that use its frames show them as missing until it is added again. The files stay where they are.</string>
+    <!-- Destructive button of the Forget dialog. -->
+    <string name="folders_forget_button">Forget</string>
+</resources>

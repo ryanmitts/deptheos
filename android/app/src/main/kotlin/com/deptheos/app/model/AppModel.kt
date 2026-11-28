@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.deptheos.app.R
 import com.deptheos.app.engine.AndroidFrameDecoder
 import com.deptheos.app.engine.AppLog
+import com.deptheos.app.engine.Blocking
 import com.deptheos.app.engine.ask
 import com.deptheos.app.settings.AppPreferences
 import com.deptheos.app.ui.viewer.ViewerZoom
@@ -88,6 +89,8 @@ class AppModel(internal val context: Context) {
     val exports = ExportModel(this)
     /** What the viewer shows: the engine's view and the loads beside the photo (`ViewerModel.kt`). */
     val viewer = ViewerModel(this)
+    /** The Frames list's thumbnails and reach, and the folders' access (`FramesModel.kt`). */
+    val frames = FramesModel(this)
 
     private val engineStateState = mutableStateOf<EngineState>(EngineState.Idle)
     val engineState: EngineState get() = engineStateState.value
@@ -109,6 +112,9 @@ class AppModel(internal val context: Context) {
     private val photoState = mutableStateOf<Latest<PhotoAsk, Photo>>(Latest.None)
     /** Stacking's photo, as its loads land (`AppModelPhoto.kt`). */
     val photo: Latest<PhotoAsk, Photo> get() = photoState.value
+    private val addingState = mutableStateOf<Adding>(Adding.None)
+    /** Frames on their way into the list (`AppModelAdding.kt`). */
+    val adding: Adding get() = addingState.value
     private val deleteUndoState = mutableStateOf<DeleteUndo>(DeleteUndo.None)
     /** The notice after a delete, with its Undo. */
     val deleteUndo: DeleteUndo get() = deleteUndoState.value
@@ -145,9 +151,9 @@ class AppModel(internal val context: Context) {
     val engine: Engine? get() = (engineState as? EngineState.Ready)?.engine
     val words: Words? get() = (engineState as? EngineState.Ready)?.words
 
-    /** What grays the Library's commands out: a stack, or a sample's copy. */
+    /** What grays the Library's commands out: a stack, frames being picked or copied, or a sample's copy. */
     val libraryHeld: Boolean
-        get() = running !is Running.Idle || sampleCopy !is SampleCopy.Idle
+        get() = running !is Running.Idle || adding.waits || sampleCopy !is SampleCopy.Idle
 
     /**
      * What holds the stack on screen. Not a render of this stack loading
@@ -176,6 +182,11 @@ class AppModel(internal val context: Context) {
             try {
                 AppLog.install(context)
                 preferences.load()
+                // An earlier launch's links point at descriptors not this process's.
+                Blocking.run {
+                    Mirror.clearAll(context)
+                    files.sweepParts()
+                }
                 // The language of the engine's sentences: English (ADR-161).
                 val engine = Engine.start(AndroidFrameDecoder(), files.library.path, files.app.path, "en")
                 setEngineState(EngineState.Ready(engine, engine.words()))
@@ -183,6 +194,8 @@ class AppModel(internal val context: Context) {
                 val saved = Request.lasting().ask { engine.readWorking(it) }
                 setWorking(saved)
                 history.refresh()
+                findRootsAgain()
+                receiveWaitingShares()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -347,6 +360,16 @@ class AppModel(internal val context: Context) {
         openingState.value = to
     }
 
+    /** The one place `adding` changes. The Add Frames page is in the sources sheet, which opens on the frames for it. */
+    internal fun setAdding(to: Adding) {
+        if (adding.name != to.name) stateLog.debug { "adding: ${adding.name} → ${to.name}" }
+        addingState.value = to
+        val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES
+        if (to.showsSheet && screen == Screen.Stacking && !onFrames) {
+            setPanel(Panel.Sources(SourcesTab.FRAMES, panel.height ?: Panel.Height.LOW))
+        }
+    }
+
     internal fun setDeleteUndo(to: DeleteUndo) {
         if (to == deleteUndo) return
         stateLog.debug { "delete undo: ${deleteUndo.name} → ${to.name}" }
@@ -370,7 +393,9 @@ class AppModel(internal val context: Context) {
 
     /** Its settings filled where it has none, the other methods' values kept (`MethodValues`). */
     internal fun setWorking(to: WorkingInfo) {
+        val listed = workingState.value.list
         workingState.value = methodValues.filled(to, settings)
+        if (to.list != listed) frames.checkFiles()
         viewer.refresh()
     }
 

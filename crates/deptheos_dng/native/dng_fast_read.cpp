@@ -66,7 +66,9 @@ DngReadPath deptheos_dng_last_read_path() { return g_last_read_path; }
 namespace {
 
 // A read-only file with reads at an offset. Each reading thread opens its
-// own: on Windows a synchronous handle serializes its ReadFile calls.
+// own: on Windows a synchronous handle serializes its ReadFile calls. A
+// frame the caller holds a descriptor of is read on a duplicate of it,
+// whose shared offset positional reads don't use.
 //
 // With `bypassCache`, on Windows, reads go around the OS file cache
 // (FILE_FLAG_NO_BUFFERING): a stack too big for free memory otherwise
@@ -75,7 +77,8 @@ namespace {
 // Elsewhere the flag does nothing.
 class positional_file {
 public:
-    positional_file(const std::string &path, bool bypassCache) {
+    positional_file(const frame_file &frame, bool bypassCache) {
+        const std::string &path = frame.path;
 #if qWinOS
         fUnbuffered = bypassCache;
         fHandle = CreateFileW(widen_utf8(path).c_str(), GENERIC_READ,
@@ -86,7 +89,8 @@ public:
         if (fHandle == INVALID_HANDLE_VALUE) ThrowOpenFile();
 #else
         (void)bypassCache;
-        fFd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        fFd = frame.fd >= 0 ? fcntl(frame.fd, F_DUPFD_CLOEXEC, 0)
+                            : ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (fFd < 0) ThrowOpenFile();
 #endif
     }
@@ -273,7 +277,7 @@ stage1_read read_lossless_jpeg(deptheos_host &host, dng_stream &stream, dng_info
 }
 
 stage1_read read_uncompressed(deptheos_host &host, dng_stream &stream, dng_info &info,
-                              dng_negative &negative, const std::string &path,
+                              dng_negative &negative, const frame_file &frame,
                               bool bypassCache) {
     const dng_ifd &ifd = *info.fIFD[info.fMainIndex];
 
@@ -314,7 +318,7 @@ stage1_read read_uncompressed(deptheos_host &host, dng_stream &stream, dng_info 
     // The threads reopen the file by path; if that fails, or its size
     // differs from the one parsed, the SDK reads it.
     try {
-        positional_file probe(path, bypassCache);
+        positional_file probe(frame, bypassCache);
         if (probe.Size() != stream.Length()) return stage1_read::not_read;
     } catch (...) {
         return stage1_read::not_read;
@@ -359,7 +363,7 @@ stage1_read read_uncompressed(deptheos_host &host, dng_stream &stream, dng_info 
         std::min<size_t>({host.PerformAreaTaskThreads(), 8u, runs.size()}));
     std::atomic<size_t> next{0};
     deptheos_host::RunOnThreads(threads, [&](uint32) {
-        positional_file file(path, bypassCache);
+        positional_file file(frame, bypassCache);
         std::unique_ptr<uint16[]> scratch;
         for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < runs.size();) {
             host.CheckCanceled();
@@ -388,10 +392,10 @@ stage1_read read_uncompressed(deptheos_host &host, dng_stream &stream, dng_info 
 } // namespace
 
 stage1_read read_stage1_fast(deptheos_host &host, dng_stream &stream, dng_info &info,
-                             dng_negative &negative, const std::string &path,
+                             dng_negative &negative, const frame_file &frame,
                              bool bypassCache) {
     if (dng_reference_reads()) return stage1_read::not_read;
-    const stage1_read read = read_uncompressed(host, stream, info, negative, path, bypassCache);
+    const stage1_read read = read_uncompressed(host, stream, info, negative, frame, bypassCache);
     if (read != stage1_read::not_read) return read;
     return read_lossless_jpeg(host, stream, info, negative);
 }

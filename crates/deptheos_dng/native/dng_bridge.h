@@ -181,7 +181,9 @@ struct DngReadResult {
 
 // Read
 // Metadata only (no pixels, channels = 0): parses the negative without reading its image.
-DngReadResult deptheos_dng_read_metadata(const std::string &path);
+// `fd`: -1 to open `path`, else a descriptor of it the caller holds open for
+// the call, read instead (ADR-174).
+DngReadResult deptheos_dng_read_metadata(const std::string &path, int fd);
 
 // Called once with the sample count (width × height × channels); returns
 // room for that many uint16_t, or nullptr to fail the read.
@@ -190,7 +192,8 @@ using DngPixelAlloc = std::function<uint16_t *(size_t count)>;
 // `result.pixels` stays empty. A mosaic has no pixels (channels = 0) and
 // never calls `alloc`. As dt_dng_read_into (dng_c_api.h), but a cancel
 // throws dng_error_user_canceled and a too-large file DT_ERROR_TOO_LARGE.
-DngReadResult deptheos_dng_read_into(const std::string &path, bool bypassCache,
+// `fd` as for deptheos_dng_read_metadata.
+DngReadResult deptheos_dng_read_into(const std::string &path, int fd, bool bypassCache,
                                      uint64_t maxPixels,
                                      const DngPixelAlloc &alloc, uint32_t threads,
                                      const uint8_t *cancel);

@@ -281,12 +281,19 @@ void dng_record_read_path(stage1_read stage1, bool deferredBlackLevel);
 // False (`out` undefined) for a stream it doesn't handle, left to the SDK.
 bool decode_lossless_jpeg(const uint8_t *data, size_t size, uint16_t *out, size_t samples);
 
+// A frame to read: its path, and a descriptor of it the caller holds open
+// for the call, read instead of opening the path (ADR-174); -1 for none.
+struct frame_file {
+    std::string path;
+    int fd = -1;
+};
+
 // Stage 1 of two kinds of image: uncompressed interleaved native-endian
-// 16-bit (positional reads from `path` on several threads), and lossless
+// 16-bit (positional reads from `frame` on several threads), and lossless
 // JPEG (decode_lossless_jpeg where it can). Any other is left for the SDK.
 // `bypassCache` goes around the OS file cache (Windows only).
 stage1_read read_stage1_fast(deptheos_host &host, dng_stream &stream, dng_info &info,
-                             dng_negative &negative, const std::string &path,
+                             dng_negative &negative, const frame_file &frame,
                              bool bypassCache);
 
 // Copies `crop` (stage 2 coordinates) of a deferred negative's stage 2 into
@@ -328,4 +335,7 @@ public:
         : dng_file_stream(path.c_str(), output) {}
 #endif
 };
+
+// A stream reading `frame`: on a duplicate of its descriptor, else its path.
+std::unique_ptr<dng_stream> open_frame_stream(const frame_file &frame);
 

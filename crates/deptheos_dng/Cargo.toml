@@ -11,6 +11,7 @@ publish = false
 links = "deptheos_dng"
 
 [dependencies]
+deptheos_open = { workspace = true }
 deptheos_raw = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

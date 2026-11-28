@@ -1710,6 +1710,7 @@ dependencies = [
  "deptheos_core",
  "deptheos_dng",
  "deptheos_gpu",
+ "deptheos_open",
  "deptheos_raw",
  "deptheos_render",
  "dirs 6.0.0",
@@ -1778,6 +1779,7 @@ dependencies = [
  "deptheos_aligner",
  "deptheos_dng",
  "deptheos_gpu",
+ "deptheos_open",
  "deptheos_raw",
  "encase",
  "glam 0.29.3",
@@ -1801,6 +1803,7 @@ name = "deptheos_dng"
 version = "0.2.1"
 dependencies = [
  "cc",
+ "deptheos_open",
  "deptheos_raw",
  "image",
  "kamadak-exif",
@@ -1837,6 +1840,7 @@ version = "0.2.1"
 dependencies = [
  "deptheos_app",
  "deptheos_core",
+ "deptheos_open",
  "deptheos_render",
  "fast_image_resize",
  "futures",
@@ -1894,10 +1898,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "deptheos_open"
+version = "0.2.1"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "deptheos_raw"
 version = "0.2.1"
 dependencies = [
  "cc",
+ "deptheos_open",
  "native_build",
  "thiserror 2.0.21",
 ]

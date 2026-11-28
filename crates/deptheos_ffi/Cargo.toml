@@ -23,6 +23,7 @@ crate-type = ["staticlib", "cdylib", "lib"]
 # it otherwise, through the app's FrameDecoder (ADR-131).
 deptheos_app = { workspace = true }
 deptheos_core = { workspace = true }
+deptheos_open = { workspace = true }
 deptheos_render = { workspace = true }
 fast_image_resize = { workspace = true }
 futures = { workspace = true }

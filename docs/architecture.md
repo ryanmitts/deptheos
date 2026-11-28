@@ -13,7 +13,10 @@ too for its decoder (`set_host_decoder`) and errors, the CLI on
 use the aligner only in their tests, and can't reach the color render,
 which is `deptheos_render`'s, over them; `StackingSession` in `deptheos_app`
 joins the two (`crates/deptheos_app/src/runs/session.rs`). `deptheos_dng` reads a mosaic DNG's
-pixels through `deptheos_raw` (ADR-131). Dotted lines are build and dev
+pixels through `deptheos_raw` (ADR-131). Every read of a frame, by those
+two and `deptheos_core`'s decoders, opens it through `deptheos_open`, which
+the phones' bridge lets Android take over (ADR-174); `deptheos_app` reads
+frames' small blocks through it too. Dotted lines are build and dev
 dependencies.
 
 ```mermaid
@@ -23,6 +26,7 @@ graph TD
   gpui["deptheos_gpui (desktop)"] --> app
   ffi["deptheos_ffi (phones' bridge)"] --> app
   ffi --> core
+  ffi --> open
   cli[deptheos_cli] --> app
   cli --> gpu
   e2e[deptheos_e2e] --> app
@@ -35,6 +39,7 @@ graph TD
   app --> dng
   app --> gpu
   app --> raw
+  app --> open
   app --> render[deptheos_render]
   render --> core
   render --> dng
@@ -43,6 +48,9 @@ graph TD
   core --> dng[deptheos_dng]
   core --> raw[deptheos_raw]
   dng --> raw
+  dng --> open[deptheos_open]
+  raw --> open
+  core --> open
   dng -. build .-> nb[native_build]
   raw -. build .-> nb
   gpui -. dev .-> e2e

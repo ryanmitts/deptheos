@@ -1,7 +1,6 @@
 //! A JPEG's IFD1 thumbnail, read by `kamadak-exif` without touching the
 //! compressed image data.
 
-use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
@@ -13,7 +12,7 @@ const SEARCH_LIMIT: u64 = 1 << 20;
 
 /// The JPEG at `path`'s EXIF thumbnail, as JPEG bytes, if any.
 pub(super) fn read(path: &Path) -> Option<Vec<u8>> {
-    let mut reader = BufReader::new(File::open(path).ok()?.take(SEARCH_LIMIT));
+    let mut reader = BufReader::new(deptheos_open::open(path).ok()?.take(SEARCH_LIMIT));
     // Errors on anything but a JPEG, before reading past its first bytes.
     let tiff = exif::get_exif_attr_from_jpeg(&mut reader).ok()?;
     let exif =

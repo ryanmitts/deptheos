@@ -10,7 +10,6 @@
 //!   `GetVolumeInformationW` for the name and serial (`serial:`);
 //!   `GetFileInformationByHandleEx(FileIdInfo)` for file ids.
 
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -43,7 +42,7 @@ impl Probe for Disk {
     }
 
     fn read(&self, path: &Path, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        let mut file = File::open(path)?;
+        let mut file = deptheos_open::open(path)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::with_capacity(len);
         file.take(len as u64).read_to_end(&mut bytes)?;

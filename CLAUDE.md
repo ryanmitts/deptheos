@@ -22,6 +22,8 @@ The crates:
 - `deptheos_dng`: the Adobe DNG SDK, to read, render and write DNG.
 - `deptheos_raw`: LibRaw, for camera RAW. `native_build`: the build-script
   helpers both native crates share.
+- `deptheos_open`: opening a frame to read, for every decoder, which the
+  host can take over (Android, ADR-174).
 - `deptheos_app`: what every front end shares: `Engine`, `StackingSession`,
   the Library (`History`), paint, the batch machine, the view reducer, the
   work pool and store thread, logs and the user's sentences (`Words`).

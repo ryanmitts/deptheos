@@ -17,6 +17,9 @@
 //! installed ([`set_host_decoder`], iOS; camera RAW too under
 //! [`CameraRaw::Host`]), then the one input stage ([`input_frame`],
 //! ADR-132). A stack is one kind or the other, never both.
+//!
+//! Every decoder opens a frame through `deptheos_open`, the one route a
+//! host can take over with descriptors of its own (Android, ADR-174).
 
 mod decoders;
 mod input;

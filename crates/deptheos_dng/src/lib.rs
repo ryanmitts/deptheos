@@ -6,7 +6,7 @@
 //! from a source file to a written result.
 
 use std::ffi::CString;
-use std::os::raw::{c_char, c_void};
+use std::os::raw::{c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
 
@@ -177,10 +177,15 @@ struct DtDngImage {
 unsafe extern "C" {
     #[cfg(feature = "examples")]
     fn dt_dng_initialize();
-    fn dt_dng_read_metadata(path: *const c_char, status: *mut DtStatus) -> *mut DtDngImage;
+    fn dt_dng_read_metadata(
+        path: *const c_char,
+        fd: c_int,
+        status: *mut DtStatus,
+    ) -> *mut DtDngImage;
     #[allow(clippy::too_many_arguments)]
     fn dt_dng_read_into(
         path: *const c_char,
+        fd: c_int,
         bypass_cache: i32,
         max_pixels: u64,
         alloc: PixelAlloc,
@@ -532,14 +537,15 @@ impl DngImage {
         max_pixels: u64,
     ) -> Result<DngRead> {
         let canceled = || budget.cancel.load(std::sync::atomic::Ordering::Relaxed);
-        let c = c_path(path)?;
+        let source = Source::open(path)?;
         let mut sink = PixelSink { pixels: Vec::new(), requested: None };
         let mut status = DtStatus::new();
         // SAFETY: `alloc_pixels` matches `DtDngPixelAlloc`, and `sink` and
         // `status` outlive the call, the only time the C side uses them.
         let ptr = unsafe {
             dt_dng_read_into(
-                c.as_ptr(),
+                source.path.as_ptr(),
+                source.fd(),
                 i32::from(cache == FileCache::Bypass),
                 max_pixels,
                 alloc_pixels,
@@ -579,9 +585,9 @@ impl DngImage {
     /// [`DngImage::render_linear_to_srgb`] and [`DngImage::write`].
     /// Milliseconds, where [`DngImage::read_with_pixels`] is a full decode.
     pub fn read_metadata(path: &Path) -> Result<Self> {
-        let c = c_path(path)?;
+        let source = Source::open(path)?;
         let mut status = DtStatus::new();
-        let ptr = unsafe { dt_dng_read_metadata(c.as_ptr(), &mut status) };
+        let ptr = unsafe { dt_dng_read_metadata(source.path.as_ptr(), source.fd(), &mut status) };
         Self::from_ptr(ptr, &status, |cause| read_failed(path, cause))
     }
 
@@ -1222,6 +1228,36 @@ fn check_pixel_count(got: usize, width: u32, height: u32, channels: u32) -> Resu
         Ok(())
     } else {
         Err(DngError::PixelCountMismatch { got, width, height, channels })
+    }
+}
+
+/// A frame as the C API reads it: its path, and the descriptor its host
+/// opened it with, read instead (`deptheos_open`, ADR-174).
+struct Source {
+    path: CString,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    hosted: Option<std::fs::File>,
+}
+
+impl Source {
+    fn open(path: &Path) -> Result<Self> {
+        let hosted = deptheos_open::hosted(path).transpose().map_err(|e| {
+            read_failed(path, Cause::Other { code: 0, message: e.to_string() })
+        })?;
+        Ok(Self { path: c_path(path)?, hosted })
+    }
+
+    /// The host's descriptor, or -1 to open the path.
+    fn fd(&self) -> c_int {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            self.hosted.as_ref().map_or(-1, |file| file.as_raw_fd())
+        }
+        #[cfg(not(unix))]
+        {
+            -1
+        }
     }
 }
 

@@ -1381,6 +1381,44 @@ fn frame_contributions_and_the_frame_at_a_point() {
     assert_eq!(result.frame_at(-0.5, 0.0), None);
 }
 
+/// A turned result's map, lit or made again, comes turned as its display
+/// does (ADR-149).
+#[test]
+fn a_turned_results_maps_are_turned() {
+    use deptheos_render::reframe::{Flip, Turn};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path());
+    let stacked = frames(dir.path(), &["a.png", "b.png"]);
+    let (width, height) = (8, 4);
+    let stack = CompletedStack {
+        frame_map: Some(deptheos_app::Gray16Image::from_fn(width, height, |x, _| {
+            image::Luma([if x < width / 2 { 0 } else { 65535 }])
+        })),
+        ..CompletedStack::srgb(
+            width,
+            height,
+            vec![0; (width * height * 3) as usize],
+            stacked.iter().map(PathBuf::from).collect(),
+        )
+    };
+    let saved = deptheos_app::library::adjustments::RenderAdjustments {
+        reframe: deptheos_render::Reframe { crop: None, flip: Flip::None, turn: Turn::Quarter },
+        ..deptheos_app::library::adjustments::RenderAdjustments::NONE
+    };
+    let result = StackResult::new(
+        engine.engine.clone(),
+        engine.engine.present_saved(stack, &saved).unwrap(),
+    );
+    let size = |of: PictureOf| {
+        let full = result.picture_of(&of).unwrap().unwrap().size();
+        (full.width, full.height)
+    };
+    assert_eq!(size(PictureOf::Display), (4, 8));
+    assert_eq!(size(PictureOf::LitMap { frame: stacked[0].clone() }), (4, 8));
+    result.release_map();
+    assert_eq!(size(PictureOf::Map), (4, 8), "made again, turned");
+}
+
 /// The depth map in legend colors for every method, lit for one frame, and
 /// each frame's color; none without a frame map.
 #[test]

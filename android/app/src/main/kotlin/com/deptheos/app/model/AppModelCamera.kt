@@ -470,7 +470,7 @@ class CameraModel internal constructor(private val model: AppModel) {
         val made = finishLive()
         if (phase == CameraPhase.Closed) {
             made?.destroy()
-            return
+            return discard(folder)
         }
         val opened = model.openCapture(folder)
         if (opened != CaptureOpen.Opened) made?.destroy()
@@ -494,7 +494,9 @@ class CameraModel internal constructor(private val model: AppModel) {
         val settings = model.settings.copy(algorithm = model.methodValues.of(Method.PYRAMID))
         captureLog.info { "live stack: begun for at most $most frames" }
         stackLarge = choices.liveStackShown == LiveStackShown.LARGE
-        return LiveStack(model, engine, most, settings, model.preferences.alignment).also { setLive(it) }
+        // Not shown, the stack so far isn't made.
+        val side = AppModel.LIVE_SIDE.takeIf { choices.liveStackShown != LiveStackShown.HIDDEN }
+        return LiveStack(model, engine, most, settings, model.preferences.alignment, side).also { setLive(it) }
     }
 
     private fun setLive(to: LiveStack?) {
@@ -526,9 +528,9 @@ class CameraModel internal constructor(private val model: AppModel) {
         )
     }
 
-    /** The stack so far, where it shows while a burst is stacked as it is shot. */
+    /** The stack so far, where it shows while a burst is stacked as it is shot; none once the live stack has ended. */
     val livePicture: android.graphics.Bitmap?
-        get() = if (choices.liveStackShown == LiveStackShown.HIDDEN) null else live?.preview
+        get() = live?.takeIf { it.state != LiveStack.State.Ended && choices.liveStackShown != LiveStackShown.HIDDEN }?.preview
 
     /** A tap on the small picture swaps it with the large one. */
     fun swapLive() {

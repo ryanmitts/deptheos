@@ -30,7 +30,8 @@ import uniffi.deptheos_ffi.StackSettings
  * canceled leaves the burst to be stacked as any other.
  *
  * Starts at once, waiting for the burst's first frame; `most` is the most
- * frames the burst can bring.
+ * frames the burst can bring, and `side` the stack so far's longest side
+ * (`null`: not made).
  */
 @MainThread
 class LiveStack internal constructor(
@@ -39,6 +40,7 @@ class LiveStack internal constructor(
     most: Int,
     settings: StackSettings,
     alignment: AlignmentPreferences,
+    side: UInt?,
 ) {
     /**
      * Where a live stack is.
@@ -83,7 +85,7 @@ class LiveStack internal constructor(
         }
         val made = try {
             Result.success(
-                request.ask { engine.liveStack(feed, most.toUInt(), settings, alignment, AppModel.LIVE_SIDE, it, news) },
+                request.ask { engine.liveStack(feed, most.toUInt(), settings, alignment, side, it, news) },
             )
         } catch (e: CancellationException) {
             throw e

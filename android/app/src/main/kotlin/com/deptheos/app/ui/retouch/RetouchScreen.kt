@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -355,13 +356,15 @@ private fun androidx.compose.foundation.layout.BoxScope.PaneLabel(text: String, 
 private fun SplitDivider(x: Dp, top: Dp, bottom: Dp, fraction: Float, onDrag: (Float) -> Unit, onSet: (Float) -> Unit) {
     val label = stringResource(R.string.viewer_divider)
     val percent = java.text.NumberFormat.getPercentInstance().format(fraction.toDouble())
+    // The gesture outlives a rotation: it reads the drag of the width now.
+    val dragNow by rememberUpdatedState(onDrag)
     Box(
         Modifier
             .offset(x = x - 22.dp)
             .padding(top = top, bottom = bottom)
             .width(44.dp)
             .fillMaxHeight()
-            .pointerInputDrag(onDrag)
+            .pointerInputDrag { dragNow(it) }
             .semantics {
                 contentDescription = label
                 stateDescription = percent

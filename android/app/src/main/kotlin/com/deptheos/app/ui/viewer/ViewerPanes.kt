@@ -30,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -318,13 +320,15 @@ private fun compareText(model: AppModel, shown: Aligned?): String {
 private fun SplitDivider(x: Dp, top: Dp, bottom: Dp, fraction: Float, onDrag: (Float) -> Unit, onSet: (Float) -> Unit) {
     val label = stringResource(R.string.viewer_divider)
     val percent = java.text.NumberFormat.getPercentInstance().format(fraction.toDouble())
+    // The gesture outlives a rotation: it reads the drag of the width now.
+    val dragNow by rememberUpdatedState(onDrag)
     Box(
         Modifier
             .offset(x = x - 22.dp)
             .padding(top = top, bottom = bottom)
             .width(44.dp)
             .fillMaxHeight()
-            .pointerInput(Unit) { detectHorizontalDragGestures { change, dx -> change.consume(); onDrag(dx) } }
+            .pointerInput(Unit) { detectHorizontalDragGestures { change, dx -> change.consume(); dragNow(dx) } }
             .semantics {
                 contentDescription = label
                 stateDescription = percent

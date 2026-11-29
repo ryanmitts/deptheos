@@ -202,7 +202,8 @@ class Mirror private constructor(
         /** A frame's link's name in its mirror. */
         fun linkName(name: String): String = safe(name)
 
-        private fun safe(name: String): String = name.replace('/', '_').ifBlank { "Folder" }
+        private fun safe(name: String): String =
+            name.replace('/', '_').takeUnless { it.isBlank() || it == "." || it == ".." } ?: "Folder"
     }
 }
 

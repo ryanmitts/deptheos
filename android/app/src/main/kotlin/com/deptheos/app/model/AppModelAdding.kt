@@ -495,7 +495,10 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
         setAdding(Adding.Fetching(FetchProgress(0, jobs.size), cancel))
         for ((index, job) in jobs.withIndex()) {
             if (cancel.isCanceled) break
-            when (Blocking.run(urgent = false) { copyDocument(context, job.from, job.into.unusedName(job.name), cancel) }) {
+            val copied = Blocking.run(urgent = false) {
+                job.into.unusedName(job.name)?.let { copyDocument(context, job.from, it, cancel) } ?: Copied.FAILED
+            }
+            when (copied) {
                 Copied.DONE -> Unit
                 Copied.FAILED -> failed += 1
                 Copied.CANCELED -> break
@@ -607,7 +610,8 @@ private suspend fun AppModel.copyPhotos(images: List<Uri>, someUnread: Int, none
         val result = Blocking.run(urgent = false) {
             val name = Documents.describe(context, image)?.first ?: "Photo"
             val frame = frameName(name, Documents.mime(context, image))
-            if (frame == null) Copied.FAILED else copyDocument(context, image, into.unusedName(frame), cancel)
+            val to = frame?.let { into.unusedName(it) }
+            if (to == null) Copied.FAILED else copyDocument(context, image, to, cancel)
         }
         if (result == Copied.CANCELED) break
         if (result == Copied.DONE) copied += 1

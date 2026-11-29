@@ -58,17 +58,22 @@ class AppFiles(private val context: Context) {
 
     /** A copy on its way into Imports: `part` until committed as `folder`. */
     data class Import(val folder: File, val part: File) {
-        /** `name` in the copy, numbered when taken (two cameras' DSC_0001.JPG). */
-        fun unusedName(name: String): File {
-            val dot = name.lastIndexOf('.')
-            val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
-            var file = File(part, name)
+        /**
+         * `name` in the copy, numbered when taken (two cameras' DSC_0001.JPG).
+         * Another app gives the name, so only its last component is used;
+         * `null` when none is left or it would land outside the copy.
+         */
+        fun unusedName(name: String): File? {
+            val leaf = name.substringAfterLast('/').takeUnless { it.isBlank() || it == "." || it == ".." } ?: return null
+            val dot = leaf.lastIndexOf('.')
+            val (stem, ext) = if (dot > 0) leaf.substring(0, dot) to leaf.substring(dot) else leaf to ""
+            var file = File(part, leaf)
             var n = 2
             while (file.exists()) {
                 file = File(part, "$stem $n$ext")
                 n += 1
             }
-            return file
+            return file.takeIf { it.canonicalFile.parentFile == part.canonicalFile }
         }
 
         /** The copy is whole: renamed into place. `false` when it couldn't be. */

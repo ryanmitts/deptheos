@@ -109,11 +109,18 @@ val AppModel.compareTitle: String?
         }
     }
 
-/** Under the stack's name: "Frame 23 vs #4" while comparing, the render shown ("#4"), "Not stacked yet" with frames and no render. */
+/**
+ * Under the stack's name: "Frame 23 vs #4" while comparing, the render
+ * shown ("#4", "#3 · Edited" while the working version differs from its
+ * base), "Not stacked yet" with frames and no render.
+ */
 val AppModel.viewerSubtitle: String?
     get() {
         compareTitle?.let { return it }
-        namedRender?.let { return numberLabel(it) }
+        namedRender?.let { render ->
+            val number = numberLabel(render)
+            return if (showing(working.base)?.edited == true) string(R.string.viewer_edited, number) else number
+        }
         return if (stackRenders.isEmpty() && rows.isNotEmpty()) string(R.string.viewer_not_stacked) else null
     }
 

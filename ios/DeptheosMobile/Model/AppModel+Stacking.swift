@@ -470,9 +470,7 @@ extension AppModel {
             stackEnded()
             return Self.message(error)
         }
-        history.renders.append(render)
-        // A failed run tried again: its stack has a render now.
-        history.failures.removeAll { $0.stack == render.stack }
+        history.saved(render)
         if batch == nil, render.stack == stackID {
             base = render.id
             saveList()

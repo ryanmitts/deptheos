@@ -105,9 +105,22 @@ final class HistoryModel {
         } else if read == .unread {
             log.error("the history could not be read: nothing is pruned or deleted by it")
         }
-        if let measured = await app.ask({ try await $0.renderSizes(request: $1) }) { sizes = measured }
+        await measure()
         await refreshUnstacked()
         await refreshDeleted()
+    }
+
+    /// A render just kept by Stack: a failed run tried again has a render
+    /// now, and its size is measured so the count line keeps the total.
+    func saved(_ render: RenderInfo) {
+        renders.append(render)
+        failures.removeAll { $0.stack == render.stack }
+        unstacked.removeAll { $0.stack == render.stack }
+        Task { await measure() }
+    }
+
+    private func measure() async {
+        if let measured = await app.ask({ try await $0.renderSizes(request: $1) }) { sizes = measured }
     }
 
     func refreshDeleted() async {

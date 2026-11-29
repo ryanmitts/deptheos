@@ -23,6 +23,8 @@
     <string name="viewer_render_vs">#%1$d vs #%2$d</string>
     <!-- Under the stack's name while comparing a render with the result. %1$d: the result's render number. -->
     <string name="viewer_render_vs_unknown">Render vs #%1$d</string>
+    <!-- Under the stack's name: the render shown, while the working version differs from its base. %1$s: the render's label, such as "#3". -->
+    <string name="viewer_edited">%1$s · Edited</string>
     <!-- Under the stack's name: the stack has frames and no render yet. -->
     <string name="viewer_not_stacked">Not stacked yet</string>
     <!-- After the label of a frame compared with the result: it couldn't be lined up with the result. %1$s: the frame's label, such as "Frame 23". -->

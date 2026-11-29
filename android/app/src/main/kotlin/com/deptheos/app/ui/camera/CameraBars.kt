@@ -339,6 +339,7 @@ private fun status(camera: CameraModel): String {
         } else {
             pluralStringResource(R.plurals.camera_frames_count, phase.taken, phase.taken)
         }
+        is CameraPhase.Kept -> pluralStringResource(R.plurals.camera_frames_count, phase.frames, phase.frames)
         is CameraPhase.Capturing -> when {
             bracket -> stringResource(R.string.camera_status_of, phase.frames, camera.choices.bracketPositions.size)
             phase.frames == 0 -> stringResource(R.string.camera_status_no_frames)

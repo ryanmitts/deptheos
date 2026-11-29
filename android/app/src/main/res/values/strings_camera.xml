@@ -205,8 +205,12 @@
     <string name="camera_stack_them">Stack Them</string>
     <!-- Button of the camera's Cut Short alert: deletes the frames that were taken. -->
     <string name="camera_discard">Discard</string>
-    <!-- Alert text: a camera burst finished while a stack or batch ran, so its frames were not kept. -->
-    <string name="camera_busy">The burst wasn\'t stacked, because Deptheos was busy. Take it again once the stack finishes.</string>
+    <!-- Title of the camera's alert when a burst finished while Deptheos was busy, so it was saved but not stacked. -->
+    <string name="camera_kept_title">Burst Saved</string>
+    <!-- Alert text: a camera burst finished while Deptheos was busy; Stack It is offered once it isn't. Captures is the name of the app's folder. -->
+    <string name="camera_kept">The burst is saved in Captures but wasn\'t stacked, because Deptheos is busy. Stack it once Deptheos finishes, or discard it.</string>
+    <!-- Button of the camera's Burst Saved alert: makes the saved burst a stack and stacks it; enabled once Deptheos isn't busy. -->
+    <string name="camera_stack_it">Stack It</string>
     <!-- Alert text: a camera burst's frames couldn't be listed to make a stack. %1$s: the engine's sentence saying why. -->
     <string name="camera_unreadable">The burst couldn\'t be read to stack it. %1$s</string>
     <!-- Alert text: a camera burst too short to stack. Sweep is the name of a camera mode. -->

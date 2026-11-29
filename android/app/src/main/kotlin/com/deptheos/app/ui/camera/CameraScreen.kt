@@ -239,6 +239,7 @@ private fun Haptics(camera: CameraModel) {
                 HapticFeedbackConstants.VIRTUAL_KEY
             was is CameraPhase.Capturing && now is CameraPhase.Saving -> HapticFeedbackConstants.CLOCK_TICK
             now is CameraPhase.Partial -> HapticFeedbackConstants.REJECT
+            now is CameraPhase.Kept -> HapticFeedbackConstants.REJECT
             now is CameraPhase.Declined -> HapticFeedbackConstants.REJECT
             now == CameraPhase.Canceling -> HapticFeedbackConstants.CLOCK_TICK
             else -> null
@@ -336,7 +337,7 @@ private fun shutterFace(camera: CameraModel): ShutterFace = when (val phase = ca
     } else {
         ShutterFace.Sweep(phase.frames)
     }
-    is CameraPhase.Saving, CameraPhase.Canceling, is CameraPhase.Partial -> ShutterFace.Saving
+    is CameraPhase.Saving, CameraPhase.Canceling, is CameraPhase.Partial, is CameraPhase.Kept -> ShutterFace.Saving
     else -> ShutterFace.Idle
 }
 
@@ -492,7 +493,7 @@ private fun Unavailable(model: AppModel, camera: CameraModel, message: String, s
     }
 }
 
-/** Declined is an alert over the camera, which stays open; Partial asks to stack or discard. */
+/** Declined is an alert over the camera, which stays open; Partial and Kept ask to stack or discard. */
 @Composable
 private fun Alerts(camera: CameraModel) {
     when (val phase = camera.phase) {
@@ -520,6 +521,19 @@ private fun Alerts(camera: CameraModel) {
                 },
             )
         }
+        is CameraPhase.Kept -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.camera_kept_title)) },
+            text = { Text(stringResource(R.string.camera_kept)) },
+            confirmButton = {
+                TextButton(onClick = { camera.stackKept() }, enabled = camera.canStackKept) { Text(stringResource(R.string.camera_stack_it)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { camera.discardKept() }) {
+                    Text(stringResource(R.string.camera_discard), color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
         else -> Unit
     }
 }

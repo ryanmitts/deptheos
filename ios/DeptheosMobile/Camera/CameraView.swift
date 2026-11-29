@@ -890,13 +890,13 @@ enum LiveStackShown: String, CaseIterable, Identifiable {
         switch self {
         case .corner:
             LocalizedStringResource(
-                "In the Corner", comment: "A choice in the camera screen's Show Stack menu: the stack so far is a small picture over the viewfinder.")
+                "Small, in the Corner", comment: "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far is a small picture over the viewfinder.")
         case .large:
             LocalizedStringResource(
-                "Full Screen", comment: "A choice in the camera screen's Show Stack menu: the stack so far fills the screen and the viewfinder is the small picture.")
+                "Large, Viewfinder in the Corner", comment: "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far fills the screen and the viewfinder is the small picture.")
         case .hidden:
             LocalizedStringResource(
-                "Hidden", comment: "A choice in the camera screen's Show Stack menu: the stack so far isn't shown while shooting.")
+                "Off", comment: "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far isn't shown while shooting.")
         }
     }
 }

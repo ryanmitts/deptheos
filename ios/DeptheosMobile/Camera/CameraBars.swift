@@ -503,14 +503,19 @@ extension CameraView {
                     Text("Live Stack", comment: "A switch in the camera screen's menu: the burst is stacked while it is shot. A name, capitalized.")
                 }
                 if liveStackOn {
-                    Picker(
-                        LocalizedStringResource(
-                            "Show Stack", comment: "The camera screen's menu of where the stack so far shows while a burst is stacked as it is shot."),
-                        selection: $liveStackShown
-                    ) {
-                        ForEach(LiveStackShown.allCases) { shown in
-                            Text(shown.label).tag(shown)
+                    // Under a heading: the choices alone don't say of what.
+                    Section {
+                        Picker(
+                            LocalizedStringResource(
+                                "Stack Preview While Shooting", comment: "Heading in the camera screen's menu over the choices of where the stack so far shows while a burst is stacked as it is shot."),
+                            selection: $liveStackShown
+                        ) {
+                            ForEach(LiveStackShown.allCases) { shown in
+                                Text(shown.label).tag(shown)
+                            }
                         }
+                    } header: {
+                        Text("Stack Preview While Shooting", comment: "Heading in the camera screen's menu over the choices of where the stack so far shows while a burst is stacked as it is shot.")
                     }
                 }
             }

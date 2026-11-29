@@ -104,7 +104,7 @@ private fun AppModel.stackWork(stack: StackingState): LongWork {
  * Lifecycle: `state` is off, starting (the service asked for), held (the
  * service in the foreground), ending (the work ended before the service
  * started) or lapsed (the system refused or took back its time; the work
- * goes on without until it ends). Changed only by this class's methods,
+ * goes on without until it ends, or a timed-out batch resumes in front). Changed only by this class's methods,
  * on the main thread, as `longWork` changes and the service calls back.
  *
  *     off ──work starts──▶ starting ──the service started──▶ held ──work ends──▶ off
@@ -112,6 +112,7 @@ private fun AppModel.stackWork(stack: StackingState): LongWork {
  *     ending ──work starts──▶ starting
  *     starting, held ──the system refused or ended the service──▶ lapsed ──work ends──▶ off
  *     held ──the system's time ran out──▶ lapsed, the work stopped with why
+ *     lapsed ──a timed-out batch resumes in front──▶ starting
  */
 @MainThread
 class ContinuedWork(private val context: Context, private val model: AppModel) {
@@ -270,7 +271,7 @@ class ContinuedWork(private val context: Context, private val model: AppModel) {
         }
     }
 
-    /** A paused batch resumed the next time the app comes to the front. */
+    /** A paused batch resumed, and the service started again, the next time the app comes to the front. */
     private fun resumeInFront() {
         val lifecycle = ProcessLifecycleOwner.get().lifecycle
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -278,6 +279,9 @@ class ContinuedWork(private val context: Context, private val model: AppModel) {
                 lifecycle.removeObserver(this)
                 stateLog.debug { "continued work: in front again, the batch resumed" }
                 model.resumeBatch()
+                // The batch never ends between stacks, so its service starts again here.
+                val now = work
+                if (state is State.Lapsed && now != null) begin(now)
             }
         })
     }

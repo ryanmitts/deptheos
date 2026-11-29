@@ -986,6 +986,51 @@ mod tests {
         assert_eq!(kinds, ["begin", "end"]);
     }
 
+    /// The crop events a viewer sent.
+    fn crops(f: &Fixture) -> Vec<Reframe> {
+        let events = f.events.borrow();
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ViewerEvent::Crop(r) => Some(*r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The crop tool on a 100 × 100 picture cropped to its left 80
+    /// columns, drawn 1:1 in a pane clipped at x = 90.
+    fn cropping(v: &mut Viewer, cx: &mut Context<Viewer>) {
+        use deptheos_app::adjust::crop::Aspect;
+        use deptheos_app::reframe::{Rect, Size};
+        let crop = Some(Rect { x: 0, y: 0, width: 80, height: 100 });
+        v.set_reframe(
+            Some(Size { width: 100, height: 100 }),
+            Reframe { crop, ..Reframe::NONE },
+            cx,
+        );
+        v.set_tool(Tool::Crop(Aspect::Free), cx);
+        v.framed.shown = (100, 100);
+        let clip = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(90.0), px(100.0)) };
+        let rect = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(100.0), px(100.0)) };
+        v.panes = vec![(clip, rect)];
+    }
+
+    /// A crop handle dragged out of the pane follows the pointer, the
+    /// crop kept on the picture.
+    #[gpui::test]
+    fn a_crop_drag_follows_the_pointer_out_of_the_pane(cx: &mut TestAppContext) {
+        let f = fixture(cx);
+        let at = |x: f32| point(px(x), px(50.0));
+        f.viewer.update(cx, |v, cx| {
+            cropping(v, cx);
+            v.mouse_down(at(80.0), MouseButton::Left, false, cx);
+            assert!(matches!(v.gesture, Gesture::Crop { .. }), "{:?}", v.gesture);
+            v.mouse_move(at(150.0), false, cx);
+        });
+        assert_eq!(crops(&f), [Reframe::NONE], "out to the picture's edge: the whole picture");
+    }
+
     /// Zoom keys anchor at the pointer, else the center; touchpad scroll
     /// pans, ⌘-scroll zooms at the pointer; double-click toggles 100 % and fit.
     #[gpui::test]

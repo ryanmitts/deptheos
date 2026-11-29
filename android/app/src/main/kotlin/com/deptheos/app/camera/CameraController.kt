@@ -150,7 +150,9 @@ class CameraController(internal val context: Context, internal val scope: Corout
     internal var locked = false
     private var bias = 0.0
     private var meterRegion: MeteringRectangle? = null
-    private var torch = 0f
+    /** 0 (off) to 1; off once the session stops, pauses or fails, as the light goes out with it. */
+    var torchLevel by mutableStateOf(0f)
+        private set
     private var hot = false
     internal var zeroShutterLagWanted = true
 
@@ -413,6 +415,8 @@ class CameraController(internal val context: Context, internal val scope: Corout
         cameraLog.debug { "session: ${session.label} → ${state.label}" }
         session = state
         if (state !is SessionState.Running) exposure = null
+        // A new format configures the session again with the light still on.
+        if (state !is SessionState.Running && state !is SessionState.Configuring) torchLevel = 0f
         onSessionChange?.invoke(state)
     }
 
@@ -481,10 +485,10 @@ class CameraController(internal val context: Context, internal val scope: Corout
         }
         val regions = chosen.characteristics[android.hardware.camera2.CameraCharacteristics.CONTROL_MAX_REGIONS_AE] ?: 0
         meterRegion?.takeIf { regions > 0 }?.let { builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it)) }
-        if (torch > 0 && chosen.hasTorch) {
+        if (torchLevel > 0 && chosen.hasTorch) {
             builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
             if (Build.VERSION.SDK_INT >= 35 && chosen.torchLevels > 1) {
-                builder.set(CaptureRequest.FLASH_STRENGTH_LEVEL, (torch * chosen.torchLevels).roundToInt().coerceIn(1, chosen.torchLevels))
+                builder.set(CaptureRequest.FLASH_STRENGTH_LEVEL, (torchLevel * chosen.torchLevels).roundToInt().coerceIn(1, chosen.torchLevels))
             }
         } else {
             builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
@@ -591,7 +595,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
     /** 0 (off) to 1 (the most it gives). Ignored during a burst, whose exposure is locked for its light. */
     fun setTorch(level: Float) {
         if (!burstIdle) return
-        torch = level
+        torchLevel = level
         applyRepeating()
     }
 
@@ -621,7 +625,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
         val chosen = lenses.firstOrNull { it.lens.id == id } ?: return
         if (chosen === unit) return
         cameraLog.info { "lens changed: ${unit?.lens?.id} → $id" }
-        torch = 0f
+        torchLevel = 0f
         meterRegion = null
         closeDevice()
         open(chosen)

@@ -160,9 +160,8 @@ class CameraModel internal constructor(private val model: AppModel) {
     val bias: Double get() = biasState.doubleValue
     var metering by mutableStateOf<Metering>(Metering.Whole)
         private set
-    /** Off each time the camera opens. */
-    var torchOn by mutableStateOf(false)
-        private set
+    /** The controller's light: off each time the camera opens, and once its session stops, pauses or fails. */
+    val torchOn: Boolean get() = controller.torchLevel > 0f
     var previewing by mutableStateOf<BracketEnd?>(null)
         private set
     /** Counts a bracket's exposures, each a blink of the picture. A sweep's would flash many times a second, so its count says it instead. */
@@ -211,10 +210,8 @@ class CameraModel internal constructor(private val model: AppModel) {
             }
         }
         controller.onSessionChange = { state ->
-            // A new format configures the session again, the camera and its torch still on.
-            val live = state is SessionState.Running || state is SessionState.Configuring
-            if (!live) torchOn = false
-            if (!live) cancelCountdown()
+            // A new format configures the session again, the camera still on.
+            if (state !is SessionState.Running && state !is SessionState.Configuring) cancelCountdown()
             if (state is SessionState.Running && phase == CameraPhase.Opening) setPhase(CameraPhase.Ready)
             if (state == SessionState.Failed && phase == CameraPhase.Opening) {
                 setPhase(CameraPhase.Failed(model.string(R.string.camera_cannot_configure)))
@@ -495,7 +492,6 @@ class CameraModel internal constructor(private val model: AppModel) {
         if (to.torchLevel != was.torchLevel && torchOn) controller.setTorch(to.torchLevel)
         if (to.lens != was.lens && to.lens.isNotEmpty()) {
             metering = Metering.Whole
-            torchOn = false
             controller.setLens(to.lens)
         }
     }
@@ -540,7 +536,6 @@ class CameraModel internal constructor(private val model: AppModel) {
 
     fun setTorch(on: Boolean) {
         if (phase.isBusy) return
-        torchOn = on
         controller.setTorch(if (on) choices.torchLevel else 0f)
     }
 

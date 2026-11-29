@@ -165,9 +165,14 @@ private fun Eye(model: AppModel) {
                     val was = paint.peeking
                     val since = SystemClock.uptimeMillis()
                     paint.setPeeking(true)
-                    tryAwaitRelease()
-                    val tapped = SystemClock.uptimeMillis() - since < HOLD_MS
-                    paint.setPeeking(if (tapped) !was else was)
+                    // Let go however the press ends; one cut off, a restart of the gesture too, is no tap.
+                    var tapped = false
+                    try {
+                        tryAwaitRelease()
+                        tapped = SystemClock.uptimeMillis() - since < HOLD_MS
+                    } finally {
+                        paint.setPeeking(if (tapped) !was else was)
+                    }
                 })
             },
     ) {

@@ -172,8 +172,12 @@ private fun BeforeButton(model: AppModel, enabled: Boolean) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(onPress = {
                     model.viewer.on(ViewEvent.HoldBefore(true))
-                    tryAwaitRelease()
-                    model.viewer.on(ViewEvent.HoldBefore(false))
+                    // Let go however the press ends, a restart of the gesture too.
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        model.viewer.on(ViewEvent.HoldBefore(false))
+                    }
                 })
             }
             .semantics {

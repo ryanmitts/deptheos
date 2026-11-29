@@ -4,9 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use deptheos_app::engine::work::Lane;
+use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::export::{self, ExportFormat, NameParts};
+use deptheos_app::library::history::{History, RenderId};
 use deptheos_app::{
-    CompletedStack, Engine as AppEngine, PresentedImage, PresentedStack, SaveOptions,
+    Adjustments, CompletedStack, Engine as AppEngine, ExportSpace, Look, PresentedImage,
+    PresentedStack, SaveOptions,
 };
 
 use crate::request::{Ask, on_pool};
@@ -108,6 +111,24 @@ pub fn export_depth_fixed(format: ExportFormat, source: bool) -> bool {
     format.is_depth_fixed(source)
 }
 
+/// Whether `format` writes `space`: ProPhoto only where 16 bits can be
+/// (`source`: the stack has them, or it is adjusted).
+#[uniffi::export]
+pub fn export_space_available(space: ExportSpace, format: ExportFormat, source: bool) -> bool {
+    space.is_available(format, source)
+}
+
+/// The space written as `format`: Adobe RGB in place of a ProPhoto it
+/// can't write.
+#[uniffi::export]
+pub fn export_space_for_format(
+    space: ExportSpace,
+    format: ExportFormat,
+    source: bool,
+) -> ExportSpace {
+    space.for_format(format, source)
+}
+
 /// Where an export of `stack` as `name` goes in `directory`: the name as a
 /// file stem ([`export::clean_stem`]) with the format's extension. DNG is
 /// refused for a non-linear stack.
@@ -132,6 +153,12 @@ pub struct StackResult {
     /// Shared with the paint worker while the result is retouched.
     pub(crate) stack: Arc<CompletedStack>,
     displays: Mutex<Displays>,
+    /// The render it is in the Library, once saved or loaded: its export
+    /// draws under that render's adjustments.
+    saved: std::sync::OnceLock<(Arc<History>, RenderId)>,
+    /// The reframe its pictures were handed over under, turned and
+    /// flipped; the app draws the crop.
+    reframe: deptheos_render::Reframe,
 }
 
 /// A result's display and map levels, full size down: for 44 MP about
@@ -157,7 +184,7 @@ enum Displays {
 
 impl StackResult {
     pub(crate) fn new(engine: Arc<AppEngine>, presented: PresentedStack) -> Arc<Self> {
-        let PresentedStack { stack, display, map } = presented;
+        let PresentedStack { stack, display, map, reframe } = presented;
         Arc::new(Self {
             engine,
             stack: Arc::new(stack),
@@ -165,12 +192,28 @@ impl StackResult {
                 display: display.map(Arc::new),
                 map: map.map(Arc::new),
             }),
+            saved: std::sync::OnceLock::new(),
+            reframe,
         })
+    }
+
+    /// It is render `id` of `history`.
+    pub(crate) fn saved_as(self: Arc<Self>, history: &Arc<History>, id: RenderId) -> Arc<Self> {
+        if self.saved.set((history.clone(), id)).is_err() {
+            tracing::debug!("a result saved twice keeps its first render");
+        }
+        self
     }
 
     /// No display or map: only its pixels are wanted.
     pub(crate) fn pixels_only(engine: Arc<AppEngine>, stack: CompletedStack) -> Arc<Self> {
-        Arc::new(Self { engine, stack: Arc::new(stack), displays: Mutex::new(Displays::Released) })
+        Arc::new(Self {
+            engine,
+            stack: Arc::new(stack),
+            displays: Mutex::new(Displays::Released),
+            saved: std::sync::OnceLock::new(),
+            reframe: deptheos_render::Reframe::NONE,
+        })
     }
 
     /// The display (`map` false) or the map, while held: shared, not
@@ -201,13 +244,17 @@ impl StackResult {
             true => deptheos_app::Overlay::Contribution,
             false => deptheos_app::Overlay::None,
         };
-        self.engine.load_compare(path, index, &self.stack, overlay).told(self.engine.words())
+        self.engine
+            .load_compare(path, index, Look::stored(&self.stack), overlay)
+            .told(self.engine.words())
     }
 
     /// In this result's geometry, as [`PictureOf::ComparedRender`] shows
     /// it, every level.
     pub(crate) fn compared_render(&self, other: &StackResult) -> Result<PresentedImage> {
-        self.engine.load_render_compare(&self.stack, &other.stack).told(self.engine.words())
+        self.engine
+            .load_render_compare(&self.stack, Look::shown(&other.stack, &Adjustments::NEUTRAL))
+            .told(self.engine.words())
     }
 
     /// Drop the map's levels, keeping the display: a save, having taken its
@@ -277,6 +324,13 @@ pub fn running_legend(total: u32, taken: u32, reversed: bool) -> Vec<Option<Lege
 
 #[uniffi::export]
 impl StackResult {
+    /// The reframe its display and map were handed over under: they come
+    /// turned and flipped, and the viewer's result pane draws the crop as
+    /// a window (`PaneFraming`).
+    pub fn reframe(&self) -> deptheos_render::Reframe {
+        self.reframe
+    }
+
     /// The frames left out and why, then any load notes; `None` when
     /// nothing.
     pub fn notice(&self) -> Option<String> {
@@ -300,6 +354,15 @@ impl StackResult {
         self.stack.width
     }
 
+    /// The size of a rendered export (not DNG, which keeps the whole
+    /// picture): its reframe's crop, turned.
+    pub fn output_size(&self) -> crate::picture::PictureSize {
+        let whole =
+            deptheos_render::reframe::Size { width: self.stack.width, height: self.stack.height };
+        let size = self.reframe.output_size(whole).unwrap_or(whole);
+        crate::picture::PictureSize { width: size.width, height: size.height }
+    }
+
     pub fn height(&self) -> u32 {
         self.stack.height
     }
@@ -313,6 +376,21 @@ impl StackResult {
     /// In the order offered.
     pub fn export_formats(&self) -> Vec<ExportFormat> {
         ExportFormat::offered(self.is_linear())
+    }
+
+    /// Whether it is a render with adjustments set, which decides what the
+    /// Export sheet offers; read on the pool for `request`.
+    pub async fn export_adjusted(self: Arc<Self>, request: Arc<Request>) -> Result<bool> {
+        let this = self.clone();
+        let read = move || this.adjusted();
+        on_pool(self.engine.words(), &request, Lane::Interactive, Ask::Own("export-adjusted"), read)
+            .await
+    }
+
+    /// Whether an export as `format` picks its space: a camera RAW stack's
+    /// JPEG, PNG or TIFF, when `adjusted` ([`Self::export_adjusted`]).
+    pub fn export_offers_spaces(&self, format: ExportFormat, adjusted: bool) -> bool {
+        ExportSpace::offered(format, self.is_linear(), adjusted)
     }
 
     /// The stacked frames' paths, in the order given.
@@ -390,6 +468,21 @@ impl StackResult {
         *displays = Displays::Released;
     }
 
+    /// Whether it is a render with adjustments set, read after their
+    /// pending writes.
+    pub(crate) fn adjusted(&self) -> Result<bool> {
+        Ok(!self.saved_adjustments()?.adjustments.is_neutral())
+    }
+
+    /// The adjustments of the render it is, read after their pending
+    /// writes; a result not saved has none.
+    pub(crate) fn saved_adjustments(&self) -> Result<RenderAdjustments> {
+        match self.saved.get() {
+            Some((history, id)) => history.adjustments_to_export(id).told(self.engine.words()),
+            None => Ok(RenderAdjustments::NONE),
+        }
+    }
+
     /// To `directory` as `<name>.<extension>` with `save`; returns the path.
     fn export_saved(
         &self,
@@ -398,8 +491,11 @@ impl StackResult {
         format: ExportFormat,
         save: SaveOptions,
     ) -> Result<PathBuf> {
-        let path = export_target(&self.stack, directory, name, format).told(self.engine.words())?;
-        self.engine.save(&self.stack, &path, save).told(self.engine.words())?;
+        let words = self.engine.words();
+        let path = export_target(&self.stack, directory, name, format).told(words)?;
+        let saved = self.saved_adjustments()?;
+        let look = saved_in(&self.stack, &saved, format, save);
+        self.engine.save(look, &path, save).told(words)?;
         Ok(path)
     }
 }
@@ -438,4 +534,15 @@ impl StackResult {
         let write = move || this.export_saved(&directory, &name, format, save);
         on_pool(self.engine.words(), &request, Lane::Background, Ask::Own("export"), write).await
     }
+}
+
+/// The look `stack` exports with as `format`: an adjusted camera RAW render
+/// in the space `save` names, ProPhoto only at 16 bits (ADR-133).
+pub(crate) fn saved_in<'a>(
+    stack: &'a CompletedStack,
+    saved: &'a RenderAdjustments,
+    format: ExportFormat,
+    save: SaveOptions,
+) -> Look<'a> {
+    Look::saved_in(stack, saved, save.space, format.depth(save.sixteen_bit, true))
 }

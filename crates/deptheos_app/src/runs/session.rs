@@ -15,6 +15,7 @@ use deptheos_core::{
 };
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::profile::cpu_scope;
+use deptheos_render::dng_render::{Constants, DngRenderPipeline};
 use image::math::Rect;
 
 use crate::frames::names::file_label;
@@ -26,7 +27,7 @@ pub use deptheos_core::dcp::DcpPreference;
 mod alignment;
 mod contributions;
 mod progress;
-mod readback;
+pub(crate) mod readback;
 mod reading;
 mod stack;
 
@@ -40,10 +41,10 @@ use reading::{FrameShape, Reading};
 use stack::flip;
 pub(crate) use stack::render_params_or_identity;
 pub use stack::{
-    CompletedStack, Gray16Image, LeftOut, SaveOptions, StackColor, StackGeometry, left_out_line,
-    left_out_message,
+    CompletedStack, ExportSpace, Gray16Image, LeftOut, SaveOptions, StackColor, StackGeometry,
+    left_out_line, left_out_message,
 };
-pub(crate) use stack::{left_out_limit, render_linear};
+pub(crate) use stack::{export, export_pixels, left_out_limit};
 
 /// How far past 1 the second frame's magnification must be to restart the
 /// stack reversed; the aligner's estimate wavers around 1 by less.
@@ -177,18 +178,20 @@ pub struct SessionOutput {
 /// cropped result on the GPU until then.
 pub struct LinearDisplay {
     ctx: Arc<GpuContext>,
-    common: Arc<CommonPipelines>,
     cropped: wgpu::Texture,
-    params: deptheos_dng::RenderParams,
 }
 
 impl LinearDisplay {
-    /// The cropped result rendered to sRGB through the reference's color
-    /// science: Rgba16Unorm where the adapter stores it
+    /// The cropped result rendered through `constants` (the stack's look,
+    /// resolved): Rgba16Unorm where the adapter stores it
     /// (`GpuContext::source_format`), else Rgba32Float.
-    pub fn render(self) -> wgpu::Texture {
+    pub fn render(
+        self,
+        color: &DngRenderPipeline,
+        constants: &Constants,
+    ) -> deptheos_gpu::PooledTexture {
         let _t = cpu_scope("complete: display render");
-        self.common.dng_render.render(&self.ctx, &self.cropped, &self.params)
+        color.render(&self.ctx, &self.cropped, constants)
     }
 }
 
@@ -1018,12 +1021,7 @@ impl StackingSession {
         let (color, display) = match finish {
             Finish::Linear { metadata, cropped } => {
                 let render_params = render_params_or_identity(&metadata);
-                let display = LinearDisplay {
-                    ctx: self.ctx.clone(),
-                    common: self.common.clone(),
-                    cropped,
-                    params: render_params.clone(),
-                };
+                let display = LinearDisplay { ctx: self.ctx.clone(), cropped };
                 (StackColor::Linear { metadata, render_params }, Some(display))
             }
             Finish::Srgb { profile } => {

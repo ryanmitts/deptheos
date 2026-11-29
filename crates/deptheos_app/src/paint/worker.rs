@@ -30,11 +30,14 @@ use super::stroke::{CoveragePool, Stroke, StrokeSource};
 use super::tile::TileId;
 use super::undo::{Blob, Change, UndoStack};
 use crate::engine::memory::Budget;
+use crate::engine::orient::Orient;
 use crate::engine::present::PresentedImage;
+use crate::library::adjustments::RenderAdjustments;
 use crate::library::history::History;
 use crate::words::explain::{Explain, Kind};
 use crate::words::{Words, say, sentences};
 use crate::{CompletedStack, Engine, Error, Moves, RenderId};
+use deptheos_render::reframe::Size;
 
 /// The undo history an open render may keep on disk.
 const HISTORY_DISK_CAP: u64 = 2 << 30;
@@ -434,6 +437,23 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) {
     }
 }
 
+/// `key`'s painted pixels over `stack` from `library`'s paint worker
+/// ([`Command::Flatten`]); `None` with no worker running.
+pub(crate) fn flatten(
+    library: &Path,
+    key: RenderId,
+    stack: Arc<CompletedStack>,
+) -> Option<Receiver<Flattened>> {
+    let commands = {
+        let mut started = crate::lock(&WORKERS);
+        started.retain(|w| w.commands.strong_count() > 0);
+        started.iter().find(|w| w.library == library).and_then(|w| w.commands.upgrade())
+    }?;
+    let (reply, rx) = channel();
+    commands.send(Command::Flatten { key, stack, reply }).ok()?;
+    Some(rx)
+}
+
 /// The UI's handle. Dropping it stops the worker after the commands sent,
 /// saving every doc first.
 pub struct PaintWorker {
@@ -760,13 +780,13 @@ impl Worker {
         let Some(mut painting) = self.mode.end_stroke() else { return };
         let dirty = painting.stroke.take_dirty();
         let finished = painting.stroke.abandon();
-        let Some(doc) = self.mode.active().and_then(|a| self.docs.get_mut(&a.key)) else {
-            return;
-        };
+        let Some(key) = self.mode.active().map(|a| a.key.clone()) else { return };
+        let Some(doc) = self.docs.get_mut(&key) else { return };
         let blobs = doc.history.push(painting.label, finished.before);
         let spill = doc.history.spill().cloned();
         doc.mark_changed();
         Self::commit(&self.store, doc);
+        self.engine.generations().raise(&key);
         self.store_blobs(spill, blobs);
         self.dirty.extend(dirty);
     }
@@ -872,7 +892,7 @@ impl Worker {
         // An unpainted canvas is the stack itself: no frame-sized copy.
         let flat = doc.is_painted().then(|| doc.canvas().expect("just opened").flatten());
         let pixels = flat.as_deref().unwrap_or(&stack.pixels);
-        let display = match self.engine.present_pixels(&stack, pixels) {
+        let display = match self.engine.present_pixels(crate::Look::stored(&stack), pixels) {
             Ok(display) => display,
             Err(e) => {
                 doc.put_away();
@@ -881,7 +901,11 @@ impl Worker {
                 return;
             }
         };
-        let canvas_display = CanvasDisplay::new(self.engine.gpu(), &display);
+        // Retouch shows the stored picture, turned and flipped as the result.
+        let picture = Size { width: stack.width, height: stack.height };
+        let orient = Orient::of(self.saved(&key).reframe, picture);
+        let display = orient.presented(display);
+        let canvas_display = CanvasDisplay::new(self.engine.gpu(), &display, orient);
         (self.output)(Output::Canvas { key: key.clone(), display });
         self.mode.open(Active { key, display: canvas_display });
     }
@@ -890,16 +914,30 @@ impl Worker {
     /// shown, which is reported.
     fn present(&mut self, key: &RenderId, stack: &Arc<CompletedStack>) -> Option<PresentedImage> {
         let painted = self.painted(key, stack.clone());
+        let saved = self.saved(key);
         let words = self.engine.words();
+        let shown = crate::Look::shown_saved(stack, &saved);
         let error = match painted {
-            Ok(flat) => match self.engine.present_pixels(stack, &flat?) {
-                Ok(display) => return Some(display),
+            Ok(flat) => match self.engine.present_pixels(shown, &flat?) {
+                Ok(display) => {
+                    let picture = Size { width: stack.width, height: stack.height };
+                    return Some(Orient::of(saved.reframe, picture).presented(display));
+                }
                 Err(e) => failed(words, Lead::Shown, &e),
             },
             Err(unread) => failed(words, Lead::ShownWithout, &Error::PaintUnread(unread)),
         };
         (self.output)(Output::Failed(error));
         None
+    }
+
+    /// The result outside Retouch: under the render's saved adjustments
+    /// (read after their pending writes), as stored if they can't be read.
+    fn saved(&self, key: &RenderId) -> RenderAdjustments {
+        self.history.adjustments_to_export(key).unwrap_or_else(|e| {
+            tracing::warn!("a painted render shown without its adjustments: {e}");
+            RenderAdjustments::NONE
+        })
     }
 
     /// `key`'s doc flattened over `stack`, if painted; `Err` when its paint
@@ -1022,6 +1060,7 @@ impl Worker {
         if let Some(doc) = self.docs.get_mut(&key) {
             doc.mark_changed();
             Self::commit(&self.store, doc);
+            self.engine.generations().raise(&key);
         }
     }
 
@@ -1126,10 +1165,16 @@ impl Worker {
 
     fn show_source(&self, source: &PaintSource) {
         let Some(active) = self.mode.active() else { return };
+        // Turned and flipped as the canvas is.
+        let orient = active.display.orient();
+        let display = match orient.is_none() {
+            true => source.display.clone(),
+            false => Arc::new(orient.presented((*source.display).clone())),
+        };
         (self.output)(Output::Source {
             key: active.key.clone(),
             kind: source.kind.clone(),
-            display: source.display.clone(),
+            display,
         });
     }
 
@@ -1359,7 +1404,7 @@ impl Worker {
     fn render_tiles(&mut self, tiles: &[[u32; 2]]) {
         let Some(active) = self.mode.active_mut() else { return };
         let Some(canvas) = self.docs.get(&active.key).and_then(|d| d.canvas()) else { return };
-        match active.display.render_tiles(self.engine.gpu(), self.engine.common(), canvas, tiles) {
+        match active.display.render_tiles(self.engine.gpu(), self.engine.color(), canvas, tiles) {
             Ok(patches) if !patches.is_empty() => {
                 (self.output)(Output::Patches { key: active.key.clone(), patches })
             }
@@ -1383,7 +1428,7 @@ impl Worker {
             && let Some(doc) = self.docs.get(&active.key)
             && let Some(canvas) = doc.canvas()
         {
-            match active.display.update(self.engine.gpu(), self.engine.common(), canvas, &dirty) {
+            match active.display.update(self.engine.gpu(), self.engine.color(), canvas, &dirty) {
                 Ok(patches) => (self.output)(Output::Patches { key: active.key.clone(), patches }),
                 Err(e) => {
                     (self.output)(Output::Failed(failed(self.engine.words(), Lead::Shown, &e)))

@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use deptheos_app::library::history::Made;
 use deptheos_app::{
-    AlignMode, AlignSettings, Alignment, FrameKind, GridConfig, SaveOptions, SessionEvent,
-    SessionOptions, SessionOutput, StackerConfig, StackingSession,
+    Adjustments, AlignMode, AlignSettings, Alignment, FrameKind, GridConfig, Look, SaveOptions,
+    SessionEvent, SessionOptions, SessionOutput, StackerConfig, StackingSession,
 };
 use deptheos_core::CommonPipelines;
 use deptheos_core::depth::DepthConfig;
@@ -125,13 +126,21 @@ fn pyramid_event_sequence_and_save() {
     assert_eq!(stack.paths, paths);
 
     let out = dir.path().join("result.png");
-    stack.save(&ctx, &common(&ctx), &out, SaveOptions::default()).unwrap();
+    deptheos_app::test_support::engine()
+        .unwrap()
+        .save(Look::exported(&stack, Some(&Adjustments::NEUTRAL)), &out, SaveOptions::default())
+        .unwrap();
     let saved = image::open(&out).unwrap();
     assert_eq!((saved.width(), saved.height()), (SIZE, SIZE));
 
     // DNG save must refuse: sources were PNG, no metadata to carry.
     let dng = dir.path().join("result.dng");
-    assert!(stack.save(&ctx, &common(&ctx), &dng, SaveOptions::default()).is_err());
+    assert!(
+        deptheos_app::test_support::engine()
+            .unwrap()
+            .save(Look::exported(&stack, Some(&Adjustments::NEUTRAL)), &dng, SaveOptions::default())
+            .is_err()
+    );
 }
 
 #[test]
@@ -438,8 +447,58 @@ fn a_linear_display_renders_on_request() {
     .unwrap();
     let output = session.run(&mut |_, _| {}, &deptheos_app::Cancel::root()).unwrap();
     assert!(output.stack.is_linear());
-    let display = output.display.expect("a linear stack has a display to render").render();
+    let deptheos_render::Draw::Rendered(constants) = deptheos_render::resolve(
+        deptheos_render::Color::Linear(output.stack.render_params().unwrap()),
+        None,
+        deptheos_render::OutputSpace::Srgb,
+    ) else {
+        panic!("a linear stack renders on the GPU");
+    };
+    let color = deptheos_render::dng_render::DngRenderPipeline::new(&ctx);
+    let display =
+        output.display.expect("a linear stack has a display to render").render(&color, &constants);
     assert_eq!((display.width(), display.height()), (w, h));
+
+    // It exports into a wide space with that space's profile; ProPhoto
+    // at 16 bits only.
+    let engine = deptheos_app::test_support::engine().unwrap();
+    let export = |space, name: &str| {
+        let path = dir.path().join(name);
+        let (neutral, none) = (Adjustments::NEUTRAL, deptheos_app::reframe::Reframe::NONE);
+        let look = Look::redrawn(&output.stack, &neutral, none, space);
+        engine.save(look, &path, SaveOptions::default()).map(|()| path)
+    };
+    let icc = |path: &std::path::Path| {
+        use image::ImageDecoder;
+        let reader = image::ImageReader::open(path).unwrap().with_guessed_format().unwrap();
+        reader.into_decoder().unwrap().icc_profile().unwrap()
+    };
+    let p3 = deptheos_render::OutputSpace::DisplayP3;
+    let png = export(p3, "p3.png").unwrap();
+    assert_eq!(icc(&png).as_deref(), Some(p3.wide_icc().unwrap().bytes()));
+    let prophoto = deptheos_render::OutputSpace::ProPhoto;
+    assert!(export(prophoto, "prophoto.tif").is_ok());
+    assert!(export(prophoto, "prophoto.jpg").is_err());
+
+    // A reframed DNG keeps every pixel, its crop and turn as tags.
+    use deptheos_app::reframe::{Flip, Rect, Reframe, Turn};
+    let crop = Rect { x: 6, y: 4, width: 50, height: 30 };
+    let reframe = Reframe { crop: Some(crop), flip: Flip::Horizontal, turn: Turn::Quarter };
+    let path = dir.path().join("framed.dng");
+    let look = Look::redrawn(&output.stack, &Adjustments::NEUTRAL, reframe, p3);
+    engine.save(look, &path, SaveOptions::default()).unwrap();
+    let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+    let exif = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).unwrap();
+    let orientation = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY).unwrap();
+    assert_eq!(orientation.value.get_uint(0), Some(u32::from(reframe.orientation())));
+    // The user crop is in the raw image's IFD, read by the SDK.
+    let frame = deptheos_dng::sdk_frame_of(&path).unwrap();
+    assert_eq!(frame.orientation, u32::from(reframe.orientation()));
+    let (wf, hf) = (f64::from(w), f64::from(h));
+    let fractions = [4.0 / hf, 6.0 / wf, 34.0 / hf, 56.0 / wf];
+    assert_eq!(frame.user_crop, fractions, "top, left, bottom, right");
+    let read = deptheos_dng::DngImage::read_metadata(&path).unwrap();
+    assert_eq!((read.width(), read.height()), (h, w), "every pixel, turned");
 }
 
 /// With the live map on, every method shows the stack so far after each
@@ -520,8 +579,9 @@ fn compare_source_lines_up_with_result() {
         deptheos_app::Words::english(deptheos_app::Platform::Desktop),
     );
     // BGRA8 with half-size levels; 256 px is under the 1024 px floor: one level.
-    let presented =
-        engine.load_compare(&paths[1], Some(1), &stack, deptheos_app::Overlay::None).unwrap();
+    let presented = engine
+        .load_compare(&paths[1], Some(1), Look::stored(&stack), deptheos_app::Overlay::None)
+        .unwrap();
     assert_eq!((presented.width(), presented.height()), (stack.width, stack.height));
     assert_eq!(presented.levels.len(), 1);
     assert_eq!(
@@ -570,9 +630,18 @@ fn contribution_lights_the_frames_share_of_the_result() {
 
         // Frame 0 is sharp on the right, frame 1 on the left.
         for (index, sharp_right) in [(0, true), (1, false)] {
-            let plain = engine.load_compare(&paths[index], Some(index), &stack, Overlay::None);
-            let tinted =
-                engine.load_compare(&paths[index], Some(index), &stack, Overlay::Contribution);
+            let plain = engine.load_compare(
+                &paths[index],
+                Some(index),
+                Look::stored(&stack),
+                Overlay::None,
+            );
+            let tinted = engine.load_compare(
+                &paths[index],
+                Some(index),
+                Look::stored(&stack),
+                Overlay::Contribution,
+            );
             let (plain, tinted) =
                 (plain.unwrap().levels[0].assemble(), tinted.unwrap().levels[0].assemble());
             let changed = |x_from: u32, x_to: u32| {
@@ -595,8 +664,11 @@ fn contribution_lights_the_frames_share_of_the_result() {
             assert!(other > half * 9 / 10, "{name} frame {index}: the other half is dim ({other})");
         }
         // A frame the stack did not include has no share to show.
-        let outside = engine.load_compare(&paths[0], None, &stack, Overlay::Contribution).unwrap();
-        let plain = engine.load_compare(&paths[0], None, &stack, Overlay::None).unwrap();
+        let outside = engine
+            .load_compare(&paths[0], None, Look::stored(&stack), Overlay::Contribution)
+            .unwrap();
+        let plain =
+            engine.load_compare(&paths[0], None, Look::stored(&stack), Overlay::None).unwrap();
         assert!(outside.levels[0].assemble().pixels == plain.levels[0].assemble().pixels);
     }
     let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
@@ -618,7 +690,12 @@ fn compare_refuses_the_other_source_kind() {
     let engine =
         Engine::with_gpu(ctx, deptheos_app::Words::english(deptheos_app::Platform::Desktop));
     let err = engine
-        .load_compare(&dir.path().join("frame.cr3"), None, &stack, deptheos_app::Overlay::None)
+        .load_compare(
+            &dir.path().join("frame.cr3"),
+            None,
+            Look::stored(&stack),
+            deptheos_app::Overlay::None,
+        )
         .err()
         .unwrap();
     assert!(
@@ -697,6 +774,7 @@ fn engine_stack_delivers_live_maps_and_final_images() {
                 live_map: true,
                 ..Default::default()
             },
+            &Adjustments::NEUTRAL,
             deptheos_app::LIVE_PREVIEW_SIDE,
             &deptheos_app::Cancel::root(),
             |e| events.push(e),
@@ -959,7 +1037,7 @@ fn reversed_alignment_replays_exactly() {
 /// with levels down to the 1024 px floor; other formats are refused.
 #[test]
 fn display_readback_matches_in_both_result_formats() {
-    use deptheos_app::engine::present::present_texture;
+    use deptheos_app::engine::present::{ToDisplay, present_texture};
     use deptheos_core::io::quantize_u16;
 
     let Some(ctx) = GpuContext::new_or_skip() else { return };
@@ -992,8 +1070,8 @@ fn display_readback_matches_in_both_result_formats() {
     let f32_texture = upload(wgpu::TextureFormat::Rgba32Float, bytemuck::cast_slice(&floats), 16);
     let u16_texture = upload(wgpu::TextureFormat::Rgba16Unorm, bytemuck::cast_slice(&unorm), 8);
 
-    let from_f32 = present_texture(&ctx, &f32_texture, None).unwrap();
-    let from_u16 = present_texture(&ctx, &u16_texture, None).unwrap();
+    let from_f32 = present_texture(&ctx, &f32_texture, &ToDisplay::SRGB).unwrap();
+    let from_u16 = present_texture(&ctx, &u16_texture, &ToDisplay::SRGB).unwrap();
     let sizes: Vec<_> = from_u16.levels.iter().map(|l| (l.width, l.height)).collect();
     assert_eq!(
         sizes,
@@ -1014,7 +1092,7 @@ fn display_readback_matches_in_both_result_formats() {
         wgpu::TextureUsages::COPY_SRC,
         "rgba8",
     );
-    assert!(present_texture(&ctx, &rgba8, None).is_err());
+    assert!(present_texture(&ctx, &rgba8, &ToDisplay::SRGB).is_err());
     let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
 }
 
@@ -1150,7 +1228,10 @@ fn a_wide_gamut_stack_keeps_its_profile() {
 
     for ext in ["tif", "jpg", "png"] {
         let out = dir.path().join(format!("result.{ext}"));
-        stack.save(&ctx, &common(&ctx), &out, SaveOptions::default()).unwrap();
+        deptheos_app::test_support::engine()
+            .unwrap()
+            .save(Look::exported(&stack, Some(&Adjustments::NEUTRAL)), &out, SaveOptions::default())
+            .unwrap();
         let reader = image::ImageReader::open(&out).unwrap().with_guessed_format().unwrap();
         let icc = reader.into_decoder().unwrap().icc_profile().unwrap();
         assert_eq!(icc.as_deref(), Some(adobe.bytes()), ".{ext}");
@@ -1158,7 +1239,13 @@ fn a_wide_gamut_stack_keeps_its_profile() {
 
     let history = History::open(dir.path().join("store")).unwrap();
     let render = history
-        .save_render(&paths, &stack, &image::RgbImage::new(8, 8), &StackId::new(), None)
+        .save_render(
+            &paths,
+            &stack,
+            &image::RgbImage::new(8, 8),
+            &StackId::new(),
+            &Made::Stacked { base: None },
+        )
         .unwrap();
     let loaded = history.load_render(&render.id).unwrap();
     assert!(matches!(&loaded.color, StackColor::Srgb { profile: Some(p), .. } if *p == adobe));

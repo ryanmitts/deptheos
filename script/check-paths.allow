@@ -8,3 +8,23 @@ ios/Version.xcconfig
 
 # A path inside the LibRaw submodule, given as an example
 write/write_ph.cpp
+
+# lightcraft's files, credited where Deptheos takes from them
+crates/develop/src/controls.rs
+crates/ui-egui/src/panels/edit/sliders.rs
+crates/develop/src/tone.rs
+crates/color-transform/src/cct.rs
+crates/cms/src/math.rs
+crates/develop/src/light_v3.rs
+crates/develop/src/light_v3_params.rs
+crates/develop/src/colorops.rs
+crates/color-transform/src/oklab.rs
+crates/pipeline/src/finish.rs
+crates/develop/src/local.rs
+crates/develop/src/raster/resample.rs
+crates/develop/src/raster/blur.rs
+crates/develop/src/finish.rs
+crates/develop-model/src/settings.rs
+docs/process-versions.md
+crates/gpu/src/ctx.rs
+docs/gpu-pipeline.md

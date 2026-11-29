@@ -10,7 +10,8 @@ The front ends depend on `deptheos_app` and nothing below it but what they
 must: the desktop on `deptheos_app` alone, the iOS bridge on `deptheos_core`
 too for its decoder (`set_host_decoder`) and errors, the CLI on
 `deptheos_gpu` for `bench`'s GPU profile. The stackers in `deptheos_core`
-use the aligner only in their tests; `StackingSession` in `deptheos_app`
+use the aligner only in their tests, and can't reach the color render,
+which is `deptheos_render`'s, over them; `StackingSession` in `deptheos_app`
 joins the two (`crates/deptheos_app/src/runs/session.rs`). `deptheos_dng` reads a mosaic DNG's
 pixels through `deptheos_raw` (ADR-131). Dotted lines are build and dev
 dependencies.
@@ -33,6 +34,10 @@ graph TD
   app --> dng
   app --> gpu
   app --> raw
+  app --> render[deptheos_render]
+  render --> core
+  render --> dng
+  render --> gpu
   core[deptheos_core] --> gpu[deptheos_gpu]
   core --> dng[deptheos_dng]
   core --> raw[deptheos_raw]
@@ -85,7 +90,7 @@ sequenceDiagram
   `deptheos_raw::read` (LibRaw) → 16-bit linear camera RGB with its
   `LinearColor` (ADR-130). With Adobe DNG Converter chosen,
   `StackConversions` converts each frame to DNG first. Shown and exported
-  through `PreparedRender::render_into` (ADR-130).
+  in a look through `DngRenderPipeline::draw` (ADR-130, ADR-135).
 - iOS decode: `io::load_frame` → `HostAdapter` (`crates/deptheos_ffi/src/decode.rs`,
   installed by `set_host_decoder` in `Engine::new`) → Swift's
   `AppleFrameDecoder.openFrame` and `decodeInto` → `input_frame` (ADR-132).
@@ -99,6 +104,13 @@ sequenceDiagram
   `StoreJob::Commit` → `Writers::commit` on the store thread →
   `paint.sqlite` (ADR-148); tiles go back to the app through the session's
   `Observer`.
+- Adjust: a slider (desktop `Adjust::set` and `commit` in
+  `crates/deptheos_gpui/src/adjust.rs`, iOS through the bridge's
+  `AdjustSession`) → `AdjustSession::set_slider`, `commit` →
+  `adjust::Machine::on` → a preview on the pool, a settle, and the write
+  on the store thread (`adjustments.json`, ADR-152, ADR-153); each flat
+  preview and the settled picture go back through the session's
+  `Observer` to the viewer, which shows them as `View` says (ADR-149).
 
 ## The Library on disk
 
@@ -112,7 +124,8 @@ goes through the store thread.
   list.json                          the working version on screen
   Stacks/<id>.json                   a stack's name, numbering and working version
   Renders/<id>/                      render.json, result.jxl, thumb.jpg, and as needed
-                                     frame_map.jxl, color.dng, profile.icc, paint.sqlite
+                                     frame_map.jxl, color.dng, profile.icc, paint.sqlite,
+                                     adjustments.json (ADR-152)
   Failed/<id>.json                   a stack a batch couldn't make
   Deleted/<id>/                      Recently Deleted, kept 30 days
 ```

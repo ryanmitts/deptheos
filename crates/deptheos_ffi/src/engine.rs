@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use deptheos_app::Adjustments;
 use deptheos_app::engine::work::Lane;
 use deptheos_app::library::history::{
-    Batch, History, PaintClosed, Render, RenderId, StackId, StoreError, Unsaved,
+    Batch, History, Made, PaintClosed, Render, RenderId, StackId, StoreError, Unsaved,
 };
 use deptheos_app::library::stacks::{self, Compared, StackInfo, StackReads, Working};
 use deptheos_app::preferences::AlignmentPreferences;
@@ -119,6 +120,7 @@ impl Engine {
                     paths,
                     config,
                     options,
+                    &Adjustments::NEUTRAL,
                     live_side.max(64),
                     cancel,
                     |event| {
@@ -151,8 +153,8 @@ impl Engine {
 
     /// Keep `result` as a new render, the next number in `stack` (the
     /// working version's, or a batch stack's [`new_stack_id`]). `frames` is
-    /// every file listed when it ran, in list order; `batch` the run it is
-    /// part of. The thumbnail comes from the display; then the result lets
+    /// every file listed when it ran, in list order; `made` what it was
+    /// stacked from, which says what adjustments it starts with. The thumbnail comes from the display; then the result lets
     /// go of its map's levels, so the encode holds only the display (the map
     /// picture is remade when asked). Saved as the desktop does
     /// ([`History::save`]): encoded on the pool, written on the store
@@ -162,9 +164,15 @@ impl Engine {
         frames: Vec<PathBuf>,
         result: Arc<StackResult>,
         stack: String,
-        batch: Option<Batch>,
+        made: crate::RenderMade,
     ) -> Result<RenderInfo> {
         let of = self.stack_id(&stack)?;
+        let made = match made {
+            crate::RenderMade::Stacked { base } => {
+                Made::Stacked { base: base.as_deref().map(|id| self.render_id(id)).transpose()? }
+            }
+            crate::RenderMade::Batch { batch } => Made::Batch(batch),
+        };
         let words = self.engine.words();
         let thumbnail = result.thumbnail().ok_or_else(|| {
             EngineError::fault(
@@ -176,9 +184,13 @@ impl Engine {
         // Not shown until asked for (later, or never), so not held through
         // the encode.
         result.release_map();
-        let saving = self.history.save(frames, result.stack.clone(), thumbnail, of, batch);
+        let engine = self.engine.clone();
+        let saving = self.history.save(frames, result.stack.clone(), thumbnail, of, made, engine);
         let render = match saving.await {
-            Ok(render) => render,
+            Ok(render) => {
+                result.clone().saved_as(&self.history, render.id.clone());
+                render
+            }
             Err(Unsaved::Failed(e)) => return self.told(Err(e)),
             Err(Unsaved::Panicked(e)) => {
                 return Err(EngineError::fault(words, Some(Line::SaveFailed), e));
@@ -281,9 +293,16 @@ impl Engine {
     ) -> Result<Arc<StackResult>> {
         let open = Ask::Latest("render-open", &self.engine);
         self.pool(&request, Lane::Interactive, open, move |e| {
+            let key = e.render_id(&id)?;
             let stack = e.read_render(&id)?;
-            let presented = e.told(e.engine.present_stack(stack))?;
-            Ok(StackResult::new(e.engine.clone(), presented))
+            // Shown under what it was saved with, after its pending writes;
+            // as stored if that can't be read (an export of it fails).
+            let saved = e.history.adjustments_to_export(&key).unwrap_or_else(|err| {
+                tracing::warn!("render {id} shown without its adjustments: {err}");
+                deptheos_app::library::adjustments::RenderAdjustments::NONE
+            });
+            let presented = e.told(e.engine.present_saved(stack, &saved))?;
+            Ok(StackResult::new(e.engine.clone(), presented).saved_as(&e.history, key))
         })
         .await
     }
@@ -297,7 +316,9 @@ impl Engine {
         id: String,
     ) -> Result<Arc<StackResult>> {
         self.pool(&request, Lane::Interactive, Ask::Own("render-pixels"), move |e| {
-            Ok(StackResult::pixels_only(e.engine.clone(), e.read_render(&id)?))
+            let key = e.render_id(&id)?;
+            let result = StackResult::pixels_only(e.engine.clone(), e.read_render(&id)?);
+            Ok(result.saved_as(&e.history, key))
         })
         .await
     }
@@ -626,10 +647,10 @@ impl Engine {
         on_pool(self.engine.words(), request, lane, ask, move || f(&engine)).await
     }
 
-    /// Have the paint worker close the files of `ids` (or all) before a
-    /// delete goes to the store thread. On the pool, never the store
-    /// thread: the worker waits on that thread to close them, so asking
-    /// from it would deadlock.
+    /// Have the paint worker close the files of `ids` (or all), and Adjust
+    /// leave them and land their writes, before a delete goes to the store
+    /// thread. On the pool, never the store thread: both wait on that
+    /// thread, so asking from it would deadlock.
     async fn close_paint(self: &Arc<Self>, ids: Option<Vec<RenderId>>) -> Result<PaintClosed> {
         let close = move |e: &Engine| {
             Ok(match &ids {

@@ -16,19 +16,21 @@
 //!
 //! Its work is split into `impl AppView` blocks by subject in `app/`: `list`,
 //! `run`, `batch_run`, `batch_after`, `sequence`, `navigate`, `export`,
-//! `exporting`, `library_export`, `paint_mode`, `retouch`, `view`,
+//! `exporting`, `library_export`, `mode`, `paint_mode`, `retouch`, `view`,
 //! `view_bar`, `actions`, `bindings`, `menu`, `window_menu`, `toolbar`,
 //! `welcome`, `quit`, `update_check`, `diagnostics`, `chrome`, `sidebar`,
 //! `sheet`, `scrubber`, `working`, `sample`, `library_delete`, `away` and
 //! `command_line_tool`.
 
 pub mod actions;
+mod adjusting;
 pub(crate) mod away;
 mod batch_after;
 mod batch_run;
 mod bindings;
 pub(crate) mod chrome;
 mod command_line_tool;
+mod cropping;
 pub(crate) mod diagnostics;
 mod export;
 mod exporting;
@@ -36,6 +38,7 @@ pub(crate) mod library_delete;
 mod library_export;
 mod list;
 mod menu;
+mod mode;
 mod navigate;
 mod paint_mode;
 pub(crate) mod quit;
@@ -190,6 +193,10 @@ pub struct AppView {
     /// How the last stack ended, for the inspector.
     last_stack: run::LastStack,
     pub(crate) paint: Entity<Paint>,
+    /// Viewing, Retouch or Adjust. Changed only by [`Self::set_mode`].
+    mode: mode::Mode,
+    /// The window's Adjust session.
+    pub(crate) adjust: Entity<crate::adjust::Adjust>,
     /// What is running, if anything: a stack, a sequence or a batch.
     running: Running,
     /// The stack on screen, which Stack adds its next render to.
@@ -291,6 +298,17 @@ impl AppView {
             cx.new(|cx| Renders::new(engine.clone(), store.clone(), stacking.clone(), window, cx));
         let library = cx.new(|cx| Library::new(renders.clone(), window, cx));
         let viewer = cx.new(|cx| Viewer::new(engine_loader(engine.clone()), cx));
+        let adjust = cx.new(|cx| {
+            let home = focus_handle.clone();
+            crate::adjust::Adjust::new(
+                engine.clone(),
+                store.clone(),
+                viewer.clone(),
+                home,
+                window,
+                cx,
+            )
+        });
         let paint = cx.new(|cx| Paint::new(engine.clone(), viewer.clone(), store, cx));
         engine.set_camera_profile(prefs(cx).camera_profile);
         let zoom_input = cx.new(|cx| {
@@ -323,6 +341,9 @@ impl AppView {
                 }
             }),
             cx.subscribe_in(&paint, window, Self::on_paint_event),
+            cx.subscribe_in(&adjust, window, Self::on_adjust),
+            // The Adjust panel follows the session.
+            cx.observe(&adjust, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &params,
                 window,
@@ -374,6 +395,8 @@ impl AppView {
             screen: Screen::Library,
             last_stack: run::LastStack::Nothing,
             paint,
+            mode: mode::Mode::Viewing,
+            adjust,
             running: Running::Idle,
             stack,
             base,
@@ -557,6 +580,7 @@ impl AppView {
                 self.post(Kind::Error, about.clone(), message.clone(), Vec::new(), window, cx)
             }
             RendersEvent::Retry(failure) => self.retry(failure, window, cx),
+            RendersEvent::Pasted(id) => self.adjustments_pasted(id, window, cx),
             RendersEvent::Revert(render) => self.revert_to(render, window, cx),
             RendersEvent::Relinked(moves) => self.relinked(moves, window, cx),
             RendersEvent::Located { folder, matched } => self.located(folder, *matched, window, cx),
@@ -624,6 +648,14 @@ impl AppView {
             ViewerEvent::PickAt { x, y } => self.pick_sharpest(*x, *y, window, cx),
             ViewerEvent::MapPointer(at) => self.point_at_map(*at, cx),
             ViewerEvent::MapClick { x, y } => self.click_map(*x, *y, window, cx),
+            ViewerEvent::Shown(shown) => self.adjust.read(cx).viewed(*shown),
+            ViewerEvent::Eyedrop { x, y } => {
+                let at = (*x, *y);
+                self.adjust.update(cx, |a, cx| a.eyedrop(at, cx));
+                self.set_adjust_tool(crate::adjust::AdjustTool::Sliders, cx);
+            }
+            ViewerEvent::Crop(reframe) => self.crop_moved(*reframe, cx),
+            ViewerEvent::CropEnd => self.crop_released(cx),
         }
     }
 
@@ -641,11 +673,17 @@ impl AppView {
             PaintEvent::Notice(text) => {
                 self.post(Kind::Info, Subject::Alone, text.clone(), Vec::new(), window, cx)
             }
+            PaintEvent::Source { key, image } => {
+                if let Some(image) = image.take() {
+                    self.show_source(key, image, cx);
+                }
+            }
             // No display: the render shows its plain result, as it does.
             PaintEvent::Presented { key, display } => {
                 let current = self.result_doc(cx).is_some_and(|(_, k)| k == *key);
                 if current
-                    && !self.paint.read(cx).is_open()
+                    && !self.is_retouching()
+                    && self.adjusting().is_none()
                     && !self.is_processing(cx)
                     && let Some(display) = display.take()
                 {
@@ -677,7 +715,7 @@ impl AppView {
         self.sync_menus(now, window, cx);
         // The strip's marks follow the working version, also set on each
         // change to it ([`Self::sync_on_screen`]).
-        let on_screen = self.on_screen_in(now, cx);
+        let on_screen = self.on_screen_in(now);
         self.renders.update(cx, |r, _| r.set_on_screen(on_screen));
         let (line, base, shown) = self.compared_in(now, cx);
         self.params.update(cx, |p, _| p.set_compared(line, base, shown));
@@ -758,7 +796,7 @@ impl AppView {
     /// In Retouch, hand the list the frames painted from.
     fn sync_painted(&self, cx: &mut Context<Self>) {
         let paint = self.paint.read(cx);
-        let painted = paint.is_open().then(|| {
+        let painted = self.is_retouching().then(|| {
             let frames = paint.painted_from().iter().filter_map(|k| match k {
                 deptheos_app::paint::SourceKind::Frame { path } => Some(path.clone()),
                 _ => None,
@@ -787,9 +825,14 @@ impl Render for AppView {
             false => self.render_stacking_screen(&now, window, cx),
         };
         let toolbar = self.render_toolbar(parts, cx);
-        let painting = self.paint.read(cx).is_open();
-        // Undo and Redo exist only while paint mode has a step to take.
-        let [can_undo, can_redo] = self.paint.read(cx).steps().map(|n| n > 0);
+        let painting = self.is_retouching();
+        let adjusting = self.adjusting().is_some();
+        // Undo and Redo exist only while Retouch or Adjust has a step to take.
+        let steps = match adjusting {
+            true => self.adjust.read(cx).steps(),
+            false => self.paint.read(cx).steps(),
+        };
+        let [can_undo, can_redo] = steps.map(|n| n > 0);
         let root = div()
             .id("deptheos-root")
             .key_context(if library && self.can_cancel(cx) {
@@ -798,6 +841,8 @@ impl Render for AppView {
                 LIBRARY_KEY_CONTEXT
             } else if painting {
                 PAINT_KEY_CONTEXT
+            } else if adjusting {
+                ADJUST_KEY_CONTEXT
             } else if running {
                 STACKING_KEY_CONTEXT
             } else {
@@ -817,6 +862,7 @@ impl Render for AppView {
                 }
                 if event.keystroke.key == "\\" {
                     this.peek_source(false, cx);
+                    this.hold_before(false, cx);
                 }
             }));
         self.bind_actions(root, can_undo, can_redo, cx)
@@ -882,7 +928,7 @@ impl AppView {
         let bar_shown = welcome.is_none() && self.view_bar_shown(cx);
         self.viewer.update(cx, |v, _| v.set_fit_bottom_inset(if bar_shown { 58.0 } else { 0.0 }));
         let info_over_photo = self.render_info_over_photo(cx);
-        let inspector = self.render_inspector(now, cx);
+        let inspector = self.render_inspector(now, window, cx);
         div()
             .flex_1()
             .min_h_0()
@@ -973,8 +1019,12 @@ fn engine_loader(engine: Arc<Engine>) -> Loader {
         // result: LibRaw for camera RAW (converted DNGs are only for stacking).
         Source::File(path) => engine.load_preview(path, deptheos_app::RawBackend::LibRaw),
         Source::Compare { path, frame_index, stack, overlay } => {
-            engine.load_compare(path, *frame_index, stack, *overlay)
+            engine.load_compare(path, *frame_index, deptheos_app::Look::stored(stack), *overlay)
         }
-        Source::Render { stack, other } => engine.load_render_compare(stack, &other()?),
+        Source::Render { stack, other } => {
+            let other = other()?;
+            let look = deptheos_app::Look::shown(&other, &deptheos_app::Adjustments::NEUTRAL);
+            engine.load_render_compare(stack, look)
+        }
     })
 }

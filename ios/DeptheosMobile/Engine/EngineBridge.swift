@@ -44,12 +44,19 @@ nonisolated final class StackObserverBridge: StackObserver, @unchecked Sendable 
     }
 }
 
+extension ScreenSpace {
+    /// The space an image in these colors is tagged with.
+    nonisolated var cgColorSpace: CGColorSpace? {
+        CGColorSpace(name: self == .displayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB)
+    }
+}
+
 extension DisplayImage {
-    /// 8-bit BGRA as an sRGB image, without a copy.
+    /// 8-bit BGRA as an image tagged with its space, without a copy.
     nonisolated func makeCGImage() -> CGImage? {
         guard width > 0, height > 0,
               let provider = CGDataProvider(data: bgra as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB)
+              let space = self.space.cgColorSpace
         else { return nil }
         let info = CGBitmapInfo(
             rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
@@ -57,6 +64,38 @@ extension DisplayImage {
         return CGImage(
             width: Int(width), height: Int(height),
             bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Int(width) * 4,
+            space: space, bitmapInfo: info, provider: provider,
+            decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
+extension AdjustPreview {
+    /// Its pixels as an image read where the engine holds them (ADR-139):
+    /// the image keeps this preview alive, and its release lets go, which
+    /// gives the buffer back to the session for a later tick.
+    nonisolated func makeCGImage() -> CGImage? {
+        let address = bgraAddress()
+        let bytes = Int(byteCount())
+        guard width() > 0, height() > 0, bytes == Int(width()) * Int(height()) * 4,
+              let pixels = UnsafeRawPointer(bitPattern: UInt(address))
+        else { return nil }
+        let held = Unmanaged.passRetained(self)
+        guard let provider = CGDataProvider(
+            dataInfo: held.toOpaque(), data: pixels, size: bytes,
+            releaseData: { info, _, _ in
+                if let info { Unmanaged<AdjustPreview>.fromOpaque(info).release() }
+            })
+        else {
+            held.release()
+            return nil
+        }
+        guard let space = space().cgColorSpace else { return nil }
+        let info = CGBitmapInfo(
+            rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue)
+        return CGImage(
+            width: Int(width()), height: Int(height()),
+            bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Int(width()) * 4,
             space: space, bitmapInfo: info, provider: provider,
             decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }

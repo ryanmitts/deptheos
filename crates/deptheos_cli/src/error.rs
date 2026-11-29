@@ -60,6 +60,18 @@ pub(crate) enum Refusal {
     EveryStackFailed,
     /// The turntable's temporary folder couldn't be locked.
     TempFolderLocked { folder: PathBuf, why: String },
+    /// `redraw` was given a folder with no render.json.
+    NotARender(PathBuf),
+    /// `redraw`'s output is inside the render's folder, in the Library.
+    OutputInRender { output: PathBuf, render: PathBuf },
+    /// `redraw`'s `--reframe` reaches outside the stored picture.
+    CropOutside(deptheos_app::reframe::OutsidePicture),
+    /// `redraw`'s slider flag is outside the range it takes on this render.
+    SliderRange { flag: &'static str, min: f64, max: f64 },
+    /// `redraw`'s color flag on a render with no color.
+    NoColor(&'static str),
+    /// `redraw`'s camera RAW space on a standard render.
+    WideOnStandard(&'static str),
 }
 
 impl fmt::Display for Refusal {
@@ -102,6 +114,31 @@ impl fmt::Display for Refusal {
             Self::TooFewFrames(1) => write!(f, "1 frame given; a stack needs at least 2"),
             Self::TooFewFrames(n) => write!(f, "{n} frames given; a stack needs at least 2"),
             Self::NoFolderHasFrames => write!(f, "no folder has frames to stack"),
+            Self::NotARender(dir) => {
+                write!(f, "{} isn't a render: give a folder of the Library's Renders", p(dir))
+            }
+            Self::OutputInRender { output, render } => write!(
+                f,
+                "{} is inside the render {}, which is the Library's; write it elsewhere",
+                p(output),
+                p(render)
+            ),
+            Self::SliderRange { flag, min, max } => {
+                write!(f, "{flag} takes {min} to {max} on this render")
+            }
+            Self::NoColor(flag) => write!(f, "{flag} needs a color render; this one is monochrome"),
+            Self::WideOnStandard(space) => write!(
+                f,
+                "--space {space} is for camera RAW renders; a standard one writes srgb or own"
+            ),
+            Self::CropOutside(outside) => {
+                let (c, p) = (outside.crop, outside.picture);
+                write!(
+                    f,
+                    "--reframe {},{},{},{} reaches outside the render, which is {} × {}",
+                    c.x, c.y, c.width, c.height, p.width, p.height
+                )
+            }
             Self::OutputInFrames { output, input } if output == input => write!(
                 f,
                 "--output {} is a folder of the frames, where the stacks would be taken for \
@@ -255,6 +292,15 @@ mod tests {
             Refusal::OutputExists { path: "o/1.tif".into(), more: 3 },
             Refusal::EveryStackFailed,
             Refusal::TempFolderLocked { folder: "t".into(), why: "busy".into() },
+            Refusal::NotARender("r".into()),
+            Refusal::OutputInRender { output: "r/a.tif".into(), render: "r".into() },
+            Refusal::CropOutside(deptheos_app::reframe::OutsidePicture {
+                crop: deptheos_app::reframe::Rect { x: 0, y: 0, width: 9, height: 9 },
+                picture: deptheos_app::reframe::Size { width: 8, height: 8 },
+            }),
+            Refusal::SliderRange { flag: "--tint", min: -150.0, max: 150.0 },
+            Refusal::NoColor("--vibrance"),
+            Refusal::WideOnStandard("display-p3"),
         ];
         for refusal in all {
             let line = refusal.to_string();

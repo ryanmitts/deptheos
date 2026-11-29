@@ -37,7 +37,7 @@ use crate::picture::{TileAsk, TileFetched, fetch_tiles};
 use crate::request::{Ask, on_pool};
 use crate::{
     DisplayImage, Engine, EngineError, ExportPreferences, Picture, Request, Result, StackResult,
-    Told, export_target, level_image, shown,
+    Told, export_target, level_image, saved_in, shown,
 };
 use deptheos_app::words::ios::Line;
 
@@ -280,6 +280,8 @@ struct Mirror {
     /// Full size first. Level 0 has no tiles: they are in `full`.
     levels: Vec<TiledLevel>,
     full: FullTiles,
+    /// The space the canvas's display is in, its patches' too.
+    space: crate::ScreenSpace,
 }
 
 /// Some full-size tiles, by `[tx, ty]`.
@@ -356,11 +358,13 @@ impl Observer for Forward {
                         rows: l.rows,
                     })
                     .collect();
+                let space = display.space().into();
                 let mut tiled = display.levels;
                 if let Some(full) = tiled.first_mut() {
                     full.tiles = Vec::new();
                 }
-                let mirror = Mirror { key: key.clone(), levels: tiled, full: FullTiles::default() };
+                let full = FullTiles::default();
+                let mirror = Mirror { key: key.clone(), levels: tiled, full, space };
                 *crate::lock(&self.mirror) = Some(mirror);
                 self.observer.opened(key.as_str().to_string(), levels);
             }
@@ -427,6 +431,7 @@ impl Observer for Forward {
 #[derive(uniffi::Object)]
 pub struct PaintSession {
     pub(crate) engine: Arc<AppEngine>,
+    history: Arc<deptheos_app::library::history::History>,
     session: deptheos_app::paint::PaintSession,
     mirror: Arc<Mutex<Option<Mirror>>>,
     forward: Arc<Forward>,
@@ -459,6 +464,7 @@ impl Engine {
         );
         Arc::new(PaintSession {
             engine: self.engine.clone(),
+            history: self.history.clone(),
             session,
             mirror,
             forward,
@@ -524,7 +530,7 @@ impl PaintSession {
     /// kept).
     pub fn canvas_image(&self) -> Option<DisplayImage> {
         // Level 0's tiles are only some, in `full`.
-        self.mirror(|m| crate::levels_image(m.levels.get(1..)?, self.display_side))
+        self.mirror(|m| crate::levels_image(m.levels.get(1..)?, self.display_side, m.space))
     }
 
     /// The render's paint is saved, its sources let go.
@@ -641,11 +647,13 @@ impl PaintSession {
             export_target(&result.stack, directory, name, format).told(self.engine.words())?;
         let key = self.id(render_id)?;
         let stack = result.stack.clone();
+        // Read after the render's pending Adjust writes.
+        let saved = self.history.adjustments_to_export(&key).told(self.engine.words())?;
         let flattened = self.session.flatten(key, stack.clone());
         // Every failure leads with what didn't happen: paint unreadable, the
         // worker gone, or the write.
         self.engine
-            .save_flattened(&stack, Some(flattened), &path, save)
+            .save_flattened(saved_in(&stack, &saved, format, save), Some(flattened), &path, save)
             .map_err(|e| EngineError::led(Line::RetouchedExportFailed, &e, self.engine.words()))?;
         Ok(path)
     }
@@ -756,7 +764,8 @@ impl PaintSession {
             } else {
                 tiled.tiles.get((ty * tiled.cols + tx) as usize)?
             };
-            Some(DisplayImage { width: tile.width, height: tile.height, bgra: tile.pixels.clone() })
+            let (width, height, bgra) = (tile.width, tile.height, tile.pixels.clone());
+            Some(DisplayImage { width, height, bgra, space: mirror.space })
         })
     }
 
@@ -990,10 +999,15 @@ pub(crate) mod tests {
             frame_map: Some(frame_map),
             ..CompletedStack::srgb(width, height, pixels, frames.clone())
         };
-        let presented = engine.engine.present_stack(stack).unwrap();
+        let presented =
+            engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap();
         let result = StackResult::new(engine.engine.clone(), presented);
-        let saving =
-            engine.clone().save_render(frames.clone(), result.clone(), crate::new_stack_id(), None);
+        let saving = engine.clone().save_render(
+            frames.clone(),
+            result.clone(),
+            crate::new_stack_id(),
+            crate::RenderMade::Stacked { base: None },
+        );
         let render = now(saving).unwrap();
         // Saved and shown, the result lets go of its display; painting and
         // exporting read the stack's pixels.
@@ -1187,10 +1201,15 @@ pub(crate) mod tests {
         image::RgbImage::from_pixel(width, height, image::Rgb([0, 0, 0])).save(&frame).unwrap();
         let pixels = vec![128 * 257; (3 * width * height) as usize];
         let stack = CompletedStack::srgb(width, height, pixels, vec![frame.clone()]);
-        let presented = engine.engine.present_stack(stack).unwrap();
+        let presented =
+            engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap();
         let result = StackResult::new(engine.engine.clone(), presented);
-        let saving =
-            engine.clone().save_render(vec![frame], result.clone(), crate::new_stack_id(), None);
+        let saving = engine.clone().save_render(
+            vec![frame],
+            result.clone(),
+            crate::new_stack_id(),
+            crate::RenderMade::Stacked { base: None },
+        );
         let render = now(saving).unwrap();
         let (tx, heard) = channel();
         let session = engine.paint_session(Arc::new(Recorder(Mutex::new(tx))), 1024);
@@ -1226,13 +1245,14 @@ pub(crate) mod tests {
         let frame = dir.path().join("f.png");
         image::RgbImage::from_pixel(64, 64, image::Rgb([0, 0, 0])).save(&frame).unwrap();
         let stack = CompletedStack::srgb(64, 64, vec![0; 3 * 64 * 64], vec![frame.clone()]);
-        let presented = engine.engine.present_stack(stack).unwrap();
+        let presented =
+            engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap();
         let result = StackResult::new(engine.engine.clone(), presented);
         let render = now(engine.clone().save_render(
             vec![frame.clone()],
             result.clone(),
             crate::new_stack_id(),
-            None,
+            crate::RenderMade::Stacked { base: None },
         ))
         .unwrap();
         let (tx, heard) = channel();
@@ -1258,8 +1278,12 @@ pub(crate) mod tests {
         let key = crate::render_id(&format!("{:032x}", 7)).unwrap();
         let mut full = FullTiles::default();
         full.requested.insert([0, 0]);
-        let mirror =
-            Arc::new(Mutex::new(Some(Mirror { key: key.clone(), levels: Vec::new(), full })));
+        let mirror = Arc::new(Mutex::new(Some(Mirror {
+            key: key.clone(),
+            levels: Vec::new(),
+            full,
+            space: crate::ScreenSpace::Srgb,
+        })));
         let (tx, heard) = channel();
         let forward = Forward {
             mirror: mirror.clone(),
@@ -1282,7 +1306,8 @@ pub(crate) mod tests {
         let level = TiledLevel { width: 4, height: 1, cols: 4, rows: 1, tiles: Vec::new() };
         let mut full = FullTiles::default();
         full.requested.extend((0..4).map(|x| [x, 0]));
-        let mirror = Mirror { key: key.clone(), levels: vec![level], full };
+        let mirror =
+            Mirror { key: key.clone(), levels: vec![level], full, space: crate::ScreenSpace::Srgb };
         let (tx, _heard) = channel();
         let forward = Forward {
             mirror: Arc::new(Mutex::new(Some(mirror))),
@@ -1314,7 +1339,12 @@ pub(crate) mod tests {
         let key = crate::render_id(&format!("{:032x}", 7)).unwrap();
         let other = crate::render_id(&format!("{:032x}", 8)).unwrap();
         let level = TiledLevel { width: 1, height: 1, cols: 1, rows: 1, tiles: Vec::new() };
-        let mirror = Mirror { key, levels: vec![level], full: FullTiles::default() };
+        let mirror = Mirror {
+            key,
+            levels: vec![level],
+            full: FullTiles::default(),
+            space: crate::ScreenSpace::Srgb,
+        };
         let (tx, heard) = channel();
         let forward = Forward {
             mirror: Arc::new(Mutex::new(Some(mirror))),

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use deptheos_app::frames::sources::Matched;
 use deptheos_app::library::history::{
-    self, Batch, DeletedId, Deletion, Failure, History, Render as Saved, RenderId, StackId,
+    self, Batch, DeletedId, Deletion, Failure, History, Made, Render as Saved, RenderId, StackId,
     StoreError, Unsaved,
 };
 use deptheos_app::library::stacks::Settings;
@@ -19,7 +19,6 @@ use image::RgbImage;
 
 use super::{Renders, RendersEvent, THUMB_DECODE_HEIGHT, Writer};
 use crate::bookmarks::RESOLVE_WITHIN;
-use crate::images::render_image;
 use crate::notices::{Details, Subject, Worded};
 use crate::words::{DesktopWords, Wording as _, say};
 use crate::work;
@@ -136,7 +135,7 @@ impl Renders {
             SaveRequest::EmptyDeleted => return self.start_empty(window, cx),
             request => request,
         };
-        let store = self.store.clone();
+        let (store, engine) = (self.store.clone(), self.engine.clone());
         // Which stack, the notice's subject and words, should the save fail.
         // A stack's own render fails under its stack, replacing any
         // "Stacked in" notice; a batch's stack is said by its run.
@@ -160,7 +159,11 @@ impl Renders {
                     let strip = thumbnail.clone();
                     let strip =
                         work::background("strip-thumbnail", move || strip_thumbnail(&strip));
-                    match store.save(frames, stack.clone(), thumbnail, of, batch).await {
+                    let made = match batch {
+                        Some(batch) => Made::Batch(batch),
+                        None => Made::Stacked { base: from.clone() },
+                    };
+                    match store.save(frames, stack.clone(), thumbnail, of, made, engine).await {
                         Ok(render) => strip
                             .await
                             .map(|strip| Ok(Done::Saved(Box::new((render, strip, stack, from))))),
@@ -225,7 +228,7 @@ impl Renders {
                     Ok(Ok(Done::Saved(saved))) => {
                         let (render, thumbnail, stack, from) = *saved;
                         let id = render.id.clone();
-                        this.thumbnails.saved(&id, render_image(thumbnail), cx);
+                        this.thumbnails.saved(&id, thumbnail, cx);
                         // The store drops its stack's failure as it saves.
                         this.failures.retain(|f| f.stack != render.stack);
                         // A restore's listing may have taken it already.
@@ -668,8 +671,8 @@ impl Renders {
         );
     }
 
-    /// Run a delete as the writer: `close` closes the paint of what goes on a
-    /// worker (it waits for the store thread, so never on it), then `delete`
+    /// Run a delete as the writer: `close` closes the paint and Adjust of
+    /// what goes on a worker (it waits for the store thread, so never on it), then `delete`
     /// runs on the store thread in order with earlier writes. Done, `done`
     /// drops what went; stopped part way (error or panic), it says so and
     /// rereads the Library.

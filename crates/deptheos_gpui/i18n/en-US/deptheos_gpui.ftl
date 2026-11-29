@@ -260,6 +260,10 @@ menu-revert-to = Revert to #{ $number }
 menu-render-info = Render Info
 menu-retouch = Retouch
 menu-done-retouching = Done Retouching
+menu-adjust = Adjust
+menu-done-adjusting = Done Adjusting
+menu-copy-adjustments = Copy Adjustments
+menu-paste-adjustments = Paste Adjustments
 menu-star-render = Star Render
 menu-unstar-render = Unstar Render
 menu-exclude-selected-frames = Exclude Selected Frames
@@ -1121,6 +1125,8 @@ toolbar-library-tooltip = Go back to the Library, where every stack is
 toolbar-new-stack-title = New stack
 toolbar-retouch = Retouch
 toolbar-retouch-tooltip = Paint over the result from a frame or another render
+toolbar-adjust = Adjust
+toolbar-adjust-tooltip = Set the render's color, tone and sharpness
 toolbar-export = Export
 toolbar-export-tooltip = Export the result: format, name and folder
 toolbar-stack = Stack
@@ -1316,6 +1322,8 @@ export-color-srgb = sRGB, like the frames
 export-color-profile = { $profile }, like the frames
 # The frames' color space, when its profile gives itself no name.
 export-color-unnamed-profile = An unnamed color profile, like the frames
+export-color-dng-adjusted = Linear camera color; of the adjustments it carries only the white balance and the crop
+export-color-adjusted-srgb = sRGB: the frames' color profile can't be kept with adjustments
 export-name = Name
 export-name-note = Starts from the file name set in Settings ▸ Export.
 export-save-to = Export to
@@ -1892,3 +1900,55 @@ paint-blocked-no-result = Stack first: there is no result to retouch yet
 paint-blocked-saving = Retouch opens once the result is saved as a render
 paint-blocked-not-saved = The result wasn't saved as a render, so it can't be retouched
 
+# Adjust's title. $number: the render's number.
+adjust-title-render = Adjusting #{ $number }
+adjust-title = Adjusting
+# What Undo and Redo take back or put back in Adjust ("Undo Adjustment").
+adjust-step = Adjustment
+# The Adjust button's tooltip while Adjust is open.
+adjust-leave-tooltip = Done Adjusting
+adjust-export-tooltip = Export the render as adjusted
+adjust-done = Done
+adjust-done-tooltip = Go back to Stacking
+# Over the sliders while the render opens in Adjust.
+adjust-opening = Opening the render…
+# Over the sliders while the window is away and Adjust has let go of the GPU.
+adjust-away = Adjust picks up where it was when you're back
+adjust-retry = Try Again
+adjust-eyedropper-tooltip = White balance eyedropper: click something neutral gray in the photo
+# The histogram's corner marks.
+adjust-shadows-clipped = Shadows clipped: some pixels show at black
+adjust-highlights-clipped = Highlights clipped: some pixels show at white
+adjust-reset-hint = Double-click a slider's name to reset it; click its value to type one.
+adjust-key-slider = previous or next slider
+adjust-key-nudge = move the slider; with Shift, ten steps
+adjust-key-before = held, see Before
+adjust-key-eyedropper = white balance eyedropper
+adjust-key-done = Done Adjusting
+adjust-key-crop = crop, turn and flip
+adjust-key-turn = turn left or right
+adjust-key-aspect-swap = swap the crop's width and height
+adjust-key-crop-done = keep the crop
+adjust-key-crop-cancel = put the crop back as it was
+# The panel's Crop section.
+adjust-crop = Crop
+adjust-crop-open = Crop
+adjust-crop-tooltip = Crop, turn and flip the photo
+adjust-aspect-original = Original
+adjust-aspect-free = Free
+# An aspect ratio; $width and $height: its sides, as text ("4", "5").
+adjust-aspect-ratio = { $width }:{ $height }
+adjust-aspect-swap-tooltip = Swap the crop's width and height
+adjust-turn-left = Turn Left
+adjust-turn-right = Turn Right
+adjust-flip-horizontal = Flip Horizontal
+adjust-flip-vertical = Flip Vertical
+adjust-reset-crop = Reset Crop
+adjust-crop-done = Done
+adjust-crop-done-tooltip = Keep the crop
+adjust-before = Before
+adjust-before-tooltip = Hold to see the render without its adjustments
+adjust-reset-all = Reset All
+adjust-reset-all-tooltip = Set every slider back to its start
+# A notice's lead when Paste Adjustments fails outside Adjust.
+adjust-paste-failed = The adjustments weren't pasted.

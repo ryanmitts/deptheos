@@ -2,21 +2,25 @@
 //! ([`StackGeometry`]), color model ([`StackColor`]) and saving
 //! ([`SaveOptions`]).
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use deptheos_core::{Affine2, CommonPipelines, FrameAlignment, PlaneRamp, io};
-use deptheos_gpu::GpuContext;
+use deptheos_core::{Affine2, FrameAlignment, PlaneRamp, io};
+use deptheos_render::Draw;
+use deptheos_render::dng_render::Constants;
 use image::math::Rect;
 use image::{ImageBuffer, Luma};
 
 use super::SessionOptions;
 use super::readback::download_rgb;
+use crate::engine::look::Look;
+use crate::engine::present::conversion;
 use crate::engine::present::{PresentedImage, present_frame_map};
 use crate::frames::names::file_label;
+use crate::library::export::ExportFormat;
 use crate::runs::stacker::StackerConfig;
 use crate::words::{Words, say};
-use crate::{Error, Result};
+use crate::{Engine, Error, Result};
 
 /// How [`CompletedStack::save`] encodes PNG, TIFF and JPEG (DNG is always
 /// the linear pixels).
@@ -28,6 +32,70 @@ pub struct SaveOptions {
     pub sixteen_bit: bool,
     /// How TIFF files compress their pixels.
     pub tiff_compression: io::TiffCompression,
+    /// The space an adjusted RAW render is written in; others ignore it.
+    pub space: ExportSpace,
+}
+
+/// The color space an adjusted RAW render is exported in (ADR-133).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportSpace {
+    #[default]
+    Srgb,
+    DisplayP3,
+    AdobeRgb,
+    /// At 16 bits only; at 8 it writes Adobe RGB.
+    ProPhoto,
+}
+
+impl ExportSpace {
+    pub const ALL: [Self; 4] = [Self::Srgb, Self::DisplayP3, Self::AdobeRgb, Self::ProPhoto];
+
+    /// The space written with `sixteen_bit` or not.
+    pub fn output(self, sixteen_bit: bool) -> deptheos_render::OutputSpace {
+        use deptheos_render::OutputSpace;
+        match self {
+            Self::Srgb => OutputSpace::Srgb,
+            Self::DisplayP3 => OutputSpace::DisplayP3,
+            Self::AdobeRgb => OutputSpace::AdobeRgb,
+            Self::ProPhoto if sixteen_bit => OutputSpace::ProPhoto,
+            Self::ProPhoto => OutputSpace::AdobeRgb,
+        }
+    }
+
+    /// Whether an export as `format` picks its space: an adjusted camera
+    /// RAW render's JPEG, PNG or TIFF. A standard stack keeps its own
+    /// profile and a DNG has none.
+    pub fn offered(format: ExportFormat, linear: bool, adjusted: bool) -> bool {
+        linear && adjusted && format != ExportFormat::Dng
+    }
+
+    /// Whether `format` writes it: ProPhoto only where 16 bits can be
+    /// (`source`, the stack has them or is adjusted).
+    pub fn is_available(self, format: ExportFormat, source: bool) -> bool {
+        self != Self::ProPhoto || format.depth(true, source)
+    }
+
+    /// The space written as `format`: Adobe RGB in place of a ProPhoto it
+    /// can't write.
+    pub fn for_format(self, format: ExportFormat, source: bool) -> Self {
+        if self.is_available(format, source) { self } else { Self::AdobeRgb }
+    }
+
+    /// "Display P3": its name in the Export sheet.
+    pub fn label(self, words: &Words) -> String {
+        match self {
+            Self::Srgb => say!(words, "export-space-srgb"),
+            Self::DisplayP3 => say!(words, "export-space-display-p3"),
+            Self::AdobeRgb => say!(words, "export-space-adobe-rgb"),
+            Self::ProPhoto => say!(words, "export-space-prophoto"),
+        }
+    }
+
+    /// Under the spaces: ProPhoto takes 16 bits.
+    pub fn prophoto_note(words: &Words) -> String {
+        say!(words, "export-space-prophoto-note")
+    }
 }
 
 impl Default for SaveOptions {
@@ -36,6 +104,7 @@ impl Default for SaveOptions {
             jpeg_quality: io::JPEG_QUALITY,
             sixteen_bit: true,
             tiff_compression: io::TiffCompression::default(),
+            space: ExportSpace::Srgb,
         }
     }
 }
@@ -267,6 +336,31 @@ impl CompletedStack {
         }
     }
 
+    /// A camera RAW stack's as-shot white balance, where its sliders
+    /// start; `None` for a standard or monochrome stack.
+    pub fn as_shot(&self) -> Option<deptheos_dng::Temperature> {
+        let StackColor::Linear { metadata, .. } = &self.color else { return None };
+        match metadata.as_shot_white() {
+            Ok(white) => white.map(deptheos_dng::Temperature::of),
+            Err(e) => {
+                tracing::warn!("the as-shot white balance is unread: {e}");
+                None
+            }
+        }
+    }
+
+    /// Whether the color sliders (white balance, Vibrance, Saturation)
+    /// have color to work on: a camera RAW stack with a color profile, a
+    /// standard stack whose stored channels aren't all equal.
+    pub fn has_color(&self) -> bool {
+        match &self.color {
+            StackColor::Linear { .. } => self.as_shot().is_some(),
+            StackColor::Srgb { .. } => {
+                self.pixels.as_chunks::<3>().0.iter().any(|p| p[0] != p[1] || p[1] != p[2])
+            }
+        }
+    }
+
     /// How linear pixels render to sRGB; `None` for sRGB stacks.
     pub fn render_params(&self) -> Option<&deptheos_dng::RenderParams> {
         match &self.color {
@@ -322,83 +416,6 @@ impl CompletedStack {
             .filter(|&(_, w)| w > 0.0)
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
-    }
-
-    /// Save the result, its format from the extension: `.dng` writes the
-    /// linear pixels (linear stacks only), others sRGB, rendered on the GPU
-    /// for linear stacks. JPEG, PNG and TIFF carry the reference's EXIF and
-    /// the stack's XMP ([`crate::library::export_tags`]).
-    pub fn save(
-        &self,
-        ctx: &Arc<GpuContext>,
-        common: &CommonPipelines,
-        path: &Path,
-        save: SaveOptions,
-    ) -> Result<()> {
-        self.save_pixels(ctx, common, &self.pixels, path, save)
-    }
-
-    /// [`Self::save`] with `pixels` (a retouched copy) in place of the own.
-    pub(crate) fn save_pixels(
-        &self,
-        ctx: &Arc<GpuContext>,
-        common: &CommonPipelines,
-        pixels: &[u16],
-        path: &Path,
-        save: SaveOptions,
-    ) -> Result<()> {
-        let tags = crate::library::export_tags::export_metadata(self);
-        self.save_tagged(ctx, common, pixels, path, save, &tags)
-    }
-
-    /// [`Self::save_pixels`] with `tags` in place of the stack's own
-    /// ([`crate::runs::aligned`]).
-    pub(crate) fn save_tagged(
-        &self,
-        ctx: &Arc<GpuContext>,
-        common: &CommonPipelines,
-        pixels: &[u16],
-        path: &Path,
-        save: SaveOptions,
-        tags: &io::metadata::ExportMetadata,
-    ) -> Result<()> {
-        let (encoding, allow_sixteen) = (save.encoding(), save.sixteen_bit);
-        match &self.color {
-            StackColor::Linear { metadata, .. } if io::is_dng(path) => {
-                let dng_tags = deptheos_dng::DngTags {
-                    software: &tags.software,
-                    comment: tags.comment.as_deref().unwrap_or_default(),
-                    xmp: tags.xmp.as_deref().unwrap_or_default(),
-                    capture_time: &crate::library::export_tags::capture_time_iso(tags),
-                    fields: &crate::library::export_tags::dng_fields(tags),
-                };
-                // Written to a temporary moved into place, as every save.
-                io::write_replacing(path, |tmp| {
-                    Ok(metadata.write_tagged(tmp, pixels, self.width, self.height, 3, &dng_tags)?)
-                })?;
-            }
-            _ if io::is_dng(path) => {
-                return Err(Error::NotRaw);
-            }
-            StackColor::Linear { render_params, .. } => {
-                let srgb =
-                    render_linear(ctx, common, pixels, self.width, self.height, render_params)?;
-                io::save_rgb16(
-                    path,
-                    &srgb,
-                    self.width,
-                    self.height,
-                    allow_sixteen,
-                    encoding,
-                    tags,
-                )?;
-            }
-            StackColor::Srgb { sixteen_bit, .. } => {
-                let bits16 = *sixteen_bit && allow_sixteen;
-                io::save_rgb16(path, pixels, self.width, self.height, bits16, encoding, tags)?;
-            }
-        }
-        Ok(())
     }
 
     /// The backward map from this stack's full-frame coordinates to
@@ -463,27 +480,154 @@ impl StackGeometry {
     }
 }
 
-/// Linear `pixels` rendered to sRGB through `params` on the GPU: the color
-/// step of a linear stack's non-DNG save.
-pub(crate) fn render_linear(
-    ctx: &Arc<GpuContext>,
-    common: &CommonPipelines,
+/// Writes `pixels` (`look`'s stack's own, or retouched) to `path` tagged
+/// `tags`, its format from the extension: `.dng` the linear pixels (linear
+/// stacks only), others drawn in `look` ([`export_pixels`]).
+pub(crate) fn export(
+    engine: &Engine,
+    look: Look<'_>,
+    pixels: &[u16],
+    path: &Path,
+    save: SaveOptions,
+    tags: &io::metadata::ExportMetadata,
+) -> Result<()> {
+    let stack = look.stack();
+    let (width, height) = (stack.width, stack.height);
+    let (encoding, allow_sixteen) = (save.encoding(), save.sixteen_bit);
+    let sixteen = match &stack.color {
+        StackColor::Linear { metadata, .. } if io::is_dng(path) => {
+            // Every pixel is kept: the reframe is the file's user crop and
+            // orientation, which a raw editor can undo.
+            let reframe = look.reframe();
+            let picture = deptheos_render::reframe::Size { width, height };
+            let crop = reframe.window(picture).map_err(|e| {
+                Error::InvalidState(format!(
+                    "{:?} is outside the {width} × {height} picture",
+                    e.crop
+                ))
+            })?;
+            let user_crop = reframe.crop.map(|_| deptheos_dng::DngRect {
+                x: crop.x,
+                y: crop.y,
+                width: crop.width,
+                height: crop.height,
+            });
+            let dng_tags = deptheos_dng::DngTags {
+                software: &tags.software,
+                comment: tags.comment.as_deref().unwrap_or_default(),
+                xmp: tags.xmp.as_deref().unwrap_or_default(),
+                capture_time: &crate::library::export_tags::capture_time_iso(tags),
+                fields: &crate::library::export_tags::dng_fields(tags),
+                white: look.white(),
+                user_crop,
+                orientation: reframe.orientation(),
+            };
+            // Written to a temporary moved into place, as every save.
+            return io::write_replacing(path, |tmp| {
+                Ok(metadata.write_tagged(tmp, pixels, width, height, 3, &dng_tags)?)
+            })
+            .map_err(Error::from);
+        }
+        _ if io::is_dng(path) => return Err(Error::NotRaw),
+        StackColor::Linear { .. } => allow_sixteen,
+        StackColor::Srgb { sixteen_bit, .. } => {
+            (*sixteen_bit || look.is_adjusted()) && allow_sixteen
+        }
+    };
+    let jpeg = matches!(image::ImageFormat::from_path(path), Ok(image::ImageFormat::Jpeg));
+    if look.resolve().output() == deptheos_render::OutputSpace::ProPhoto && (jpeg || !sixteen) {
+        return Err(Error::InvalidState("ProPhoto exports at 16 bits".into()));
+    }
+    let drawn = export_pixels(engine, look, pixels, (width, height))?;
+    let reframe = look.reframe();
+    if reframe.is_none() {
+        io::save_rgb16(path, &drawn, width, height, sixteen, encoding, tags)?;
+    } else {
+        let picture = deptheos_render::reframe::Size { width, height };
+        let (framed, size) = reframe.apply(&drawn, picture, 3).map_err(|e| {
+            Error::InvalidState(format!("{:?} is outside the {width} × {height} picture", e.crop))
+        })?;
+        io::save_rgb16(path, &framed, size.width, size.height, sixteen, encoding, tags)?;
+    }
+    Ok(())
+}
+
+/// `pixels` (`width`×`height`, of `look`'s stack or a region or snapshot
+/// of it) as an export holds them: rendered on the GPU, converted, or as
+/// stored.
+pub(crate) fn export_pixels<'p>(
+    engine: &Engine,
+    look: Look<'_>,
+    pixels: &'p [u16],
+    (width, height): (u32, u32),
+) -> Result<Cow<'p, [u16]>> {
+    Ok(match look.resolve() {
+        Draw::Rendered(constants) => {
+            Cow::Owned(render_pixels(engine, pixels, width, height, &constants)?)
+        }
+        Draw::Stored { profile, output } => match conversion(profile, output).convert {
+            Some(to_srgb) => {
+                let mut out = vec![0; pixels.len()];
+                to_srgb.convert(pixels, &mut out);
+                Cow::Owned(out)
+            }
+            None => Cow::Borrowed(pixels),
+        },
+    })
+}
+
+/// `pixels` rendered through `constants` on the GPU and read back.
+fn render_pixels(
+    engine: &Engine,
     pixels: &[u16],
     width: u32,
     height: u32,
-    params: &deptheos_dng::RenderParams,
+    constants: &Constants,
 ) -> Result<Vec<u16>> {
-    let linear = {
-        // A one-off: its frame-sized staging buffer is not kept.
-        let mut uploader = common.uploader();
-        let linear =
-            crate::engine::preview::upload_rgb16_texture(ctx, &mut uploader, pixels, width, height);
-        uploader.release_resources();
-        linear?
+    let ctx = engine.gpu();
+    let input = match constants.linearizer() {
+        Some(linearizer) => linearizer.upload(ctx, pixels, width, height),
+        None => {
+            // A one-off: its frame-sized staging buffer is not kept.
+            let mut uploader = engine.common().uploader();
+            let input = crate::engine::preview::upload_rgb16_texture(
+                ctx,
+                &mut uploader,
+                pixels,
+                width,
+                height,
+            );
+            uploader.release_resources();
+            input?
+        }
     };
-    let rendered = common.dng_render.render(ctx, &linear, params);
-    download_rgb(ctx, &rendered, Rect { x: 0, y: 0, width, height })
+    if !constants.has_local_tone() {
+        let rendered = engine.color().render(ctx, &input, constants);
+        return download_rgb(ctx, &rendered, Rect { x: 0, y: 0, width, height });
+    }
+    // The sliders that read neighbors hold their planes beside the draw:
+    // a band at a time, an iPhone draws them inside the memory an
+    // unadjusted whole draw takes (ADR-135).
+    let mut out = vec![0u16; pixels.len()];
+    let mut failed = None;
+    engine.color().render_bands(ctx, &input, constants, EXPORT_BAND, |region, texture| {
+        if failed.is_some() {
+            return;
+        }
+        let rect = Rect { x: 0, y: 0, width: region.width, height: region.height };
+        match download_rgb(ctx, texture, rect) {
+            Ok(rows) => {
+                let at = region.y as usize * width as usize * 3;
+                out[at..at + rows.len()].copy_from_slice(&rows);
+            }
+            Err(e) => failed = Some(e),
+        }
+    });
+    failed.map_or(Ok(out), Err)
 }
+
+/// Rows an export with the neighbor-reading sliders draws at a time.
+const EXPORT_BAND: u32 = 512;
 
 /// A's reference coordinates to B's and B's exposure to A's, through the
 /// first shared frame recorded the same way in both: `T_b(c)⁻¹ · T_a(c)`
@@ -571,5 +715,49 @@ mod frame_at_tests {
             ),
             Some(shifted)
         );
+    }
+}
+
+#[cfg(test)]
+mod render_pixels_tests {
+    use deptheos_render::{Adjustments, Color, OutputSpace, resolve_adjusted};
+
+    use super::*;
+
+    /// An export with the local tone, drawn in bands, is the whole
+    /// draw bit for bit.
+    #[test]
+    fn bands_draw_as_the_whole_picture() {
+        let Some(engine) = crate::test_support::engine() else { return };
+        let (width, height) = (300u32, EXPORT_BAND * 2 + 37);
+        let pixels: Vec<u16> = (0..width * height * 3)
+            .map(|i| {
+                let (x, y) = (i / 3 % width, i / 3 / width);
+                let block = if (x / 70 + y / 90) % 2 == 0 { 3000 } else { 50_000 };
+                (block + (i.wrapping_mul(2_654_435_761) >> 21) % 3000) as u16
+            })
+            .collect();
+        let toned = Adjustments { highlights: -50.0, shadows: 60.0, ..Adjustments::NEUTRAL };
+        let constants = resolve_adjusted(Color::Standard(None), &toned, OutputSpace::Srgb);
+        assert!(constants.has_local_tone());
+        let banded = render_pixels(&engine, &pixels, width, height, &constants).unwrap();
+        let ctx = engine.gpu();
+        let input = constants.linearizer().map_or_else(
+            || {
+                let mut uploader = engine.common().uploader();
+                crate::engine::preview::upload_rgb16_texture(
+                    ctx,
+                    &mut uploader,
+                    &pixels,
+                    width,
+                    height,
+                )
+                .unwrap()
+            },
+            |l| l.upload(ctx, &pixels, width, height),
+        );
+        let whole = engine.color().render(ctx, &input, &constants);
+        let whole = download_rgb(ctx, &whole, Rect { x: 0, y: 0, width, height }).unwrap();
+        assert!(banded == whole);
     }
 }

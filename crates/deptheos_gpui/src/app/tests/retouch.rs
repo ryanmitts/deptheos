@@ -1,6 +1,7 @@
 //! Retouch: painting, its sources and its history.
 
 use super::*;
+use crate::app::mode::Mode;
 
 /// While retouching, Revert is off everywhere (Stack ▸ Revert to #n, the
 /// change line's button, Revert itself); closing Retouch restores it.
@@ -15,7 +16,7 @@ fn revert_is_off_while_retouching(cx: &mut TestAppContext) {
     assert!(matches!(revert(cx), RevertItem::Revert { number: 1, enabled: true }));
 
     act(cx, window, &app, |app, _, cx| app.toggle_paint(cx));
-    app.read_with(cx, |app, cx| assert!(app.paint.read(cx).is_open()));
+    app.read_with(cx, |app, _| assert!(app.is_retouching()));
     assert!(matches!(revert(cx), RevertItem::Revert { number: 1, enabled: false }));
     let line = app.read_with(cx, |app, cx| app.compared(cx)).expect("edited since #1");
     assert!(line.retouching && line.revert == Some(1), "{line:?}");
@@ -43,8 +44,7 @@ fn retouch_lists_frames_or_renders(cx: &mut TestAppContext) {
         cx.run_until_parked();
         gpui::VisualTestContext::from_window(window, cx).debug_bounds(selector)
     };
-    let tab =
-        |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.paint.read(cx).sources_tab());
+    let tab = |cx: &mut TestAppContext| app.read_with(cx, |app, _| app.sources_tab());
     stack(cx, window, &app);
     let first = active(cx, &app).unwrap();
     exclude_first(cx, &app);
@@ -109,11 +109,11 @@ fn paints_and_keeps_history_across_renders(cx: &mut TestAppContext) {
         state.open.is_some() && state.source_ready
     });
     app.read_with(cx, |app, cx| {
-        assert!(app.paint.read(cx).is_open());
+        assert!(app.is_retouching());
         let viewer = app.viewer.read(cx);
         assert!(viewer.has_compare(), "the source is loaded");
         assert_eq!(viewer.mode(), ViewMode::Result, "one large view");
-        assert_eq!(app.paint.read(cx).frames().len(), 3, "it steps through the list");
+        assert_eq!(app.painting().unwrap().frames.len(), 3, "it steps through the list");
     });
     assert!(paint_state(cx, &app).open.is_some());
 
@@ -185,7 +185,7 @@ fn paints_and_keeps_history_across_renders(cx: &mut TestAppContext) {
 
     // A second render, painted twice.
     cx.simulate_keystrokes(window, "escape");
-    app.read_with(cx, |app, cx| assert!(!app.paint.read(cx).is_open()));
+    app.read_with(cx, |app, _| assert!(!app.is_retouching()));
     exclude_first(cx, &app);
     stack(cx, window, &app);
     cx.simulate_keystrokes(window, "p");
@@ -385,7 +385,7 @@ fn retouch_lays_its_source_out_from_compares_place(cx: &mut TestAppContext) {
     let order = ["view-home", "focus-rail", "view-compare", "view-layouts", "contribution"];
     let in_order = |cx: &mut TestAppContext| {
         let bar = bar_part(cx, window, "view-bar").expect("the bar");
-        let painting = app.read_with(cx, |app, cx| app.paint.read(cx).is_open());
+        let painting = app.read_with(cx, |app, _| app.is_retouching());
         let lead = if painting { "view-paint-from" } else { "view-home" };
         let parts: Vec<_> = std::iter::once(&lead)
             .chain(&order[1..])
@@ -701,7 +701,7 @@ fn retouchs_keys_work_after_the_focused_control_goes(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "]");
     assert!(radius(cx) > before, "] makes the brush larger");
     cx.simulate_keystrokes(window, "escape");
-    app.read_with(cx, |app, cx| assert!(!app.paint.read(cx).is_open(), "Escape leaves Retouch"));
+    app.read_with(cx, |app, _| assert!(!app.is_retouching(), "Escape leaves Retouch"));
 }
 
 /// Where the main window's quit is, by name.
@@ -764,4 +764,157 @@ fn quit_saves_the_retouching_once_then_quits(cx: &mut TestAppContext) {
     let paint = crate::test_support::library(cx, &app).render_path(&id).join("paint.sqlite");
     assert!(paint.is_file(), "the stroke is saved");
     assert!(!asking(cx, window), "nothing to ask");
+}
+
+/// Viewing, Retouch and Adjust are one mode: opening one closes the other,
+/// the viewer's place and both sessions following.
+#[gpui::test]
+fn retouch_and_adjust_are_one_mode(cx: &mut TestAppContext) {
+    let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 3) else { return };
+    stack(cx, window, &app);
+    let render = active(cx, &app).unwrap();
+    let seen = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, cx| {
+            let viewer = app.viewer.read(cx);
+            let place = match (viewer.retouched().is_some(), viewer.adjusting().is_some()) {
+                (false, false) => "viewer",
+                (true, false) => "retouch",
+                (false, true) => "adjust",
+                (true, true) => "both",
+            };
+            let mode = match (&app.mode, app.painting(), app.adjusting()) {
+                (Mode::Viewing, None, None) => "viewing",
+                (Mode::Retouch(_), Some(_), None) => "retouch",
+                (Mode::Adjust(_), None, Some(_)) => "adjust",
+                _ => "mixed",
+            };
+            let painting = app.paint.read(cx).state().is_some();
+            let adjusting = app.adjust.read(cx).session().adjusting();
+            (mode, place, painting, adjusting)
+        })
+    };
+    assert_eq!(seen(cx), ("viewing", "viewer", false, None));
+
+    act(cx, window, &app, |app, _, cx| app.toggle_paint(cx));
+    assert_eq!(seen(cx), ("retouch", "retouch", true, None));
+
+    // Retouch closes as Adjust opens.
+    act(cx, window, &app, |app, _, cx| app.toggle_adjust(cx));
+    wait_until(cx, "the render adjusted", |cx| seen(cx).3.is_some());
+    assert_eq!(seen(cx), ("adjust", "adjust", false, Some(render.clone())));
+
+    // And Adjust as Retouch opens.
+    act(cx, window, &app, |app, _, cx| app.toggle_paint(cx));
+    wait_until(cx, "Adjust left", |cx| seen(cx).3.is_none());
+    assert_eq!(seen(cx), ("retouch", "retouch", true, None));
+
+    act(cx, window, &app, |app, _, cx| app.toggle_paint(cx));
+    assert_eq!(seen(cx), ("viewing", "viewer", false, None));
+
+    act(cx, window, &app, |app, _, cx| app.toggle_adjust(cx));
+    wait_until(cx, "the render adjusted", |cx| seen(cx).3.is_some());
+    act(cx, window, &app, |app, _, cx| app.toggle_adjust(cx));
+    wait_until(cx, "Adjust left", |cx| seen(cx).3.is_none());
+    assert_eq!(seen(cx), ("viewing", "viewer", false, None));
+}
+
+/// On a turned, flipped, cropped render, Retouch shows the stored picture
+/// turned and flipped with the crop marked, and a pointer maps back to the
+/// stored pixel under it: ⌥-click picks the frame sharpest there, and a
+/// dab lands there.
+#[gpui::test]
+fn a_turned_flipped_cropped_render_is_painted_where_the_pointer_is(cx: &mut TestAppContext) {
+    use deptheos_app::reframe::{Flip, Rect, Reframe, Size, Turn};
+    use deptheos_app::view::Pane;
+    use deptheos_app::view::framing::Framing;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{Modifiers, VisualTestContext, point, px};
+
+    use crate::viewer::{PaintInput, ViewerEvent};
+    let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 3) else {
+        return;
+    };
+    cx.update(|cx| cx.bind_keys(key_bindings()));
+    stack(cx, window, &app);
+    let (stack, _) = app.read_with(cx, |app, cx| app.result_doc(cx)).unwrap();
+    let picture = Size { width: stack.width, height: stack.height };
+    let crop = Rect {
+        x: stack.width / 4,
+        y: stack.height / 5,
+        width: stack.width / 2,
+        height: stack.height / 2,
+    };
+    let reframe = Reframe { crop: Some(crop), flip: Flip::Horizontal, turn: Turn::Quarter };
+
+    // Reframed in Adjust, then left.
+    cx.simulate_keystrokes(window, "a");
+    wait_until(cx, "Adjust ready", |cx| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).status().is_some())
+    });
+    app.update(cx, |app, cx| {
+        let adjust = app.adjust.read(cx);
+        adjust.session().set_reframe(reframe);
+        adjust.session().commit();
+    });
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    wait_until(cx, "the reframe", |cx| {
+        viewer.read_with(cx, |v, _| v.reframe_of_shown() == reframe)
+    });
+    cx.simulate_keystrokes(window, "escape");
+    // Left at once: outside Adjust the result is drawn turned, shown
+    // through its crop's window.
+    wait_until(cx, "the result windowed", |cx| {
+        cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+        let window = viewer.read_with(cx, |v, _| v.crop_window());
+        window.map(|w| (w.width, w.height)) == Some((crop.height, crop.width))
+    });
+    cx.simulate_keystrokes(window, "p");
+    wait_until(cx, "the source", |cx| {
+        let state = paint_state(cx, &app);
+        state.open.is_some() && state.source_ready
+    });
+    let dabs = Rc::new(RefCell::new(Vec::new()));
+    let heard = dabs.clone();
+    let _listening = cx.update(|cx| {
+        cx.subscribe(&viewer, move |_, event: &ViewerEvent, _| {
+            if let ViewerEvent::Paint(PaintInput::Begin(dab)) = event {
+                heard.borrow_mut().push((dab.x, dab.y));
+            }
+        })
+    });
+    cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+    cx.run_until_parked();
+    let mut vcx = VisualTestContext::from_window(window, cx);
+
+    // A stored pixel inside the crop, where it lies on screen.
+    let (sx, sy) = (crop.x + crop.width / 3, crop.y + crop.height / 4);
+    let framing = Framing::of(picture, reframe, Pane::Retouch);
+    let (clip, rect, size) = viewer.read_with(&vcx, |v, _| {
+        let (clip, rect) = *v.pane_rects().last().unwrap();
+        (clip, rect, v.image_shown())
+    });
+    assert_eq!(size, (stack.height, stack.width), "turned a quarter");
+    let per = f32::from(rect.size.width) / size.0 as f32;
+    let shown = framing.to_shown((f64::from(sx) + 0.5, f64::from(sy) + 0.5));
+    let at =
+        point(rect.origin.x + px(shown.0 as f32 * per), rect.origin.y + px(shown.1 as f32 * per));
+    assert!(clip.contains(&at), "on screen");
+    assert!(viewer.read_with(&vcx, |v, _| v.crop_marked()), "the crop is marked");
+
+    // ⌥-click: the frame sharpest at that stored pixel.
+    vcx.simulate_click(at, Modifiers::alt());
+    let want = stack.paths[stack.frame_at(sx, sy).expect("a frame map")].clone();
+    let picked = deptheos_app::paint::SourceKind::Frame { path: want };
+    wait_until(cx, "the picked frame", |cx| paint_state(cx, &app).source.as_ref() == Some(&picked));
+
+    // A dab: at that stored point.
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+    wait_until(cx, "the dab", |cx| paint_state(cx, &app).undo == 1);
+    let (x, y) = *dabs.borrow().first().expect("a dab");
+    assert!((x - (sx as f32 + 0.5)).abs() < 1.0 && (y - (sy as f32 + 0.5)).abs() < 1.0, "{x}, {y}");
 }

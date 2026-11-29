@@ -27,6 +27,9 @@ pub mod test_dng;
 #[cfg(all(test, dng_test_hooks))]
 mod fast_read_tests;
 
+#[cfg(test)]
+mod white_tests;
+
 /// What failed is the variant; why, when the SDK or libjxl said, is its
 /// [`Cause`].
 #[derive(Error, Debug)]
@@ -122,7 +125,10 @@ impl std::fmt::Display for Cause {
             Self::Unsupported => f.write_str("a kind the SDK doesn't read"),
             Self::OutOfMemory => f.write_str("out of memory"),
             Self::TooLarge => write!(f, "more than {MAX_READ_PIXELS} pixels"),
-            Self::Other { code: 0, .. } => f.write_str("no reason given"),
+            Self::Other { code: 0, message } if message.is_empty() => {
+                f.write_str("no reason given")
+            }
+            Self::Other { code: 0, message } => f.write_str(message),
             Self::Other { code, message } if message.is_empty() => write!(f, "SDK error {code}"),
             Self::Other { code, message } => write!(f, "{message} (SDK error {code})"),
         }
@@ -188,6 +194,7 @@ unsafe extern "C" {
     fn dt_dng_channels(img: *const DtDngImage) -> i32;
     fn dt_dng_pixel_count(img: *const DtDngImage) -> i64;
     fn dt_dng_pixels(img: *const DtDngImage) -> *const u16;
+    #[allow(clippy::too_many_arguments)]
     fn dt_dng_render_linear_to_srgb(
         meta_source: *const DtDngImage,
         pixels: *const u16,
@@ -195,6 +202,8 @@ unsafe extern "C" {
         width: i32,
         height: i32,
         channels: i32,
+        white: *const WhiteXy,
+        exposure: f64,
         status: *mut DtStatus,
     ) -> *mut DtDngImage;
     #[allow(clippy::too_many_arguments)]
@@ -233,6 +242,8 @@ unsafe extern "C" {
     #[cfg_attr(not(test), allow(dead_code))]
     fn dt_dng_compare_lossless_jpeg(data: *const u8, size: usize, samples: usize) -> i32;
     #[cfg(dng_test_hooks)]
+    fn dt_dng_frame_of(path: *const c_char, user_crop: *mut f64, orientation: *mut u32) -> i32;
+    #[cfg(dng_test_hooks)]
     fn dt_dng_render_file_srgb(
         path: *const c_char,
         dcp_path: *const c_char,
@@ -257,9 +268,88 @@ unsafe extern "C" {
     ) -> i32;
     fn dt_dng_compute_render_params(
         meta_source: *const DtDngImage,
+        white: *const WhiteXy,
         status: *mut DtStatus,
     ) -> *mut DtDngRenderParams;
     fn dt_dng_render_params_free(params: *mut DtDngRenderParams);
+    fn dt_dng_as_shot_white(
+        meta_source: *const DtDngImage,
+        out: *mut WhiteXy,
+        has: *mut i32,
+        status: *mut DtStatus,
+    ) -> i32;
+    fn dt_dng_white_for_neutral(
+        meta_source: *const DtDngImage,
+        neutral: *const f64,
+        out: *mut WhiteXy,
+        has: *mut i32,
+        status: *mut DtStatus,
+    ) -> i32;
+    fn dt_dng_temperature_of(white: WhiteXy, kelvin: *mut f64, tint: *mut f64) -> i32;
+    fn dt_dng_temperature_white(kelvin: f64, tint: f64, out: *mut WhiteXy) -> i32;
+}
+
+/// A white point in CIE 1931 xy. Laid out as `native/dng_c_api.h`'s
+/// DtDngWhite, which the C API takes it as.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WhiteXy {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl WhiteXy {
+    /// Whether the SDK takes this white: finite, both parts positive
+    /// (`dng_xy_coord::IsValid`). Its sum may pass 1, as its whites at a low
+    /// kelvin and a magenta tint do. A call given a white it does not take
+    /// fails without reaching the SDK.
+    pub fn is_valid(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.x > 0.0 && self.y > 0.0
+    }
+
+    /// `white` as the C API takes it: null for none, else a pointer into
+    /// `white`, which outlives the call.
+    fn c_ptr(white: &Option<Self>) -> *const Self {
+        white.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)
+    }
+
+    /// Why a call refuses `white`, if it does.
+    fn refused(white: Option<Self>) -> Option<Cause> {
+        let white = white.filter(|w| !w.is_valid())?;
+        Some(Cause::Other { code: 0, message: format!("{white:?} is not a white point") })
+    }
+}
+
+/// A white point as the SDK's temperature (kelvin) and tint
+/// (`dng_temperature`). A render at a higher kelvin than the light's comes
+/// out warmer, and at a higher tint more magenta
+/// (`a_render_at_a_white_moves_as_the_sdk_says`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Temperature {
+    pub kelvin: f64,
+    pub tint: f64,
+}
+
+impl Temperature {
+    /// The SDK's temperature of `white`. A white that is not valid
+    /// ([`WhiteXy::is_valid`]) reads as D50 (about 5000 K).
+    pub fn of(white: WhiteXy) -> Self {
+        let (mut kelvin, mut tint) = (0.0, 0.0);
+        // SAFETY: plain values in, two f64s out that live for the call.
+        let ok = unsafe { dt_dng_temperature_of(white, &mut kelvin, &mut tint) };
+        debug_assert_eq!(ok, 1, "dng_temperature's math does not throw");
+        Self { kelvin, tint }
+    }
+
+    /// The SDK's white at this temperature and tint. A kelvin that is not
+    /// finite and positive, or a tint not finite, reads as D50.
+    pub fn white(self) -> WhiteXy {
+        let mut out = WhiteXy { x: 0.0, y: 0.0 };
+        // SAFETY: plain values in, a WhiteXy out that lives for the call.
+        let ok = unsafe { dt_dng_temperature_white(self.kelvin, self.tint, &mut out) };
+        debug_assert_eq!(ok, 1, "dng_temperature's math does not throw");
+        out
+    }
 }
 
 /// Whether a read goes through the OS file cache.
@@ -360,6 +450,34 @@ pub fn sdk_render_file_srgb(path: &Path, dcp: Option<&Path>, rect: [u32; 4]) -> 
     // The hook takes no status: its failure has no cause.
     check(ok, &DtStatus::new(), DngError::RenderFailed)?;
     Ok(out)
+}
+
+/// A DNG's framing as the SDK parses it: its DefaultUserCrop (top, left,
+/// bottom, right, relative to the default crop) and its Orientation tag.
+#[doc(hidden)]
+#[cfg(dng_test_hooks)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SdkFrame {
+    pub user_crop: [f64; 4],
+    pub orientation: u32,
+}
+
+/// For tests that read back what a write framed: `path`'s [`SdkFrame`].
+#[doc(hidden)]
+#[cfg(dng_test_hooks)]
+pub fn sdk_frame_of(path: &Path) -> Result<SdkFrame> {
+    let c = c_path(path)?;
+    let mut frame = SdkFrame { user_crop: [0.0; 4], orientation: 0 };
+    // SAFETY: a NUL-terminated path that outlives the call, and room for
+    // the four values and the orientation the C side writes.
+    let ok = unsafe {
+        dt_dng_frame_of(c.as_ptr(), frame.user_crop.as_mut_ptr(), &mut frame.orientation)
+    };
+    check(ok, &DtStatus::new(), |cause| DngError::ReadFailed {
+        path: path.display().to_string(),
+        cause,
+    })?;
+    Ok(frame)
 }
 
 /// Route the bridge's internal diagnostics into `tracing` (the errors behind
@@ -520,7 +638,31 @@ impl DngImage {
         height: u32,
         channels: u32,
     ) -> Result<SrgbImage> {
+        self.render_linear_to_srgb_at(pixels, width, height, channels, None, 0.0)
+    }
+
+    /// [`Self::render_linear_to_srgb`] at `white` (`None`: as shot) and
+    /// `exposure` stops added to the baseline, as the SDK's render task
+    /// adds them: the reference for the GPU render's. A monochrome file
+    /// ignores the white. A white that is not valid, or an exposure
+    /// not finite, is refused.
+    pub fn render_linear_to_srgb_at(
+        &self,
+        pixels: &[u16],
+        width: u32,
+        height: u32,
+        channels: u32,
+        white: Option<WhiteXy>,
+        exposure: f64,
+    ) -> Result<SrgbImage> {
         check_pixel_count(pixels.len(), width, height, channels)?;
+        if let Some(cause) = WhiteXy::refused(white) {
+            return Err(DngError::RenderFailed(cause));
+        }
+        if !exposure.is_finite() {
+            let message = format!("an exposure of {exposure} stops");
+            return Err(DngError::RenderFailed(Cause::Other { code: 0, message }));
+        }
         let mut status = DtStatus::new();
         let ptr = unsafe {
             dt_dng_render_linear_to_srgb(
@@ -530,6 +672,8 @@ impl DngImage {
                 width as i32,
                 height as i32,
                 channels as i32,
+                WhiteXy::c_ptr(&white),
+                exposure,
                 &mut status,
             )
         };
@@ -547,10 +691,24 @@ impl DngImage {
     }
 
     /// Everything a GPU pipeline needs to render this image's linear pixels
-    /// to sRGB with the source's color science.
+    /// to sRGB with the source's color science, at the white as shot.
     pub fn render_params(&self) -> Result<RenderParams> {
+        self.render_params_at(None)
+    }
+
+    /// [`Self::render_params`] at `white` (`None`: as shot): the matrix,
+    /// camera white and a dual-illuminant profile's HueSatMap are the
+    /// SDK's for it. A monochrome file, or one without a usable profile,
+    /// gets the same parameters at any white. A white that is not
+    /// valid ([`WhiteXy::is_valid`]) is refused.
+    pub fn render_params_at(&self, white: Option<WhiteXy>) -> Result<RenderParams> {
+        if let Some(cause) = WhiteXy::refused(white) {
+            return Err(DngError::ParamsFailed(cause));
+        }
         let mut status = DtStatus::new();
-        let ptr = unsafe { dt_dng_compute_render_params(self.ptr.as_ptr(), &mut status) };
+        let ptr = unsafe {
+            dt_dng_compute_render_params(self.ptr.as_ptr(), WhiteXy::c_ptr(&white), &mut status)
+        };
         if ptr.is_null() {
             return Err(DngError::ParamsFailed(status.cause()));
         }
@@ -579,6 +737,47 @@ impl DngImage {
         };
         unsafe { dt_dng_render_params_free(ptr) };
         Ok(params)
+    }
+
+    /// The white [`Self::render_params`] renders at: the camera neutral's,
+    /// else D55. `None` for a monochrome file or one without a usable
+    /// profile, whose render has no white to change.
+    pub fn as_shot_white(&self) -> Result<Option<WhiteXy>> {
+        let mut white = WhiteXy { x: 0.0, y: 0.0 };
+        let mut has = 0;
+        let mut status = DtStatus::new();
+        let ok =
+            unsafe { dt_dng_as_shot_white(self.ptr.as_ptr(), &mut white, &mut has, &mut status) };
+        check(ok, &status, DngError::ParamsFailed)?;
+        Ok((has == 1).then_some(white))
+    }
+
+    /// The white whose camera neutral is `neutral` (camera RGB, any
+    /// scale): the SDK's `NeutralToXY`, as a render takes an as-shot
+    /// neutral. `None` where [`Self::as_shot_white`] has none, or for a
+    /// camera of other than three channels.
+    pub fn white_for_neutral(&self, neutral: [f64; 3]) -> Result<Option<WhiteXy>> {
+        let top = neutral.iter().copied().fold(0.0, f64::max);
+        if !(top.is_finite() && top > 0.0) || neutral.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
+            let message = format!("{neutral:?} is not a camera neutral");
+            return Err(DngError::ParamsFailed(Cause::Other { code: 0, message }));
+        }
+        let neutral = neutral.map(|v| v / top);
+        let mut white = WhiteXy { x: 0.0, y: 0.0 };
+        let mut has = 0;
+        let mut status = DtStatus::new();
+        // SAFETY: three f64s and the outputs live for the call.
+        let ok = unsafe {
+            dt_dng_white_for_neutral(
+                self.ptr.as_ptr(),
+                neutral.as_ptr(),
+                &mut white,
+                &mut has,
+                &mut status,
+            )
+        };
+        check(ok, &status, DngError::ParamsFailed)?;
+        Ok((has == 1).then_some(white))
     }
 
     /// Write pixels to a DNG that stands in for this image's metadata (the
@@ -616,6 +815,40 @@ pub struct DngTags<'a> {
     /// allowlist), written over the carried metadata's: LibRaw normalizes
     /// the model and reads no Artist from some RAW formats.
     pub fields: &'a [DngField],
+    /// A white balance written as AsShotNeutral in place of the carried
+    /// one: this white's camera neutral under the carried profile. Pixels
+    /// are untouched; a monochrome file or one without a profile keeps its
+    /// own. A white that is not valid is refused.
+    pub white: Option<WhiteXy>,
+    /// The DefaultUserCrop: this rectangle of the pixels written, which a
+    /// raw editor shows cropped and can undo; `None` the whole. One that
+    /// isn't inside them is refused.
+    pub user_crop: Option<DngRect>,
+    /// The Orientation tag, EXIF's 1 to 8, the pixels written as they are
+    /// stored; 1 is upright. Another value is refused.
+    pub orientation: u16,
+}
+
+/// A rectangle of a picture, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DngRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DngRect {
+    /// Why it can't be a `width`×`height` picture's user crop, if it can't.
+    fn refused(crop: Option<Self>, width: u32, height: u32) -> Option<Cause> {
+        let c = crop?;
+        let inside = c.width > 0
+            && c.height > 0
+            && u64::from(c.x) + u64::from(c.width) <= u64::from(width)
+            && u64::from(c.y) + u64::from(c.height) <= u64::from(height);
+        let message = format!("{c:?} is not inside the {width} × {height} picture");
+        (!inside).then_some(Cause::Other { code: 0, message })
+    }
 }
 
 /// One tag of IFD0 or the Exif IFD, by number, as a frame holds it.
@@ -665,6 +898,21 @@ impl DngImage {
     ) -> Result<()> {
         check_pixel_count(pixels.len(), width, height, channels)?;
         let c = c_path(out_path)?;
+        let white = tags.and_then(|t| t.white);
+        let refused = |cause| DngError::WriteFailed { path: out_path.display().to_string(), cause };
+        if let Some(cause) = WhiteXy::refused(white) {
+            return Err(refused(cause));
+        }
+        let user_crop = tags.and_then(|t| t.user_crop);
+        if let Some(cause) = DngRect::refused(user_crop, width, height) {
+            return Err(refused(cause));
+        }
+        let orientation = tags.map_or(1, |t| t.orientation);
+        if !(1..=8).contains(&orientation) {
+            let message = format!("Orientation {orientation} is not 1 to 8");
+            return Err(refused(Cause::Other { code: 0, message }));
+        }
+        let crop = user_crop.map(|c| [c.x, c.y, c.width, c.height]);
         let text = |s: &str| {
             CString::new(s).map_err(|_| DngError::InvalidPath(format!("{s:?} holds a NUL")))
         };
@@ -689,6 +937,9 @@ impl DngImage {
             capture_time: capture_time.as_ptr(),
             fields: if fields.is_empty() { std::ptr::null() } else { fields.as_ptr() },
             field_count: fields.len(),
+            white: WhiteXy::c_ptr(&white),
+            user_crop: crop.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+            orientation: u32::from(orientation),
         });
         let mut status = DtStatus::new();
         let ok = unsafe {
@@ -721,6 +972,10 @@ struct DtDngTags {
     capture_time: *const c_char,
     fields: *const DtDngField,
     field_count: usize,
+    white: *const WhiteXy,
+    /// Left, top, width and height, or null.
+    user_crop: *const u32,
+    orientation: u32,
 }
 
 /// C mirror of `native/dng_c_api.h`'s DtDngField, pointing into an
@@ -787,7 +1042,12 @@ impl OwnedField {
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     use std::mem::{offset_of, size_of};
-    assert!(size_of::<DtDngTags>() == 48);
+    assert!(size_of::<DtDngTags>() == 72);
+    assert!(offset_of!(DtDngTags, white) == 48);
+    assert!(offset_of!(DtDngTags, user_crop) == 56);
+    assert!(offset_of!(DtDngTags, orientation) == 64);
+    assert!(size_of::<WhiteXy>() == 16);
+    assert!(offset_of!(WhiteXy, y) == 8);
     assert!(offset_of!(DtDngTags, software) == 0);
     assert!(offset_of!(DtDngTags, user_comment) == 8);
     assert!(offset_of!(DtDngTags, xmp) == 16);
@@ -1184,12 +1444,83 @@ mod tests {
             ..Default::default()
         };
         let (w, h) = (16, 16);
-        let tags = DngTags { software: "Test", comment: "", xmp, capture_time: "", fields: &[] };
+        let tags = DngTags {
+            software: "Test",
+            comment: "",
+            xmp,
+            capture_time: "",
+            fields: &[],
+            white: None,
+            user_crop: None,
+            orientation: 1,
+        };
         DngImage::from_raw_metadata(&meta.into())
             .unwrap()
             .write_tagged(&path, &vec![1000u16; (w * h * 3) as usize], w, h, 3, &tags)
             .unwrap();
         std::fs::read(&path).unwrap()
+    }
+
+    /// A camera RAW export framed by a reframe keeps every pixel: its crop
+    /// is the DefaultUserCrop and its turn the Orientation tag, both read
+    /// back from the file by the SDK's own parse, and a read of the file
+    /// hands out the pixels turned as the tag says.
+    #[test]
+    #[cfg(dng_test_hooks)]
+    fn a_reframe_is_written_as_the_user_crop_and_orientation() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = deptheos_raw::TestMetadata {
+            make: "Test".into(),
+            model: "Camera".into(),
+            cam_xyz: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            cam_mul: [1.0; 4],
+            raw_colors: 3,
+            ..Default::default()
+        };
+        let image = DngImage::from_raw_metadata(&meta.into()).unwrap();
+        let (w, h) = (40u32, 24u32);
+        let pixels: Vec<u16> = (0..w * h * 3).map(|i| (i * 53 % 65_000) as u16).collect();
+        let crop = DngRect { x: 5, y: 3, width: 30, height: 17 };
+        let tags = |user_crop, orientation| DngTags {
+            software: "Test",
+            comment: "",
+            xmp: "",
+            capture_time: "",
+            fields: &[],
+            white: None,
+            user_crop,
+            orientation,
+        };
+        // A quarter turn clockwise: EXIF's 6.
+        let path = dir.path().join("framed.dng");
+        image.write_tagged(&path, &pixels, w, h, 3, &tags(Some(crop), 6)).unwrap();
+        let frame = crate::sdk_frame_of(&path).unwrap();
+        assert_eq!(frame.orientation, 6);
+        let fractions = [3.0 / 24.0, 5.0 / 40.0, 20.0 / 24.0, 35.0 / 40.0];
+        assert_eq!(frame.user_crop, fractions, "top, left, bottom, right");
+        let read = DngImage::read_with_pixels(&path, FileCache::Use, crate::Budget::unlimited());
+        let Ok(DngRead::Linear(read, upright)) = read else { panic!("read as linear") };
+        assert_eq!((read.width(), read.height()), (h, w), "turned on read");
+        // Upright pixel (x, y) is stored pixel (y, h - 1 - x).
+        let stored = |x: u32, y: u32| &pixels[((y * w + x) * 3) as usize..][..3];
+        for (x, y) in [(0, 0), (h - 1, 0), (7, 31), (h - 1, w - 1)] {
+            let at = ((y * h + x) * 3) as usize;
+            assert_eq!(&upright[at..at + 3], stored(y, h - 1 - x), "({x}, {y})");
+        }
+
+        // None: the whole picture, upright.
+        let plain = dir.path().join("plain.dng");
+        image.write_tagged(&plain, &pixels, w, h, 3, &tags(None, 1)).unwrap();
+        let frame = crate::sdk_frame_of(&plain).unwrap();
+        assert_eq!((frame.orientation, frame.user_crop), (1, [0.0, 0.0, 1.0, 1.0]));
+        // Outside the picture, or not an orientation: refused.
+        let outside = DngRect { x: 20, ..crop };
+        for (crop, orientation) in [(Some(outside), 1), (None, 0), (None, 9)] {
+            let refused = dir.path().join("refused.dng");
+            assert!(
+                image.write_tagged(&refused, &pixels, w, h, 3, &tags(crop, orientation)).is_err()
+            );
+        }
     }
 
     fn contains(haystack: &[u8], needle: &str) -> bool {
@@ -1270,8 +1601,16 @@ mod tests {
         let cropped = TestDng { crop: [4, 2, 56, 40], ..whole };
         // Square, so only the turn tells it from its stage 3.
         let square = TestDng { width: 48, active: [0, 0, 48, 48], crop: [0, 0, 48, 48], ..whole };
-        let tags =
-            DngTags { software: "Test", comment: "", xmp: "", capture_time: "", fields: &[] };
+        let tags = DngTags {
+            software: "Test",
+            comment: "",
+            xmp: "",
+            capture_time: "",
+            fields: &[],
+            white: None,
+            user_crop: None,
+            orientation: 1,
+        };
         let dir = tempfile::tempdir().unwrap();
         let export = |image: &DngImage, name: &str, (w, h): (u32, u32)| {
             let out = dir.path().join(format!("{name}.dng"));
@@ -1362,7 +1701,16 @@ mod tests {
             ..meta
         };
         let (w, h) = (16, 16);
-        let tags = DngTags { software: "Test", comment: "", xmp: "", capture_time: "", fields };
+        let tags = DngTags {
+            software: "Test",
+            comment: "",
+            xmp: "",
+            capture_time: "",
+            fields,
+            white: None,
+            user_crop: None,
+            orientation: 1,
+        };
         DngImage::from_raw_metadata(&meta.into())
             .unwrap()
             .write_tagged(&path, &vec![1000u16; (w * h * 3) as usize], w, h, 3, &tags)

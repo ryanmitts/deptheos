@@ -35,6 +35,7 @@ of a record, cites only records in this folder.
 - [111](111-frames-streamed-memory-planned-gpu-failures-are-errors.md) Stackers take frames one at a time, a stack's memory is planned first, and GPU failures are errors
 - [112](112-alignment-on-the-cpu-each-frame-to-the-one-before.md) Alignment runs on the CPU, with two aligners that each align a frame to the one before
 - [113](113-golden-references-and-where-the-tests-run.md) Golden references hold each stacker's output within a GPU's rounding; the Rust tests run on the developer's GPU and on CI's software GPUs
+- [114](114-gpu-memory-for-an-open-render.md) An open render keeps its full-size source, a reduced copy and the local tone's planes for one generation of its pixels, within a stated budget; large passes reuse pooled textures
 
 ## Stacking algorithms
 
@@ -48,6 +49,11 @@ of a record, cites only records in this folder.
 - [132](132-standard-images-one-handover-one-input-stage.md) Every decoder of standard images hands over the same thing; one input stage makes it a frame in the stack's color space
 - [133](133-exports-encoders-metadata-and-dither.md) Exports are encoded by Rust crates with metadata we write ourselves, and dithered at 8 bits
 - [134](134-native-libraries-and-the-license.md) The native libraries are vendored and built by our build scripts; GPL-3.0 with permissions for Adobe's SDKs and app stores
+- [135](135-every-draw-takes-a-look.md) Every draw of a stack takes a look (the stack, its adjustments, an output space), resolved once and drawn by one render function
+- [136](136-the-reframe-is-a-window-of-stored-pixels.md) The reframe is a window of stored pixels, flipped and turned, applied last; the adjustment sliders' numbers
+- [137](137-the-adjustment-stages.md) The adjustment stages: one order on both kinds of stack, each slider's law in the resolve step
+- [138](138-the-adjust-preview.md) The drag preview is one flat picture a tick, from the reduced copy at fit and the full-size source past half zoom; it settles on screen before the whole picture redraws
+- [139](139-the-adjust-preview-is-read-in-place.md) On iOS, Adjust's flat pictures are read where the engine holds them, lent to an image until it lets go
 
 ## The model, the workflow and saved data
 
@@ -63,6 +69,8 @@ of a record, cites only records in this folder.
 - [149](149-the-viewer.md) The viewer: one view reducer, a focus rail through the render's frames, the depth map as the frame map, Contribution as one light
 - [150](150-shared-preference-definitions.md) Preferences both apps offer are defined in `deptheos_app`; each front end keeps its own storage
 - [151](151-the-apps-carry-a-sample-stack.md) Both apps carry two sample stacks, each copied into the user's storage and opened as a new stack that waits for Stack
+- [152](152-a-renders-adjustments-are-a-file-of-their-own.md) A render's adjustments are a file of their own beside it, naming their process version; Library format 3
+- [153](153-the-adjust-session.md) Adjust is one pure state machine both apps share: a change is a set then a commit, one preview in flight, undo of whole values for the launch
 
 ## Website, iOS, logs, localization and tools
 
@@ -77,6 +85,8 @@ of a record, cites only records in this folder.
 - [168](168-website-hosting.md) The pages are a Cloudflare Worker's static assets, the media is in an R2 bucket under content hashes; deployed by hand
 - [169](169-ios-layout-reads-flow-one-way.md) On iOS, a measured value never sizes or moves the view it was measured from
 - [170](170-ios-backup-keeps-the-library-but-recently-deleted.md) iOS backs up the Library, all but Recently Deleted
+- [171](171-ios-adjust-screens.md) iOS Adjust is a mode beside Retouch, over Stacking, with the sliders under the photo or in a column, and the crop drawn as a window
+- [172](172-photos-show-in-the-screens-colors.md) Photos show in the screen's colors: iOS tags each picture with its space, and the desktop window follows its screen
 
 ## Earlier records
 

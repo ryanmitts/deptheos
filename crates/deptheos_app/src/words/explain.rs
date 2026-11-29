@@ -256,6 +256,16 @@ fn said_session(error: &Error, w: &Words) -> Said {
                 ),
             }
         }
+        Error::AdjustmentsUnread(unread) => {
+            use crate::library::adjustments::Unread;
+            match unread {
+                Unread::Damaged => user(say!(w, "adjust-export-damaged"), ""),
+                Unread::Unreachable => user(
+                    say!(w, "adjust-export-unreachable"),
+                    say!(w, "paint-unread-unreachable-advice"),
+                ),
+            }
+        }
         Error::MissingFrames { stack, files } => {
             let names = names_list(files, w);
             let count = files.len();
@@ -844,7 +854,10 @@ fn said_gpu(error: &GpuError, w: &Words) -> Said {
                 Platform::Ios | Platform::CommandLine => start_again(w),
             },
         ),
-        GpuError::DeviceLost(_) => user(say!(w, "gpu-lost"), start_again(w)),
+        // A wait that timed out is a GPU that stopped responding.
+        GpuError::DeviceLost(_) | GpuError::TimedOut(_) => {
+            user(say!(w, "gpu-lost"), start_again(w))
+        }
         GpuError::OutOfMemory => user(say!(w, "gpu-memory"), say!(w, "close-or-smaller")),
         GpuError::LowMemory { .. } => {
             user(say!(w, "gpu-low-memory"), say!(w, "gpu-too-large-advice"))
@@ -877,9 +890,10 @@ fn said_gpu(error: &GpuError, w: &Words) -> Said {
             };
             user(reason, advice)
         }
-        GpuError::Internal(_) | GpuError::BufferMappingFailed(_) | GpuError::Unsupported(_) => {
-            Said::Fault
-        }
+        GpuError::Internal(_)
+        | GpuError::BufferMappingFailed(_)
+        | GpuError::ShortReadback { .. }
+        | GpuError::Unsupported(_) => Said::Fault,
     }
 }
 
@@ -1087,6 +1101,14 @@ mod tests {
             ("needs pyramid", Error::NeedsPyramid),
             ("paint damaged", Error::PaintUnread(crate::paint::store::Unread::Damaged)),
             ("paint unreachable", Error::PaintUnread(crate::paint::store::Unread::Unreachable)),
+            (
+                "adjustments damaged",
+                Error::AdjustmentsUnread(crate::library::adjustments::Unread::Damaged),
+            ),
+            (
+                "adjustments unreachable",
+                Error::AdjustmentsUnread(crate::library::adjustments::Unread::Unreachable),
+            ),
             ("missing, one", Error::MissingFrames { stack: None, files: vec![path("/x/a.CR3")] }),
             (
                 "missing, three",
@@ -1123,6 +1145,7 @@ mod tests {
             ),
             ("gpu none", gpu(GpuError::NoAdapter)),
             ("gpu lost", gpu(GpuError::DeviceLost("hung".into()))),
+            ("gpu timed out", gpu(GpuError::TimedOut(deptheos_gpu::WAIT_LIMIT))),
             ("gpu memory", gpu(GpuError::OutOfMemory)),
             ("gpu low memory", gpu(GpuError::LowMemory { left: 200_000_000 })),
             (

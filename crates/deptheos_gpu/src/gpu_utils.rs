@@ -169,14 +169,43 @@ fn map_read_blocking(
         let _ = sender.send(result);
     });
 
-    device
-        .poll(wgpu::PollType::Wait { submission_index, timeout: None })
-        .map_err(|e| GpuError::DeviceLost(e.to_string()))?;
+    let timeout = Some(crate::WAIT_LIMIT);
+    device.poll(wgpu::PollType::Wait { submission_index, timeout }).map_err(|e| match e {
+        wgpu::PollError::Timeout => GpuError::TimedOut(crate::WAIT_LIMIT),
+        e => GpuError::DeviceLost(e.to_string()),
+    })?;
 
+    use std::sync::mpsc::RecvTimeoutError;
     receiver
-        .recv()
-        .map_err(|_| GpuError::BufferMappingFailed("map callback was dropped".into()))?
+        .recv_timeout(crate::WAIT_LIMIT)
+        .map_err(|e| match e {
+            RecvTimeoutError::Timeout => GpuError::TimedOut(crate::WAIT_LIMIT),
+            RecvTimeoutError::Disconnected => {
+                GpuError::BufferMappingFailed("map callback was dropped".into())
+            }
+        })?
         .map_err(|e| GpuError::BufferMappingFailed(format!("{e:?}")))
+}
+
+/// The first `size` bytes of `buffer` (made with `COPY_SRC`), read back
+/// once the queue reaches them.
+pub fn download_buffer(ctx: &GpuContext, buffer: &wgpu::Buffer, size: u64) -> Result<Vec<u8>> {
+    let staging = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("download_buffer"),
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = ctx.encoder("download_buffer");
+    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
+    let sub = ctx.submit(encoder);
+    let slice = staging.slice(..);
+    let mapped = map_read_blocking(&ctx.device, &slice, Some(sub));
+    ctx.check()?;
+    mapped?;
+    let bytes = slice.get_mapped_range().to_vec();
+    staging.unmap();
+    Ok(bytes)
 }
 
 /// Bytes per texel of an uncompressed single-plane format; an error for
@@ -283,6 +312,7 @@ pub fn download_texture_rows(
     };
 
     let mut next = Some(copy(0));
+    let mut arrived = 0;
     for (i, &(top, count)) in bands.iter().enumerate() {
         let sub = next.take();
         // The next band copies while this one is read.
@@ -296,9 +326,18 @@ pub fn download_texture_rows(
         ctx.check()?;
         mapped?;
         let view = slice.get_mapped_range();
+        let whole = view.len() / padded_row_bytes as usize;
+        if whole != count as usize {
+            let arrived = arrived + whole as u32;
+            return Err(GpuError::ShortReadback { arrived, rows: height });
+        }
         rows(top, &view, padded_row_bytes as usize, row_bytes as usize);
+        arrived += count;
         drop(view);
         staging[i % 2].unmap();
+    }
+    if arrived != height {
+        return Err(GpuError::ShortReadback { arrived, rows: height });
     }
     Ok(())
 }

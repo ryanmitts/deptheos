@@ -32,6 +32,17 @@ pub struct BatchLabel {
     pub skipped: u64,
 }
 
+/// What a new render is made from, which says what it starts with
+/// (`deptheos_app::library::history::Made`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RenderMade {
+    /// Stacked from the working version, based on render `base` (none
+    /// before the stack's first render), whose adjustments it inherits.
+    Stacked { base: Option<String> },
+    /// A batch run's stack, which starts neutral.
+    Batch { batch: Batch },
+}
+
 /// A new run of `plan`, as the Batch sheet planned it.
 #[uniffi::export]
 pub fn new_batch(plan: BatchPlan) -> Batch {
@@ -519,6 +530,13 @@ impl ThumbnailPolicy {
     pub fn finished(&self, token: u64) -> Vec<ThumbnailAction> {
         let token = library::thumbnails::ReadToken(token);
         self.on(library::thumbnails::Event::Finished { token, now: Instant::now() })
+    }
+
+    /// `id`'s thumbnail file was drawn again: the one held goes, read
+    /// again while it is wanted.
+    pub fn rewritten(&self, id: String) -> Vec<ThumbnailAction> {
+        let Some(id) = RenderId::parse(&id) else { return Vec::new() };
+        self.on(library::thumbnails::Event::Rewritten { id, now: Instant::now() })
     }
 
     /// These renders were deleted.

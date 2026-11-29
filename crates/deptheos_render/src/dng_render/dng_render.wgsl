@@ -2,16 +2,24 @@
 // order: normalize -> white clip -> camera->ProPhoto (+clamp; white balance
 // is inside this matrix) -> HueSatMap -> exposure ramp -> LookTable ->
 // hue-preserving tone curve -> ProPhoto->sRGB (+clamp) -> sRGB transfer.
+// The adjustment stages fit between them (adjust.wgsl): exposure's gain and
+// shoulder take the ramp's clamp at white.
 //
 // Not implemented: RGBTables, ProfileGainTableMap and overrange (HDR)
 // profiles; no installed Adobe camera profile carries the first two.
 //
-// The tone curve is a storage buffer lerped by hand, so no float32-filterable
-// texture is needed. The output is the source format: rgba16unorm quantized
-// exactly as the CPU would, or rgba32float.
+// Each stage is a function, run in one fused pass with f32 values between
+// them. The tone curve is a storage buffer lerped by hand, so no
+// float32-filterable texture is needed. The output is the source format:
+// rgba16unorm quantized exactly as the CPU would, or rgba32float.
+//
+// One dispatch draws one tile (`place`): source texel src_origin + p into
+// output texel out_origin + p, for p within size.
 
 #import deptheos::quantize::quantize_rgb_u16
 #import deptheos::color::{linear_to_srgb_channel, srgb_to_linear_channel}
+#import deptheos::adjust
+#import deptheos::render_constants::{TONE_N, OP_N, GREY, TONE_MIN_EV, TONE_MAX_EV, PRO_Y, TONE_Y, PRO_TO_2020}
 
 @group(0) @binding(0) var in_tex: texture_2d<f32>;
 #ifdef SOURCE_RGBA16UNORM
@@ -23,6 +31,20 @@
 @group(0) @binding(3) var<storage, read> tone_curve: array<f32>;
 @group(0) @binding(4) var<storage, read> hsm_lut: array<f32>;
 @group(0) @binding(5) var<storage, read> look_lut: array<f32>;
+@group(0) @binding(6) var<uniform> place: Placement;
+// The local tone's planes over a strip of the region drawn
+// (`local_tone::Planes::at`), read at the texel `place.size.zw` gives.
+@group(0) @binding(8) var local_planes: texture_2d<f32>;
+
+struct Placement {
+    // xy = the tile's first source texel, zw = its first output texel.
+    origins: vec4u,
+    // xy = the tile's width and height, zw = its first texel of the local
+    // tone's planes.
+    size: vec4u,
+    // xy = the tile's first frame pixel, zw = the frame's size.
+    frame: vec4u,
+}
 
 struct DngColorParams {
     // xyz = 1/(1 - black), broadcast; w = Stage3 black level / 65535.
@@ -35,23 +57,53 @@ struct DngColorParams {
     // (black, slope, radius, quadratic scale) for the exposure ramp.
     exposure: vec4f,
     // Column-major ProPhoto RGB -> linear sRGB.
-    pro_to_srgb_c0: vec4f,
-    pro_to_srgb_c1: vec4f,
-    pro_to_srgb_c2: vec4f,
+    // ProPhoto to the output's linear values; c0.w its encoding: 0 sRGB's
+    // curve, else the power 1 / gamma.
+    pro_to_output_c0: vec4f,
+    pro_to_output_c1: vec4f,
+    pro_to_output_c2: vec4f,
     // Max-normalized camera white (clip ceiling).
     camera_white: vec4f,
-    // x = HueSatMap present, y = LookTable present.
+    // x = HueSatMap present, y = LookTable present, z = the exposure stage
+    // in place of the ramp's clamp (1) and the local tone's terms in it
+    // (adjust.wgsl), w = the stages after the tone
+    // curve: 1, 2 and 4 the curve's (curve.wgsl), 8 chroma and 16 the
+    // vignette (adjust.wgsl).
     flags: vec4u,
     // Hue, sat and val divisions; w = 1 for an sRGB-encoded table.
     hsm_dims: vec4u,
     lt_dims: vec4u,
+    // Exposure's gain and the shoulder's knee (adjust.wgsl).
+    exposure_gain_knee: vec4f,
+    // The curve's operators' weights (curve.wgsl), then Vibrance and
+    // Saturation (adjust.wgsl).
+    late: vec4f,
+    // Highlights', Shadows' and Clarity's strengths, exposure's stops in z
+    // (adjust.wgsl).
+    local_tone: vec4f,
+    // The ramp's constants at the baseline exposure, as `exposure`: what
+    // the base is taken of.
+    base_exposure: vec4f,
+    // The fine terms' numbers: Texture's strength, then Sharpening's
+    // strength, limit and Masking (adjust.wgsl).
+    local_detail: vec4f,
+    // The vignette's amount, start, width and aspect mix, and the
+    // reframe's rectangle it is centered on, a width of 0 the whole frame
+    // (adjust.wgsl).
+    vignette: vec4f,
+    vignette_window: vec4f,
 }
 
-fn exposure_ramp(x: f32, black: f32, slope: f32, radius: f32, q_scale: f32) -> f32 {
+// Clamped at white unless `open`, when the exposure stage takes what
+// passes it.
+fn exposure_ramp(x: f32, black: f32, slope: f32, radius: f32, q_scale: f32, open: bool) -> f32 {
     if (x <= black - radius) {
         return 0.0;
     }
     if (x >= black + radius) {
+        if (open) {
+            return max((x - black) * slope, 0.0);
+        }
         return clamp((x - black) * slope, 0.0, 1.0);
     }
     let y = x - (black - radius);
@@ -229,64 +281,130 @@ fn apply_hsv_lut(rgb: vec3f, dims: vec4u, use_look: bool) -> vec3f {
     return hsv_to_rgb(h_new, s_new, v_new);
 }
 
-@compute @workgroup_size(16, 16)
-fn dng_render(@builtin(global_invocation_id) gid: vec3u) {
-    let size = textureDimensions(out_tex);
-    if (gid.x >= size.x || gid.y >= size.y) {
-        return;
-    }
+// Out the Stage3 black level, then clipped at camera white so oversaturated
+// channels can't skew colors through the matrix.
+fn normalize_camera(camera: vec3f) -> vec3f {
+    let c = (camera - params.range_inv.w) * params.range_inv.xyz;
+    return min(c, params.camera_white.xyz);
+}
 
-    var c = textureLoad(in_tex, vec2i(gid.xy), 0).rgb;
-
-    // Normalize out the Stage3 black level, then clip at camera white so
-    // oversaturated channels can't skew colors through the matrix.
-    c = (c - params.range_inv.w) * params.range_inv.xyz;
-    c = min(c, params.camera_white.xyz);
-
-    let cam_to_prophoto = mat3x3f(
+// Camera RGB to ProPhoto (white balance is inside the matrix), clamped.
+fn camera_to_prophoto(c: vec3f) -> vec3f {
+    let m = mat3x3f(
         params.cam_to_prophoto_c0.xyz,
         params.cam_to_prophoto_c1.xyz,
         params.cam_to_prophoto_c2.xyz,
     );
-    var prophoto = clamp(cam_to_prophoto * c, vec3f(0.0), vec3f(1.0));
+    return clamp(m * c, vec3f(0.0), vec3f(1.0));
+}
 
+fn hue_sat_map(prophoto: vec3f) -> vec3f {
     if (params.flags.x != 0u) {
-        prophoto = apply_hsv_lut(prophoto, params.hsm_dims, false);
+        return apply_hsv_lut(prophoto, params.hsm_dims, false);
     }
+    return prophoto;
+}
 
-    let black = params.exposure.x;
-    let slope = params.exposure.y;
-    let radius = params.exposure.z;
-    let q_scale = params.exposure.w;
-    prophoto = vec3f(
-        exposure_ramp(prophoto.r, black, slope, radius, q_scale),
-        exposure_ramp(prophoto.g, black, slope, radius, q_scale),
-        exposure_ramp(prophoto.b, black, slope, radius, q_scale),
+fn ramp(prophoto: vec3f, e: vec4f, open: bool) -> vec3f {
+    return vec3f(
+        exposure_ramp(prophoto.r, e.x, e.y, e.z, e.w, open),
+        exposure_ramp(prophoto.g, e.x, e.y, e.z, e.w, open),
+        exposure_ramp(prophoto.b, e.x, e.y, e.z, e.w, open),
     );
+}
 
-    // LookTable comes before the tone curve, per the DNG spec.
+// The ramp, then the exposure stage with the local tone's gain read at
+// texel `at` of its planes.
+fn exposure(prophoto: vec3f, at: vec2i) -> vec3f {
+    let ramped = ramp(prophoto, params.exposure, params.flags.z != 0u);
+    if (params.flags.z != 0u) {
+        var local = 1.0;
+        if (params.flags.z > 1u) {
+            let planes = textureLoad(local_planes, at, 0);
+            local = adjust::local_tone(planes, params.local_tone, params.local_detail, params.flags.z);
+        }
+        return adjust::exposure(ramped, params.exposure_gain_knee, local);
+    }
+    return ramped;
+}
+
+// The LookTable comes before the tone curve, per the DNG spec.
+fn look_table(prophoto: vec3f) -> vec3f {
     if (params.flags.y != 0u) {
-        prophoto = apply_hsv_lut(prophoto, params.lt_dims, true);
+        return apply_hsv_lut(prophoto, params.lt_dims, true);
     }
+    return prophoto;
+}
 
+// ProPhoto to the output's linear values, clamped.
+fn prophoto_to_output(prophoto: vec3f) -> vec3f {
+    let m = mat3x3f(
+        params.pro_to_output_c0.xyz,
+        params.pro_to_output_c1.xyz,
+        params.pro_to_output_c2.xyz,
+    );
+    return clamp(m * prophoto, vec3f(0.0), vec3f(1.0));
+}
+
+fn encode_output(linear: vec3f) -> vec3f {
+    let power = params.pro_to_output_c0.w;
+    if (power != 0.0) {
+        return pow(linear, vec3f(power));
+    }
+    return vec3f(
+        linear_to_srgb_channel(linear.r),
+        linear_to_srgb_channel(linear.g),
+        linear_to_srgb_channel(linear.b),
+    );
+}
+
+@compute @workgroup_size(16, 16)
+fn dng_render(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x >= place.size.x || gid.y >= place.size.y) {
+        return;
+    }
+    let camera = textureLoad(in_tex, vec2i(gid.xy + place.origins.xy), 0).rgb;
+    let at = vec2i(gid.xy + place.origins.zw);
+
+    var prophoto = camera_to_prophoto(normalize_camera(camera));
+    prophoto = hue_sat_map(prophoto);
+    prophoto = exposure(prophoto, vec2i(gid.xy + place.size.zw));
+    prophoto = look_table(prophoto);
     prophoto = hue_preserving_tone_curve(prophoto);
-
-    let pro_to_srgb = mat3x3f(
-        params.pro_to_srgb_c0.xyz,
-        params.pro_to_srgb_c1.xyz,
-        params.pro_to_srgb_c2.xyz,
-    );
-    let linear_srgb = clamp(pro_to_srgb * prophoto, vec3f(0.0), vec3f(1.0));
-
-    let srgb = vec3f(
-        linear_to_srgb_channel(linear_srgb.r),
-        linear_to_srgb_channel(linear_srgb.g),
-        linear_to_srgb_channel(linear_srgb.b),
-    );
+    if ((params.flags.w & 7u) != 0u) {
+        prophoto = curve(prophoto, params.flags.w, params.late);
+    }
+    if ((params.flags.w & 8u) != 0u) {
+        prophoto = adjust::chroma(prophoto, params.late.z, params.late.w);
+    }
+    if ((params.flags.w & 16u) != 0u) {
+        let window = adjust::vignette_window(params.vignette_window, place.frame);
+        let pixel = vec2f(gid.xy + place.frame.xy);
+        prophoto = adjust::vignette(prophoto, params.vignette, window, pixel);
+    }
+    let srgb = encode_output(prophoto_to_output(prophoto));
 
 #ifdef SOURCE_RGBA16UNORM
-    textureStore(out_tex, vec2i(gid.xy), vec4f(quantize_rgb_u16(srgb), 1.0));
+    textureStore(out_tex, at, vec4f(quantize_rgb_u16(srgb), 1.0));
 #else
-    textureStore(out_tex, vec2i(gid.xy), vec4f(srgb, 1.0));
+    textureStore(out_tex, at, vec4f(srgb, 1.0));
 #endif
+}
+
+@group(0) @binding(9) var brightness_out: texture_storage_2d<r32float, write>;
+
+// What the local tone's planes are taken of: log2 of each pixel's
+// brightness over middle gray before exposure (Rec. 2020's luminance, at
+// the baseline exposure, unclipped), as lightcraft's `log_lum`.
+@compute @workgroup_size(16, 16)
+fn log_brightness(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x >= place.size.x || gid.y >= place.size.y) {
+        return;
+    }
+    let camera = textureLoad(in_tex, vec2i(gid.xy + place.origins.xy), 0).rgb;
+    var prophoto = camera_to_prophoto(normalize_camera(camera));
+    prophoto = hue_sat_map(prophoto);
+    prophoto = ramp(prophoto, params.base_exposure, true);
+    let y = log2(max(dot(TONE_Y, prophoto), 1e-7) / GREY);
+    textureStore(brightness_out, vec2i(gid.xy + place.origins.zw), vec4f(y, 0.0, 0.0, 0.0));
 }

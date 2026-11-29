@@ -4,10 +4,15 @@
 use deptheos_app::paint::Dab;
 use gpui::{Context, MouseButton, Pixels, Point, ScrollDelta};
 
+use deptheos_app::adjust::crop::{Area, CropFrame, Handle};
+
 use super::{PaintInput, Tool, Viewer, ViewerEvent};
 
 /// Points a map press may move and still be a click rather than a pan.
 const CLICK_SLOP: f32 = 3.0;
+
+/// How near a crop edge or corner a press takes it, in points.
+const CROP_REACH: f32 = 10.0;
 
 /// What a held mouse button is doing: one at a time; the other button's
 /// press is ignored and only the holder's release ends it.
@@ -33,6 +38,15 @@ pub(super) enum Gesture {
     },
     /// Held after its stroke ended (Paint tool left): inert until released.
     Spent(MouseButton),
+    /// The crop tool's `handle` dragged from shown point `at`, the crop
+    /// then `from`, now `now`.
+    Crop {
+        button: MouseButton,
+        handle: Handle,
+        at: (f32, f32),
+        from: Area,
+        now: Area,
+    },
 }
 
 impl Gesture {
@@ -41,13 +55,16 @@ impl Gesture {
         match self {
             Gesture::Idle => None,
             Gesture::Pan(b) | Gesture::Divider(b) | Gesture::Spent(b) => Some(b),
-            Gesture::Stroke { button, .. } | Gesture::MapPress { button, .. } => Some(button),
+            Gesture::Stroke { button, .. }
+            | Gesture::MapPress { button, .. }
+            | Gesture::Crop { button, .. } => Some(button),
         }
     }
 }
 
 impl Viewer {
-    /// The image pixel under window point `p`, through the pane it is in.
+    /// The shown picture's point under window point `p`, through the pane
+    /// it is in: the stored picture turned, uncropped (`framed.rs`).
     pub(super) fn image_point(&self, p: Point<Pixels>) -> Option<(f32, f32)> {
         let pane = self.pane_at(p)?;
         self.image_point_in(pane, p)
@@ -61,8 +78,7 @@ impl Viewer {
     /// or not (clamped later).
     fn image_point_in(&self, pane: usize, p: Point<Pixels>) -> Option<(f32, f32)> {
         let (_, rect) = self.panes.get(pane)?;
-        let image_w = self.view.image_w.max(1) as f32;
-        let scale = f32::from(rect.size.width) / image_w;
+        let scale = self.per_pixel(*rect);
         Some((f32::from(p.x - rect.origin.x) / scale, f32::from(p.y - rect.origin.y) / scale))
     }
 
@@ -93,6 +109,14 @@ impl Viewer {
             Gesture::Pan(button)
         } else if on_divider {
             Gesture::Divider(button)
+        } else if self.tool == Tool::Eyedropper && !self.held_keys.space {
+            // The pixel's middle; beside the picture picks nothing.
+            if let Some((x, y)) = self.pixel_at(position) {
+                cx.emit(ViewerEvent::Eyedrop { x: f64::from(x) + 0.5, y: f64::from(y) + 0.5 });
+            }
+            Gesture::Spent(button)
+        } else if let Some(gesture) = self.crop_press(position, button) {
+            gesture
         } else if self.tool == Tool::Paint && !self.held_keys.space && !self.state.now().is_map() {
             let Some(pane) = self.pane_at(position) else { return };
             let Some(dab) = self.dab(pane, position) else { return };
@@ -108,6 +132,36 @@ impl Viewer {
         self.set_gesture(gesture);
     }
 
+    /// The crop tool's picture: the stored picture uncropped, turned and
+    /// flipped as the render is.
+    pub(super) fn crop_frame(&self) -> Option<CropFrame> {
+        let frame = CropFrame::of(self.picture?, self.reframe);
+        let shown = frame.shown();
+        ((shown.width, shown.height) == self.framed.shown).then_some(frame)
+    }
+
+    /// The crop as the tool draws it: dragged, else the reframe's.
+    pub(super) fn crop_area(&self) -> Option<Area> {
+        match self.gesture {
+            Gesture::Crop { now, .. } => Some(now),
+            _ => Some(self.crop_frame()?.area()),
+        }
+    }
+
+    /// A press with the crop tool on one of the crop's handles, or inside
+    /// it: the drag it starts; elsewhere it pans.
+    fn crop_press(&self, position: Point<Pixels>, button: MouseButton) -> Option<Gesture> {
+        if !matches!(self.tool, Tool::Crop(_)) || self.held_keys.space {
+            return None;
+        }
+        let (frame, area) = (self.crop_frame()?, self.crop_area()?);
+        let at = self.image_point(position)?;
+        let rect = self.panes.last()?.1;
+        let reach = f64::from(CROP_REACH / self.per_pixel(rect).max(f32::MIN_POSITIVE));
+        let handle = frame.handle_at(area, (f64::from(at.0), f64::from(at.1)), reach)?;
+        Some(Gesture::Crop { button, handle, at, from: area, now: area })
+    }
+
     /// ⌥-click: the pixel under `position`, for the sharpest frame there. No
     /// stroke; beside the image picks nothing.
     pub(super) fn pick_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -116,11 +170,9 @@ impl Viewer {
         }
     }
 
-    /// The image pixel under `position`, if on the image.
+    /// The stored pixel under `position`, if on the picture.
     fn pixel_at(&self, position: Point<Pixels>) -> Option<(u32, u32)> {
-        let (width, height) = (self.view.image_w as f32, self.view.image_h as f32);
-        let (x, y) = self.image_point(position)?;
-        ((0.0..width).contains(&x) && (0.0..height).contains(&y)).then_some((x as u32, y as u32))
+        self.stored_pixel(self.image_point(position)?)
     }
 
     /// Over the map: the result's pixel under the pointer, or `None` off it.
@@ -142,7 +194,7 @@ impl Viewer {
     }
 
     fn dab(&self, pane: usize, position: Point<Pixels>) -> Option<Dab> {
-        let (x, y) = self.image_point_in(pane, position)?;
+        let (x, y) = self.to_stored(self.image_point_in(pane, position)?);
         Some(Dab { x, y, pressure: 1.0 })
     }
 
@@ -182,6 +234,17 @@ impl Viewer {
                 }
                 ring_moved
             }
+            Gesture::Crop { button, handle, at, from, .. } => {
+                let (Some(frame), Some(p)) = (self.crop_frame(), self.image_point(position)) else {
+                    return false;
+                };
+                let Tool::Crop(aspect) = self.tool else { return false };
+                let by = (f64::from(p.0 - at.0), f64::from(p.1 - at.1));
+                let now = frame.drag(from, handle, by, aspect);
+                self.set_gesture(Gesture::Crop { button, handle, at, from, now });
+                cx.emit(ViewerEvent::Crop(frame.reframed(now)));
+                true
+            }
             Gesture::Pan(_) => self.view.drag(x, y) || ring_moved,
             Gesture::Idle | Gesture::Spent(_) => ring_moved,
         }
@@ -194,6 +257,7 @@ impl Viewer {
         let gesture = self.gesture;
         match gesture {
             Gesture::Stroke { .. } => cx.emit(ViewerEvent::Paint(PaintInput::End)),
+            Gesture::Crop { .. } => cx.emit(ViewerEvent::CropEnd),
             Gesture::MapPress { at, .. } if self.state.now().is_map() => {
                 if let Some((x, y)) = self.pixel_at(at) {
                     cx.emit(ViewerEvent::MapClick { x, y });

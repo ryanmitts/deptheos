@@ -288,7 +288,9 @@ impl Rig {
         let (engine, stack) = (self.engine.clone(), self.stack.clone());
         Arc::new(move |pixels| {
             let flat = vec![value; stack.pixels.len()];
-            let display = engine.present_pixels(&stack, &flat).map_err(|e| e.to_string())?;
+            let display = engine
+                .present_pixels(crate::Look::stored(&stack), &flat)
+                .map_err(|e| e.to_string())?;
             Ok((pixels.then_some(flat), display))
         })
     }
@@ -367,7 +369,21 @@ impl Rig {
         }
     }
 
+    /// [`Self::run_step`]; every change to the pixels is a new generation
+    /// of the render.
     fn run(&mut self, step: Step) {
+        let before = (self.revision(), self.engine.generations().of(&key()));
+        self.run_step(step);
+        let after = (self.revision(), self.engine.generations().of(&key()));
+        // Tests share the engine and the render's id, so only this way holds.
+        if let (Some(was), Some(now)) = (before.0, after.0)
+            && was != now
+        {
+            assert_ne!(before.1, after.1, "a change is a new generation");
+        }
+    }
+
+    fn run_step(&mut self, step: Step) {
         let model = &mut self.model;
         match step {
             Step::Stroke { from, x, y, radius, hardness, opacity, scrub } => {

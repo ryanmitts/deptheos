@@ -49,7 +49,7 @@ pub struct Pictured {
 }
 
 impl Pictured {
-    fn of(picture: Arc<Picture>, base_side: u32) -> Self {
+    pub(crate) fn of(picture: Arc<Picture>, base_side: u32) -> Self {
         let base = if base_side == 0 { None } else { picture.base(base_side) };
         Self { picture, base }
     }
@@ -231,7 +231,8 @@ impl Picture {
             return None;
         }
         let tile = tiled.tiles.get((ty * tiled.cols + tx) as usize)?;
-        Some(DisplayImage { width: tile.width, height: tile.height, bgra: tile.pixels.clone() })
+        let (width, height, bgra) = (tile.width, tile.height, tile.pixels.clone());
+        Some(DisplayImage { width, height, bgra, space: self.image.space().into() })
     }
 }
 
@@ -285,8 +286,11 @@ impl StackResult {
                 if let Some(held) = self.held(false) {
                     return Ok(Some(Picture::shared(held)));
                 }
-                let made = self.engine.present_pixels(&self.stack, &self.stack.pixels);
-                Some(made.told(self.engine.words())?)
+                // Under the render's adjustments, read after its pending
+                // writes; a result not saved has none.
+                let words = self.engine.words();
+                let saved = self.saved_adjustments()?;
+                Some(self.engine.present_display(&self.stack, &saved).told(words)?)
             }
             PictureOf::Map => {
                 if let Some(held) = self.held(true) {
@@ -360,7 +364,7 @@ mod tests {
                 }
             }
         }
-        DisplayImage { width: l.width, height: l.height, bgra }
+        DisplayImage { width: l.width, height: l.height, bgra, space: picture.image.space().into() }
     }
 
     /// Every level's tiles together are that level, odd sizes and short
@@ -440,8 +444,10 @@ mod tests {
                 vec!["a.png".into(), "b.png".into()],
             )
         };
-        let result =
-            StackResult::new(engine.engine.clone(), engine.engine.present_stack(stack).unwrap());
+        let result = StackResult::new(
+            engine.engine.clone(),
+            engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap(),
+        );
         let display = result.picture_of(&PictureOf::Display).unwrap().unwrap();
         let map = result.picture_of(&PictureOf::Map).unwrap().unwrap();
         for side in [64, 600, 4096] {

@@ -67,7 +67,7 @@ impl AppView {
         // macOS has the menu bar; elsewhere the ≡ menu holds it.
         let window_menu = HAS_WINDOW_MENU.then(|| self.render_window_menu(cx));
         let library = self.screen == Screen::Library;
-        let painting = self.paint.read(cx).is_open();
+        let painting = self.is_retouching();
         let (title, actions) = if library {
             (
                 self.render_library_title(cx).into_any_element(),
@@ -77,6 +77,11 @@ impl AppView {
             (
                 self.render_retouch_title(cx).into_any_element(),
                 self.render_retouch_actions(cx).into_any_element(),
+            )
+        } else if self.adjusting().is_some() {
+            (
+                self.render_adjust_title(cx).into_any_element(),
+                self.render_adjust_actions(cx).into_any_element(),
             )
         } else {
             (
@@ -197,6 +202,9 @@ impl AppView {
         let can_stack = self.can_stack(cx);
         let retouch_tip = blocked.unwrap_or_else(|| say!(cx, "toolbar-retouch-tooltip"));
         let retouch = self.retouch_button(retouch_tip, ctx, cx);
+        let adjust_tip =
+            self.paint_blocked(cx).unwrap_or_else(|| say!(cx, "toolbar-adjust-tooltip"));
+        let adjust = self.adjust_button(adjust_tip, ctx, cx);
         let export_tip = match self.busy_reason(cx) {
             Some(busy) if !can_export && self.has_result(cx) => busy,
             _ => say!(cx, "toolbar-export-tooltip"),
@@ -213,6 +221,7 @@ impl AppView {
             .gap_1p5()
             .flex_shrink_0()
             .child(retouch)
+            .child(adjust)
             .child(export)
             .child(match self.render_run_status("cancel-stack", ctx, cx) {
                 Some(pill) => no_drag("stack-progress", pill),
@@ -244,7 +253,7 @@ impl AppView {
         ctx: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let painting = self.paint.read(cx).is_open();
+        let painting = self.is_retouching();
         let blocked = self.paint_blocked(cx);
         let button = Button::new("retouch")
             .icon(IconName::Brush)

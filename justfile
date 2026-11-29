@@ -66,10 +66,10 @@ test-batch:
 test-app:
     cargo test -p deptheos_app --lib
 
-# The stackers, image loading and saving, and the DNG render
+# The stackers, image loading and saving, and the color render
 [group('test')]
 test-core:
-    cargo test -p deptheos_core
+    cargo test -p deptheos_core -p deptheos_render
 
 # The native codecs: the DNG SDK and LibRaw
 [group('test')]
@@ -101,11 +101,26 @@ test name:
 bless-goldens:
     DEPTHEOS_BLESS_GOLDENS=1 cargo test -p deptheos_core --test integration output_is_pinned
 
+# Write the pixels every draw site hands over, on screen and in exports, to a folder (crates/deptheos_app/src/engine/handoff_tests.rs)
+[group('test')]
+handoff-capture dir:
+    DEPTHEOS_HANDOFF_WRITE={{quote(dir)}} cargo test --release -p deptheos_app --lib handoff_pixels -- --ignored --nocapture
+
+# Check every draw site still hands over the pixels `just handoff-capture` wrote, bit for bit, on the machine that wrote them
+[group('test')]
+handoff-check dir:
+    DEPTHEOS_HANDOFF_CHECK={{quote(dir)}} cargo test --release -p deptheos_app --lib handoff_pixels -- --ignored --nocapture
+
 # The user-facing sentences: every message's id and wording, both apps
 [group('test')]
 test-words:
     cargo test -p deptheos_app --lib words
     cargo test -p deptheos_gpui --bin deptheos-gui words
+
+# Adjust at 45 MP against its frame budgets (ADR-138): synthetic, or a RAW given
+[group('test')]
+adjust-bench *raw:
+    cargo run --release -p deptheos_app --features examples --example adjust_bench -- {{raw}}
 
 # The benches, probes and iOS smoke run still build
 [group('test')]
@@ -250,6 +265,11 @@ baselines sets="~/Desktop/sample_images":
 [group('release')]
 source-tarball:
     script/source-tarball.sh
+
+# What lightcraft changed in the files the sliders take from (ADR-137)
+[group('tidy')]
+upstream *rev:
+    script/upstream.sh {{rev}}
 
 # Regenerate THIRD_PARTY_NOTICES.txt
 [group('release')]

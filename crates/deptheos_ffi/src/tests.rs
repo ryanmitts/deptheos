@@ -261,6 +261,17 @@ fn the_thumbnail_policy_reads_keeps_and_drops() {
     assert!(policy.finished(*token).is_empty(), "2 failed just now");
     assert!(policy.wanted(vec![id(2)]).is_empty());
     assert_eq!(policy.shed(), [ThumbnailAction::Drop { id: id(1) }]);
+    let [ThumbnailAction::Read { token, .. }] = &policy.wanted(vec![id(3)])[..] else {
+        panic!("a read")
+    };
+    assert_eq!(policy.read(*token, id(3), true), [ThumbnailAction::Keep { id: id(3) }]);
+    assert!(policy.finished(*token).is_empty());
+    let [ThumbnailAction::Drop { id: dropped }, ThumbnailAction::Read { ids, .. }] =
+        &policy.rewritten(id(3))[..]
+    else {
+        panic!("dropped and read again")
+    };
+    assert_eq!((dropped, ids), (&id(3), &vec![id(3)]));
 }
 
 /// The view across the bridge: Depth Map over a frame with Contribution
@@ -464,7 +475,10 @@ fn result(engine: &Engine, stacked: &[PathBuf], options: SessionOptions) -> Arc<
         notes: Vec::new(),
         contributions: Default::default(),
     };
-    StackResult::new(engine.engine.clone(), engine.engine.present_stack(stack).unwrap())
+    StackResult::new(
+        engine.engine.clone(),
+        engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap(),
+    )
 }
 
 /// Stack `stacked` (from `listed`) as iOS does, into `stack`.
@@ -475,7 +489,13 @@ fn save(engine: &Arc<Engine>, listed: &[PathBuf], stacked: &[PathBuf], stack: &s
     )
     .options();
     let result = result(engine, stacked, options);
-    now(engine.clone().save_render(listed.to_vec(), result, stack.to_string(), None)).unwrap()
+    now(engine.clone().save_render(
+        listed.to_vec(),
+        result,
+        stack.to_string(),
+        crate::RenderMade::Stacked { base: None },
+    ))
+    .unwrap()
 }
 
 /// Stacking twice in one stack gives #1 and #2, named for their folder
@@ -739,7 +759,13 @@ fn a_desktop_render_opens_unedited() {
         ..SessionOptions::default()
     };
     let result = result(&engine, &listed, options);
-    let render = now(engine.clone().save_render(listed, result, new_stack_id(), None)).unwrap();
+    let render = now(engine.clone().save_render(
+        listed,
+        result,
+        new_stack_id(),
+        crate::RenderMade::Stacked { base: None },
+    ))
+    .unwrap();
     let working = now(engine.clone().working_of_render(req(), render.id.clone())).unwrap();
     assert!(!showing(&engine, working, Some(render.id)).edited);
 }
@@ -752,7 +778,13 @@ fn a_render_loads_with_or_without_its_display() {
     let engine = engine(dir.path());
     let listed = frames(dir.path(), &["a.jpg", "b.jpg"]);
     let made = result(&engine, &listed, SessionOptions::default());
-    let render = now(engine.clone().save_render(listed, made, new_stack_id(), None)).unwrap();
+    let render = now(engine.clone().save_render(
+        listed,
+        made,
+        new_stack_id(),
+        crate::RenderMade::Stacked { base: None },
+    ))
+    .unwrap();
 
     let shown = now(engine.clone().load_render(req(), render.id.clone())).unwrap();
     assert!(shown.held(false).is_some());
@@ -765,7 +797,12 @@ fn a_render_loads_with_or_without_its_display() {
     assert_eq!(pixels.frames(), shown.frames());
     assert_eq!(pixels.export_formats(), shown.export_formats());
     // Nothing to thumbnail: it can't be kept as a new render.
-    let again = now(engine.clone().save_render(Vec::new(), pixels, new_stack_id(), None));
+    let again = now(engine.clone().save_render(
+        Vec::new(),
+        pixels,
+        new_stack_id(),
+        crate::RenderMade::Stacked { base: None },
+    ));
     assert!(again.is_err());
 }
 
@@ -792,7 +829,10 @@ fn frames_and_renders_compare_with_the_result() {
             color: StackColor::Srgb { sixteen_bit: false, profile: None },
             ..CompletedStack::srgb(width, height, pixels, paths.clone())
         };
-        StackResult::new(engine.engine.clone(), engine.engine.present_stack(stack).unwrap())
+        StackResult::new(
+            engine.engine.clone(),
+            engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap(),
+        )
     };
     let (gray, black) = (result(128 * 257), result(0));
 
@@ -1017,7 +1057,10 @@ fn left_out_frames_and_summary_line_are_reported() {
         CompletedStack::srgb(width, height, vec![0; 3 * width as usize * height as usize], paths);
     stack.geometry.left_out =
         vec![deptheos_app::LeftOut { index: 1, reason: "couldn't be aligned".into() }];
-    let res = StackResult::new(engine.engine.clone(), engine.engine.present_stack(stack).unwrap());
+    let res = StackResult::new(
+        engine.engine.clone(),
+        engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap(),
+    );
     let want = vec![LeftOutInfo {
         path: listed[1].clone(),
         reason: "Left out b.jpg (couldn't be aligned)".into(),
@@ -1026,7 +1069,13 @@ fn left_out_frames_and_summary_line_are_reported() {
     assert_eq!(engine.words().left_out_line(1), "1 frame left out");
     assert_eq!(engine.words().left_out_line(2), "2 frames left out");
 
-    let saved = now(engine.clone().save_render(listed, res, new_stack_id(), None)).unwrap();
+    let saved = now(engine.clone().save_render(
+        listed,
+        res,
+        new_stack_id(),
+        crate::RenderMade::Stacked { base: None },
+    ))
+    .unwrap();
     let reopened = now(engine.clone().load_render(req(), saved.id)).unwrap();
     assert_eq!(reopened.left_out(), want);
 }
@@ -1362,8 +1411,10 @@ fn the_depth_map_is_lit_frame_by_frame() {
         )
     };
     stack.geometry.left_out = vec![deptheos_app::LeftOut { index: 1, reason: "blurry".into() }];
-    let result =
-        StackResult::new(engine.engine.clone(), engine.engine.present_stack(stack).unwrap());
+    let result = StackResult::new(
+        engine.engine.clone(),
+        engine.engine.present_stack(stack, &deptheos_app::Adjustments::NEUTRAL).unwrap(),
+    );
 
     let colors = result.frame_colors();
     assert_eq!(colors.len(), 3, "one per frame, in the order given");
@@ -1403,7 +1454,13 @@ fn the_depth_map_is_lit_frame_by_frame() {
 
     // Saved, it keeps the display it thumbnailed and lets go of the map
     // before the encode; the map is remade, the same, when asked.
-    now(engine.clone().save_render(stacked.clone(), result.clone(), new_stack_id(), None)).unwrap();
+    now(engine.clone().save_render(
+        stacked.clone(),
+        result.clone(),
+        new_stack_id(),
+        crate::RenderMade::Stacked { base: None },
+    ))
+    .unwrap();
     assert!(result.held(false).is_some() && result.held(true).is_none());
     assert!(
         result.picture_of(&PictureOf::Map).unwrap().unwrap().base(64).unwrap().bgra == whole.bgra

@@ -20,8 +20,10 @@
 
 uniffi::setup_scaffolding!();
 
+mod adjust;
 mod batch;
 mod bench;
+mod crop;
 mod decode;
 mod engine;
 mod error;
@@ -41,6 +43,7 @@ mod stacks;
 mod view;
 mod words;
 
+pub use adjust::*;
 pub use batch::*;
 pub use bench::*;
 pub use decode::*;

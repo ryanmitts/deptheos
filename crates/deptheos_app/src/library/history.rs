@@ -28,6 +28,8 @@
 //!   color.dng               linear stacks only: the reference frame's color metadata
 //!   profile.icc             a stack of standard images not in sRGB: its frames' ICC profile
 //!   paint.sqlite            the render's paint, when it has any (paint::store)
+//!   adjustments.json        its adjustment sliders and reframe, when set
+//!                           (crate::library::adjustments, ADR-152)
 //!   paint-undo.sqlite       while Retouch has painted it this session: the undo
 //!                           snapshots spilled from RAM
 //! Failed/<id>.json          a batch stack that failed: schema, created_unix_ms, label,
@@ -47,9 +49,11 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use deptheos_core::io;
+use deptheos_render::reframe::Size;
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 
+use crate::adjust::AdjustClosed;
 use crate::frames::list::List;
 use crate::frames::sources::{FrameRef, Places, RootId};
 pub use crate::fsutil::StoreError;
@@ -57,6 +61,7 @@ use crate::fsutil::{
     PARTIAL_SUFFIX, Versioned, edit_versioned, io_error, json_files_by_id, read_versioned,
     remove_if_present, rename, write_json_atomic,
 };
+use crate::library::adjustments::{RenderAdjustments, Unread as AdjustmentsUnread, Writes};
 pub use crate::library::ids::{RenderId, StackId};
 use crate::library::ids::{is_id, new_id};
 use crate::library::render_file::*;
@@ -107,6 +112,27 @@ pub enum Unsaved {
 pub struct Batch {
     pub id: String,
     pub label: BatchLabel,
+}
+
+/// What a new render is made from, which says what it starts with
+/// (ADR-142).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// Stacked from a working version based on `base`; none before the
+    /// stack's first render. It inherits `base`'s adjustments.
+    Stacked { base: Option<RenderId> },
+    /// A batch run's stack, which starts neutral.
+    Batch(Batch),
+}
+
+impl Made {
+    /// The batch run it is part of, if any.
+    pub fn batch(&self) -> Option<&Batch> {
+        match self {
+            Self::Stacked { .. } => None,
+            Self::Batch(batch) => Some(batch),
+        }
+    }
 }
 
 /// What a batch run's header is worded from when shown: how it split its
@@ -356,17 +382,21 @@ pub struct History {
     /// their stack fails or the run ends. In memory only, so a run cut short
     /// shows them at the next open.
     unstacked: Arc<std::sync::Mutex<std::collections::HashSet<RenderId>>>,
+    /// Each render's thumbnail rewrites sent.
+    pub(crate) rewrites: crate::library::thumbnails::rewrite::Rewrites,
     _lock: Arc<LibraryLock>,
 }
 
-/// Proof that the paint of renders about to be deleted was closed
-/// ([`History::close_paint`], [`History::close_all_paint`]).
+/// Proof that the paint and Adjust of renders about to be deleted were
+/// closed ([`History::close_paint`], [`History::close_all_paint`]).
 ///
 /// Separate from the delete because the close waits on the store thread:
 /// a delete run there gets its close made before it is sent.
 #[must_use = "a delete takes it"]
 #[derive(Debug)]
-pub struct PaintClosed(());
+pub struct PaintClosed {
+    _adjust: AdjustClosed,
+}
 
 impl History {
     /// The per-user local data directory (`%LOCALAPPDATA%` on Windows, not
@@ -403,8 +433,13 @@ impl History {
         lock.name_holder(&root);
         let renders = root.join(RENDERS_DIR);
         std::fs::create_dir_all(&renders).map_err(io_error(&renders))?;
-        let history =
-            Self { root, frames: Arc::new(frames), unstacked: Arc::default(), _lock: lock };
+        let history = Self {
+            root,
+            frames: Arc::new(frames),
+            unstacked: Arc::default(),
+            rewrites: Default::default(),
+            _lock: lock,
+        };
         history.sweep();
         history.purge_deleted(SystemTime::now());
         Ok(history)
@@ -500,27 +535,31 @@ impl History {
     /// encoded on the pool as a write quit waits for, then written on the
     /// store thread in order (ADR-143). Never canceled: dropping the future
     /// only stops the wait.
+    ///
+    /// A render that inherits adjustments ([`Self::inherited_by`]) has its
+    /// thumbnail drawn under them by `engine`, in place of `thumbnail`
+    /// (the display's, unadjusted).
     pub fn save(
         self: &Arc<Self>,
         frames: Vec<PathBuf>,
         stack: Arc<CompletedStack>,
         thumbnail: RgbImage,
         of: StackId,
-        batch: Option<Batch>,
+        made: Made,
+        engine: Arc<crate::engine::Engine>,
     ) -> impl std::future::Future<Output = std::result::Result<Render, Unsaved>> + Send + 'static
     {
         let (tx, rx) = futures::channel::oneshot::channel();
         let history = self.clone();
         // The job holds the token quit waits on until the write is queued.
-        let save = move || match history.encode_render(&stack, &thumbnail) {
+        let save = move || match history.encode_inheriting(&stack, &thumbnail, &made, &engine) {
             Err(e) => {
                 let _ = tx.send(Err(Unsaved::Failed(e)));
             }
             Ok(pictures) => {
                 // Not awaited: its result goes to `tx`.
                 let _written = crate::engine::store::store().write(move || {
-                    let saved =
-                        history.save_encoded(&frames, &stack, pictures, &of, batch.as_ref());
+                    let saved = history.save_encoded(&frames, &stack, pictures, &of, &made);
                     let _ = tx.send(saved.map_err(Unsaved::Failed));
                 });
             }
@@ -550,10 +589,37 @@ impl History {
         stack: &CompletedStack,
         thumbnail: &RgbImage,
         of: &StackId,
-        batch: Option<&Batch>,
+        made: &Made,
     ) -> Result<Render> {
         let pictures = self.encode_render(stack, thumbnail)?;
-        self.save_encoded(frames, stack, pictures, of, batch)
+        self.save_encoded(frames, stack, pictures, of, made)
+    }
+
+    /// [`Self::encode_render`] with what `made` inherits, its thumbnail
+    /// drawn under it.
+    fn encode_inheriting(
+        &self,
+        stack: &CompletedStack,
+        thumbnail: &RgbImage,
+        made: &Made,
+        engine: &crate::engine::Engine,
+    ) -> Result<EncodedPictures> {
+        let inherited = self.inherited_by(stack, made);
+        let drawn = inherited.as_ref().and_then(|value| {
+            let generation = crate::engine::generation::Generation::ON_DISK;
+            crate::library::thumbnails::rewrite::draw(
+                engine,
+                stack,
+                &stack.pixels,
+                value,
+                generation,
+            )
+            .inspect_err(|e| tracing::warn!("the inherited look's thumbnail wasn't drawn: {e}"))
+            .ok()
+        });
+        let mut pictures = self.encode_render(stack, drawn.as_ref().unwrap_or(thumbnail))?;
+        pictures.inherited = inherited;
+        Ok(pictures)
     }
 
     /// The pool half of [`Self::save`]: the pictures encoded into a
@@ -575,7 +641,7 @@ impl History {
         stack: &CompletedStack,
         pictures: EncodedPictures,
         of: &StackId,
-        batch: Option<&Batch>,
+        made: &Made,
     ) -> Result<Render> {
         let included = included_frames(frames, &stack.paths)?;
         if stack.geometry.transforms.len() != stack.paths.len() {
@@ -591,7 +657,14 @@ impl History {
         let created = SystemTime::now();
         let dir = self.render_path(&id);
         let partial = &pictures.partial;
-        let place = Place { stack: of.clone(), number, batch: batch.map(BatchFile::from) };
+        let place = Place { stack: of.clone(), number, batch: made.batch().map(BatchFile::from) };
+        // What the encode drew the thumbnail under, else worked out here.
+        let inherited = pictures.inherited.clone().or_else(|| self.inherited_by(stack, made));
+        if let Some(inherited) = &inherited
+            && let Err(e) = crate::library::adjustments::write(partial, inherited)
+        {
+            tracing::warn!("the new render's inherited adjustments weren't written: {e}");
+        }
         // Failed, the folder goes with `pictures`.
         let built = write_render(partial, &named, &included, stack, created, place)
             .and_then(|file| rename(partial, &dir).map(|()| file));
@@ -601,6 +674,41 @@ impl History {
             tracing::warn!("could not clear the failure of a stack now stacked: {e}");
         }
         Render::of(file, id, &self.frames)
+    }
+
+    /// What a render of `stack` made as `made` starts with, when not
+    /// neutral: its base render's adjustments, and its reframe when the
+    /// pixels line up the same ([`rules::inherited`]). A base gone or
+    /// unreadable starts it neutral, logged.
+    ///
+    /// [`rules::inherited`]: crate::library::adjustments::rules::inherited
+    fn inherited_by(&self, stack: &CompletedStack, made: &Made) -> Option<RenderAdjustments> {
+        use crate::library::adjustments::rules::{Geometry, inherited};
+        let Made::Stacked { base: Some(base) } = made else { return None };
+        let render = self
+            .render(base)
+            .inspect_err(|e| tracing::debug!("base render {} not read: {e}", base.as_str()))
+            .ok()?;
+        let adjustments = match self.adjustments(&render) {
+            Ok(a) if a == RenderAdjustments::NONE => return None,
+            Ok(a) => a,
+            Err(e) => {
+                tracing::warn!("base render {}'s adjustments {e}: starting neutral", base.as_str());
+                return None;
+            }
+        };
+        let geometry = match self.load_settings(base) {
+            Ok(from) => Geometry::between(stack, &from),
+            Err(e) => {
+                tracing::warn!("base render {} not read for its geometry: {e}", base.as_str());
+                Geometry::Differs
+            }
+        };
+        tracing::debug!(
+            "a new render inherits #{}'s adjustments, geometry {geometry:?}",
+            render.number
+        );
+        Some(inherited(Some(&adjustments), geometry)).filter(|a| *a != RenderAdjustments::NONE)
     }
 
     /// Rebuild the stack a render was saved from: pixels, map, color
@@ -646,6 +754,76 @@ impl History {
     /// Read-modify-write a render's manifest.
     fn edit_manifest(&self, id: &RenderId, edit: impl FnOnce(&mut RenderFile)) -> Result<()> {
         edit_versioned::<RenderFile>(&self.render_path(id).join(RENDER_FILE), edit)
+    }
+
+    /// A render's adjustments and reframe ([`adjustments`]): neutral with
+    /// no reframe when it has none saved.
+    ///
+    /// [`adjustments`]: crate::library::adjustments
+    pub fn adjustments(
+        &self,
+        render: &Render,
+    ) -> std::result::Result<RenderAdjustments, AdjustmentsUnread> {
+        let picture = Size { width: render.width, height: render.height };
+        crate::library::adjustments::read(&self.render_path(&render.id), picture)
+    }
+
+    /// Render `id`'s adjustments for an export, read on the store thread
+    /// after every write sent before it, an Adjust change's among them;
+    /// [`crate::Error::AdjustmentsUnread`] if they can't be. Never on the
+    /// store thread.
+    pub fn adjustments_to_export(
+        self: &Arc<Self>,
+        id: &RenderId,
+    ) -> crate::Result<RenderAdjustments> {
+        let (history, id) = (self.clone(), id.clone());
+        let read = crate::engine::store::store().write(move || {
+            let render = history.render(&id).map_err(crate::Error::from)?;
+            history.adjustments(&render).map_err(|unread| {
+                tracing::warn!(
+                    "render {}'s adjustments not read for an export: {unread}",
+                    id.as_str()
+                );
+                crate::Error::AdjustmentsUnread(unread)
+            })
+        });
+        read.wait().unwrap_or_else(|| {
+            Err(crate::Error::InvalidState("the adjustments' read panicked".into()))
+        })
+    }
+
+    /// Paste `copied`'s sliders onto render `id`, which no Adjust session
+    /// has open (the session pastes onto its own), as Paste Adjustments
+    /// does (ADR-153): its reframe and process version kept. Read and
+    /// written on the store thread, after every write sent before; what it
+    /// was set to. Never on the store thread.
+    pub fn paste_adjustments(
+        self: &Arc<Self>,
+        id: &RenderId,
+        copied: &deptheos_render::Adjustments,
+    ) -> crate::Result<RenderAdjustments> {
+        use crate::library::adjustments::rules::{StackKind, pasted};
+        let (history, id, copied) = (self.clone(), id.clone(), copied.clone());
+        let pasting = crate::engine::store::store().write(move || {
+            let render = history.render(&id).map_err(crate::Error::from)?;
+            let onto = history.adjustments(&render).map_err(crate::Error::AdjustmentsUnread)?;
+            let kind = if render.linear { StackKind::CameraRaw } else { StackKind::Standard };
+            let value = pasted(&copied, &onto, kind);
+            history.adjustment_writes(&id).send(value.clone()).save()?;
+            tracing::debug!("render {}: adjustments pasted", id.as_str());
+            Ok(value)
+        });
+        pasting.wait().unwrap_or_else(|| {
+            Err(crate::Error::InvalidState("the adjustments' paste panicked".into()))
+        })
+    }
+
+    /// The writes of a render's adjustments, each [`Write::save`]d on the
+    /// store thread.
+    ///
+    /// [`Write::save`]: crate::library::adjustments::Write::save
+    pub fn adjustment_writes(&self, id: &RenderId) -> Writes {
+        Writes::of(self.render_path(id))
     }
 
     /// A render's thumbnail, sRGB.
@@ -729,7 +907,12 @@ impl History {
             let failures: Vec<RenderId> =
                 failures.iter().filter(|f| of(&f.stack)).map(|f| f.id.clone()).collect();
             // Closed above, with every render's.
-            note(self.remove_stack(stack, &renders, &failures, PaintClosed(())));
+            note(self.remove_stack(
+                stack,
+                &renders,
+                &failures,
+                PaintClosed { _adjust: AdjustClosed::none_open() },
+            ));
         }
         for path in self.working_files().into_iter().chain(self.stack_files_set_aside()) {
             note(remove_if_present(&path));
@@ -745,13 +928,15 @@ impl History {
         first.map_or(Ok(()), Err)
     }
 
-    /// Have the paint worker close the files of renders `ids` and wait: the
-    /// first step of deleting them ([`PaintClosed`],
-    /// [`crate::paint::worker::close`]). Never from the store thread, which
-    /// the worker waits on: there it is logged and skipped.
+    /// Have the paint worker close the files of renders `ids`, and Adjust
+    /// leave them and land their writes, and wait: the first step of
+    /// deleting them ([`PaintClosed`], [`crate::paint::worker::close`],
+    /// [`crate::adjust::session::close`]). Never from the store thread,
+    /// which both wait on: there it is logged and skipped.
     pub fn close_paint(&self, ids: &[RenderId]) -> PaintClosed {
+        let adjust = crate::adjust::session::close(&self.root, ids);
         crate::paint::worker::close(&self.root, ids);
-        PaintClosed(())
+        PaintClosed { _adjust: adjust }
     }
 
     /// [`Self::close_paint`] for every render, for [`Self::delete_library`].

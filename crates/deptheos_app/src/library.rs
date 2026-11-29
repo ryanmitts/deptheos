@@ -11,11 +11,13 @@ use chrono::{DateTime, Local, NaiveDate};
 use crate::words::{Words, say};
 use history::{Batch, RenderId, StackId, StackTile, StripEntry, StripRun};
 
+pub mod adjustments;
 pub mod export;
 pub(crate) mod export_tags;
 pub mod history;
 pub(crate) mod ids;
 pub(crate) mod render_file;
+pub mod render_folder;
 pub mod stacks;
 pub mod thumbnails;
 

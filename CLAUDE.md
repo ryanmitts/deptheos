@@ -13,7 +13,10 @@ The crates:
 
 - `deptheos_gpu`: the one wgpu device, `GpuContext`, headless (ADR-100).
 - `deptheos_core`: the three stackers, their GPU pipelines, image loading
-  and saving (`io`) and the DNG color render (`dng_render`, ADR-130).
+  and saving (`io`).
+- `deptheos_render`: the color render, from stored pixels to the colors
+  shown and exported (`dng_render`, ADR-130), kept out of the stackers'
+  reach.
 - `deptheos_aligner`: alignment on the CPU, ECC and grid search, behind
   `Aligner` (ADR-112).
 - `deptheos_dng`: the Adobe DNG SDK, to read, render and write DNG.
@@ -88,11 +91,15 @@ names its states and what changes it, followed by its transitions.
   `crates/deptheos_core/src/wavelet/mod.rs`.
 - Paint, both apps: `Machine` in `crates/deptheos_app/src/paint/machine.rs`,
   driven by `PaintSession` (`paint/session.rs`).
+- Adjust, both apps: `Machine` in `crates/deptheos_app/src/adjust/machine.rs`,
+  events in, actions out, no I/O, driven by `AdjustSession`
+  (`adjust/session.rs`) (ADR-153).
 - The viewer's view, both apps: `View` in `crates/deptheos_app/src/view.rs`,
   a pure reducer whose table tests are the behavior (ADR-149).
 - Desktop: `Screen` and `Running` in `crates/deptheos_gpui/src/app.rs`,
   changed only by `set_screen` (`app/navigate.rs`) and `set_running`
-  (`app/run.rs`).
+  (`app/run.rs`), and `Mode` (viewing, Retouch or Adjust) in
+  `app/mode.rs`, changed only by `set_mode`.
 - iOS: `Running` in `ios/DeptheosMobile/Model/AppModel.swift` and `Panel`
   in `ios/DeptheosMobile/Model/Panel.swift`, changed only by `setRunning`
   and `setPanel` and their kin in `AppModel.swift` (ADR-163).

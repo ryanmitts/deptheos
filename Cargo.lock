@@ -1681,6 +1681,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "deptheos_adjust"
+version = "0.2.1"
+
+[[package]]
 name = "deptheos_aligner"
 version = "0.2.1"
 dependencies = [
@@ -1707,6 +1711,7 @@ dependencies = [
  "deptheos_dng",
  "deptheos_gpu",
  "deptheos_raw",
+ "deptheos_render",
  "dirs 6.0.0",
  "fast_image_resize",
  "fluent",
@@ -1810,11 +1815,13 @@ dependencies = [
 name = "deptheos_e2e"
 version = "0.2.1"
 dependencies = [
+ "deptheos_adjust",
  "deptheos_app",
  "deptheos_core",
  "deptheos_dng",
  "image",
  "kamadak-exif",
+ "moxcms",
  "png 0.18.1",
  "rayon",
  "serde",
@@ -1830,6 +1837,7 @@ version = "0.2.1"
 dependencies = [
  "deptheos_app",
  "deptheos_core",
+ "deptheos_render",
  "fast_image_resize",
  "futures",
  "image",
@@ -1894,9 +1902,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "deptheos_render"
+version = "0.2.1"
+dependencies = [
+ "bytemuck",
+ "deptheos_adjust",
+ "deptheos_core",
+ "deptheos_dng",
+ "deptheos_gpu",
+ "deptheos_raw",
+ "encase",
+ "glam 0.29.3",
+ "image",
+ "moxcms",
+ "rayon",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "deptheos_webexport"
 version = "0.2.1"
 dependencies = [
+ "deptheos_adjust",
  "deptheos_aligner",
  "deptheos_core",
  "serde_json",

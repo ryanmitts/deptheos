@@ -685,6 +685,10 @@ paint-shown-without = This render is shown without its retouching.
 paint-unread-damaged = Its saved retouching is damaged.
 paint-unread-unreachable = Its saved retouching couldn't be read just now.
 paint-unread-unreachable-advice = Try again in a moment.
+# Why a render's saved adjustments couldn't be read for an export, after
+# the export's lead.
+adjust-export-damaged = Its saved adjustments are damaged.
+adjust-export-unreachable = Its saved adjustments couldn't be read just now.
 # A notice that stays in Retouch while nothing painted can be saved; one
 # of the sentences after it says why.
 paint-unsaveable = What you paint on this render can't be saved.
@@ -1042,6 +1046,15 @@ setup-frame-included = Included
 setup-pair-raw = RAW
 setup-pair-jpeg = JPEG
 
+## The color spaces an adjusted camera RAW render exports in, in the
+## Export sheet of both apps (ExportSpace).
+
+export-space-srgb = sRGB
+export-space-display-p3 = Display P3
+export-space-adobe-rgb = Adobe RGB
+export-space-prophoto = ProPhoto RGB
+export-space-prophoto-note = ProPhoto RGB is written with 16 bits only.
+
 ## The preferences both apps offer (preferences.rs): each one's label and
 ## what it does, under it on the desktop and as its footer on iOS.
 
@@ -1071,3 +1084,76 @@ pref-grid-magnification = Magnification (%)
 pref-grid-magnification-help = 0 turns the magnification search off.
 pref-exposure-compensation = Exposure compensation
 pref-exposure-compensation-help = Scale each frame to the first frame's brightness. For stacks shot at varying exposure only: on a normal rail stack it measures vignetting, not exposure, and darkens the result.
+
+## Adjust's panel (adjust/sliders.rs): each group's heading, each
+## adjustment slider's name and what moving it does, one sentence each,
+## under it or as its tooltip on the desktop, a section footer on iOS.
+
+adjust-group-white-balance = White Balance
+adjust-group-tone = Tone
+adjust-group-presence = Presence
+adjust-group-sharpening = Sharpening
+adjust-group-vignette = Vignette
+adjust-temperature = Temperature
+adjust-tint = Tint
+adjust-exposure = Exposure
+adjust-contrast = Contrast
+adjust-highlights = Highlights
+adjust-shadows = Shadows
+adjust-whites = Whites
+adjust-blacks = Blacks
+adjust-clarity = Clarity
+adjust-texture = Texture
+adjust-vibrance = Vibrance
+adjust-saturation = Saturation
+# Sharpening's own slider, under the Sharpening heading.
+adjust-sharpening-amount = Amount
+adjust-sharpening-radius = Radius
+adjust-sharpening-detail = Detail
+adjust-sharpening-masking = Masking
+# The vignette's own slider, under the Vignette heading.
+adjust-vignette-amount = Amount
+adjust-vignette-midpoint = Midpoint
+adjust-temperature-help = Higher warms the picture toward yellow; lower cools it toward blue.
+adjust-tint-help = Higher shifts the picture toward magenta; lower shifts it toward green.
+adjust-exposure-help = Higher brightens the whole picture, in stops; bright areas roll off into white rather than clip.
+adjust-contrast-help = Higher darkens the dark tones and brightens the bright ones; lower brings both toward the middle.
+adjust-highlights-help = Lower brings back detail in bright areas; higher brightens them.
+adjust-shadows-help = Higher opens up dark areas; lower deepens them.
+adjust-whites-help = Higher makes the brightest tones brighter; lower pulls them down from white.
+adjust-blacks-help = Lower makes the darkest tones darker; higher lifts them from black.
+adjust-clarity-help = Higher strengthens contrast across broad areas so shapes stand out; lower softens it.
+adjust-texture-help = Higher brings out fine surface detail; lower smooths it, leaving larger edges as they are.
+adjust-vibrance-help = Higher strengthens muted colors more than strong ones; lower mutes them.
+adjust-saturation-help = Higher strengthens every color alike; lower takes color out, to gray at the far left.
+adjust-sharpening-amount-help = Higher sharpens edges more; a stacked result is already sharp, so a little goes a long way.
+adjust-sharpening-radius-help = Higher sharpens a wider band around each edge; lower keeps it to the finest detail.
+adjust-sharpening-detail-help = Higher sharpens the finest detail more; lower holds back halos along large edges.
+adjust-sharpening-masking-help = Higher sharpens only the stronger edges, leaving smooth areas such as a plain background alone.
+adjust-vignette-amount-help = Lower darkens the edges of the picture; higher lightens them.
+adjust-vignette-midpoint-help = Lower starts the vignette nearer the center; higher keeps it to the corners.
+# A slider's value in stops of exposure. $value: the number, signed and
+# formatted ("+0.35").
+adjust-value-stops = { $value } EV
+# A temperature in kelvins. $value: the number, whole ("5200").
+adjust-value-kelvin = { $value } K
+# A size in pixels of the picture. $value: the number, formatted ("1.0").
+adjust-value-pixels = { $value } px
+
+## The white balance eyedropper (adjust/eyedropper.rs): why a click set
+## nothing, shown as a notice.
+
+adjust-eyedrop-outside = Click on the picture to set the white balance from it.
+adjust-eyedrop-clipped = That spot is too bright to set the white balance from. Click a gray or white area that isn't blown out.
+adjust-eyedrop-dark = That spot is too dark to set the white balance from. Click a brighter gray area.
+adjust-eyedrop-no-white = The white balance can't be set from that spot. Click a gray area.
+
+## An Adjust session (adjust/session.rs): why it didn't open or draw, and
+## a write that failed, as notices.
+
+adjust-unread-damaged = This render's adjustments were damaged, so they start again from none.
+adjust-unread-unreachable = This render's adjustments couldn't be read just now. Try again in a moment.
+adjust-no-memory = There isn't enough memory to adjust this render right now. Close other apps, then try again.
+adjust-open-failed = The render couldn't be opened for Adjust.
+adjust-draw-failed = The render couldn't be drawn with these adjustments.
+adjust-write-failed = The adjustments couldn't be saved.

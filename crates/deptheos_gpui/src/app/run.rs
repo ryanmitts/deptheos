@@ -285,7 +285,9 @@ impl AppView {
                 if let Some(images) = images {
                     thumbnail = images.thumbnail;
                     self.viewer.update(cx, |v, cx| {
-                        v.show_result(images.display, images.map, finished.as_ref(), cx)
+                        // A new render: not reframed.
+                        let none = deptheos_app::reframe::Reframe::NONE;
+                        v.show_result(images.display, images.map, finished.as_ref(), none, cx)
                     });
                 }
                 (finished, thumbnail)
@@ -339,7 +341,7 @@ impl AppView {
             Some(number) => {
                 let stacked = Stacked { stack: of, number, seconds };
                 self.set_last_stack(LastStack::Stacked(stacked), cx);
-                if self.footer_in_sight(cx) {
+                if self.footer_in_sight() {
                     crate::notices::dismiss(&subject, window, cx);
                 } else {
                     self.post(Kind::Done, subject, message, actions, window, cx);

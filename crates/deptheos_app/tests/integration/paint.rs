@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use deptheos_app::library::history::History;
+use deptheos_app::library::history::{History, Made};
 use deptheos_app::paint::{
     Brush, Command, Dab, Output, PaintState, PaintWorker, SourceKind, SourceLoader,
 };
 use deptheos_app::test_support::engine;
-use deptheos_app::{CompletedStack, Engine, PresentedImage, RenderId, SessionOptions};
+use deptheos_app::{CompletedStack, Engine, Look, PresentedImage, RenderId, SessionOptions};
 
 /// A frame the render didn't stack is lined up through another render that
 /// did, listed once per open; a frame no render stacked says why it can't be
@@ -34,7 +34,13 @@ fn a_frame_outside_the_render_lines_up_through_a_render_listed_once() {
     let thumbnail = image::RgbImage::from_pixel(1000, 750, image::Rgb([9, 9, 9]));
     let save = |paths: Vec<PathBuf>| {
         let stack = CompletedStack::srgb(width, height, vec![30000; 3 * 64 * 48], paths.clone());
-        let render = history.save_render(&paths, &stack, &thumbnail, &StackId::new(), None);
+        let render = history.save_render(
+            &paths,
+            &stack,
+            &thumbnail,
+            &StackId::new(),
+            &Made::Stacked { base: None },
+        );
         (render.unwrap().id, Arc::new(stack))
     };
     let (painted, stack) = save(vec![a.clone()]);
@@ -77,7 +83,9 @@ fn a_scrubbed_frame_is_shown_from_half_size_and_a_picked_one_whole() {
     let stack = Arc::new(CompletedStack::srgb(width, height, pixels, vec![path.clone()]));
     let thumbnail = image::RgbImage::from_pixel(1000, 750, image::Rgb([9, 9, 9]));
     let paths = vec![path.clone()];
-    let render = history.save_render(&paths, &stack, &thumbnail, &StackId::new(), None).unwrap();
+    let render = history
+        .save_render(&paths, &stack, &thumbnail, &StackId::new(), &Made::Stacked { base: None })
+        .unwrap();
     let siblings = Siblings::listed_once(history.clone(), render.id);
     let told: Told = Arc::new(|e| Failure::user(e.to_string()));
     let load = frame_loader(engine.clone(), stack.clone(), paths, path, siblings, told);
@@ -117,7 +125,8 @@ fn flat_source(engine: &Arc<Engine>, stack: &Arc<CompletedStack>, value: u16) ->
     let (engine, stack) = (engine.clone(), stack.clone());
     Arc::new(move |with_pixels| {
         let pixels = vec![value; stack.pixels.len()];
-        let display = engine.present_pixels(&stack, &pixels).map_err(|e| e.to_string())?;
+        let display =
+            engine.present_pixels(Look::stored(&stack), &pixels).map_err(|e| e.to_string())?;
         Ok((with_pixels.then_some(pixels), display))
     })
 }
@@ -259,7 +268,7 @@ fn strokes_patch_the_display_and_survive_a_render_switch() {
 
     open(&h, 1, &a);
     let mut shown = h.canvas();
-    same(&shown, &engine.present_pixels(&a, &a.pixels).unwrap(), "fresh canvas");
+    same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "fresh canvas");
     let source = SourceKind::Frame { path: frame_file("a.png") };
     h.worker.send(Command::SetSource {
         kind: source.clone(),
@@ -292,17 +301,50 @@ fn strokes_patch_the_display_and_survive_a_render_switch() {
     h.worker.send(Command::Undo);
     h.worker.send(Command::Undo);
     h.settle(&mut shown, |s| s.undo == 0 && s.redo == 2 && !s.painted && s.painted_from.is_empty());
-    same(&shown, &engine.present_pixels(&a, &a.pixels).unwrap(), "A undone");
+    same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "A undone");
 
     // Redo, then Reset: the original, with no history left.
     h.worker.send(Command::Redo);
     h.worker.send(Command::Reset);
     h.settle(&mut shown, |s| s.undo == 0 && s.redo == 0 && !s.painted);
-    same(&shown, &engine.present_pixels(&a, &a.pixels).unwrap(), "A reset");
+    same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "A reset");
 
     // B kept its stroke throughout.
     open(&h, 2, &b);
     same(&shown_b, &h.canvas(), "patched B vs its reopened display");
+}
+
+/// On a turned, flipped render the canvas and its patches are the stored
+/// picture turned and flipped, the strokes in stored pixels.
+#[test]
+fn a_turned_render_is_painted_turned() {
+    use deptheos_app::engine::orient::Orient;
+    use deptheos_app::library::adjustments::RenderAdjustments;
+    use deptheos_app::reframe::{Flip, Reframe, Size, Turn};
+    let Some(engine) = engine() else { return };
+    let renders = Renders::new();
+    let a = stack(1300, 700, 4);
+    renders.dir(1);
+    let reframe = Reframe { crop: None, flip: Flip::Horizontal, turn: Turn::Quarter };
+    let saved = RenderAdjustments { reframe, ..RenderAdjustments::NONE };
+    renders.history.adjustment_writes(&key(1)).send(saved).save().unwrap();
+    let orient = Orient::of(reframe, Size { width: 1300, height: 700 });
+    let turned =
+        |pixels: &[u16]| orient.presented(engine.present_pixels(Look::stored(&a), pixels).unwrap());
+
+    let h = Harness::new(&engine, &renders);
+    open(&h, 1, &a);
+    let mut shown = h.canvas();
+    assert_eq!((shown.width(), shown.height()), (700, 1300));
+    same(&shown, &turned(&a.pixels), "fresh canvas, turned");
+    paint_source(&h, &engine, &a, 60000);
+    h.stroke(&[[480.0, 300.0], [530.0, 320.0], [1100.0, 520.0], [1299.0, 699.0]], 40.0);
+    h.stroke(&[[0.0, 0.0], [700.0, 10.0]], 25.0);
+    h.settle(&mut shown, |s| s.undo == 2);
+    let (reply, flat) = channel();
+    h.worker.send(Command::Flatten { key: key(1), stack: a.clone(), reply });
+    let flat = flat.recv().unwrap().unwrap().expect("painted");
+    same(&shown, &turned(&flat), "patched, turned");
 }
 
 /// Undoing a diagonal stroke updates only the tiles along it.
@@ -339,7 +381,7 @@ fn undoing_a_diagonal_stroke_updates_only_the_tiles_along_it() {
     assert!(full.contains(&[0, 0]) && full.contains(&[3, 2]), "the stroke's ends: {full:?}");
     assert!(!full.contains(&[3, 0]) && !full.contains(&[0, 2]), "the other corners: {full:?}");
     assert!(full.len() <= 8, "the tiles along the stroke, of 12: {full:?}");
-    same(&shown, &engine.present_pixels(&a, &a.pixels).unwrap(), "undone");
+    same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "undone");
 }
 
 /// A source's display names its render, so a shell that moved on drops it.
@@ -415,7 +457,7 @@ fn paint_survives_a_restart_and_history_does_not() {
     let (reply, flat) = channel();
     h.worker.send(Command::Flatten { key: key(1), stack: a.clone(), reply });
     let flat = flat.recv().unwrap().unwrap().expect("painted");
-    same(&engine.present_pixels(&a, &flat).unwrap(), &painted, "flattened from disk");
+    same(&engine.present_pixels(Look::stored(&a), &flat).unwrap(), &painted, "flattened from disk");
 
     open(&h, 1, &a);
     let mut shown = h.canvas();
@@ -429,8 +471,63 @@ fn paint_survives_a_restart_and_history_does_not() {
     let h = Harness::new(&engine, &renders);
     open(&h, 1, &a);
     let mut shown = h.canvas();
-    same(&shown, &engine.present_pixels(&a, &a.pixels).unwrap(), "reset after a restart");
+    same(
+        &shown,
+        &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(),
+        "reset after a restart",
+    );
     h.settle(&mut shown, |s| s.undo == 0 && s.redo == 0 && !s.painted);
+}
+
+/// Outside Retouch a painted render shows under its saved adjustments, as
+/// its export draws it (within one 8-bit code: the screen's rounding).
+#[test]
+fn a_painted_render_shows_under_its_adjustments_as_it_exports() {
+    use deptheos_app::SaveOptions;
+    use deptheos_app::library::adjustments::RenderAdjustments;
+    let Some(engine) = engine() else { return };
+    let (a, renders) = (stack(300, 200, 5), Renders::new());
+    renders.dir(1);
+    let h = Harness::new(&engine, &renders);
+    open(&h, 1, &a);
+    let mut shown = h.canvas();
+    paint_source(&h, &engine, &a, 60000);
+    h.stroke(&[[10.0, 10.0], [290.0, 190.0]], 30.0);
+    h.settle(&mut shown, |s| s.undo == 1);
+    h.worker.send(Command::Close);
+
+    let mut saved = RenderAdjustments::NONE;
+    saved.adjustments.exposure = 0.5;
+    saved.adjustments.saturation = 30.0;
+    saved.adjustments.vignette.amount = -40.0;
+    renders.history.adjustment_writes(&key(1)).send(saved.clone()).save().unwrap();
+
+    h.worker.send(Command::Present { key: key(1), stack: a.clone() });
+    let display = h.until("presented", |o| match o {
+        Output::Presented { display, .. } => Some(display),
+        _ => None,
+    });
+    let display = display.expect("painted").levels[0].assemble();
+
+    let (reply, flat) = channel();
+    h.worker.send(Command::Flatten { key: key(1), stack: a.clone(), reply });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("export.tif");
+    let options = SaveOptions { sixteen_bit: true, ..SaveOptions::default() };
+    engine.save_flattened(Look::saved(&a, &saved), Some(flat), &path, options).unwrap();
+    let exported = image::open(&path).unwrap().into_rgb16();
+
+    let unadjusted = engine.present_pixels(Look::stored(&a), &a.pixels).unwrap();
+    assert!(unadjusted.levels[0].assemble().pixels != display.pixels, "adjusted");
+    let mut worst = 0;
+    for (i, p) in exported.pixels().enumerate() {
+        // The display is BGRA.
+        for (c, at) in [(0, 2), (1, 1), (2, 0)] {
+            let want = (f64::from(p[c]) / 257.0).round() as i32;
+            worst = worst.max((i32::from(display.pixels[4 * i + at]) - want).abs());
+        }
+    }
+    assert!(worst <= 1, "worst {worst}");
 }
 
 /// Unreadable paint isn't taken for none: export fails, and the view says so.
@@ -497,7 +594,8 @@ fn a_source_that_fails_to_load_refuses_the_stroke() {
         if with_pixels {
             return Err("the frame is gone".into());
         }
-        let display = engine2.present_pixels(&a2, &a2.pixels).map_err(|e| e.to_string())?;
+        let display =
+            engine2.present_pixels(Look::stored(&a2), &a2.pixels).map_err(|e| e.to_string())?;
         Ok((None, display))
     });
     let kind = SourceKind::Frame { path: frame_file("gone.png") };
@@ -527,7 +625,7 @@ fn a_source_that_fails_to_load_refuses_the_stroke() {
         }
     }
     assert_eq!(failures, [Some(kind), None]);
-    same(&shown, &engine.present_pixels(&a, &a.pixels).unwrap(), "unpainted");
+    same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "unpainted");
 }
 
 /// Undo mid-stroke is ignored; the state names the undo and redo steps.

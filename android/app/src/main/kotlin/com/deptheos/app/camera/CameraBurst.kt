@@ -709,14 +709,19 @@ private fun CameraController.moveLens(burst: Burst, at: BracketAt) {
     main.postDelayed({ settle(burst.id, serial, null) }, SETTLE_MS)
 }
 
-/** A repeating result: a bracket's lens settled at its step's focus, once the request for it reports the lens still. */
-internal fun CameraController.lensReported(request: CaptureRequest, result: CaptureResult) {
+/**
+ * A repeating result: a bracket's lens settled at its step's focus, once
+ * the request for it reports the lens still, the bound physical camera's
+ * where there is one.
+ */
+internal fun CameraController.lensReported(request: CaptureRequest, result: TotalCaptureResult) {
     val now = burstState as? BurstState.Bracketing ?: return
     val moving = now.at.lens as? LensAt.Moving ?: return
     val tag = request.tag as? CameraController.RepeatingTag ?: return
     if (tag.lens != moving.serial) return
-    if (result[CaptureResult.LENS_STATE] != CameraMetadata.LENS_STATE_STATIONARY) return
-    settle(now.burst.id, moving.serial, result[CaptureResult.SENSOR_TIMESTAMP])
+    val lens = unit?.physical?.let { result.physicalCameraTotalResults[it] } ?: result
+    if (lens[CaptureResult.LENS_STATE] != CameraMetadata.LENS_STATE_STATIONARY) return
+    settle(now.burst.id, moving.serial, lens[CaptureResult.SENSOR_TIMESTAMP])
 }
 
 private fun CameraController.settle(burst: Int, serial: Int, at: Long?) {

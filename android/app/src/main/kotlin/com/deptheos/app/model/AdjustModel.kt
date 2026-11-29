@@ -73,6 +73,8 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  *     overlay: none ──a tick, or the view on screen──▶ shown ──settled, away or a critical shed──▶ none
  */
 data class AdjustOpen(
+    /** Which open this is, so a late report for an earlier one is dropped. */
+    val number: Int,
     val render: String,
     val result: StackResult,
     /** The reframe the viewer's pictures came under as Adjust opened. */
@@ -101,6 +103,8 @@ class AdjustModel(private val app: AppModel) {
     private var viewArgs: (() -> Unit)? = null
     /** The last view told, so a pan that moves nothing tells nothing. */
     private var toldView: Pair<Float, PictureRegion>? = null
+    /** Numbers each open. */
+    private var opens = 0
     /** Renders whose thumbnail rewrite hasn't landed: asked again once back in front. */
     private val unrewritten = mutableSetOf<String>()
 
@@ -171,7 +175,7 @@ class AdjustModel(private val app: AppModel) {
         when (report) {
             AdjustReport.State -> refresh()
             is AdjustReport.Preview -> {
-                if (open == null) return report.preview.destroy()
+                val asked = open?.number ?: return report.preview.destroy()
                 val copied = try {
                     previews.copy(report.preview)
                 } catch (e: CancellationException) {
@@ -181,7 +185,8 @@ class AdjustModel(private val app: AppModel) {
                     null
                 }
                 val bitmap = copied ?: return
-                if (open == null) return previews.retire(bitmap)
+                // Still the open it was read for, and still in front.
+                if (open?.number != asked || session?.status()?.phase is AdjustPhase.Away) return previews.retire(bitmap)
                 whileOpen { it.copy(overlay = AdjustOverlay(bitmap, report.covers), histogram = report.histogram) }
                 app.viewer.on(ViewEvent.Previewed)
             }
@@ -237,7 +242,7 @@ class AdjustModel(private val app: AppModel) {
         lastReframe = null
         eyedropping = false
         previews.reopen()
-        app.setMode(RenderMode.Adjusting(AdjustOpen(render, result, result.reframe())))
+        app.setMode(RenderMode.Adjusting(AdjustOpen(++opens, render, result, result.reframe())))
         refresh()
     }
 

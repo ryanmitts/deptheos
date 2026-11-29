@@ -72,6 +72,8 @@ pub(crate) enum Refusal {
     NoColor(&'static str),
     /// `redraw`'s camera RAW space on a standard render.
     WideOnStandard(&'static str),
+    /// `redraw`'s `--space own` on a camera RAW render, which has no profile.
+    OwnOnRaw,
 }
 
 impl fmt::Display for Refusal {
@@ -130,6 +132,11 @@ impl fmt::Display for Refusal {
             Self::WideOnStandard(space) => write!(
                 f,
                 "--space {space} is for camera RAW renders; a standard one writes srgb or own"
+            ),
+            Self::OwnOnRaw => write!(
+                f,
+                "--space own is for standard renders; a camera RAW one has no profile of its \
+                 own: write srgb, display-p3, adobe-rgb or prophoto"
             ),
             Self::CropOutside(outside) => {
                 let (c, p) = (outside.crop, outside.picture);
@@ -301,6 +308,7 @@ mod tests {
             Refusal::SliderRange { flag: "--tint", min: -150.0, max: 150.0 },
             Refusal::NoColor("--vibrance"),
             Refusal::WideOnStandard("display-p3"),
+            Refusal::OwnOnRaw,
         ];
         for refusal in all {
             let line = refusal.to_string();

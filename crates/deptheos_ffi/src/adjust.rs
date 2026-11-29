@@ -226,6 +226,12 @@ impl AdjustValue {
         slider.is_neutral(&self.value.adjustments, &self.panel)
     }
 
+    /// Whether moving `slider` changes nothing now (its Amount is 0): the
+    /// app dims it.
+    pub fn is_inert(&self, slider: Slider) -> bool {
+        slider.is_inert(&self.value.adjustments, &self.panel)
+    }
+
     /// Whether every slider is at its default.
     pub fn is_neutral(&self) -> bool {
         self.value.adjustments.is_neutral()
@@ -267,16 +273,17 @@ pub struct AdjustStatus {
 }
 
 /// A histogram of the picture under its crop, the same at any zoom
-/// (`deptheos_app::adjust::Histogram`): 256 bins of 8-bit display values
-/// each, and the pixels at 0 and 255 per channel (red, green, blue).
+/// (`deptheos_app::adjust::Histogram`): each curve's 256 bins of 8-bit
+/// display values as heights to draw, 0 to 1 (`Histogram::heights`), and
+/// the pixels at 0 and 255 per channel (red, green, blue).
 /// `counted_full`: the clipping was counted over every pixel of the
 /// settled picture, not the small draw.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AdjustHistogram {
-    pub red: Vec<u32>,
-    pub green: Vec<u32>,
-    pub blue: Vec<u32>,
-    pub luminance: Vec<u32>,
+    pub red: Vec<f32>,
+    pub green: Vec<f32>,
+    pub blue: Vec<f32>,
+    pub luminance: Vec<f32>,
     pub pixels: u64,
     pub shadows: Vec<u64>,
     pub highlights: Vec<u64>,
@@ -288,11 +295,12 @@ pub struct AdjustHistogram {
 impl From<&Histogram> for AdjustHistogram {
     fn from(h: &Histogram) -> Self {
         let Clipping { shadows, highlights, counted } = h.clipping;
+        let [luminance, red, green, blue] = h.heights().map(|c| c.to_vec());
         Self {
-            red: h.channels[0].to_vec(),
-            green: h.channels[1].to_vec(),
-            blue: h.channels[2].to_vec(),
-            luminance: h.luminance.to_vec(),
+            red,
+            green,
+            blue,
+            luminance,
             pixels: h.pixels,
             shadows: shadows.to_vec(),
             highlights: highlights.to_vec(),

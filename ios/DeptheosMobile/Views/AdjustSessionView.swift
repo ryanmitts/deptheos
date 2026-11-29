@@ -692,6 +692,8 @@ struct AdjustSliderRow: View {
                 })
             .accessibilityHidden(true)
         }
+        // Dimmed while moving it changes nothing.
+        .opacity(value.isInert(slider: info.slider) ? 0.5 : 1)
         .help(info.help)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(info.label))
@@ -717,13 +719,12 @@ struct AdjustHistogramView: View {
 
     var body: some View {
         Canvas { context, size in
-            let peak = max(histogram.luminance.dropFirst().dropLast().max() ?? 1, 1)
-            func path(_ bins: [UInt32]) -> Path {
+            func path(_ heights: [Float]) -> Path {
                 var path = Path()
                 path.move(to: CGPoint(x: 0, y: size.height))
-                for (i, n) in bins.enumerated() {
-                    let x = size.width * CGFloat(i) / CGFloat(max(bins.count - 1, 1))
-                    let y = size.height * (1 - min(CGFloat(n) / CGFloat(peak), 1))
+                for (i, tall) in heights.enumerated() {
+                    let x = size.width * CGFloat(i) / CGFloat(max(heights.count - 1, 1))
+                    let y = size.height * (1 - CGFloat(tall))
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
                 path.addLine(to: CGPoint(x: size.width, y: size.height))
@@ -731,8 +732,8 @@ struct AdjustHistogramView: View {
                 return path
             }
             context.fill(path(histogram.luminance), with: .color(.white.opacity(0.25)))
-            for (bins, color) in [(histogram.red, Color.red), (histogram.green, .green), (histogram.blue, .blue)] {
-                context.stroke(path(bins), with: .color(color.opacity(0.7)), lineWidth: 1)
+            for (heights, color) in [(histogram.red, Color.red), (histogram.green, .green), (histogram.blue, .blue)] {
+                context.stroke(path(heights), with: .color(color.opacity(0.7)), lineWidth: 1)
             }
             let mark = CGSize(width: 8, height: 8)
             if histogram.shadowsClipped {

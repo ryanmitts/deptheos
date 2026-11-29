@@ -300,6 +300,19 @@ impl Slider {
         self.get(a, panel) == self.neutral(panel)
     }
 
+    /// Whether moving it changes nothing in `a`: Sharpening's Radius,
+    /// Detail and Masking while its Amount is 0, and Vignette's Midpoint
+    /// while its Amount is.
+    pub fn is_inert(self, a: &Adjustments, panel: &Panel) -> bool {
+        match self {
+            Self::SharpenRadius | Self::SharpenDetail | Self::SharpenMasking => {
+                Self::Sharpening.is_neutral(a, panel)
+            }
+            Self::VignetteMidpoint => Self::Vignette.is_neutral(a, panel),
+            _ => false,
+        }
+    }
+
     fn shown(self, panel: &Panel) -> Shown {
         match self {
             Self::Exposure => Shown::Stops,

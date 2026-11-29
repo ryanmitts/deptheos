@@ -298,6 +298,7 @@ impl AppView {
         let value = adjust.value(slider).unwrap_or_else(|| slider.neutral(&panel));
         let text = slider.value_text(value, &panel, &words);
         let help = slider.help(&words);
+        let inert = adjust.is_inert(slider);
         let label = slider.label(&words);
         let selected = adjust.selected() == Some(slider);
         let changed = !slider.is_neutral(
@@ -359,6 +360,8 @@ impl AppView {
             .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
             .gap_0p5()
             .pl_1p5()
+            // Dimmed while moving it changes nothing.
+            .when(inert, |el| el.opacity(0.5))
             .border_l_2()
             .border_color(if selected { accent } else { gpui::transparent_black() })
             .on_mouse_down(
@@ -552,7 +555,7 @@ fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<
     let clipping =
         histogram.map(|h| (h.clipping.shadows_clipped(), h.clipping.highlights_clipped()));
     let (shadows, highlights) = clipping.unwrap_or((false, false));
-    let drawn = histogram.map(|h| (h.channels, h.luminance));
+    let drawn = histogram.map(Histogram::heights);
     let corner = |id: &'static str, on: bool, tip: String| {
         div()
             .id(id)
@@ -594,8 +597,8 @@ fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<
                     canvas(
                         |_, _, _| (),
                         move |b, _, window, _| {
-                            if let Some((channels, luminance)) = &drawn {
-                                paint_histogram(b, channels, luminance, window);
+                            if let Some(heights) = &drawn {
+                                paint_histogram(b, heights, window);
                             }
                         },
                     )
@@ -604,16 +607,9 @@ fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<
         )
 }
 
-/// The bins as columns over `b`, each count's square root against the
-/// tallest's, the ends' excepted so a clipped end doesn't flatten the rest.
-fn paint_histogram(
-    b: Bounds<Pixels>,
-    channels: &[[u32; BINS]; 3],
-    luminance: &[u32; BINS],
-    window: &mut Window,
-) {
-    let inner = &channels.iter().chain([luminance]).flat_map(|c| c[1..BINS - 1].iter()).max();
-    let top = inner.map_or(1, |m| (*m).max(1)) as f32;
+/// The curves as columns over `b`, at the heights every front end draws
+/// (`Histogram::heights`): luma, then red, green and blue.
+fn paint_histogram(b: Bounds<Pixels>, heights: &[[f32; BINS]; 4], window: &mut Window) {
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
     let column = w / BINS as f32;
     let colors: [Hsla; 4] = [
@@ -622,12 +618,12 @@ fn paint_histogram(
         gpui::rgba(crate::color::srgba(0x50e05099)).into(),
         gpui::rgba(crate::color::srgba(0x5080ff99)).into(),
     ];
-    for (counts, color) in [luminance].into_iter().chain(channels.iter()).zip(colors) {
-        for (i, &n) in counts.iter().enumerate() {
-            if n == 0 {
+    for (curve, color) in heights.iter().zip(colors) {
+        for (i, &tall) in curve.iter().enumerate() {
+            if tall == 0.0 {
                 continue;
             }
-            let tall = ((n as f32 / top).sqrt() * h).min(h);
+            let tall = tall * h;
             let bar = Bounds {
                 origin: point(b.origin.x + px(i as f32 * column), b.origin.y + px(h - tall)),
                 size: size(px(column.max(1.0)), px(tall)),

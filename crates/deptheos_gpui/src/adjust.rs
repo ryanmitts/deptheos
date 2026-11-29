@@ -248,6 +248,14 @@ impl Adjust {
         Some(slider.get(&status.value.adjustments, &panel))
     }
 
+    /// Whether moving `slider` changes nothing now (`Slider::is_inert`).
+    pub fn is_inert(&self, slider: Slider) -> bool {
+        let (Some(status), Some(panel)) = (self.status.as_ref(), self.panel()) else {
+            return false;
+        };
+        slider.is_inert(&status.value.adjustments, &panel)
+    }
+
     /// Open Adjust on render `key`, `flattened` its paint for Before.
     pub fn open(
         &mut self,

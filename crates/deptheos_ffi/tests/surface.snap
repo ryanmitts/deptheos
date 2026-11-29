@@ -398,6 +398,7 @@ method AdjustTickProbe.settle(step: u32) -> String throws EngineError
 method AdjustTickProbe.tick(step: u32, screen_width: u32, screen_height: u32, region: bool) -> AdjustProbeTick throws EngineError
 method AdjustValue.get(slider: Slider) -> f64
 method AdjustValue.is_default(slider: Slider) -> bool
+method AdjustValue.is_inert(slider: Slider) -> bool
 method AdjustValue.is_neutral() -> bool
 method AdjustValue.parse(slider: Slider, text: String) -> Option<f64>
 method AdjustValue.position(slider: Slider, value: f64) -> f64
@@ -604,14 +605,14 @@ record AdjustGroupInfo.group: Group
 record AdjustGroupInfo.label: String
 record AdjustGroupInfo.sliders: Vec<AdjustSliderInfo>
 record AdjustHistogram
-record AdjustHistogram.blue: Vec<u32>
+record AdjustHistogram.blue: Vec<f32>
 record AdjustHistogram.counted_full: bool
-record AdjustHistogram.green: Vec<u32>
+record AdjustHistogram.green: Vec<f32>
 record AdjustHistogram.highlights: Vec<u64>
 record AdjustHistogram.highlights_clipped: bool
-record AdjustHistogram.luminance: Vec<u32>
+record AdjustHistogram.luminance: Vec<f32>
 record AdjustHistogram.pixels: u64
-record AdjustHistogram.red: Vec<u32>
+record AdjustHistogram.red: Vec<f32>
 record AdjustHistogram.shadows: Vec<u64>
 record AdjustHistogram.shadows_clipped: bool
 record AdjustPanel

@@ -85,6 +85,17 @@ impl Histogram {
         histogram
     }
 
+    /// The curves as every front end draws them, luma then red, green and
+    /// blue: each bin's height from 0 to 1, the square root of its count
+    /// over the largest count of any curve, the end bins aside so a
+    /// clipped end doesn't flatten the rest.
+    pub fn heights(&self) -> [[f32; BINS]; 4] {
+        let curves = [&self.luminance, &self.channels[0], &self.channels[1], &self.channels[2]];
+        let inner = curves.iter().flat_map(|c| c[1..BINS - 1].iter()).max();
+        let top = inner.map_or(1, |m| (*m).max(1)) as f32;
+        curves.map(|c| std::array::from_fn(|i| (c[i] as f32 / top).sqrt().min(1.0)))
+    }
+
     /// This histogram with `clipping` counted over the full picture.
     pub fn with_clipping(self, clipping: Clipping) -> Self {
         Self { clipping, ..self }
@@ -144,6 +155,14 @@ mod tests {
         assert_eq!(h.clipping.shadows, [2, 0, 0]);
         assert_eq!(h.clipping.highlights, [2, 2, 4]);
         assert!(h.clipping.shadows_clipped() && h.clipping.highlights_clipped());
+        // Heights: against the largest count of any curve but the end
+        // bins, by square root, the ends held to 1.
+        let heights = h.heights();
+        assert_eq!((heights[0][10], heights[2][128]), (1.0, 1.0));
+        assert_eq!((heights[3][255], heights[1][1]), (1.0, 0.0));
+        let mut quarter = h.clone();
+        quarter.channels[0][50] = 8;
+        assert_eq!(quarter.heights()[0][10], 0.5);
         let none = Histogram::count([&[10u8, 20, 30][..]]);
         assert!(!none.clipping.shadows_clipped() && !none.clipping.highlights_clipped());
     }

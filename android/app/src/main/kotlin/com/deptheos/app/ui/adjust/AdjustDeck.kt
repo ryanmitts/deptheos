@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -511,7 +512,8 @@ private fun SliderRow(
     val reset = stringResource(R.string.adjust_reset)
     val steps = if (info.step > 0) ((info.max - info.min) / info.step).toInt() - 1 else 0
     Column(
-        Modifier.clearAndSetSemantics {
+        // Dimmed while moving it changes nothing.
+        Modifier.alpha(if (value.isInert(info.slider)) 0.5f else 1f).clearAndSetSemantics {
             contentDescription = info.label
             stateDescription = text
             progressBarRangeInfo = ProgressBarRangeInfo(
@@ -626,13 +628,11 @@ internal fun AdjustHistogram(histogram: AdjustHistogram, modifier: Modifier) {
             .background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
             .semantics { contentDescription = label; stateDescription = clipping },
     ) {
-        val bins = histogram.luminance
-        val peak = (bins.drop(1).dropLast(1).maxOrNull()?.toFloat() ?: 1f).coerceAtLeast(1f)
-        fun path(of: List<UInt>): Path = Path().apply {
+        fun path(of: List<Float>): Path = Path().apply {
             moveTo(0f, size.height)
             val last = (of.size - 1).coerceAtLeast(1)
-            of.forEachIndexed { i, n ->
-                lineTo(size.width * i / last, size.height * (1 - minOf(n.toFloat() / peak, 1f)))
+            of.forEachIndexed { i, tall ->
+                lineTo(size.width * i / last, size.height * (1 - tall))
             }
             lineTo(size.width, size.height)
             close()

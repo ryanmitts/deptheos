@@ -459,9 +459,10 @@ extension CameraView {
                 Picker(
                     LocalizedStringResource(
                         "Burst Rate", comment: "The camera screen's menu of how many frames a second a sweep takes."),
-                    selection: $framesPerSecond
+                    selection: Binding(get: { sweepRate ?? 0 }, set: { framesPerSecond = $0 })
                 ) {
-                    ForEach(Self.rates, id: \.self) { rate in
+                    // Only the rates a sweep can take as it is set now.
+                    ForEach(Self.rates.filter { !liveRawSweep || ($0 > 0 && $0 <= Self.liveRawRate) }, id: \.self) { rate in
                         Text(Self.rateLabel(rate)).tag(rate)
                     }
                 }
@@ -512,6 +513,20 @@ extension CameraView {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
+    }
+
+    /// A RAW sweep would be stacked as it is shot, which holds its rate
+    /// to `liveRawRate`.
+    var liveRawSweep: Bool {
+        liveStackOn && liveStackOffered && shownFormat == .raw
+    }
+
+    /// Frames a second a sweep takes as it is set now: the rate chosen,
+    /// within `liveRawRate` for a RAW sweep stacked as it is shot. `nil`
+    /// is as fast as the camera can.
+    var sweepRate: Int? {
+        let chosen = framesPerSecond > 0 ? framesPerSecond : nil
+        return liveRawSweep ? min(chosen ?? Self.liveRawRate, Self.liveRawRate) : chosen
     }
 
     /// A burst can be stacked as it is shot: 12 MP frames, with Pyramid.

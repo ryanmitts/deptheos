@@ -640,6 +640,14 @@ struct AdjustSliderRow: View {
 
     var body: some View {
         let current = value.get(slider: info.slider)
+        // The fill runs from here to the thumb.
+        let neutral: Double? = value.position(slider: info.slider, value: info.defaultValue)
+        let position = Binding<Double>(
+            get: { dragging ?? value.position(slider: info.slider, value: current) },
+            set: { p in
+                dragging = p
+                adjust.set(info.slider, to: value.valueAt(slider: info.slider, p: p))
+            })
         VStack(spacing: 2) {
             HStack {
                 Text(info.label)
@@ -651,20 +659,17 @@ struct AdjustSliderRow: View {
                     .foregroundStyle(value.isDefault(slider: info.slider) ? .secondary : .primary)
             }
             Slider(
-                value: Binding(
-                    get: { dragging ?? value.position(slider: info.slider, value: current) },
-                    set: { p in
-                        dragging = p
-                        adjust.set(info.slider, to: value.valueAt(slider: info.slider, p: p))
-                    }),
-                in: 0...1
-            ) { editing in
-                onEditingChanged?(editing)
-                if !editing {
-                    dragging = nil
-                    adjust.commit()
-                }
-            }
+                value: position,
+                in: 0...1,
+                neutralValue: neutral,
+                label: { Text(info.label) },
+                onEditingChanged: { editing in
+                    onEditingChanged?(editing)
+                    if !editing {
+                        dragging = nil
+                        adjust.commit()
+                    }
+                })
             .accessibilityHidden(true)
         }
         .help(info.help)

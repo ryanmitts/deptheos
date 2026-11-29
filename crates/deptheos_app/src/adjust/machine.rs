@@ -250,9 +250,10 @@ impl Open {
 /// Scrubbing ──set──▶ Scrubbing (next: Preview)   ──commit──▶ Scrubbing (next: Settle)
 /// Scrubbing ──its tick lands──▶ next None: Scrubbed; Preview: Scrubbing; Settle: Settling
 /// Idle, Counting, Scrubbed ──commit, undo, redo──▶ Settling (the full picture sent)
+/// Settling ──undo, redo──▶ Settling (the full picture of the new value sent)
 /// Settling ──it lands──▶ Idle
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Pace {
     /// The full picture on screen shows the value.
     Idle,
@@ -264,8 +265,8 @@ enum Pace {
     /// A preview shows the value, the full picture not drawn: a drag held
     /// still.
     Scrubbed,
-    /// The full picture of the value drawing.
-    Settling(RequestId),
+    /// Full picture `full` of `value` drawing.
+    Settling { full: RequestId, value: RenderAdjustments },
 }
 
 /// What follows the preview tick in flight.
@@ -285,7 +286,7 @@ impl Pace {
             Self::Counting(_) => "counting",
             Self::Scrubbing { .. } => "scrubbing",
             Self::Scrubbed => "scrubbed",
-            Self::Settling(_) => "settling",
+            Self::Settling { .. } => "settling",
         }
     }
 }
@@ -453,7 +454,7 @@ impl Machine {
     /// Whether full picture `id` is the one the render settles on now:
     /// the session shows its view on screen first while it is.
     pub fn is_settling(&self, id: RequestId) -> bool {
-        matches!(&self.state, State::Ready { pace: Pace::Settling(full), .. } if *full == id)
+        matches!(&self.state, State::Ready { pace: Pace::Settling { full, .. }, .. } if *full == id)
     }
 
     /// Results dropped as stale so far.
@@ -628,7 +629,9 @@ impl Machine {
             Pace::Scrubbing { tick, .. } => {
                 self.set_pace(Pace::Scrubbing { tick, next: Next::Preview })
             }
-            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed | Pace::Settling(_) => self.tick(out),
+            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed | Pace::Settling { .. } => {
+                self.tick(out)
+            }
         }
     }
 
@@ -694,13 +697,16 @@ impl Machine {
     /// lands, unless it is on screen or drawing.
     fn settle(&mut self, out: &mut Out) {
         let State::Ready { open, pace } = &self.state else { return };
-        match *pace {
+        match pace {
             Pace::Idle | Pace::Counting(_) if open.is_settled() => {}
-            Pace::Settling(_) => {}
+            Pace::Settling { value, .. } if *value == open.value => {}
             Pace::Scrubbing { tick, .. } => {
+                let tick = *tick;
                 self.set_pace(Pace::Scrubbing { tick, next: Next::Settle });
             }
-            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed => self.full(out),
+            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed | Pace::Settling { .. } => {
+                self.full(out)
+            }
         }
     }
 
@@ -708,9 +714,9 @@ impl Machine {
     fn full(&mut self, out: &mut Out) {
         let Some(open) = self.state.open() else { return };
         let value = open.value.clone();
-        let id = self.request();
-        out.push(Action::DrawFull { id, value });
-        self.set_pace(Pace::Settling(id));
+        let full = self.request();
+        out.push(Action::DrawFull { id: full, value: value.clone() });
+        self.set_pace(Pace::Settling { full, value });
     }
 
     /// Undo (`back`) or redo one committed change, a change in progress
@@ -749,10 +755,8 @@ impl Machine {
 
     fn full_drawn(&mut self, id: RequestId, out: &mut Out) {
         match &mut self.state {
-            State::Ready { open, pace: pace @ Pace::Settling(_) }
-                if *pace == Pace::Settling(id) =>
-            {
-                open.settled = Some(open.value.clone());
+            State::Ready { open, pace: Pace::Settling { full, value } } if *full == id => {
+                open.settled = Some(std::mem::take(value));
                 out.push(Action::Show(id));
                 self.set_pace(Pace::Idle);
             }
@@ -769,7 +773,7 @@ impl Machine {
     fn draw_failed(&mut self, id: RequestId, why: String, out: &mut Out) {
         let current = match &self.state {
             State::Ready { pace: Pace::Scrubbing { tick, .. }, .. } => *tick == id,
-            State::Ready { pace: Pace::Settling(full), .. } => *full == id,
+            State::Ready { pace: Pace::Settling { full, .. }, .. } => *full == id,
             State::Leaving { full, .. } => *full == Some(id),
             _ => false,
         };

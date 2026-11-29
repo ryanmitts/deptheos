@@ -479,3 +479,38 @@ fn a_moderate_shed_while_opening_or_away_does_nothing() {
     assert!(m.on(Event::Shed(Shed::Moderate)).is_empty());
     assert_eq!(phase(&m), Some(Phase::Opening));
 }
+
+#[test]
+fn undo_while_the_full_picture_draws_settles_on_the_undone_value() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    change(&mut m, 1, 1.0);
+    let tick = previews(&m.on(Event::Set(at(2.0))))[0].0;
+    m.on(Event::Commit);
+    let [(first, 2.0)] = fulls(&m.on(Event::PreviewDrawn(tick)))[..] else { panic!() };
+    // Undo before it lands: 1.0 is drawn, 2.0's picture is stale.
+    let a = m.on(Event::Undo);
+    let [(second, 1.0)] = fulls(&a)[..] else { panic!("{a:?}") };
+    assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::FullDrawn(second))), [second]);
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 1.0");
+    // Redo, then undo and redo before it lands: back on the value drawing.
+    let [(third, 2.0)] = fulls(&m.on(Event::Redo))[..] else { panic!() };
+    let [(_, 1.0)] = fulls(&m.on(Event::Undo))[..] else { panic!() };
+    let [(fifth, 2.0)] = fulls(&m.on(Event::Redo))[..] else { panic!() };
+    assert!(shown(&m.on(Event::FullDrawn(third))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::FullDrawn(fifth))), [fifth]);
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 2.0");
+}
+
+#[test]
+fn undo_while_the_first_full_picture_draws_settles_on_the_undone_value() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    change(&mut m, 1, 1.0);
+    // The stored picture changed: once its copy is in, 1.0 is drawn in full.
+    let upload = uploads(&m.on(Event::StoredChanged))[0];
+    let [(first, 1.0)] = fulls(&m.on(Event::ReducedReady(upload)))[..] else { panic!() };
+    let [(second, 0.0)] = fulls(&m.on(Event::Undo))[..] else { panic!() };
+    assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::FullDrawn(second))), [second]);
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 0.0");
+}

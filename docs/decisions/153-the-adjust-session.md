@@ -24,7 +24,7 @@ Adjust moves a render's sliders and its reframe (ADR-136, ADR-137) over the stor
 
 ### Undo, writes and leaving
 
-- **Undo and redo step through whole values**, one per committed change, up to `KEPT_STEPS` (500) a render, the oldest going first. Each step writes. An undo during a change commits it first, so the change is what it takes back. Reset and paste are ordinary changes (the rules of ADR-144 make their values).
+- **Undo and redo step through whole values**, one per committed change, up to `KEPT_STEPS` (500) a render, the oldest going first. Each step writes, and draws the full picture of the value it steps to, the one drawing then made stale. An undo during a change commits it first, so the change is what it takes back. Reset and paste are ordinary changes (the rules of ADR-144 make their values).
 - **Undo lasts the launch, per render.** The machine keeps each render's steps when Adjust leaves it and gives them back when it opens again, as Retouch keeps its own (ADR-148).
 - **Leaving commits a change in progress**, then waits for the render's last write, and for a full picture of the saved value when a preview is on screen and the GPU copies are still there; otherwise its report tells the viewer to draw the render again. Opening another render leaves the first.
 - **Writes outlive the session.** The machine knows each render's latest write until it lands. A delete takes `AdjustClosed`, which the machine gives only when none of the renders is open, being left or has a write pending, as a paint delete takes `PaintClosed`. It also says whether a render has a write pending (`is_writing`), which an export of it waits for.

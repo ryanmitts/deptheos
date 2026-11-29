@@ -41,6 +41,10 @@ args=()
 for abi in $ABIS; do
     args+=(-t "$abi")
 done
+# The profile the libraries were built in, written once they all are: a
+# release build refuses any but release (android/app/build.gradle.kts).
+MARKER="$APP/jniLibs/engine-profile"
+rm -f "$MARKER"
 echo "==> cargo ndk ($PROFILE) for $ABIS"
 cargo ndk "${args[@]}" -P "$API_LEVEL" -o "$APP/jniLibs" \
     build --profile "$PROFILE" -p deptheos_ffi --lib
@@ -58,6 +62,7 @@ for so in "$APP"/jniLibs/*/*.so; do
         fi
     done
 done
+echo "$PROFILE" > "$MARKER"
 
 # The bindings come from the unstripped library's metadata. They replace the
 # folder only when they changed, so Gradle doesn't recompile the same

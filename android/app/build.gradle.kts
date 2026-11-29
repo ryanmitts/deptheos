@@ -113,6 +113,25 @@ val buildEngineRelease by engine("release")
 tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(buildEngineDebug) }
 tasks.matching { it.name == "preReleaseBuild" || it.name == "preCheckBuild" }.configureEach { dependsOn(buildEngineRelease) }
 
+// A release or check build packages only a release engine, as the profile
+// build-engine.sh writes beside the libraries says, `-Pdeptheos.engine=skip`
+// included.
+val checkEngineRelease by tasks.registering {
+    description = "Checks src/main/jniLibs holds an engine built in Cargo's release profile"
+    dependsOn(buildEngineRelease)
+    val marker = layout.projectDirectory.file("src/main/jniLibs/engine-profile").asFile
+    doLast {
+        val profile = if (marker.isFile) marker.readText().trim() else "unknown"
+        if (profile != "release") {
+            throw GradleException(
+                "the engine in src/main/jniLibs is built in Cargo's $profile profile, not release: " +
+                    "run android/build-engine.sh, or build without -Pdeptheos.engine=skip",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" || it.name == "preCheckBuild" }.configureEach { dependsOn(checkEngineRelease) }
+
 // The rules the compiler doesn't hold, the same as iOS's (script/check-phone-rules.sh).
 val checkRules by tasks.registering(Exec::class) {
     description = "Checks the app's threads and dispatchers (ADR-143, ADR-173)"

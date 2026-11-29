@@ -478,10 +478,12 @@ impl AppView {
 }
 
 /// The histogram of the picture shown: red, green and blue over the luma,
-/// a corner lit for each end clipped.
+/// a corner lit for each end clipped: filled in the text color, so it shows
+/// in either theme, and an empty outline when not.
 fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let (bg, border, muted) = (theme.secondary, theme.border, theme.muted_foreground);
+    let (bg, border, muted, lit) =
+        (theme.secondary, theme.border, theme.muted_foreground, theme.foreground);
     let clipping =
         histogram.map(|h| (h.clipping.shadows_clipped(), h.clipping.highlights_clipped()));
     let (shadows, highlights) = clipping.unwrap_or((false, false));
@@ -493,8 +495,8 @@ fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<
             .size(px(8.0))
             .rounded(px(2.0))
             .border_1()
-            .border_color(muted)
-            .when(on, |el| el.bg(gpui::white()))
+            .border_color(if on { lit } else { muted })
+            .when(on, |el| el.bg(lit))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
     };
     v_flex()

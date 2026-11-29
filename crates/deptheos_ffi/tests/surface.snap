@@ -1,0 +1,1070 @@
+constructor BatchQueue::new(jobs: Vec<BatchJob>, words: Arc<Words>)
+constructor BatchSources::new()
+constructor CropFrame::new(width: u32, height: u32, reframe: Reframe)
+constructor Engine::start(decoder: Arc<FrameDecoder>, history_directory: PathBuf, app_directory: Option<PathBuf>, language: String) async throws EngineError
+constructor PaneFraming::new(width: u32, height: u32, reframe: Reframe, pane: Pane)
+constructor Request::lasting()
+constructor Request::new()
+constructor ThumbnailPolicy::new(kept: u32)
+constructor ViewControl::new()
+constructor Words::new(language: String)
+custom PathBuf: String
+enum AddPlan
+enum AddPlan::Add { list: ListInfo, offer: bool }
+enum AddPlan::Nothing { message: String }
+enum AddPlan::Refused { message: String }
+enum AdjustPhase
+enum AdjustPhase::Away
+enum AdjustPhase::Failed { message: String }
+enum AdjustPhase::Opening
+enum AdjustPhase::Ready
+enum Algorithm
+enum Algorithm::Depth { radius: f32, smoothing: f32, blend_range: f32 }
+enum Algorithm::Pyramid { smoothness: f32 }
+enum Algorithm::Wavelet { denoise: f32, consistency: u32 }
+enum AlignMode
+enum AlignMode::Ecc
+enum AlignMode::Grid
+enum BatchAction
+enum BatchAction::CancelStack
+enum BatchAction::Finish { summary: String }
+enum BatchAction::RecordFailure { no: u32, job: BatchJob, error: String }
+enum BatchAction::RecordUnstacked { jobs: Vec<BatchJob>, why: String }
+enum BatchAction::Stack { stack: u32, frames: Vec<PathBuf> }
+enum BatchInput
+enum BatchInput::Folder { path: PathBuf }
+enum BatchInput::List { list: ListInfo, label: String }
+enum BenchUpdate
+enum BenchUpdate::Cooldown { round: u32, total_rounds: u32, seconds_left: u64 }
+enum BenchUpdate::Running { round: u32, total_rounds: u32, frame: u32, frames: u32 }
+enum BenchUpdate::Warmup
+enum BundledSample
+enum BundledSample::CircuitBoard
+enum BundledSample::Hornet
+enum CompareLayout
+enum CompareLayout::Flicker { source: bool }
+enum CompareLayout::SideBySide
+enum CompareLayout::Split
+enum CompareLayout::TopAndBottom
+enum CompareWith
+enum CompareWith::Frame { overlay: Overlay }
+enum CompareWith::Render { id: String }
+enum CrashKind
+enum CrashKind::Abort
+enum CrashKind::Fault
+enum CrashKind::Panic
+enum CrashKind::ThreadPanic
+enum CropAspect
+enum CropAspect::Free
+enum CropAspect::Original
+enum CropAspect::Ratio { width: u32, height: u32 }
+enum CropHandle
+enum CropHandle::Bottom
+enum CropHandle::BottomLeft
+enum CropHandle::BottomRight
+enum CropHandle::Inside
+enum CropHandle::Left
+enum CropHandle::Right
+enum CropHandle::Top
+enum CropHandle::TopLeft
+enum CropHandle::TopRight
+enum EngineError
+enum EngineError::Canceled
+enum EngineError::Failed { message: String }
+enum ExportFormat
+enum ExportFormat::Dng
+enum ExportFormat::Jpeg
+enum ExportFormat::Png
+enum ExportFormat::Tiff
+enum ExportSpace
+enum ExportSpace::AdobeRgb
+enum ExportSpace::DisplayP3
+enum ExportSpace::ProPhoto
+enum ExportSpace::Srgb
+enum Flip
+enum Flip::Horizontal
+enum Flip::None
+enum FrameColor
+enum FrameColor::Cmyk
+enum FrameColor::Hdr
+enum FrameColor::Icc { profile: Vec<u8> }
+enum FrameColor::Lab
+enum FrameColor::Untagged
+enum FrameLayout
+enum FrameLayout::Gray
+enum FrameLayout::GrayAlpha
+enum FrameLayout::Rgba
+enum FrameLayout::Rgbx
+enum FrameOpening
+enum FrameOpening::Failed { reason: String }
+enum FrameOpening::Missing
+enum FrameOpening::NotMine
+enum FrameOpening::Opened { descriptor: i32 }
+enum Group
+enum Group::Presence
+enum Group::Sharpening
+enum Group::Tone
+enum Group::Vignette
+enum Group::WhiteBalance
+enum LibraryDeletable
+enum LibraryDeletable::Busy
+enum LibraryDeletable::Empty
+enum LibraryDeletable::Ready { stacks: u32, renders: u32 }
+enum LibraryDeletable::Unread
+enum LibraryFilter
+enum LibraryFilter::All
+enum LibraryFilter::Failed
+enum LibraryFilter::Starred
+enum LibraryRead
+enum LibraryRead::Read { stacks: u32, renders: u32 }
+enum LibraryRead::Unread
+enum LibraryRun
+enum LibraryRun::Batch { batch: Batch, tiles: Vec<LibraryTile>, started_ms: i64, failed: u32 }
+enum LibraryRun::Loose { tiles: Vec<LibraryTile> }
+enum LibrarySpan
+enum LibrarySpan::Earlier
+enum LibrarySpan::LastWeek
+enum LibrarySpan::Today
+enum LibrarySpan::Yesterday
+enum LibraryTileKind
+enum LibraryTileKind::Failed { failure: String }
+enum LibraryTileKind::Renders { cover: String, shown: Vec<String>, total: u32 }
+enum LogLevel
+enum LogLevel::Debug
+enum LogLevel::Error
+enum LogLevel::Info
+enum LogLevel::Warning
+enum Look
+enum Look::Flicker
+enum Look::Result
+enum Look::SideBySide
+enum Look::Split
+enum Look::TopAndBottom
+enum MapBack
+enum MapBack::Compare { compare: ViewCompare }
+enum MapBack::Frame { overlay: Overlay }
+enum MapBack::Result
+enum MemoryShed
+enum MemoryShed::Critical
+enum MemoryShed::Moderate
+enum OpeningKind
+enum OpeningKind::None
+enum OpeningKind::Render
+enum OpeningKind::Stack
+enum Overlay
+enum Overlay::Contribution
+enum Overlay::None
+enum PaintCanvas
+enum PaintCanvas::Failed { message: String }
+enum PaintCanvas::Opening
+enum PaintCanvas::Ready
+enum Pane
+enum Pane::Result
+enum Pane::Retouch
+enum Pane::Stored
+enum Pane::Uncropped
+enum PictureOf
+enum PictureOf::ComparedFrame { path: PathBuf, contribution: bool }
+enum PictureOf::ComparedRender { other: Arc<StackResult> }
+enum PictureOf::Display
+enum PictureOf::LitMap { frame: PathBuf }
+enum PictureOf::Map
+enum Preference
+enum Preference::ExposureCompensation
+enum Preference::FileName
+enum Preference::GridHorizontal
+enum Preference::GridMagnification
+enum Preference::GridRotation
+enum Preference::GridVertical
+enum Preference::JpegQuality
+enum Preference::TiffCompression
+enum RawBackend
+enum RawBackend::AdobeDng
+enum RawBackend::Apple
+enum RawBackend::LibRaw
+enum Reach
+enum Reach::Missing
+enum Reach::NotConnected
+enum Reach::There
+enum RenderMade
+enum RenderMade::Batch { batch: Batch }
+enum RenderMade::Stacked { base: Option<String> }
+enum RenderShown
+enum RenderShown::Held
+enum RenderShown::Landed
+enum RenderShown::Nothing
+enum RunState
+enum RunState::BatchBetween
+enum RunState::Idle
+enum RunState::Stacking
+enum SampleDepth
+enum SampleDepth::Eight
+enum SampleDepth::Float
+enum SampleDepth::Half
+enum SampleDepth::Sixteen
+enum ScreenSpace
+enum ScreenSpace::DisplayP3
+enum ScreenSpace::Srgb
+enum SettingHelp
+enum SettingHelp::Aligner
+enum SettingHelp::BlendRange
+enum SettingHelp::Crop
+enum SettingHelp::Decoder
+enum SettingHelp::Denoise
+enum SettingHelp::Radius
+enum SettingHelp::Smoothing
+enum SettingHelp::Smoothness
+enum SetupPart
+enum SetupPart::Alignment
+enum SetupPart::Frames
+enum SetupPart::LeftOut
+enum SetupPart::Method
+enum SetupPart::Raw
+enum ShowingKind
+enum ShowingKind::Base
+enum ShowingKind::Nothing
+enum ShowingKind::Other
+enum Slider
+enum Slider::Blacks
+enum Slider::Clarity
+enum Slider::Contrast
+enum Slider::Exposure
+enum Slider::Highlights
+enum Slider::Saturation
+enum Slider::Shadows
+enum Slider::SharpenDetail
+enum Slider::SharpenMasking
+enum Slider::SharpenRadius
+enum Slider::Sharpening
+enum Slider::Temperature
+enum Slider::Texture
+enum Slider::Tint
+enum Slider::Vibrance
+enum Slider::Vignette
+enum Slider::VignetteMidpoint
+enum Slider::Whites
+enum Source
+enum Source::Raw
+enum Source::Standard
+enum SourceKind
+enum SourceKind::Frame { path: PathBuf }
+enum SourceKind::Original
+enum SourceKind::Render { render: String }
+enum Split
+enum Split::AutoSort
+enum Split::PerFolder
+enum StackPhase
+enum StackPhase::Aligning
+enum StackPhase::Blending
+enum StackPhase::Completed
+enum StackPhase::Finalizing
+enum StackPhase::Reversed
+enum StackPhase::Started
+enum ThumbnailAction
+enum ThumbnailAction::Drop { id: String }
+enum ThumbnailAction::Keep { id: String }
+enum ThumbnailAction::Read { token: u64, ids: Vec<String> }
+enum TiffCompression
+enum TiffCompression::Lzw
+enum TiffCompression::None
+enum TiffCompression::Zip
+enum TileFetched
+enum TileFetched::Coarser { image: DisplayImage }
+enum TileFetched::Nothing
+enum TileFetched::Tile { image: DisplayImage }
+enum Tool
+enum Tool::Crop
+enum Tool::Sliders
+enum Turn
+enum Turn::Half
+enum Turn::None
+enum Turn::Quarter
+enum Turn::ThreeQuarters
+enum ViewAction
+enum ViewAction::Light { frame: String, token: u64 }
+enum ViewAction::Reload
+enum ViewAction::Show { path: String }
+enum ViewAction::Unlight
+enum ViewEvent
+enum ViewEvent::Adjust { on: bool }
+enum ViewEvent::CompareFrame { frame: FramePick }
+enum ViewEvent::CompareRender { id: String }
+enum ViewEvent::HoldBefore { held: bool }
+enum ViewEvent::LightFailed { token: u64 }
+enum ViewEvent::Look { look: Look }
+enum ViewEvent::Previewed
+enum ViewEvent::Settled
+enum ViewEvent::ShowFrame { frame: FramePick, put_out: bool }
+enum ViewEvent::Shown { result: Option<Facts>, keep: bool, supplied: bool }
+enum ViewEvent::ToggleCompare
+enum ViewEvent::ToggleContribution
+enum ViewEvent::ToggleMap { on_screen: Option<FramePick> }
+enum ViewEvent::Tool { tool: Tool }
+enum ViewEvent::Traded { shown: String, before: String }
+enum ViewEvent::Unlight
+enum ViewLight
+enum ViewLight::Lit { frame: String, token: u64 }
+enum ViewLight::Marked { frame: String }
+enum ViewLight::Whole
+enum ViewState
+enum ViewState::Compare { compare: ViewCompare }
+enum ViewState::Frame { overlay: Overlay }
+enum ViewState::Map { back: MapBack, light: ViewLight }
+enum ViewState::Result
+enum WorkMode
+enum WorkMode::Adjusting
+enum WorkMode::Retouching
+enum WorkMode::Viewing
+fn add_plan(files: Vec<PathBuf>, into: String, on_screen: String, running: bool, list: ListInfo, words: Arc<Words>) -> AddPlan
+fn algorithm_ranges() -> AlgorithmRanges
+fn brush_ranges() -> BrushRanges
+fn bundled_samples() -> Vec<BundledSample>
+fn chooses_raw_decoder(request: Arc<Request>, paths: Vec<PathBuf>) async -> bool throws EngineError
+fn crash_on_purpose(kind: CrashKind)
+fn crop_aspect_opening(reframe: Reframe) -> CropAspect
+fn crop_aspect_swaps(aspect: CropAspect) -> bool
+fn crop_aspect_turned(aspect: CropAspect) -> CropAspect
+fn crop_aspects() -> Vec<CropAspect>
+fn default_preferences() -> SharedPreferences
+fn enabled_now(now: AppNow) -> Enabled
+fn enter_foreground()
+fn export_format_label(format: ExportFormat) -> String
+fn failure_working(failure: FailureInfo) -> WorkingInfo
+fn folders_inside(request: Arc<Request>, parent: PathBuf, deep: bool) async -> Vec<PathBuf> throws EngineError
+fn install_frame_opener(opener: Arc<FrameOpener>)
+fn install_logging(directory: PathBuf, version: String, build: String) async
+fn is_frame(path: PathBuf) -> bool
+fn leave_foreground()
+fn library_tiles(history: LibraryHistory, filter: LibraryFilter, query: String, size: Option<String>, words: Arc<Words>) -> LibraryTiles
+fn list_add(request: Arc<Request>, list: ListInfo, paths: Vec<PathBuf>) async -> ListInfo throws EngineError
+fn list_clear(list: ListInfo) -> ListInfo
+fn list_expand(request: Arc<Request>, paths: Vec<PathBuf>, words: Arc<Words>) async -> Listed throws EngineError
+fn list_follow(list: ListInfo, moved: Vec<FolderMove>) -> ListInfo
+fn list_remove(list: ListInfo, files: Vec<PathBuf>) -> ListInfo
+fn list_rows(list: ListInfo) -> Vec<ListRow>
+fn list_set_included(list: ListInfo, files: Vec<PathBuf>, included: bool) -> ListInfo
+fn list_set_source(list: ListInfo, source: Source) -> ListInfo
+fn log_line(level: LogLevel, category: String, message: String)
+fn memory_reading() -> String
+fn new_batch(plan: BatchPlan) -> Batch
+fn new_stack_id() -> String
+fn paint_tile_core() -> u32
+fn plan_batch(request: Arc<Request>, inputs: Vec<BatchInput>, split: Split, source: Source, raw_decoder: RawBackend, words: Arc<Words>) async -> BatchPlan throws EngineError
+fn preference_range(preference: Preference) -> Option<SettingRange>
+fn reframe_flipped(reframe: Reframe, vertical: bool) -> Reframe
+fn reframe_turned(reframe: Reframe, right: bool) -> Reframe
+fn running_legend(total: u32, taken: u32, reversed: bool) -> Vec<Option<LegendColor>>
+fn sample_folder(sample: BundledSample) -> String
+fn sample_name(sample: BundledSample) -> String
+fn sanitized_preferences(preferences: SharedPreferences) -> SharedPreferences
+fn set_screen_space(space: ScreenSpace)
+fn set_verbose_logging(on: bool)
+fn shed_memory(level: MemoryShed)
+fn stack_problem(request: Arc<Request>, listed: u32, included: Vec<PathBuf>, missing: u32, raw_decoder: RawBackend, words: Arc<Words>) async -> Option<String> throws EngineError
+fn unstarred_of(stack: String, renders: Vec<RenderInfo>) -> Vec<String>
+fn verbose_logging() -> bool
+fn write_diagnostics(request: Arc<Request>, path: PathBuf, words: Arc<Words>) async throws EngineError
+method AdjustPreview.byte_count() -> u64
+method AdjustPreview.covers() -> PictureRegion
+method AdjustPreview.height() -> u32
+method AdjustPreview.pixels_address() -> u64
+method AdjustPreview.space() -> ScreenSpace
+method AdjustPreview.width() -> u32
+method AdjustSession.adjusting() -> Option<String>
+method AdjustSession.away()
+method AdjustSession.back()
+method AdjustSession.before(request: Arc<Request>, result: Arc<StackResult>, render_id: String, reframe: Reframe, base_side: u32) async -> Pictured throws EngineError
+method AdjustSession.commit()
+method AdjustSession.eyedrop(x: f64, y: f64)
+method AdjustSession.leave()
+method AdjustSession.open(result: Arc<StackResult>, render_id: String) throws EngineError
+method AdjustSession.panel() -> Option<AdjustPanel>
+method AdjustSession.paste(copied: Arc<AdjustValue>)
+method AdjustSession.redo()
+method AdjustSession.reset(slider: Slider)
+method AdjustSession.reset_all()
+method AdjustSession.retry()
+method AdjustSession.set_hot(hot: bool)
+method AdjustSession.set_reframe(reframe: Reframe)
+method AdjustSession.set_slider(slider: Slider, value: f64)
+method AdjustSession.shed(level: MemoryShed)
+method AdjustSession.status() -> Option<AdjustStatus>
+method AdjustSession.stored_changed()
+method AdjustSession.undo()
+method AdjustSession.view(zoom: f32, visible: PictureRegion)
+method AdjustTickProbe.pixels() -> Vec<u8>
+method AdjustTickProbe.pixels_address() -> u64
+method AdjustTickProbe.settle(step: u32) -> String throws EngineError
+method AdjustTickProbe.tick(step: u32, screen_width: u32, screen_height: u32, region: bool) -> AdjustProbeTick throws EngineError
+method AdjustValue.get(slider: Slider) -> f64
+method AdjustValue.is_default(slider: Slider) -> bool
+method AdjustValue.is_neutral() -> bool
+method AdjustValue.parse(slider: Slider, text: String) -> Option<f64>
+method AdjustValue.position(slider: Slider, value: f64) -> f64
+method AdjustValue.process_version() -> u32
+method AdjustValue.reframe() -> Reframe
+method AdjustValue.text(slider: Slider) -> String
+method AdjustValue.text_of(slider: Slider, value: f64) -> String
+method AdjustValue.value_at(slider: Slider, p: f64) -> f64
+method BatchQueue.cancel() -> Vec<BatchAction>
+method BatchQueue.failed(error: String) -> Vec<BatchAction>
+method BatchQueue.fraction(current: f64) -> f64
+method BatchQueue.pause() -> Vec<BatchAction>
+method BatchQueue.resume() -> Vec<BatchAction>
+method BatchQueue.save_failed(stack: u32, error: String) -> Vec<BatchAction>
+method BatchQueue.saved(stack: u32) -> Vec<BatchAction>
+method BatchQueue.stacked() -> BatchStacked
+method BatchQueue.start() -> Vec<BatchAction>
+method BatchQueue.status() -> BatchStatus
+method BatchQueue.stopped() -> Vec<BatchAction>
+method BatchSources.add_folders(folders: Vec<PathBuf>) -> BatchSourcesNow
+method BatchSources.add_parent(parent: PathBuf) -> BatchSourcesNow
+method BatchSources.listed(parent: PathBuf, deep: bool, found: Vec<PathBuf>) -> BatchSourcesNow
+method BatchSources.now() -> BatchSourcesNow
+method BatchSources.remove(folder: PathBuf) -> BatchSourcesNow
+method BatchSources.set_deep(deep: bool) -> BatchSourcesNow
+method CropFrame.area() -> CropArea
+method CropFrame.drag(from: CropArea, handle: CropHandle, dx: f64, dy: f64, aspect: CropAspect) -> CropArea
+method CropFrame.handle_at(area: CropArea, x: f64, y: f64, reach: f64) -> Option<CropHandle>
+method CropFrame.reframed(area: CropArea) -> Reframe
+method CropFrame.shaped(area: CropArea, aspect: CropAspect) -> CropArea
+method Engine.adjust_session(observer: Arc<AdjustObserver>, display_side: u32) -> Arc<AdjustSession>
+method Engine.batch_ended() async -> Vec<FailureInfo> throws EngineError
+method Engine.bookmarked_count() -> u32
+method Engine.bookmarked_roots(request: Arc<Request>) async -> Vec<RootInfo> throws EngineError
+method Engine.copy_sample(request: Arc<Request>, sample: BundledSample, from: PathBuf, into: PathBuf, free: Option<u64>) async -> SampleCopied throws EngineError
+method Engine.delete_library() async throws EngineError
+method Engine.delete_renders(ids: Vec<String>, base: Option<String>) async -> RendersDeleted throws EngineError
+method Engine.delete_stack(stack: String, renders: Vec<String>, failures: Vec<String>) async -> Vec<DeletedInfo> throws EngineError
+method Engine.deleted(request: Arc<Request>) async -> Vec<DeletedInfo> throws EngineError
+method Engine.deleted_thumbnail(request: Arc<Request>, id: String) async -> DisplayImage throws EngineError
+method Engine.empty_deleted() async throws EngineError
+method Engine.find_again(resolutions: Vec<BookmarkResolution>) async -> Vec<FolderMove> throws EngineError
+method Engine.folders_in_use(request: Arc<Request>) async -> Option<Vec<PathBuf>> throws EngineError
+method Engine.frame_picture(request: Arc<Request>, path: PathBuf, raw_decoder: RawBackend, base_side: u32) async -> Pictured throws EngineError
+method Engine.frames_to_copy(request: Arc<Request>, folder: PathBuf) async -> Vec<String> throws EngineError
+method Engine.keep_folder(folder: PathBuf, bookmark: Vec<u8>) async -> Vec<FolderMove> throws EngineError
+method Engine.keep_working(working: WorkingInfo) throws EngineError
+method Engine.list_failures(request: Arc<Request>) async -> Vec<FailureInfo> throws EngineError
+method Engine.list_renders(request: Arc<Request>) async -> Vec<RenderInfo> throws EngineError
+method Engine.list_unstacked(request: Arc<Request>) async -> Vec<UnstackedInfo> throws EngineError
+method Engine.load_render(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
+method Engine.load_render_pixels(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
+method Engine.locate(old: PathBuf, new: PathBuf, bookmark: Option<Vec<u8>>) async -> LocatedInfo throws EngineError
+method Engine.paint_session(observer: Arc<PaintObserver>, display_side: u32) -> Arc<PaintSession>
+method Engine.paste_adjustments(render_id: String, copied: Arc<AdjustValue>) async throws EngineError
+method Engine.paths_now(paths: Vec<PathBuf>) -> Vec<PathBuf>
+method Engine.probe_adjust_ticks(width: u32, height: u32, local: bool, request: Arc<Request>) async -> Arc<AdjustTickProbe> throws EngineError
+method Engine.probe_local_tone(draw: String, width: u32, height: u32, band: u32, request: Arc<Request>) async -> String throws EngineError
+method Engine.reach(request: Arc<Request>, paths: Vec<PathBuf>) async -> Vec<Reach> throws EngineError
+method Engine.read_folder_roots(request: Arc<Request>) async -> Vec<RootInfo> throws EngineError
+method Engine.read_folders(request: Arc<Request>) async -> Vec<ReadFolder> throws EngineError
+method Engine.read_working(request: Arc<Request>) async -> WorkingInfo throws EngineError
+method Engine.record_unstacked(jobs: Vec<BatchJob>, stacks: Vec<String>, settings: StackSettings, batch: Batch, why: String) async throws EngineError
+method Engine.relinks() -> u64
+method Engine.rename_render(id: String, name: Option<String>) async throws EngineError
+method Engine.rename_stack(stack: String, name: Option<String>) async throws EngineError
+method Engine.render_adjustments(render_id: String) async -> Arc<AdjustValue> throws EngineError
+method Engine.render_setup(request: Arc<Request>, id: String, working: WorkingInfo) async -> Vec<SetupSectionInfo> throws EngineError
+method Engine.render_sizes(request: Arc<Request>) async -> HashMap<String, u64> throws EngineError
+method Engine.render_thumbnail(request: Arc<Request>, id: String) async -> DisplayImage throws EngineError
+method Engine.restore_deleted(ids: Vec<String>) async throws EngineError
+method Engine.rewrite_thumbnail(render_id: String) async -> bool throws EngineError
+method Engine.roots_of(request: Arc<Request>, paths: Vec<PathBuf>) async -> Vec<Option<RootInfo>> throws EngineError
+method Engine.run_benchmark(name: String, paths: Vec<PathBuf>, repeats: u32, cool_secs: u64, machine: BenchMachine, request: Arc<Request>, observer: Arc<BenchObserver>) async -> BenchSummary throws EngineError
+method Engine.save_failure(label: String, frames: Vec<PathBuf>, settings: StackSettings, stack: String, batch: Batch, error: String) async -> FailureInfo throws EngineError
+method Engine.save_render(frames: Vec<PathBuf>, result: Arc<StackResult>, stack: String, made: RenderMade) async -> RenderInfo throws EngineError
+method Engine.set_render_picked(id: String, picked: bool) async throws EngineError
+method Engine.showings(request: Arc<Request>, working: WorkingInfo, shown: Option<String>, renders: Vec<String>) async -> ShowingsInfo throws EngineError
+method Engine.stack(paths: Vec<PathBuf>, settings: StackSettings, alignment: AlignmentPreferences, live_side: u32, request: Arc<Request>, observer: Arc<StackObserver>) async -> Arc<StackResult> throws EngineError
+method Engine.switch_stack(outgoing: WorkingInfo, to: String, fallback: Option<WorkingInfo>) async -> Option<WorkingInfo> throws EngineError
+method Engine.take_copy(folder: PathBuf, copy: PathBuf) async -> Vec<FolderMove> throws EngineError
+method Engine.words() -> Arc<Words>
+method Engine.working_of_render(request: Arc<Request>, id: String) async -> WorkingInfo throws EngineError
+method Engine.written(timeout_ms: u32) async -> bool throws EngineError
+method PaintSession.add_samples(samples: Vec<PaintSample>)
+method PaintSession.begin_stroke(brush: Brush, sample: PaintSample)
+method PaintSession.canvas_image() -> Option<DisplayImage>
+method PaintSession.close()
+method PaintSession.end_stroke()
+method PaintSession.export(request: Arc<Request>, result: Arc<StackResult>, render_id: String, directory: PathBuf, name: String, format: ExportFormat, preferences: ExportPreferences) async -> PathBuf throws EngineError
+method PaintSession.keep_full_tiles(count: u32)
+method PaintSession.open(result: Arc<StackResult>, render_id: String, first_source: Option<PathBuf>) throws EngineError
+method PaintSession.pick_at(x: f32, y: f32)
+method PaintSession.pick_frame(path: PathBuf)
+method PaintSession.pick_original()
+method PaintSession.pick_render(render_id: String) throws EngineError
+method PaintSession.present(result: Arc<StackResult>, render_id: String) throws EngineError
+method PaintSession.redo()
+method PaintSession.relink(moved: Vec<FolderMove>)
+method PaintSession.reset()
+method PaintSession.retry()
+method PaintSession.save(timeout_ms: u32) async -> bool throws EngineError
+method PaintSession.scrub_to(path: PathBuf)
+method PaintSession.status() -> Option<PaintStatus>
+method PaintSession.step(by: i32)
+method PaintSession.tiles(request: Arc<Request>, asked: Vec<TileAsk>) async -> Vec<TileFetched> throws EngineError
+method PaintSession.undo()
+method PaintSession.use_brush()
+method PaintSession.use_frames()
+method PaneFraming.crop_mark() -> Option<Rect>
+method PaneFraming.drawn() -> Reframe
+method PaneFraming.frame_at(result: Arc<StackResult>, p: PicturePoint) -> Option<PathBuf>
+method PaneFraming.keeping(placement: PicturePlacement, to: Arc<PaneFraming>, screen: PicturePoint) -> PicturePlacement
+method PaneFraming.size() -> PicturePixel
+method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
+method PaneFraming.to_shown(p: PicturePoint) -> PicturePoint
+method PaneFraming.to_stored(p: PicturePoint) -> PicturePoint
+method Picture.levels() -> Vec<PictureLevel>
+method Picture.size() -> PictureSize
+method Picture.tiles(request: Arc<Request>, asked: Vec<TileAsk>) async -> Vec<TileFetched> throws EngineError
+method Request.cancel()
+method StackResult.export(request: Arc<Request>, directory: PathBuf, name: String, format: ExportFormat, preferences: ExportPreferences) async -> PathBuf throws EngineError
+method StackResult.export_adjusted(request: Arc<Request>) async -> bool throws EngineError
+method StackResult.export_file_stem(pattern: String, stack: String, render: Option<u32>, date: String) -> String
+method StackResult.export_formats() -> Vec<ExportFormat>
+method StackResult.export_resolved(format: ExportFormat, sixteen_bit: bool, space: ExportSpace, adjusted: bool) -> ExportResolved
+method StackResult.frame_at(x: f32, y: f32) -> Option<PathBuf>
+method StackResult.frame_colors() -> Vec<Option<LegendColor>>
+method StackResult.frame_contributions() -> Option<Vec<FrameContribution>>
+method StackResult.frames() -> Vec<PathBuf>
+method StackResult.has_contribution() -> bool
+method StackResult.has_sixteen_bit() -> bool
+method StackResult.height() -> u32
+method StackResult.left_out() -> Vec<LeftOutInfo>
+method StackResult.notice() -> Option<String>
+method StackResult.output_size() -> PictureSize
+method StackResult.picture(request: Arc<Request>, of: PictureOf, base_side: u32) async -> Option<Pictured> throws EngineError
+method StackResult.pictures(request: Arc<Request>, base_side: u32) async -> ResultPictures throws EngineError
+method StackResult.reframe() -> Reframe
+method StackResult.width() -> u32
+method ThumbnailPolicy.cleared() -> Vec<ThumbnailAction>
+method ThumbnailPolicy.deleted(ids: Vec<String>) -> Vec<ThumbnailAction>
+method ThumbnailPolicy.finished(token: u64) -> Vec<ThumbnailAction>
+method ThumbnailPolicy.read(token: u64, id: String, ok: bool) -> Vec<ThumbnailAction>
+method ThumbnailPolicy.rewritten(id: String) -> Vec<ThumbnailAction>
+method ThumbnailPolicy.shed() -> Vec<ThumbnailAction>
+method ThumbnailPolicy.wanted(ids: Vec<String>) -> Vec<ThumbnailAction>
+method ViewControl.on(event: ViewEvent) -> ViewAnswer
+method Words.added_frames_text(frames: u32, stack: String) -> String
+method Words.algorithm_description(algorithm: Algorithm) -> String
+method Words.algorithm_summary(algorithm: Algorithm) -> String
+method Words.align_method_label(method: AlignMode) -> String
+method Words.batch_label(batch: Batch) -> String
+method Words.delete_library_question(stacks: u32, renders: u32, frees: Option<String>) -> DeleteLibraryQuestion
+method Words.deleted_days_left(item: DeletedInfo) -> String
+method Words.deleted_footer() -> String
+method Words.deleted_notice(items: Vec<DeletedInfo>) -> String
+method Words.deleted_summary(items: u32, size: String) -> String
+method Words.deleted_title(item: DeletedInfo) -> String
+method Words.empty_deleted_failed() -> String
+method Words.empty_deleted_question(items: u32, frees: String) -> DeleteLibraryQuestion
+method Words.export_file_name_example(export: ExportPreferences, format: ExportFormat, date: String) -> String
+method Words.export_space_label(space: ExportSpace) -> String
+method Words.export_space_prophoto_note() -> String
+method Words.grid_limits_help() -> String
+method Words.grid_limits_label() -> String
+method Words.left_out_line(count: u32) -> String
+method Words.library_delete_failed() -> String
+method Words.preference_help(preference: Preference) -> String
+method Words.preference_label(preference: Preference) -> String
+method Words.render_menu_title(number: u32, name: Option<String>, picked: bool, algorithm: Algorithm) -> String
+method Words.render_name(number: u32, name: Option<String>, picked: bool) -> String
+method Words.render_spoken(number: u32, name: Option<String>, algorithm: Option<Algorithm>, picked: bool) -> String
+method Words.restore_failed() -> String
+method Words.setting_help(setting: SettingHelp) -> String
+method Words.stacked_at_line(date: String) -> String
+method Words.tiff_compression_label(compression: TiffCompression) -> String
+method Words.untitled_stack() -> String
+object AdjustObserver
+object AdjustPreview
+object AdjustSession
+object AdjustTickProbe
+object AdjustValue
+object BatchQueue
+object BatchSources
+object BenchObserver
+object CropFrame
+object Engine
+object FrameDecoder
+object FrameOpener
+object OpenedFrame
+object PaintObserver
+object PaintSession
+object PaneFraming
+object Picture
+object Request
+object StackObserver
+object StackResult
+object ThumbnailPolicy
+object ViewControl
+object Words
+record AdjustGroupInfo
+record AdjustGroupInfo.group: Group
+record AdjustGroupInfo.label: String
+record AdjustGroupInfo.sliders: Vec<AdjustSliderInfo>
+record AdjustHistogram
+record AdjustHistogram.blue: Vec<u32>
+record AdjustHistogram.counted_full: bool
+record AdjustHistogram.green: Vec<u32>
+record AdjustHistogram.highlights: Vec<u64>
+record AdjustHistogram.highlights_clipped: bool
+record AdjustHistogram.luminance: Vec<u32>
+record AdjustHistogram.pixels: u64
+record AdjustHistogram.red: Vec<u32>
+record AdjustHistogram.shadows: Vec<u64>
+record AdjustHistogram.shadows_clipped: bool
+record AdjustPanel
+record AdjustPanel.camera_raw: bool
+record AdjustPanel.groups: Vec<AdjustGroupInfo>
+record AdjustProbeTick
+record AdjustProbeTick.draw_ms: f64
+record AdjustProbeTick.height: u32
+record AdjustProbeTick.width: u32
+record AdjustSliderInfo
+record AdjustSliderInfo.default_value: f64
+record AdjustSliderInfo.help: String
+record AdjustSliderInfo.kelvin: bool
+record AdjustSliderInfo.label: String
+record AdjustSliderInfo.max: f64
+record AdjustSliderInfo.min: f64
+record AdjustSliderInfo.slider: Slider
+record AdjustSliderInfo.step: f64
+record AdjustStatus
+record AdjustStatus.phase: AdjustPhase
+record AdjustStatus.redo: u32
+record AdjustStatus.render_id: String
+record AdjustStatus.undo: u32
+record AdjustStatus.value: Arc<AdjustValue>
+record AdjustView
+record AdjustView.before: bool
+record AdjustView.preview: bool
+record AdjustView.tool: Tool
+record AlgorithmRanges
+record AlgorithmRanges.blend_range: SettingRange
+record AlgorithmRanges.denoise: SettingRange
+record AlgorithmRanges.radius: SettingRange
+record AlgorithmRanges.smoothing: SettingRange
+record AlgorithmRanges.smoothness: SettingRange
+record AlignmentPreferences
+record AlignmentPreferences.exposure_compensation: bool
+record AlignmentPreferences.grid_horizontal_pct: f32
+record AlignmentPreferences.grid_magnification_pct: f32
+record AlignmentPreferences.grid_rotation_deg: f32
+record AlignmentPreferences.grid_vertical_pct: f32
+record AppNow
+record AppNow.adding: bool
+record AppNow.covered: bool
+record AppNow.library: LibraryRead
+record AppNow.mode: WorkMode
+record AppNow.opening: OpeningKind
+record AppNow.run: RunState
+record AppNow.shown: RenderShown
+record Batch
+record Batch.id: String
+record Batch.label: BatchLabel
+record BatchJob
+record BatchJob.frames: Vec<PathBuf>
+record BatchJob.label: String
+record BatchLabel
+record BatchLabel.skipped: u64
+record BatchLabel.split: Split
+record BatchPlan
+record BatchPlan.jobs: Vec<BatchJob>
+record BatchPlan.label: String
+record BatchPlan.skipped: u32
+record BatchPlan.split: Split
+record BatchPlan.summary: String
+record BatchSave
+record BatchSave.job: u32
+record BatchSave.listed: Vec<PathBuf>
+record BatchSave.stack: u32
+record BatchSource
+record BatchSource.folder: PathBuf
+record BatchSource.parent: Option<PathBuf>
+record BatchSourcesNow
+record BatchSourcesNow.deep: bool
+record BatchSourcesNow.entries: Vec<BatchSource>
+record BatchSourcesNow.parents: Vec<PathBuf>
+record BatchStacked
+record BatchStacked.save: Option<BatchSave>
+record BatchStacked.then: Vec<BatchAction>
+record BatchStatus
+record BatchStatus.canceled: bool
+record BatchStatus.progress: String
+record BenchMachine
+record BenchMachine.cpu: String
+record BenchMachine.label: String
+record BenchMachine.memory_gb: Option<f64>
+record BenchMachine.os: String
+record BenchMachine.power: Option<String>
+record BenchMachine.power_mode: Option<String>
+record BenchMachine.threads: u32
+record BenchSummary
+record BenchSummary.fastest: f64
+record BenchSummary.format: String
+record BenchSummary.frames: u32
+record BenchSummary.height: u32
+record BenchSummary.json: String
+record BenchSummary.label: String
+record BenchSummary.left_out: u32
+record BenchSummary.markdown: String
+record BenchSummary.megapixels: f64
+record BenchSummary.mpx_per_s: f64
+record BenchSummary.ms_per_frame: f64
+record BenchSummary.repeats: Vec<f64>
+record BenchSummary.seconds: f64
+record BenchSummary.slowest: f64
+record BenchSummary.stack_name: String
+record BenchSummary.width: u32
+record BookmarkResolution
+record BookmarkResolution.fresh: Option<Vec<u8>>
+record BookmarkResolution.path: PathBuf
+record BookmarkResolution.root: String
+record Brush
+record Brush.flow: f32
+record Brush.hardness: f32
+record Brush.opacity: f32
+record Brush.radius: f32
+record Brush.tolerance: Option<f32>
+record BrushRange
+record BrushRange.default_value: f32
+record BrushRange.max: f32
+record BrushRange.min: f32
+record BrushRanges
+record BrushRanges.flow: BrushRange
+record BrushRanges.hardness: BrushRange
+record BrushRanges.opacity: BrushRange
+record BrushRanges.radius: BrushRange
+record BrushRanges.tolerance: BrushRange
+record ContributionToggle
+record ContributionToggle.can_change: bool
+record ContributionToggle.on: bool
+record CropArea
+record CropArea.bottom: f64
+record CropArea.left: f64
+record CropArea.right: f64
+record CropArea.top: f64
+record DeleteLibraryQuestion
+record DeleteLibraryQuestion.button: String
+record DeleteLibraryQuestion.message: String
+record DeleteLibraryQuestion.title: String
+record DeletedInfo
+record DeletedInfo.deleted_ms: i64
+record DeletedInfo.failed: u32
+record DeletedInfo.id: String
+record DeletedInfo.name: Option<String>
+record DeletedInfo.numbers: Vec<u32>
+record DeletedInfo.renders: Vec<String>
+record DeletedInfo.size: u64
+record DeletedInfo.stack: String
+record DeletedInfo.whole: bool
+record DisplayImage
+record DisplayImage.height: u32
+record DisplayImage.pixels: Vec<u8>
+record DisplayImage.space: ScreenSpace
+record DisplayImage.width: u32
+record Enabled
+record Enabled.compare: bool
+record Enabled.delete_library: LibraryDeletable
+record Enabled.edit: bool
+record Enabled.export: bool
+record ExportPreferences
+record ExportPreferences.file_name_pattern: String
+record ExportPreferences.jpeg_quality: u8
+record ExportPreferences.sixteen_bit: bool
+record ExportPreferences.space: ExportSpace
+record ExportPreferences.tiff_compression: TiffCompression
+record ExportResolved
+record ExportResolved.depth_fixed: bool
+record ExportResolved.offers_spaces: bool
+record ExportResolved.sixteen_bit: bool
+record ExportResolved.space: ExportSpace
+record ExportResolved.spaces: Vec<ExportSpace>
+record Facts
+record Facts.lights: bool
+record Facts.map: bool
+record FailureInfo
+record FailureInfo.batch: Batch
+record FailureInfo.created_ms: i64
+record FailureInfo.error: String
+record FailureInfo.frames: Vec<PathBuf>
+record FailureInfo.id: String
+record FailureInfo.label: String
+record FailureInfo.settings: StackSettings
+record FailureInfo.stack: String
+record FolderMove
+record FolderMove.new: PathBuf
+record FolderMove.old: PathBuf
+record FrameContribution
+record FrameContribution.left_out: bool
+record FrameContribution.path: PathBuf
+record FrameContribution.share: f32
+record FrameHeader
+record FrameHeader.color: FrameColor
+record FrameHeader.depth: SampleDepth
+record FrameHeader.height: u32
+record FrameHeader.layout: FrameLayout
+record FrameHeader.orientation: u8
+record FrameHeader.width: u32
+record FramePick
+record FramePick.path: String
+record FramePick.supplied: bool
+record LeftOutInfo
+record LeftOutInfo.path: PathBuf
+record LeftOutInfo.reason: String
+record LegendColor
+record LegendColor.blue: u8
+record LegendColor.green: u8
+record LegendColor.red: u8
+record LibraryDay
+record LibraryDay.day: i64
+record LibraryDay.runs: Vec<LibraryRun>
+record LibraryDay.stacks: u32
+record LibraryFailure
+record LibraryFailure.batch: Batch
+record LibraryFailure.created_ms: i64
+record LibraryFailure.id: String
+record LibraryFailure.label: String
+record LibraryFailure.stack: String
+record LibraryHistory
+record LibraryHistory.failures: Vec<LibraryFailure>
+record LibraryHistory.renders: Vec<LibraryRender>
+record LibraryHistory.unstacked: Vec<UnstackedInfo>
+record LibraryRender
+record LibraryRender.batch: Option<Batch>
+record LibraryRender.created_ms: i64
+record LibraryRender.id: String
+record LibraryRender.name: Option<String>
+record LibraryRender.picked: bool
+record LibraryRender.stack: String
+record LibraryRender.stack_name: Option<String>
+record LibrarySpanCount
+record LibrarySpanCount.first: Option<u32>
+record LibrarySpanCount.label: String
+record LibrarySpanCount.span: LibrarySpan
+record LibrarySpanCount.stacks: u32
+record LibraryTile
+record LibraryTile.badge: Option<String>
+record LibraryTile.kind: LibraryTileKind
+record LibraryTile.stack: String
+record LibraryTiles
+record LibraryTiles.all: u32
+record LibraryTiles.count_line: String
+record LibraryTiles.days: Vec<LibraryDay>
+record LibraryTiles.failed: Vec<String>
+record LibraryTiles.failed_stacks: u32
+record LibraryTiles.spans: Vec<LibrarySpanCount>
+record LibraryTiles.starred: u32
+record LibraryTiles.unstacked: Vec<UnstackedInfo>
+record ListInfo
+record ListInfo.excluded: Vec<PathBuf>
+record ListInfo.files: Vec<PathBuf>
+record ListInfo.source: Source
+record ListRow
+record ListRow.file: PathBuf
+record ListRow.files: Vec<PathBuf>
+record ListRow.included: bool
+record ListRow.is_pair: bool
+record ListRow.stem: String
+record Listed
+record Listed.files: Vec<PathBuf>
+record Listed.unreadable: Vec<String>
+record LocatedInfo
+record LocatedInfo.found: u32
+record LocatedInfo.moved: Vec<FolderMove>
+record LocatedInfo.of: u32
+record PaintLevel
+record PaintLevel.cols: u32
+record PaintLevel.height: u32
+record PaintLevel.rows: u32
+record PaintLevel.width: u32
+record PaintSample
+record PaintSample.pressure: f32
+record PaintSample.x: f32
+record PaintSample.y: f32
+record PaintStatus
+record PaintStatus.canvas: PaintCanvas
+record PaintStatus.last_frame: Option<PathBuf>
+record PaintStatus.lit_frame: Option<PathBuf>
+record PaintStatus.painted: bool
+record PaintStatus.painted_from: Vec<SourceKind>
+record PaintStatus.ready: bool
+record PaintStatus.redo: u32
+record PaintStatus.render_id: String
+record PaintStatus.selection: SourceKind
+record PaintStatus.undo: u32
+record PaintStatus.unsaveable: Option<String>
+record PaintTile
+record PaintTile.level: u32
+record PaintTile.tx: u32
+record PaintTile.ty: u32
+record PaintedDisplay
+record PaintedDisplay.image: DisplayImage
+record PaintedDisplay.picture: Arc<Picture>
+record PictureLevel
+record PictureLevel.cols: u32
+record PictureLevel.halvings: u32
+record PictureLevel.height: u32
+record PictureLevel.rows: u32
+record PictureLevel.width: u32
+record PicturePixel
+record PicturePixel.x: u32
+record PicturePixel.y: u32
+record PicturePlacement
+record PicturePlacement.origin: PicturePoint
+record PicturePlacement.zoom: f64
+record PicturePoint
+record PicturePoint.x: f64
+record PicturePoint.y: f64
+record PictureRegion
+record PictureRegion.height: u32
+record PictureRegion.width: u32
+record PictureRegion.x: u32
+record PictureRegion.y: u32
+record PictureSize
+record PictureSize.height: u32
+record PictureSize.width: u32
+record Pictured
+record Pictured.base: Option<DisplayImage>
+record Pictured.picture: Arc<Picture>
+record ReadFolder
+record ReadFolder.reach: Reach
+record ReadFolder.root: RootInfo
+record ReadFolder.stacks: u32
+record Rect
+record Rect.height: u32
+record Rect.width: u32
+record Rect.x: u32
+record Rect.y: u32
+record Reframe
+record Reframe.crop: Option<Rect>
+record Reframe.flip: Flip
+record Reframe.turn: Turn
+record RenderInfo
+record RenderInfo.batch: Option<Batch>
+record RenderInfo.created_ms: i64
+record RenderInfo.frames: Vec<PathBuf>
+record RenderInfo.height: u32
+record RenderInfo.id: String
+record RenderInfo.included: Vec<bool>
+record RenderInfo.name: Option<String>
+record RenderInfo.number: u32
+record RenderInfo.picked: bool
+record RenderInfo.settings: StackSettings
+record RenderInfo.stack: String
+record RenderInfo.stack_name: Option<String>
+record RenderInfo.title: Option<String>
+record RenderInfo.width: u32
+record RendersDeleted
+record RendersDeleted.base: Option<String>
+record RendersDeleted.records: Vec<DeletedInfo>
+record ResultPictures
+record ResultPictures.display: Option<Pictured>
+record ResultPictures.map: Option<Pictured>
+record RevertAlertInfo
+record RevertAlertInfo.body: String
+record RevertAlertInfo.title: String
+record RevertInfo
+record RevertInfo.alert: Option<RevertAlertInfo>
+record RevertInfo.number: u32
+record RevertInfo.render: String
+record RootInfo
+record RootInfo.bookmark: Option<Vec<u8>>
+record RootInfo.folder: PathBuf
+record RootInfo.root: String
+record RootInfo.share: bool
+record RootInfo.volume: String
+record SampleCopied
+record SampleCopied.folder: PathBuf
+record SampleCopied.reused: bool
+record SettingRange
+record SettingRange.default_value: f32
+record SettingRange.max: f32
+record SettingRange.min: f32
+record SettingRange.step: f32
+record SetupRowInfo
+record SetupRowInfo.differs: bool
+record SetupRowInfo.file: Option<PathBuf>
+record SetupRowInfo.label: String
+record SetupRowInfo.value: String
+record SetupRowInfo.working: Option<String>
+record SetupSectionInfo
+record SetupSectionInfo.part: SetupPart
+record SetupSectionInfo.rows: Vec<SetupRowInfo>
+record SetupSectionInfo.title: String
+record SharedPreferences
+record SharedPreferences.alignment: AlignmentPreferences
+record SharedPreferences.export: ExportPreferences
+record ShowingInfo
+record ShowingInfo.base: Option<u32>
+record ShowingInfo.base_tile_line: Option<String>
+record ShowingInfo.change_line: Option<String>
+record ShowingInfo.edited: bool
+record ShowingInfo.kind: ShowingKind
+record ShowingInfo.log: String
+record ShowingInfo.revert: Option<RevertInfo>
+record ShowingInfo.shown: Option<u32>
+record ShowingsInfo
+record ShowingsInfo.renders: HashMap<String, ShowingInfo>
+record ShowingsInfo.shown: ShowingInfo
+record StackProgress
+record StackProgress.current: u32
+record StackProgress.fraction: f64
+record StackProgress.phase: StackPhase
+record StackProgress.reversed: bool
+record StackProgress.taken: u32
+record StackProgress.total: u32
+record StackSettings
+record StackSettings.algorithm: Algorithm
+record StackSettings.align: bool
+record StackSettings.align_method: AlignMode
+record StackSettings.crop: bool
+record StackSettings.raw_decoder: RawBackend
+record TileAsk
+record TileAsk.level: u32
+record TileAsk.stand_in: bool
+record TileAsk.tx: u32
+record TileAsk.ty: u32
+record UnstackedInfo
+record UnstackedInfo.frames: u32
+record UnstackedInfo.name: Option<String>
+record UnstackedInfo.stack: String
+record ViewAnswer
+record ViewAnswer.actions: Vec<ViewAction>
+record ViewAnswer.adjust: Option<AdjustView>
+record ViewAnswer.contribution: Option<ContributionToggle>
+record ViewAnswer.now: ViewState
+record ViewAnswer.pane: Pane
+record ViewCompare
+record ViewCompare.layout: CompareLayout
+record ViewCompare.swapped: bool
+record ViewCompare.target: CompareWith
+record WorkingInfo
+record WorkingInfo.base: Option<String>
+record WorkingInfo.list: ListInfo
+record WorkingInfo.settings: Option<StackSettings>
+record WorkingInfo.stack: String
+trait method AdjustObserver.closed(render_id: String, redraw: bool)
+trait method AdjustObserver.counted(render_id: String, histogram: AdjustHistogram)
+trait method AdjustObserver.notice(message: String)
+trait method AdjustObserver.on_screen(preview: Arc<AdjustPreview>, histogram: AdjustHistogram)
+trait method AdjustObserver.previewed(preview: Arc<AdjustPreview>, histogram: AdjustHistogram)
+trait method AdjustObserver.rewritten(render_id: String)
+trait method AdjustObserver.settled(render_id: String, image: DisplayImage, picture: Arc<Picture>, histogram: AdjustHistogram)
+trait method AdjustObserver.state_changed()
+trait method BenchObserver.progress(update: BenchUpdate)
+trait method FrameDecoder.open_frame(path: PathBuf) -> Arc<OpenedFrame> throws EngineError
+trait method FrameOpener.open_to_read(path: PathBuf) -> FrameOpening
+trait method OpenedFrame.decode_into(destination: u64, length: u64) throws EngineError
+trait method OpenedFrame.header() -> FrameHeader
+trait method PaintObserver.closed(render_id: String)
+trait method PaintObserver.failed(render_id: Option<String>, message: String)
+trait method PaintObserver.notice(render_id: String, message: String)
+trait method PaintObserver.opened(render_id: String, levels: Vec<PaintLevel>)
+trait method PaintObserver.presented(render_id: String, painted: Option<PaintedDisplay>)
+trait method PaintObserver.source_shown(render_id: String, source: SourceKind, image: DisplayImage, picture: Arc<Picture>)
+trait method PaintObserver.state_changed()
+trait method PaintObserver.tiles_changed(render_id: String, tiles: Vec<PaintTile>)
+trait method StackObserver.live_map(image: DisplayImage)
+trait method StackObserver.progress(progress: StackProgress)

@@ -53,6 +53,9 @@ required-features = ["bindgen"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# The surface test reads the metadata the binding generators read.
+uniffi_bindgen = { version = "0.32.2", default-features = false }
+uniffi_meta = "0.32.2"
 zip = { workspace = true }
 
 [[example]]

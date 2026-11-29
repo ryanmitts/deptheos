@@ -47,8 +47,15 @@ mod params {
     pub(super) struct FrameParams {
         pub(super) plane: f32,
     }
+
+    /// The winner record's planes moved to a shorter stack's (`replane`).
+    #[derive(Clone, Copy, encase::ShaderType)]
+    pub(super) struct ReplaneParams {
+        /// The last plane's index in the stack the record was written for.
+        pub(super) last: f32,
+    }
 }
-use params::{FrameParams, LevelParams};
+use params::{FrameParams, LevelParams, ReplaneParams};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PyramidConfig {
@@ -443,22 +450,82 @@ impl PyramidStacker {
     /// [`Self::collapse`], then Finalized, keeping only the result and the
     /// winner record.
     pub fn finalize(&mut self) -> Result<()> {
+        self.finish(None)
+    }
+
+    /// [`Self::finalize`] for a stack that ends at the frames taken so far,
+    /// fewer than `total_frames` (one stacked as it is shot): the frame
+    /// map's planes become those of a stack of that many.
+    pub fn finalize_taken(&mut self) -> Result<()> {
+        let taken = self.intake.frames.next();
+        self.finish((taken < self.info.total_frames).then_some(taken))
+    }
+
+    /// [`Self::finalize`], as a stack of `taken` frames if given.
+    fn finish(&mut self, taken: Option<u32>) -> Result<()> {
         self.collapse()?;
         // A failure is reported before the state moves on, leaving the
         // accumulators in place.
         self.ctx.check()?;
+        let replaned = match (&self.state, taken) {
+            (State::Accumulating(accum), Some(taken)) => {
+                let replaned = self.replane(&accum.winners, taken);
+                self.ctx.check()?;
+                Some(replaned)
+            }
+            _ => None,
+        };
         let State::Accumulating(accum) = std::mem::replace(&mut self.state, State::Uninitialized)
         else {
             unreachable!("collapse checked the state");
         };
+        if let Some(taken) = taken {
+            self.info.total_frames = taken;
+            self.intake.frames.end_here();
+        }
         self.intake.finish();
 
         self.state = State::Finalized {
             result: accum.scratch_gaussian.into_iter().next().expect("level 0"),
-            winners: accum.winners,
+            winners: replaned.unwrap_or(accum.winners),
         };
         debug!("pyramid stacker: finalized");
         Ok(())
+    }
+
+    /// `winners`, written for `total_frames`, with each frame's plane the
+    /// one it has in a stack of `taken`: exactly [`FramePlane`]'s, looked
+    /// up by index.
+    fn replane(&self, winners: &Texture, taken: u32) -> Texture {
+        let planes: Vec<f32> = (0..taken).map(|i| FramePlane::new(i, taken).plane).collect();
+        let planes = self.ctx.create_buffer_with_data(
+            "replane_planes",
+            bytemuck::cast_slice(&planes),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let last = (self.info.total_frames.max(2) - 1) as f32;
+        let params = self.ctx.create_uniform_buffer(&ReplaneParams { last }, "replane_params");
+        let (width, height) = (winners.width(), winners.height());
+        let replaned = self.ctx.create_texture(
+            width,
+            height,
+            winners.format(),
+            winners.usage(),
+            "pyramid_winners",
+        );
+        let src = winners.create_view(&Default::default());
+        let dst = replaned.create_view(&Default::default());
+        let bg = create_bind_group(
+            &self.ctx.device,
+            &self.pipelines.replane,
+            0,
+            "replane_bg",
+            &[tex(&src), tex(&dst), planes.as_entire_binding(), params.as_entire_binding()],
+        );
+        let mut encoder = self.ctx.encoder("pyramid_replane");
+        dispatch_compute(&mut encoder, &self.pipelines.replane, &bg, "replane", width, height);
+        self.ctx.submit(encoder);
+        replaned
     }
 
     pub fn result_texture(&self) -> Option<&Texture> {

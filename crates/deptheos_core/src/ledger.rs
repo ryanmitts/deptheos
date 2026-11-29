@@ -39,6 +39,11 @@ impl FrameLedger {
         Ok(self.next())
     }
 
+    /// The stack ends at the frames seen so far.
+    pub(crate) fn end_here(&mut self) {
+        self.total = self.next();
+    }
+
     /// Frames stacked or left out so far: the next frame's index.
     pub(crate) fn next(&self) -> u32 {
         self.left_out.len() as u32

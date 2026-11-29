@@ -500,3 +500,30 @@ fn prior_downsample(@builtin(global_invocation_id) gid: vec3u) {
     }
     textureStore(prior_dst, gid.xy, vec4f(sum, 0.0, 0.0, 0.0));
 }
+
+// =============================================================================
+// REPLANE — the winner record of a stack that ended early, each frame's
+// plane the one it has in the shorter stack (`PyramidStacker::replane`).
+// =============================================================================
+
+struct ReplaneParams {
+    // The last plane's index in the stack the record was written for.
+    last: f32,
+}
+
+@group(0) @binding(0) var replane_src: texture_2d<f32>;
+@group(0) @binding(1) var replane_dst: texture_storage_2d<r32float, write>;
+// The shorter stack's planes, by frame index.
+@group(0) @binding(2) var<storage, read> replane_planes: array<f32>;
+@group(0) @binding(3) var<uniform> replane_params: ReplaneParams;
+
+@compute @workgroup_size(16, 16)
+fn replane(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(replane_dst);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
+        return;
+    }
+    let plane = textureLoad(replane_src, gid.xy, 0).r;
+    let index = min(u32(round(plane * replane_params.last)), arrayLength(&replane_planes) - 1u);
+    textureStore(replane_dst, gid.xy, vec4f(replane_planes[index], 0.0, 0.0, 0.0));
+}

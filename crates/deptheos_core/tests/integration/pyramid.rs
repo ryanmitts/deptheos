@@ -504,6 +504,41 @@ fn a_collapse_after_k_frames_is_the_k_frame_stack() {
     assert!(worst < 1e-4, "forward vs backward: max abs diff {worst}");
 }
 
+/// A stack sized for more frames than came, finalized at those it took,
+/// is the stack of that many: the picture and the frame map, exactly.
+#[test]
+fn a_stack_ended_early_is_the_stack_of_the_frames_taken() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let (frames, transforms) = banded_frames(5);
+    let read = |s: &PyramidStacker| -> (Vec<u8>, Vec<u8>) {
+        (
+            download_texture(&ctx, s.result_texture().unwrap()).unwrap(),
+            download_texture(&ctx, s.frame_map().unwrap()).unwrap(),
+        )
+    };
+    // The second frame is left out of both.
+    let stack = |total: u32, taken: usize| {
+        let mut s = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), srgb(total));
+        for i in 0..taken {
+            if i == 1 {
+                s.skip_frame().unwrap();
+            } else {
+                s.accumulate(&frames[i], Some(&transforms[i])).unwrap();
+            }
+        }
+        s
+    };
+    for taken in [1, 4, 5] {
+        let mut early = stack(120, taken);
+        early.finalize_taken().unwrap();
+        let mut whole = stack(taken as u32, taken);
+        whole.finalize().unwrap();
+        let ((picture, map), (whole_picture, whole_map)) = (read(&early), read(&whole));
+        assert!(picture == whole_picture, "{taken} frames: the picture differs");
+        assert!(map == whole_map, "{taken} frames: the frame map differs");
+    }
+}
+
 /// A left-out frame drops out of the stack completely: two frames with an
 /// empty slot between them give a plain two-frame stack's result.
 #[test]

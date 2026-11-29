@@ -20,6 +20,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -225,8 +226,8 @@ class Mirror private constructor(
  * A root's access:
  *
  * Lifecycle: closed (absent), open (its mirror, last used when) or
- * unreachable (why). Held in `scopes`, changed only by `lease`, `open`,
- * `forget` and `evict`, through `setAccess`.
+ * unreachable (why). Held in `scopes`, changed only by `lease` (its builds
+ * through `settle`), `open`, `forget` and `evict`, through `setAccess`.
  *
  *     closed ──leased or picked, its mirror built──▶ open ──evicted (over the limit, unheld), forgotten──▶ closed
  *     closed ──leased, not built in time or at all──▶ unreachable ──leased──▶ open, or unreachable
@@ -275,29 +276,19 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
             if (open != null) scopes[tree.toString()] = open.copy(used = clock)
             open == null
         }
-        val outcomes = wanted.map { (_, tree) -> pendingBuild(tree) }.awaitAll()
-        val resolutions = mutableListOf<BookmarkResolution>()
-        wanted.zip(outcomes).forEach { (pair, outcome) ->
+        val outcomes = try {
+            wanted.map { (_, tree) -> pendingBuild(tree) }.awaitAll()
+        } catch (e: CancellationException) {
+            // No lease is returned to close: its holds go now.
+            release(keys)
+            throw e
+        }
+        // Where each mirror this lease waited for opened, unless a later one opened since.
+        val resolutions = wanted.zip(outcomes).mapNotNull { (pair, outcome) ->
             val (root, tree) = pair
-            val key = tree.toString()
-            when (outcome) {
-                is Mirror.Outcome.Built -> {
-                    val other = (scopes[key] as? Access.Open)?.mirror
-                    when {
-                        // Built for another lease too, which opened it.
-                        other === outcome.mirror -> Unit
-                        // A later build opened it meanwhile: this one is extra.
-                        other != null && other.made > outcome.mirror.made -> Blocking.run(urgent = false) { outcome.mirror.close() }
-                        else -> {
-                            setAccess(key, Access.Open(outcome.mirror, clock))
-                            resolutions += BookmarkResolution(root.root, outcome.mirror.folder.path, null)
-                            // Built after the one open, so its links are the folder's now.
-                            if (other != null) Blocking.run(urgent = false) { other.close() }
-                        }
-                    }
-                }
-                is Mirror.Outcome.Failed -> if (scopes[key] !is Access.Open) setAccess(key, Access.Unreachable(outcome.why))
-            }
+            val built = (outcome as? Mirror.Outcome.Built)?.mirror ?: return@mapNotNull null
+            val open = (scopes[tree.toString()] as? Access.Open)?.mirror
+            if (open === built) BookmarkResolution(root.root, built.folder.path, null) else null
         }
         evict()
         val open = keys.filter { scopes[it] is Access.Open }.toSet()
@@ -360,14 +351,35 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
         }
     }
 
-    /** `tree`'s build for a lease: the one under way, or a new one. */
+    /**
+     * `tree`'s build for a lease: the one under way, or a new one. It
+     * settles in the access itself, so a lease canceled while it waits
+     * leaves no mirror open that nothing closes.
+     */
     private fun pendingBuild(tree: Uri): Deferred<Mirror.Outcome> {
         val key = tree.toString()
         pending[key]?.let { return it }
-        val made = scope.async { build(tree) }
+        val made = scope.async { build(tree).also { settle(key, it) } }
         pending[key] = made
         made.invokeOnCompletion { if (pending[key] === made) pending.remove(key) }
         return made
+    }
+
+    /** A lease's build done: opened, unless a later build opened meanwhile. */
+    private fun settle(key: String, outcome: Mirror.Outcome) {
+        when (outcome) {
+            is Mirror.Outcome.Built -> {
+                val other = (scopes[key] as? Access.Open)?.mirror
+                if (other != null && other.made > outcome.mirror.made) {
+                    scope.launch { Blocking.run(urgent = false) { outcome.mirror.close() } }
+                } else {
+                    setAccess(key, Access.Open(outcome.mirror, clock))
+                    // Built after the one open, so its links are the folder's now.
+                    if (other != null) scope.launch { Blocking.run(urgent = false) { other.close() } }
+                }
+            }
+            is Mirror.Outcome.Failed -> if (scopes[key] !is Access.Open) setAccess(key, Access.Unreachable(outcome.why))
+        }
     }
 
     /**

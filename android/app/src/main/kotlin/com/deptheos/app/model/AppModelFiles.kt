@@ -47,8 +47,13 @@ internal suspend fun AppModel.lease(roots: List<RootInfo>): Lease {
     if (engine == null || roots.isEmpty()) return Lease.NONE
     val (lease, resolutions) = frames.access.lease(roots)
     if (resolutions.isEmpty()) return lease
-    val moved = write { it.findAgain(resolutions) }
-    moved?.let { relinked(it) }
+    try {
+        val moved = write { it.findAgain(resolutions) }
+        moved?.let { relinked(it) }
+    } catch (e: CancellationException) {
+        lease.close()
+        throw e
+    }
     return lease
 }
 

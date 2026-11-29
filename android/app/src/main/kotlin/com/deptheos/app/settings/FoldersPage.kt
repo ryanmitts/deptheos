@@ -92,8 +92,11 @@ class FoldersModel(private val model: AppModel) {
         set(Folders.Reading(folders.shown))
         val roots = model.ask { engine, request -> engine.readFolderRoots(request) }
         val lease = roots?.let { model.lease(it) }
-        val read = model.ask { engine, request -> engine.readFolders(request) }
-        lease?.close()
+        val read = try {
+            model.ask { engine, request -> engine.readFolders(request) }
+        } finally {
+            lease?.close()
+        }
         val engineTrees = read.orEmpty().mapNotNull { it.root.bookmark?.let(TreeBookmark::uri) }
         val context = model.context
         val access = model.frames.access

@@ -145,7 +145,8 @@ class LatestLoad(
     private val scope: CoroutineScope,
     private val cancelsOvertaken: Boolean = false,
 ) {
-    private class Queued(val wanted: () -> Boolean, val load: suspend () -> Unit)
+    /** `replaced`: told when a newer one takes its place before it starts. */
+    private class Queued(val wanted: () -> Boolean, val replaced: () -> Unit, val load: suspend () -> Unit)
 
     private val tickets = Tickets()
     private var runner: Job? = null
@@ -156,7 +157,9 @@ class LatestLoad(
     fun ticket(): Ticket = tickets.next()
 
     private fun run(queued: Queued) {
+        val waiting = next
         next = queued
+        waiting?.replaced?.invoke()
         if (runner != null) {
             if (cancelsOvertaken && current?.wanted?.invoke() == false) currentJob?.cancel()
             return
@@ -197,7 +200,13 @@ class LatestLoad(
     ) {
         val number = request.ticket.number
         run(
-            Queued(wanted = { latest().waits(request) }) {
+            Queued(
+                wanted = { latest().waits(request) },
+                replaced = {
+                    loadLog.debug { "$name $number skipped: overtaken" }
+                    ended()
+                },
+            ) {
                 try {
                     if (!latest().waits(request)) {
                         loadLog.debug { "$name $number skipped: overtaken" }

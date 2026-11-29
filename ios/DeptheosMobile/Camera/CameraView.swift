@@ -88,6 +88,9 @@ struct CameraView: View {
     @AppStorage("CameraPeaking") var peakingOn = true
     /// Stack a burst as it is shot, where `liveStackOffered`.
     @AppStorage("CameraLiveStack") var liveStackOn = false
+    /// Where the stack so far shows while a burst is stacked as it is
+    /// shot, chosen before it: nothing need be touched while shooting.
+    @AppStorage("CameraLiveStackShown") var liveStackShown = LiveStackShown.corner
 
     /// Where the camera screen is.
     ///
@@ -395,7 +398,9 @@ struct CameraView: View {
     }
 
     /// The stack so far, once a burst stacked as it is shot has one.
-    private var liveStackPicture: CGImage? { model.liveStack?.preview }
+    private var liveStackPicture: CGImage? {
+        liveStackShown == .hidden ? nil : model.liveStack?.preview
+    }
 
     private var stackIsLarge: Bool { stackLarge && liveStackPicture != nil }
 
@@ -752,6 +757,8 @@ struct CameraView: View {
         // Stacked as it is shot: each frame goes to the stack once written.
         let live = liveStackOn && liveStackOffered
             ? model.beginLiveStack(most: bracket?.count ?? CameraController.maxFrames) : nil
+        // As chosen; a tap on the small picture swaps them from there.
+        stackLarge = liveStackShown == .large
         // A RAW frame takes longer to stack than a fast sweep to shoot.
         camera.framesPerSecond = sweepRate.map(Double.init)
         var onFrame: (@Sendable (URL) -> Void)?
@@ -866,6 +873,30 @@ struct CameraView: View {
             setPhase(.declined(message))
         case .failed:
             setPhase(.ready)
+        }
+    }
+}
+
+/// Where the stack so far shows while a burst is stacked as it is shot.
+/// The raw value is what `@AppStorage` keeps, so it never changes.
+enum LiveStackShown: String, CaseIterable, Identifiable {
+    /// Small, in a corner of the viewfinder.
+    case corner
+    /// In the viewfinder's place, the camera's picture small in the corner.
+    case large
+    case hidden
+    var id: Self { self }
+    var label: LocalizedStringResource {
+        switch self {
+        case .corner:
+            LocalizedStringResource(
+                "In the Corner", comment: "A choice in the camera screen's Show Stack menu: the stack so far is a small picture over the viewfinder.")
+        case .large:
+            LocalizedStringResource(
+                "Full Screen", comment: "A choice in the camera screen's Show Stack menu: the stack so far fills the screen and the viewfinder is the small picture.")
+        case .hidden:
+            LocalizedStringResource(
+                "Hidden", comment: "A choice in the camera screen's Show Stack menu: the stack so far isn't shown while shooting.")
         }
     }
 }

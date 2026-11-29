@@ -513,6 +513,10 @@ pub struct RenderMemory {
     /// The display's levels, 8-bit RGBA with its halves, two during a swap
     /// (CPU).
     pub display: u64,
+    /// A turned or flipped picture's first level, read while its turned
+    /// levels are made (CPU). Counted whether or not it is turned, since a
+    /// turn can come at any time.
+    pub turning: u64,
 }
 
 impl RenderMemory {
@@ -544,6 +548,7 @@ impl RenderMemory {
             flat: 2 * 4 * region.max(fitted),
             frame_map: 2 * n,
             display: 2 * (4 * n * 4 / 3),
+            turning: 4 * n,
         }
     }
 
@@ -557,16 +562,23 @@ impl RenderMemory {
 
     /// What Adjust adds to the app's memory at its height, beyond the
     /// stack's pixels, frame map and display it already holds: the GPU's
-    /// share, a strip's values read back, the preview's flat pictures and
-    /// the second display of a swap. On iOS, where the GPU's memory is the
-    /// app's, an open is refused unless this fits what is left.
+    /// share, a strip's values read back, the preview's flat pictures, the
+    /// second display of a swap and the picture it is turned from. On iOS,
+    /// where the GPU's memory is the app's, an open is refused unless this
+    /// fits what is left.
     pub fn added(&self) -> u64 {
-        self.gpu() + self.strip / 2 + self.flat + self.display / 2
+        self.gpu() + self.strip / 2 + self.flat + self.display / 2 + self.turning
     }
 
     /// The CPU's share at the same moment.
     pub fn cpu(&self) -> u64 {
-        self.planes + self.strip / 2 + self.pixels + self.flat + self.frame_map + self.display
+        self.planes
+            + self.strip / 2
+            + self.pixels
+            + self.flat
+            + self.frame_map
+            + self.display
+            + self.turning
     }
 }
 

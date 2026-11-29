@@ -557,6 +557,8 @@ internal fun copyDocument(context: Context, from: Uri, to: File, cancel: FetchCa
                 if (read < 0) break
                 target.write(buffer, 0, read)
             }
+            // On the disk before its import is committed (`AppFiles.Import.commit`).
+            target.fd.sync()
             Copied.DONE
         }
     }

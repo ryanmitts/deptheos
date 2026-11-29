@@ -2,13 +2,19 @@ package com.deptheos.app.model
 
 import android.content.Context
 import android.os.storage.StorageManager
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val log = AppLog("files")
 
 /**
  * Where the app keeps its files, all in its own storage: the Library, the
@@ -76,8 +82,17 @@ class AppFiles(private val context: Context) {
             return file.takeIf { it.canonicalFile.parentFile == part.canonicalFile }
         }
 
-        /** The copy is whole: renamed into place. `false` when it couldn't be. */
-        fun commit(): Boolean = part.renameTo(folder)
+        /**
+         * The copy is whole: renamed into place, its listing synced before
+         * and Imports' after, so a power loss never leaves a folder named
+         * whole without its files. `false` when it couldn't be renamed.
+         */
+        fun commit(): Boolean {
+            sync(part)
+            if (!part.renameTo(folder)) return false
+            folder.parentFile?.let(::sync)
+            return true
+        }
 
         /** Stopped or empty: what was copied goes. */
         fun discard() {
@@ -119,5 +134,19 @@ class AppFiles(private val context: Context) {
 
     private companion object {
         const val PART = ".part"
+
+        /** A folder's entries written to the disk. Best effort: a failure is logged. */
+        fun sync(folder: File) {
+            try {
+                val fd = Os.open(folder.path, OsConstants.O_RDONLY, 0)
+                try {
+                    Os.fsync(fd)
+                } finally {
+                    Os.close(fd)
+                }
+            } catch (e: ErrnoException) {
+                log.debug { "a folder couldn't be synced: ${e.errno}" }
+            }
+        }
     }
 }

@@ -43,8 +43,9 @@ final class LiveStack {
     @ObservationIgnored private var run: Task<Result<StackResult, Error>, Never>?
 
     /// Starts at once, waiting for the burst's first frame. `most` is the
-    /// most frames the burst can bring.
-    init(engine: Engine, most: Int, settings: StackSettings, alignment: AlignmentPreferences, side: UInt32) {
+    /// most frames the burst can bring, and `side` the stack so far's
+    /// longest side (`nil`: not made).
+    init(engine: Engine, most: Int, settings: StackSettings, alignment: AlignmentPreferences, side: UInt32?) {
         let (feed, request) = (feed, request)
         let observer = LiveStackObserverBridge(request: request)
         let listening = Task { [weak self] in

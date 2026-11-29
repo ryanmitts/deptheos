@@ -57,34 +57,37 @@ extension AppModel {
     }
 
     /// Start stacking the burst about to be shot, of at most `most`
-    /// frames, as it is shot. None while the engine is down or the app is
-    /// busy: the burst is then stacked after, as any other.
-    func beginLiveStack(most: Int) -> LiveStack? {
-        guard let engine, !busy, running.isIdle, liveStack == nil else { return nil }
+    /// frames, as it is shot; `shown`, the stack so far is made. None
+    /// while the engine is down or the app is busy: the burst is then
+    /// stacked after, as any other.
+    func beginLiveStack(most: Int, shown: Bool) -> LiveStack? {
+        guard let engine, !busy else { return nil }
         var settings = settings
         settings.algorithm = .pyramid(smoothness: stackSettings.smoothness)
         captureLog.info("live stack: begun for at most \(most) frames; \(memoryReading(), privacy: .public)")
         let live = LiveStack(
             engine: engine, most: most, settings: settings, alignment: preferences.alignment,
-            side: Self.liveSide)
-        setLiveStack(live)
+            side: shown ? Self.liveSide : nil)
+        setRunning(.live(live))
         return live
     }
 
     /// Stop the live stack and let it go: its burst was discarded, or is
     /// stacked after.
     func cancelLiveStack() {
-        liveStack?.cancel()
-        setLiveStack(nil)
+        guard case .live(let live) = running else { return }
+        live.cancel()
+        setRunning(.idle)
     }
 
     /// The burst has ended: its live stack, once its last frame is in.
     /// `nil` when there was none or it wasn't made, and the burst is still
     /// to be stacked.
     func finishLiveStack() async -> StackResult? {
-        guard let live = liveStack else { return nil }
+        guard case .live(let live) = running else { return nil }
         let made = await live.finish()
-        setLiveStack(nil)
+        // Unless it was canceled and let go of while it finished.
+        if liveStack === live { setRunning(.idle) }
         let took = Date.now.timeIntervalSince(live.started)
         switch made {
         case .success(let stack):

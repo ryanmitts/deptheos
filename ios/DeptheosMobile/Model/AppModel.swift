@@ -28,10 +28,14 @@ extension ListRow: @retroactive Identifiable {
 /// What is running, as the desktop's `Running`. A batch runs its stacks
 /// one at a time; the stack's own state is its `StackingState`.
 ///
-/// Lifecycle: idle, stacking or batch (its run, with its stack, if any).
-/// Changed only by `AppModel.setRunning`, through `startStacking`,
-/// `endStacking`, `updateStacking` and `updateBatch`.
+/// Lifecycle: idle, live (a burst stacked as it is shot, ADR-176),
+/// stacking or batch (its run, with its stack, if any). Changed only by
+/// `AppModel.setRunning`, through `startStacking`, `endStacking`,
+/// `updateStacking`, `updateBatch` and the live stack's `beginLiveStack`,
+/// `finishLiveStack` and `cancelLiveStack`.
 ///
+///     idle ──a burst begins with Live Stack on──▶ live(l)
+///     live(l) ──its burst ended, made or not, or was discarded──▶ idle
 ///     idle ──Stack──▶ stacking(s)
 ///     stacking(s) ──kept, canceled or failed──▶ idle
 ///     idle ──Start in the Batch sheet──▶ batch(run, nil)
@@ -40,6 +44,7 @@ extension ListRow: @retroactive Identifiable {
 ///     batch(run, nil) ──its summary──▶ idle
 enum Running {
     case idle
+    case live(LiveStack)
     case stacking(StackingState)
     case batch(BatchRun, stack: StackingState?)
 
@@ -47,10 +52,14 @@ enum Running {
         if case .idle = self { true } else { false }
     }
 
+    var live: LiveStack? {
+        if case .live(let live) = self { live } else { nil }
+    }
+
     /// The stack running, alone or as its batch's.
     var stack: StackingState? {
         switch self {
-        case .idle: nil
+        case .idle, .live: nil
         case .stacking(let stack): stack
         case .batch(_, let stack): stack
         }
@@ -64,6 +73,7 @@ enum Running {
     var name: String {
         switch self {
         case .idle: "idle"
+        case .live: "a live stack"
         case .stacking: "a stack"
         case .batch(_, nil): "a batch, between stacks"
         case .batch(_, _?): "a batch, stacking"
@@ -213,12 +223,10 @@ final class AppModel {
     ///     any ──another stack, frames removed before a first Stack, its stack deleted──▶ none
     private(set) var result: ShownResult?
 
-    /// The burst being stacked as it is shot, if one is. Changed only by
-    /// `setLiveStack`, from `beginLiveStack`, `keepLiveStack` and
-    /// `cancelLiveStack` (AppModel+Capture).
-    private(set) var liveStack: LiveStack?
     /// Changed only by `setRunning` and its kin.
     private(set) var running = Running.idle
+    /// The burst being stacked as it is shot, if one is.
+    var liveStack: LiveStack? { running.live }
     var stacking: StackingState? { running.stack }
     /// The batch running, or paused until the app comes back.
     var batchRun: BatchRun? { running.batch }
@@ -453,25 +461,19 @@ final class AppModel {
         keepAwake(.batch, new.batch != nil)
     }
 
-    func setLiveStack(_ next: LiveStack?) {
-        guard (liveStack == nil) != (next == nil) else { return }
-        stateLog.debug("live stack: \(next == nil ? "let go" : "begun", privacy: .public)")
-        liveStack = next
-    }
-
     /// Only with none running.
     func startStacking(_ stack: StackingState) {
         switch running {
         case .idle: setRunning(.stacking(stack))
         case .batch(let run, nil): setRunning(.batch(run, stack: stack))
-        case .stacking, .batch(_, _?): assertionFailure("a stack started while one runs")
+        case .live, .stacking, .batch(_, _?): assertionFailure("a stack started while one runs")
         }
     }
 
     /// A batch, if any, goes on.
     func endStacking() {
         switch running {
-        case .idle, .batch(_, nil): break
+        case .idle, .live, .batch(_, nil): break
         case .stacking: setRunning(.idle)
         case .batch(let run, _?): setRunning(.batch(run, stack: nil))
         }
@@ -480,7 +482,7 @@ final class AppModel {
     /// Nothing when none runs.
     func updateStacking(_ change: (inout StackingState) -> Void) {
         switch running {
-        case .idle, .batch(_, nil): break
+        case .idle, .live, .batch(_, nil): break
         case .stacking(var stack):
             change(&stack)
             setRunning(.stacking(stack))

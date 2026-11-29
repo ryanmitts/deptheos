@@ -310,6 +310,9 @@ extension CameraView {
                 ? .app(LocalizedStringResource(
                     "No frames", comment: "Camera status pill as a sweep starts, before its first frame is saved."))
                 : .app(framesCount(frames))
+        case .keeping:
+            .app(LocalizedStringResource(
+                "Finishing", comment: "Stack progress: the stack is almost done."))
         case .saving(let frames):
             switch model.liveStack?.state {
             case .stacking(let taken, _):
@@ -436,7 +439,7 @@ extension CameraView {
         case .capturing(let frames) where mode == .bracket:
             .bracket(taken: frames, planned: bracketPositions.count)
         case .capturing(let frames): .sweep(frames: frames)
-        case .saving, .canceling, .partial: .saving
+        case .saving, .keeping, .canceling, .partial: .saving
         case .starting, .ready, .declined, .failed: .idle
         }
     }
@@ -591,7 +594,7 @@ extension CameraView {
         switch phase {
         case .ready, .counting: true
         case .capturing: mode == .bracket
-        case .starting, .saving, .canceling, .partial, .declined, .failed: false
+        case .starting, .saving, .keeping, .canceling, .partial, .declined, .failed: false
         }
     }
 

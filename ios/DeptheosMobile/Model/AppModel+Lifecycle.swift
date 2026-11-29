@@ -63,7 +63,7 @@ extension AppModel {
     func shed(_ level: MemoryShed) {
         let stackRuns = switch running {
         case .idle: false
-        case .batch: true
+        case .live, .batch: true
         case .stacking(let stack): if case .running = stack.stage { true } else { false }
         }
         stateLog.info("memory \(String(describing: level), privacy: .public)\(stackRuns ? " while stacking" : ""): \(memoryReading(), privacy: .public); dropping thumbnails out of view")
@@ -93,10 +93,12 @@ extension AppModel {
     @discardableResult
     private func stopBackgroundGPUWork(_ why: StackingState.Stop) -> Bool {
         stopExports(why)
-        // Its burst is cut short with the camera, and stacked after.
-        liveStack?.cancel()
         switch running {
         case .idle:
+            return false
+        case .live(let live):
+            // Its burst is cut short with the camera, and stacked after.
+            live.cancel()
             return false
         case .stacking(let stack):
             guard !stack.continued.covers else { return false }

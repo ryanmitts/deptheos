@@ -14,7 +14,7 @@ extension AppModel {
         let run: RunState =
             switch running {
             case .idle: .idle
-            case .stacking: .stacking
+            case .live, .stacking: .stacking
             case .batch(_, let stack): stack == nil ? .batchBetween : .stacking
             }
         let openingKind: OpeningKind =

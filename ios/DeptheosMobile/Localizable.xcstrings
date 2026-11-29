@@ -4,27 +4,6 @@
     " · " : {
       "comment" : "The separator between the items of a line of compact metadata, such as 'Pyramid · 24 of 30 frames'. Spaces included."
     },
-    "%@, live" : {
-      "comment" : "The camera screen's stack menu label while Live Stack is on. The placeholder is the stacking method (Pyramid)."
-    },
-    "Live Stack" : {
-      "comment" : "A switch in the camera screen's menu: the burst is stacked while it is shot. A name, capitalized."
-    },
-    "Stack So Far" : {
-      "comment" : "VoiceOver label of the camera screen's small picture of a burst being stacked as it is shot."
-    },
-    "Stacked %lld of %lld" : {
-      "comment" : "Under the camera screen's small picture of a burst being stacked as it is shot. The placeholders are the frames stacked so far and the frames shot so far."
-    },
-    "Stacking %lld of %lld" : {
-      "comment" : "Camera status pill after a burst that is stacked as it is shot, while its last frames are stacked. The placeholders are the frames stacked so far and how many the burst has."
-    },
-    "Swaps it with the large picture." : {
-      "comment" : "VoiceOver hint of the camera screen's small picture while a burst is stacked as it is shot."
-    },
-    "Viewfinder" : {
-      "comment" : "VoiceOver label of the camera screen's small picture while the stack so far fills the screen: the camera's live picture."
-    },
     "–/%lld" : {
       "comment" : "Beside the focus rail while no frame is shown (the result is). The placeholder is how many frames the stack has."
     },
@@ -135,6 +114,9 @@
           }
         }
       }
+    },
+    "%@, live" : {
+      "comment" : "The camera screen's stack menu label while Live Stack is on. The placeholder is the stacking method (Pyramid)."
     },
     "%@, not stacked yet" : {
       "comment" : "VoiceOver label of a Library tile of a stack with no render yet. The placeholder is the stack's name."
@@ -2084,6 +2066,9 @@
     "Keep Only Starred" : {
       "comment" : "Library tile menu item, off: the stack has no starred render, or nothing else to delete."
     },
+    "Large, Viewfinder in the Corner" : {
+      "comment" : "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far fills the screen and the viewfinder is the small picture."
+    },
     "Last Frame" : {
       "comment" : "VoiceOver action of the focus rail under the photo: shows the stack's last frame."
     },
@@ -2104,6 +2089,9 @@
     },
     "Light" : {
       "comment" : "VoiceOver label of the camera screen's switch for the torch."
+    },
+    "Live Stack" : {
+      "comment" : "A switch in the camera screen's menu: the burst is stacked while it is shot. A name, capitalized."
     },
     "Locate…" : {
       "comment" : "Frames list banner button, and the Frames head's menu while their drive isn't connected: points the list and renders at a folder that moved.\nSettings ▸ Storage ▸ Folders, a folder's menu while it can't be reached: picks where the folder is now, and its stacks and renders point there."
@@ -2695,6 +2683,9 @@
     "Slow shutter" : {
       "comment" : "VoiceOver label of the camera's exposure readout when a sweep's shutter time is slow enough to blur."
     },
+    "Small, in the Corner" : {
+      "comment" : "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far is a small picture over the viewfinder."
+    },
     "Smoothing" : {
       "comment" : "Settings: the Depth method's main slider, a name."
     },
@@ -2731,8 +2722,14 @@
     "Stack and render names" : {
       "comment" : "Placeholder of the Library's search field: what it searches."
     },
+    "Stack Preview While Shooting" : {
+      "comment" : "Heading in the camera screen's menu over the choices of where the stack so far shows while a burst is stacked as it is shot."
+    },
     "Stack Settings" : {
       "comment" : "Button that shows or hides the stack's settings (an anchored popover at regular width, a sheet at compact width), and its title."
+    },
+    "Stack So Far" : {
+      "comment" : "VoiceOver label of the camera screen's small picture of a burst being stacked as it is shot."
     },
     "Stack Them" : {
       "comment" : "Button of the camera's Cut Short alert: stacks the frames that were taken."
@@ -2743,8 +2740,14 @@
     "Stack With" : {
       "comment" : "The camera screen's menu of the stacking method a burst is stacked with."
     },
+    "Stacked %lld of %lld" : {
+      "comment" : "Under the camera screen's small picture of a burst being stacked as it is shot. The placeholders are the frames stacked so far and the frames shot so far."
+    },
     "Stacking %@" : {
       "comment" : "Title of the system's progress for a stack running in the background. The placeholder is the stack's name."
+    },
+    "Stacking %lld of %lld" : {
+      "comment" : "Camera status pill after a burst that is stacked as it is shot, while its last frames are stacked. The placeholders are the frames stacked so far and how many the burst has."
     },
     "Star" : {
       "comment" : "Library tile menu item: stars the stack's one render.\nRender menu item: marks the render to keep."
@@ -2789,6 +2792,9 @@
     },
     "Swap Width and Height" : {
       "comment" : "Adjust's Crop tool: turns the crop's shape, 4:5 to 5:4."
+    },
+    "Swaps it with the large picture." : {
+      "comment" : "VoiceOver hint of the camera screen's small picture while a burst is stacked as it is shot."
     },
     "Sweep" : {
       "comment" : "A camera mode: hold the shutter while moving toward the subject. A name, capitalized."
@@ -3057,6 +3063,9 @@
     },
     "View" : {
       "comment" : "Retouch tray tab: choose Painted, Split, Side by Side, Top and Bottom, or Depth Map.\nVoiceOver label of the view menu under the photo (Result, the compare layouts, Compare With, Contribution, Depth Map; in Retouch Painted, the layouts, Depth Map); its value is what is on, such as Split or Depth Map."
+    },
+    "Viewfinder" : {
+      "comment" : "VoiceOver label of the camera screen's small picture while the stack so far fills the screen: the camera's live picture."
     },
     "Wavelet" : {
       "comment" : "The name of a stacking method, Wavelet."

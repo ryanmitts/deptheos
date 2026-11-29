@@ -512,7 +512,7 @@ extension AppModel {
     /// The system's progress, under the stack's or batch's title.
     func reportProgress() {
         switch running {
-        case .idle:
+        case .idle, .live:
             break
         case .stacking(let stack):
             stack.continued.report(fraction: stack.fraction, subtitle: String(localized: stack.label))

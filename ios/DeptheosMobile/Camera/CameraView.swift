@@ -95,8 +95,9 @@ struct CameraView: View {
     /// Where the camera screen is.
     ///
     /// Lifecycle: starting, ready, counting (a bracket's delay), capturing,
-    /// saving, canceling, partial (stack what there is, or discard it),
-    /// declined (why) or failed. Changed only by `setPhase`.
+    /// saving, keeping (its live stack), canceling, partial (stack what
+    /// there is, or discard it), declined (why) or failed. Changed only by
+    /// `setPhase`.
     ///
     ///     starting ──started──▶ ready
     ///     ready ──shutter (a bracket with a delay)──▶ counting ──the delay ran out──▶ capturing
@@ -104,6 +105,8 @@ struct CameraView: View {
     ///     counting ──shutter again──▶ ready
     ///     capturing ──shutter again (a bracket)──▶ canceling ──its photos in flight landed──▶ ready
     ///     saving ──stacked──▶ (the screen closes)
+    ///     saving ──its live stack made──▶ keeping ──kept──▶ (the screen closes)
+    ///     keeping ──the burst not opened──▶ declined or ready
     ///     saving ──not taken, or a sweep too short to stack──▶ ready
     ///     saving ──a bracket without all its steps, or any burst cut short with 2 frames or more──▶ partial ──Stack Them──▶ saving
     ///     partial ──Discard──▶ ready
@@ -122,6 +125,8 @@ struct CameraView: View {
         case capturing(frames: Int)
         /// The last frames are written, then it is stacked.
         case saving(frames: Int)
+        /// Stacked as it was shot: the stack made is kept as its render.
+        case keeping
         /// Its photos in flight are landing.
         case canceling
         /// Short of its steps, or cut short (`why`) with two frames or more:
@@ -134,7 +139,7 @@ struct CameraView: View {
         var frames: Int? {
             switch self {
             case .capturing(let frames), .saving(let frames): frames
-            case .starting, .ready, .counting, .canceling, .partial, .declined, .failed: nil
+            case .starting, .ready, .counting, .keeping, .canceling, .partial, .declined, .failed: nil
             }
         }
 
@@ -157,7 +162,7 @@ struct CameraView: View {
         /// A burst is under way; the settings can't change under it.
         var isBusy: Bool {
             switch self {
-            case .counting, .capturing, .saving, .canceling, .partial: true
+            case .counting, .capturing, .saving, .keeping, .canceling, .partial: true
             case .starting, .ready, .declined, .failed: false
             }
         }
@@ -170,6 +175,7 @@ struct CameraView: View {
             case .counting: "counting"
             case .capturing: "capturing"
             case .saving: "saving"
+            case .keeping: "keeping"
             case .canceling: "canceling"
             case .partial: "partial"
             case .declined: "declined"
@@ -196,7 +202,7 @@ struct CameraView: View {
         case .failed:
             // Nothing to show or shoot with: the camera's light goes out.
             camera.stop()
-        case .starting, .ready, .counting, .capturing, .partial, .declined: break
+        case .starting, .ready, .counting, .capturing, .keeping, .partial, .declined: break
         }
     }
 
@@ -397,9 +403,11 @@ struct CameraView: View {
         if case .failed = phase { true } else { false }
     }
 
-    /// The stack so far, once a burst stacked as it is shot has one.
+    /// The stack so far, once a burst stacked as it is shot has one; none
+    /// once the live stack has ended.
     private var liveStackPicture: CGImage? {
-        liveStackShown == .hidden ? nil : model.liveStack?.preview
+        guard let live = model.liveStack, live.state != .ended, liveStackShown != .hidden else { return nil }
+        return live.preview
     }
 
     private var stackIsLarge: Bool { stackLarge && liveStackPicture != nil }
@@ -657,7 +665,7 @@ struct CameraView: View {
             switch phase {
             case .capturing: setPhase(.capturing(frames: count))
             case .saving: setPhase(.saving(frames: count))
-            case .starting, .ready, .counting, .canceling, .partial, .declined, .failed: break
+            case .starting, .ready, .counting, .keeping, .canceling, .partial, .declined, .failed: break
             }
         }
         camera.onSessionChange = { state in
@@ -756,7 +764,9 @@ struct CameraView: View {
         let bracket = mode == .bracket ? bracketPositions : nil
         // Stacked as it is shot: each frame goes to the stack once written.
         let live = liveStackOn && liveStackOffered
-            ? model.beginLiveStack(most: bracket?.count ?? CameraController.maxFrames) : nil
+            ? model.beginLiveStack(
+                most: bracket?.count ?? CameraController.maxFrames, shown: liveStackShown != .hidden)
+            : nil
         // As chosen; a tap on the small picture swaps them from there.
         stackLarge = liveStackShown == .large
         // A RAW frame takes longer to stack than a fast sweep to shoot.
@@ -856,6 +866,7 @@ struct CameraView: View {
     /// stacked as it was shot, once its last frames are in.
     private func open(_ folder: URL) async {
         let made = await model.finishLiveStack()
+        if made != nil { setPhase(.keeping) }
         switch await model.openCapture(folder) {
         case .opened:
             if let made {

@@ -124,8 +124,8 @@ struct ExportSheet: View {
                         Toggle(
                             LocalizedStringResource(
                                 "16 bits per channel", comment: "Export sheet and Settings ▸ Export switch for PNG and TIFF: write 16 bits per color channel rather than 8."),
-                            isOn: Binding(get: { sixteenWritten }, set: { sixteenBit = $0 }))
-                            .disabled(depthFixed)
+                            isOn: Binding(get: { resolved.sixteenBit }, set: { sixteenBit = $0 }))
+                            .disabled(resolved.depthFixed)
                             .accessibilityIdentifier("export-16")
                     case .dng:
                         Text(
@@ -133,13 +133,13 @@ struct ExportSheet: View {
                             comment: "Export sheet: the note shown when DNG is the format.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    if offersSpaces {
+                    if resolved.offersSpaces {
                         Picker(
                             LocalizedStringResource(
                                 "Color", comment: "Export sheet: the picker of the color space an adjusted RAW render is written in."),
-                            selection: Binding(get: { spaceWritten }, set: { space = $0 })
+                            selection: Binding(get: { resolved.space }, set: { space = $0 })
                         ) {
-                            ForEach(ExportSpace.allCases.filter(isAvailable), id: \.self) { space in
+                            ForEach(resolved.spaces, id: \.self) { space in
                                 // The engine's name for the space.
                                 Text(verbatim: AppWords.words.exportSpaceLabel(space: space)).tag(space)
                             }
@@ -203,7 +203,7 @@ struct ExportSheet: View {
             .onChange(of: sixteenBit) { _, sixteenBit in
                 // Only where it's a choice: a result without 16 bits shows
                 // it off.
-                if !depthFixed {
+                if !resolved.depthFixed {
                     model.preferences.export.sixteenBit = sixteenBit
                 }
             }
@@ -298,39 +298,14 @@ struct ExportSheet: View {
     }
 
     private var options: Options {
-        Options(format: format, quality: quality, sixteenBit: sixteenWritten, space: spaceWritten)
+        let resolved = resolved
+        return Options(format: format, quality: quality, sixteenBit: resolved.sixteenBit, space: resolved.space)
     }
 
-    /// 16 bits can be written: the stack has them, or it is adjusted.
-    private var hasSixteen: Bool {
-        result.hasSixteenBit() || adjusted == true
-    }
-
-    /// An adjusted camera RAW render's JPEG, PNG or TIFF picks its space.
-    private var offersSpaces: Bool {
-        result.exportOffersSpaces(format: format, adjusted: adjusted == true)
-    }
-
-    private func isAvailable(_ space: ExportSpace) -> Bool {
-        exportSpaceAvailable(space: space, format: format, source: hasSixteen)
-    }
-
-    /// The space written: ProPhoto only at 16 bits, else Adobe RGB.
-    private var spaceWritten: ExportSpace {
-        exportSpaceForFormat(space: space, format: format, source: hasSixteen)
-    }
-
-    /// ProPhoto holds the depth at 16 bits.
-    private var prophoto: Bool {
-        offersSpaces && spaceWritten == .proPhoto
-    }
-
-    private var depthFixed: Bool {
-        exportDepthFixed(format: format, source: hasSixteen) || prophoto
-    }
-
-    private var sixteenWritten: Bool {
-        exportSixteenBit(format: format, asked: sixteenBit || prophoto, source: hasSixteen)
+    /// What the choices write, in the engine's rules: the depth, whether
+    /// it is a choice, and the space.
+    private var resolved: ExportResolved {
+        result.exportResolved(format: format, sixteenBit: sixteenBit, space: space, adjusted: adjusted == true)
     }
 
     /// For the format remembered: RAW and DNG stacks can export DNG.

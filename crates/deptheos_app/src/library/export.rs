@@ -2,6 +2,8 @@
 //! formats, a name cleaned into a file stem, the extension, and a taken
 //! name avoided as "name-2.tif".
 
+pub mod options;
+
 use std::path::{Path, PathBuf};
 
 /// What a result is exported as.

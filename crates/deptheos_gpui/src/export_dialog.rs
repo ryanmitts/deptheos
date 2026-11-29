@@ -16,6 +16,7 @@ use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 
 use deptheos_app::ExportSpace;
+use deptheos_app::library::export::options::{self, ExportAsked, ExportResolved, ExportSource};
 use deptheos_app::library::export::{ExportFormat, strip_extension, with_extension};
 use deptheos_app::library::history::RenderId;
 
@@ -224,10 +225,11 @@ impl ExportDialog {
     pub fn choice(&self, cx: &App) -> Option<ExportChoice> {
         let dir = self.dir()?.to_path_buf();
         let name = with_extension(self.name.read(cx).value().trim(), self.format)?;
+        let resolved = self.resolved();
         Some(ExportChoice {
             format: self.format,
-            sixteen_bit: self.sixteen_bit(),
-            space: self.space(),
+            sixteen_bit: resolved.sixteen_bit,
+            space: resolved.space,
             dir,
             place: match self.place {
                 Place::Remembered(place) => place,
@@ -348,7 +350,7 @@ impl Render for ExportDialog {
                 ),
             )
             .child(row(say!(w, "export-bit-depth")).child(self.render_depth(cx)))
-            .map(|el| match self.offers_spaces() {
+            .map(|el| match self.resolved().offers_spaces {
                 true => el.child(row(say!(w, "export-color")).child(self.render_spaces(cx))),
                 false => el.child(row(say!(w, "export-color")).child(color)),
             })
@@ -424,39 +426,28 @@ impl ExportDialog {
             })
     }
 
-    /// The depth is fixed by the format (JPEG 8, DNG 16) or by 8-bit frames.
+    /// What the choices write (`deptheos_app::library::export::options`).
+    fn resolved(&self) -> ExportResolved {
+        let asked =
+            ExportAsked { format: self.format, sixteen_bit: self.sixteen_bit, space: self.space };
+        let source = ExportSource {
+            linear: self.info.color.is_linear(),
+            sixteen_bit: self.info.sixteen_bit_source,
+            adjusted: self.info.adjusted,
+        };
+        options::resolve(asked, source)
+    }
+
+    /// The depth is fixed by the format, 8-bit frames or ProPhoto.
     pub fn depth_fixed(&self) -> bool {
-        self.format.is_depth_fixed(self.has_sixteen())
-            || self.space == ExportSpace::ProPhoto && self.offers_spaces()
-    }
-
-    /// 16 bits can be written: the stack has them, or it is adjusted.
-    fn has_sixteen(&self) -> bool {
-        self.info.sixteen_bit_source || self.info.adjusted
-    }
-
-    /// Whether the file is written with 16 bits, as the radios show.
-    pub fn sixteen_bit(&self) -> bool {
-        let prophoto = self.offers_spaces() && self.space == ExportSpace::ProPhoto;
-        self.format.depth(self.sixteen_bit || prophoto, self.has_sixteen())
-    }
-
-    /// An adjusted RAW render, written developed: its space is chosen.
-    pub fn offers_spaces(&self) -> bool {
-        ExportSpace::offered(self.format, self.info.color.is_linear(), self.info.adjusted)
-    }
-
-    /// The space written, as the radios show: ProPhoto only at 16 bits.
-    pub fn space(&self) -> ExportSpace {
-        self.space.for_format(self.format, self.has_sixteen())
+        self.resolved().depth_fixed
     }
 
     /// The spaces of an adjusted RAW render, ProPhoto only where 16 bits
     /// can be written.
     fn render_spaces(&self, cx: &mut Context<Self>) -> gpui::Div {
         let w = cx.wording().clone();
-        let chosen = self.space();
-        let source = self.has_sixteen();
+        let resolved = self.resolved();
         let mut radios = v_flex().gap_1p5();
         for space in ExportSpace::ALL {
             let id = space_id(space);
@@ -465,8 +456,8 @@ impl ExportDialog {
                     div().debug_selector(move || id.into()).child(
                         Radio::new(id)
                             .label(space.label(w.shared()))
-                            .checked(chosen == space)
-                            .disabled(!space.is_available(self.format, source))
+                            .checked(resolved.space == space)
+                            .disabled(!resolved.spaces.contains(&space))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.space = space;
                                 cx.notify();
@@ -481,8 +472,7 @@ impl ExportDialog {
     /// 16 or 8 bits, fixed for JPEG (8), DNG (16) and 8-bit frames (8).
     fn render_depth(&self, cx: &mut Context<Self>) -> gpui::Div {
         let w = cx.wording().clone();
-        let depth_fixed = self.depth_fixed();
-        let sixteen = self.sixteen_bit();
+        let ExportResolved { depth_fixed, sixteen_bit: sixteen, .. } = self.resolved();
         // Each radio in a box of its own size, so a test clicks it by name.
         let named = |id: &'static str, radio: Radio| {
             h_flex().child(div().debug_selector(move || id.into()).child(radio))
@@ -703,88 +693,5 @@ mod tests {
             note(ExportFormat::Dng, ExportColor::Linear, false, false),
             say!(w, "export-color-dng")
         );
-    }
-
-    fn open(
-        cx: &mut gpui::TestAppContext,
-        info: ExportInfo,
-        format: ExportFormat,
-        sixteen: bool,
-        space: ExportSpace,
-    ) -> (gpui::AnyWindowHandle, Entity<ExportDialog>) {
-        crate::test_support::open(cx, |window, cx| {
-            cx.new(|cx| {
-                ExportDialog::new(
-                    info,
-                    format,
-                    sixteen,
-                    space,
-                    ExportPlace::Frames,
-                    false,
-                    window,
-                    cx,
-                )
-            })
-        })
-    }
-
-    fn pick(
-        cx: &mut gpui::TestAppContext,
-        window: gpui::AnyWindowHandle,
-        dialog: &Entity<ExportDialog>,
-        format: ExportFormat,
-    ) {
-        cx.update_window(window, |_, window, cx| {
-            dialog.update(cx, |d, cx| d.pick_format(format, window, cx))
-        })
-        .unwrap();
-    }
-
-    /// 16 bits only where the stack has them or it is adjusted: 8-bit
-    /// frames unadjusted write 8, radios fixed; otherwise the choice is
-    /// kept, but for JPEG (8) and DNG (16).
-    #[gpui::test]
-    fn sixteen_bits_where_the_stack_has_them_or_is_adjusted(cx: &mut gpui::TestAppContext) {
-        for (source, adjusted) in [(false, false), (true, false), (false, true)] {
-            let has = source || adjusted;
-            let info = info(ExportColor::Srgb, source, adjusted);
-            let (window, dialog) = open(cx, info, ExportFormat::Tiff, true, ExportSpace::Srgb);
-            let seen = |cx: &mut gpui::TestAppContext| {
-                dialog.read_with(cx, |d, cx| {
-                    (d.depth_fixed(), d.sixteen_bit(), d.choice(cx).unwrap().sixteen_bit)
-                })
-            };
-            assert_eq!(seen(cx), (!has, has, has), "TIFF, 16 chosen last: {source} {adjusted}");
-            for (format, sixteen) in [(ExportFormat::Jpeg, false), (ExportFormat::Png, has)] {
-                pick(cx, window, &dialog, format);
-                assert_eq!(seen(cx).1, sixteen, "{format:?}");
-            }
-        }
-    }
-
-    /// An adjusted RAW render offers the four spaces, ProPhoto only at 16
-    /// bits; unadjusted, or as DNG, it offers none and writes as before.
-    #[gpui::test]
-    fn an_adjusted_raw_render_picks_its_space(cx: &mut gpui::TestAppContext) {
-        let raw = |adjusted| info(ExportColor::Linear, true, adjusted);
-        let (window, dialog) =
-            open(cx, raw(true), ExportFormat::Tiff, false, ExportSpace::ProPhoto);
-        let seen = |cx: &mut gpui::TestAppContext| {
-            dialog.read_with(cx, |d, cx| {
-                let c = d.choice(cx).unwrap();
-                (d.offers_spaces(), c.space, c.sixteen_bit, d.depth_fixed())
-            })
-        };
-        assert_eq!(seen(cx), (true, ExportSpace::ProPhoto, true, true), "ProPhoto holds 16 bits");
-        pick(cx, window, &dialog, ExportFormat::Jpeg);
-        assert_eq!(seen(cx), (true, ExportSpace::AdobeRgb, false, true), "JPEG has no ProPhoto");
-        pick(cx, window, &dialog, ExportFormat::Dng);
-        assert!(!seen(cx).0, "a DNG is linear: no space to pick");
-
-        let (_, plain) = open(cx, raw(false), ExportFormat::Tiff, true, ExportSpace::DisplayP3);
-        assert!(!plain.read_with(cx, |d, _| d.offers_spaces()), "unadjusted: sRGB as before");
-        let standard = info(ExportColor::Srgb, true, true);
-        let (_, std) = open(cx, standard, ExportFormat::Tiff, true, ExportSpace::DisplayP3);
-        assert!(!std.read_with(cx, |d, _| d.offers_spaces()), "a standard stack keeps its profile");
     }
 }

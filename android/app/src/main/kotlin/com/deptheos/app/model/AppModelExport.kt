@@ -26,14 +26,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.deptheos_ffi.ExportFormat
+import uniffi.deptheos_ffi.ExportResolved
 import uniffi.deptheos_ffi.ExportSpace
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.SourceKind
 import uniffi.deptheos_ffi.StackResult
-import uniffi.deptheos_ffi.exportDepthFixed
-import uniffi.deptheos_ffi.exportSixteenBit
-import uniffi.deptheos_ffi.exportSpaceAvailable
-import uniffi.deptheos_ffi.exportSpaceForFormat
 
 // Export: the engine writes a render into the cache's Exports, one folder
 // each, and the file goes on to Photos (MediaStore), a document the user
@@ -332,25 +329,10 @@ class ExportSheetModel internal constructor(
 
     // ------------------------------------------------------------ what the choices allow
 
-    /** 16 bits can be written: the stack has them, or it is adjusted. */
-    private val hasSixteen: Boolean get() = result.hasSixteenBit() || adjusted == true
+    /** What the choices write, in the engine's rules: the depth, whether it is a choice, and the space. */
+    val resolved: ExportResolved get() = result.exportResolved(format, sixteenBit, space, adjusted == true)
 
-    /** An adjusted camera RAW render's JPEG, PNG or TIFF picks its space. */
-    val offersSpaces: Boolean get() = result.exportOffersSpaces(format, adjusted == true)
-
-    val spaces: List<ExportSpace> get() = ExportSpace.entries.filter { exportSpaceAvailable(it, format, hasSixteen) }
-
-    /** The space written: ProPhoto only at 16 bits, else Adobe RGB. */
-    val spaceWritten: ExportSpace get() = exportSpaceForFormat(space, format, hasSixteen)
-
-    /** ProPhoto holds the depth at 16 bits. */
-    private val prophoto: Boolean get() = offersSpaces && spaceWritten == ExportSpace.PRO_PHOTO
-
-    val depthFixed: Boolean get() = exportDepthFixed(format, hasSixteen) || prophoto
-
-    val sixteenWritten: Boolean get() = exportSixteenBit(format, sixteenBit || prophoto, hasSixteen)
-
-    val options: ExportOptions get() = ExportOptions(format, quality, sixteenWritten, spaceWritten)
+    val options: ExportOptions get() = resolved.let { ExportOptions(format, quality, it.sixteenBit, it.space) }
 
     // ------------------------------------------------------------ the choices, kept as they change
 
@@ -368,7 +350,7 @@ class ExportSheetModel internal constructor(
     fun pickSixteenBit(to: Boolean) = changing {
         sixteenBit = to
         // Only where it's a choice: a result without 16 bits shows it off.
-        if (!depthFixed) preferences.setExport(preferences.export.copy(sixteenBit = to))
+        if (!resolved.depthFixed) preferences.setExport(preferences.export.copy(sixteenBit = to))
     }
 
     fun pickSpace(to: ExportSpace) = changing {

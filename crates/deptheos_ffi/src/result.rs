@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use deptheos_app::engine::work::Lane;
 use deptheos_app::library::adjustments::RenderAdjustments;
+use deptheos_app::library::export::options::{self, ExportAsked, ExportResolved, ExportSource};
 use deptheos_app::library::export::{self, ExportFormat, NameParts};
 use deptheos_app::library::history::{History, RenderId};
 use deptheos_app::{
@@ -96,37 +97,22 @@ pub fn export_format_label(format: ExportFormat) -> String {
     format.label().into()
 }
 
-/// Whether an export in `format` has 16 bits per channel, when `asked` and
-/// the stack has them (`source`): JPEG never, DNG always
-/// ([`ExportFormat::depth`]).
-#[uniffi::export]
-pub fn export_sixteen_bit(format: ExportFormat, asked: bool, source: bool) -> bool {
-    format.depth(asked, source)
-}
-
-/// Whether the bit depth in `format` is fixed, not a choice: by JPEG and
-/// DNG, or a stack without 16 bits (`source`).
-#[uniffi::export]
-pub fn export_depth_fixed(format: ExportFormat, source: bool) -> bool {
-    format.is_depth_fixed(source)
-}
-
-/// Whether `format` writes `space`: ProPhoto only where 16 bits can be
-/// (`source`: the stack has them, or it is adjusted).
-#[uniffi::export]
-pub fn export_space_available(space: ExportSpace, format: ExportFormat, source: bool) -> bool {
-    space.is_available(format, source)
-}
-
-/// The space written as `format`: Adobe RGB in place of a ProPhoto it
-/// can't write.
-#[uniffi::export]
-pub fn export_space_for_format(
-    space: ExportSpace,
-    format: ExportFormat,
-    source: bool,
-) -> ExportSpace {
-    space.for_format(format, source)
+/// What the Export sheet's choices write
+/// (`deptheos_app::library::export::options::ExportResolved`).
+#[uniffi::remote(Record)]
+pub struct ExportResolved {
+    /// The space is a choice: an adjusted camera RAW render's JPEG, PNG
+    /// or TIFF.
+    pub offers_spaces: bool,
+    /// The spaces the format can write, in the order offered.
+    pub spaces: Vec<ExportSpace>,
+    /// The space written: Adobe RGB in place of a ProPhoto it can't write.
+    pub space: ExportSpace,
+    /// The depth is not a choice: fixed by JPEG (8), DNG (16), 8-bit
+    /// frames unadjusted (8) or ProPhoto (16).
+    pub depth_fixed: bool,
+    /// The file is written with 16 bits.
+    pub sixteen_bit: bool,
 }
 
 /// Where an export of `stack` as `name` goes in `directory`: the name as a
@@ -411,10 +397,22 @@ impl StackResult {
             .await
     }
 
-    /// Whether an export as `format` picks its space: a camera RAW stack's
-    /// JPEG, PNG or TIFF, when `adjusted` ([`Self::export_adjusted`]).
-    pub fn export_offers_spaces(&self, format: ExportFormat, adjusted: bool) -> bool {
-        ExportSpace::offered(format, self.is_linear(), adjusted)
+    /// What the Export sheet's choices write for this stack, `adjusted` or
+    /// not ([`Self::export_adjusted`]): the depth, whether it is a choice,
+    /// and the space an adjusted camera RAW render picks.
+    pub fn export_resolved(
+        &self,
+        format: ExportFormat,
+        sixteen_bit: bool,
+        space: ExportSpace,
+        adjusted: bool,
+    ) -> ExportResolved {
+        let source = ExportSource {
+            linear: self.is_linear(),
+            sixteen_bit: self.stack.has_sixteen_bit(),
+            adjusted,
+        };
+        options::resolve(ExportAsked { format, sixteen_bit, space }, source)
     }
 
     /// The stacked frames' paths, in the order given.

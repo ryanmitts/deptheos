@@ -131,6 +131,7 @@ internal fun ExportButton(model: AppModel) {
 @Composable
 private fun Options(sheet: ExportSheetModel, words: Words) {
     val format = sheet.format
+    val resolved = sheet.resolved
     Text(
         stringResource(R.string.export_format),
         Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -151,17 +152,17 @@ private fun Options(sheet: ExportSheetModel, words: Words) {
     when (format) {
         ExportFormat.JPEG -> Quality(sheet, words)
         ExportFormat.PNG, ExportFormat.TIFF -> SwitchRow(
-            stringResource(R.string.export_sixteen_bit), null, sheet.sixteenWritten, enabled = !sheet.depthFixed,
+            stringResource(R.string.export_sixteen_bit), null, resolved.sixteenBit, enabled = !resolved.depthFixed,
             modifier = Modifier.testTag("export-16"),
         ) { sheet.pickSixteenBit(it) }
         ExportFormat.DNG -> SectionFooter(stringResource(R.string.export_dng_note))
     }
-    if (sheet.offersSpaces) {
+    if (resolved.offersSpaces) {
         ChoiceRow(
             stringResource(R.string.export_color),
             words.exportSpaceProphotoNote(),
-            sheet.spaces,
-            sheet.spaceWritten,
+            resolved.spaces,
+            resolved.space,
             modifier = Modifier.testTag("export-space"),
             // The engine's name for the space.
             label = { words.exportSpaceLabel(it) },

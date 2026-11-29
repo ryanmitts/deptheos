@@ -17,6 +17,7 @@ import uniffi.deptheos_ffi.BrushRanges
 import uniffi.deptheos_ffi.DisplayImage
 import uniffi.deptheos_ffi.ExportFormat
 import uniffi.deptheos_ffi.ExportPreferences
+import uniffi.deptheos_ffi.FolderMove
 import uniffi.deptheos_ffi.PaintCanvas
 import uniffi.deptheos_ffi.PaintLevel
 import uniffi.deptheos_ffi.PaintObserver
@@ -369,8 +370,49 @@ class PaintModel(private val app: AppModel) {
             paintLog.debug { "the photo changed under Retouch: left" }
             close(open)
             if (open.edits > 0) rewriteThumbnail(open.renderId)
+        } else if (open != null && now != null && now.result !== open.result) {
+            reopen(open, now)
         }
         askPaint(now, again = false)
+    }
+
+    /**
+     * The render retouched loaded again (its frames moved, `AppModel.relinked`):
+     * the session opens the new result, its undo kept, from the same frame
+     * where it is now, on the photo's picture until the tiles come.
+     */
+    private fun reopen(open: RetouchOpen, photo: Photo) {
+        val session = session ?: return
+        val frames = photo.result.frames()
+        val from = sourceFrame?.let { frame ->
+            if (frame in frames) frame else app.engine?.pathsNow(listOf(frame))?.firstOrNull()?.takeIf { it in frames }
+        }
+        // Closed first, as on leaving: the paint is saved, and the worker keeps its undo.
+        session.finish()
+        try {
+            session.open(photo.result, photo.render, from)
+        } catch (e: Exception) {
+            app.report(e)
+            close(open)
+            return
+        }
+        app.whileRetouching {
+            it.copy(
+                result = photo.result,
+                frames = frames,
+                hasFrameMap = photo.result.hasContribution(),
+                canvas = PaintCanvasState.Opening(photo.picture),
+                status = session.status()?.takeIf { status -> status.renderId == photo.render },
+                source = null,
+            )
+        }
+        open.source?.picture?.release()
+        stateLog.debug { "paint: reopened, canvas opening" }
+    }
+
+    /** Folders were relinked: every render's paint follows `moved`. */
+    fun relink(moved: List<FolderMove>) {
+        session?.relink(moved)
     }
 
     /** `photo`'s paint asked for, once a photo unless `again`; not while retouching. */

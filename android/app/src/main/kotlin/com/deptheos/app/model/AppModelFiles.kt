@@ -184,14 +184,39 @@ suspend fun AppModel.relocate(old: String, tree: Uri): Boolean {
 /**
  * The one place the app follows a relink (ADR-145), whatever made it:
  * `relocate`, `lease` or `keep`. The engine has already repointed the
- * Library's roots; the list follows `moved`, and the history is read
- * again.
+ * Library's roots; the list and every render's paint follow `moved`, the
+ * history is read again, and the render shown is reopened
+ * (`reopenShown`), since what is open holds its frames' old paths.
  */
 internal suspend fun AppModel.relinked(moved: List<FolderMove>) {
     if (moved.isEmpty()) return
     log.info { "following ${moved.size} folders moved" }
     setList(listFollow(working.list, moved))
+    paint.relink(moved)
     history.refresh()
+    reopenShown()
+}
+
+/**
+ * Reopen the render shown after its frames' folders moved: its open
+ * result keeps the old paths, so Retouch couldn't paint. Its own request
+ * (`Opening.Target.Result`), the picture shown kept until it lands;
+ * Retouch follows it (`PaintModel.photoChanged`). Nothing while anything
+ * else opens or runs: what lands then is read after the move.
+ */
+private suspend fun AppModel.reopenShown() {
+    val engine = engine ?: return
+    val shown = photo.shown ?: return
+    if (busy) return
+    val frames = (shown.result.frames() + shown.result.leftOut().map { it.path }).distinct()
+    if (engine.pathsNow(frames) == frames) return
+    log.info { "reopening the render shown: its frames moved" }
+    val request = beginOpening(Opening.Target.Result(shown.render))
+    try {
+        showPhoto(shown.render)
+    } finally {
+        endOpening(request)
+    }
 }
 
 /** The working version's list changed: kept for the next launch, and looked at again. */

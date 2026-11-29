@@ -212,13 +212,14 @@ class AppModel(internal val context: Context) {
                 val engine = Engine.start(AndroidFrameDecoder(), files.library.path, files.app.path, "en")
                 // Before the engine is ready, so no add takes a grant meanwhile.
                 releaseUnusedGrants(engine)
+                // Lasting: a launch the app leaves at once still reads its list.
+                val saved = Request.lasting().ask { engine.readWorking(it) }
+                // Ready once nothing left can fail the start; what follows reports its own errors.
                 setEngineState(EngineState.Ready(engine, engine.words()))
                 adjust.start(engine)
                 ProcessLifecycleOwner.get().lifecycle.addObserver(
                     LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) leftForeground(engine) },
                 )
-                // Lasting: a launch the app leaves at once still reads its list.
-                val saved = Request.lasting().ask { engine.readWorking(it) }
                 setWorking(saved)
                 history.refresh()
                 findRootsAgain()

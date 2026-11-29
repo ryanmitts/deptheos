@@ -513,18 +513,19 @@ final class AppModel {
             let engine = try await Engine.start(
                 decoder: AppleFrameDecoder(), historyDirectory: directory.path,
                 appDirectory: container.path, language: AppWords.language)
+            // Lasting: a launch the app leaves at once still reads its list.
+            let saved = try await Request.lasting().run { try await engine.readWorking(request: $0) }
+            // Ready once nothing left can fail the start, and the list set before the next await.
             engineState = .ready(engine, Bookmarks())
-            try? await Blocking.run(.background) { AppFiles.leaveRecentlyDeletedOutOfBackup(directory) }
             memoryPressure = MemoryPressure(
                 then: { [weak self] level in self?.shed(level) },
                 normal: { [weak self] in self?.memoryNormal() })
             startPaint(engine)
             startAdjust(engine)
-            // Lasting: a launch the app leaves at once still reads its list.
-            let saved = try await Request.lasting().run { try await engine.readWorking(request: $0) }
             (stackID, base) = (saved.stack, saved.base)
             if let kept = saved.settings { stackSettings.use(kept) }
             setList(saved.list, save: false)
+            try? await Blocking.run(.background) { AppFiles.leaveRecentlyDeletedOutOfBackup(directory) }
             await history.refresh()
             // Off the launch's way, so a slow share holds up nothing.
             Task { await findRootsAgain() }

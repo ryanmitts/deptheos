@@ -1,0 +1,7 @@
+# The Android engine carries a build id, which matches a crash's frames to
+# the unstripped library script/android-release.sh keeps.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,--build-id=sha1"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,--build-id=sha1"]

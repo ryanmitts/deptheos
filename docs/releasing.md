@@ -55,7 +55,10 @@ ones that ship. Tick each line as it passes.
       `BUILD_NUMBER=<the run's number> just android-release`. The workflow
       has no Android job; the run's number, the iOS build's in
       TestFlight, is past every earlier upload, which Play requires of a
-      `versionCode`. Upload its `.aab` to Play's internal testing track.
+      `versionCode`. Upload its `.aab` to Play's internal testing track,
+      and the `native-debug-symbols.zip` it keeps in
+      `~/DeptheosSymbols/android/<version>-<build>/` to that version in
+      the App bundle explorer. Keep the folder with the tag.
 
 ### 3. The device matrix
 
@@ -320,7 +323,11 @@ image and offset it falls in, and each image's load address. On macOS,
 address> <addresses>`; a `.ips` crash report symbolizes in Console with
 the dSYM beside it. On Windows, open the dump in WinDbg or Visual Studio
 with the tag's PDBs on the symbol path. Elsewhere, `llvm-symbolizer
---obj=<binary> <offsets>`. To make a crash to read, `docs/crash-testing.md`.
+--obj=<binary> <offsets>`. On Android, the engine in the release's
+`native-debug-symbols.zip` (`~/DeptheosSymbols/android/<version>-<build>/`,
+matched by its build id) symbolizes with `ndk-stack` or
+`llvm-symbolizer`, and its `mapping.txt` deobfuscates the Kotlin with
+R8's `retrace`. To make a crash to read, `docs/crash-testing.md`.
 
 Actions → Release → Run workflow builds the same files without a release
 (they are kept as workflow artifacts), for testing.

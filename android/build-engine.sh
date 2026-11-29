@@ -49,7 +49,8 @@ echo "==> cargo ndk ($PROFILE) for $ABIS"
 cargo ndk "${args[@]}" -P "$API_LEVEL" -o "$APP/jniLibs" \
     build --profile "$PROFILE" -p deptheos_ffi --lib
 # The copies lose their debug info (a dev build's is most of its size); the
-# target folder keeps it, for symbolizing a crash.
+# target folder keeps it, for symbolizing a crash (script/android-release.sh
+# keeps a release's).
 bin="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1)"
 find "$APP/jniLibs" -name '*.so' -exec "$bin/llvm-strip" --strip-debug {} +
 

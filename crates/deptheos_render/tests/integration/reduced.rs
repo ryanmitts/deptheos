@@ -74,7 +74,7 @@ fn at_full_size_the_reduced_copy_draws_as_the_source() {
     let Some(ctx) = GpuContext::new_or_skip() else { return };
     let [w, h] = [300u32, 200];
     let pixels: Vec<u16> =
-        (0..w * h * 3).map(|i| ((i * 2_654_435_761u32) >> 16) as u16 | 0x0400).collect();
+        (0..w * h * 3).map(|i| (i.wrapping_mul(2_654_435_761) >> 16) as u16 | 0x0400).collect();
     let source = upload(&ctx, [w, h], pixels);
     let pipeline = DngRenderPipeline::new(&ctx);
     let adjustments = Adjustments { exposure: 0.6, contrast: 30.0, ..Adjustments::NEUTRAL };

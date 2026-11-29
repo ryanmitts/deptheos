@@ -356,25 +356,23 @@ pub(crate) fn post_titled(
     if let Some(title) = title {
         notice = notice.title(title);
     }
-    let buttons = (!actions.is_empty()).then(|| {
-        move |cx: &mut gpui::Context<Notification>| {
-            h_flex().mt_2().gap_2().flex_wrap().children(actions.iter().enumerate().map(
-                |(ix, action)| {
-                    let run = action.run.clone();
-                    let button = Button::new(("notice-action", ix))
-                        .label(action.label.clone())
-                        .small()
-                        .on_click(cx.listener(move |notice, _, window, cx| {
-                            notice.dismiss(window, cx);
-                            // After this click's update, so the action may
-                            // close or post notices itself.
-                            let run = run.clone();
-                            window.defer(cx, move |window, cx| run(window, cx));
-                        }));
-                    div().debug_selector(move || format!("notice-action-{ix}")).child(button)
-                },
-            ))
-        }
+    let buttons = (!actions.is_empty()).then_some(move |cx: &mut gpui::Context<Notification>| {
+        h_flex().mt_2().gap_2().flex_wrap().children(actions.iter().enumerate().map(
+            |(ix, action)| {
+                let run = action.run.clone();
+                let button = Button::new(("notice-action", ix))
+                    .label(action.label.clone())
+                    .small()
+                    .on_click(cx.listener(move |notice, _, window, cx| {
+                        notice.dismiss(window, cx);
+                        // After this click's update, so the action may
+                        // close or post notices itself.
+                        let run = run.clone();
+                        window.defer(cx, move |window, cx| run(window, cx));
+                    }));
+                div().debug_selector(move || format!("notice-action-{ix}")).child(button)
+            },
+        ))
     });
     if kind != Kind::Info {
         notice = notice.message(text);

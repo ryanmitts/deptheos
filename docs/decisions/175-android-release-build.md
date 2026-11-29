@@ -12,7 +12,7 @@ The engine is most of the app's code and all of its speed. The debug build compi
 
 ## Decision
 
-- **Play App Signing, with an upload key** made for the purpose: RSA 4096, alias `upload`, in `~/DeptheosKeys/android-upload.jks`, its passwords in `android-upload.properties` beside it, neither in the repository. `-Pdeptheos.signing=FILE` names another properties file. Without one, a release builds unsigned.
+- **Play App Signing, with an upload key** made for the purpose: RSA 4096, alias `upload`, in `~/DeptheosKeys/android-upload.jks`, its passwords in `android-upload.properties` beside it, neither in the repository. `-Pdeptheos.signing=FILE` names another properties file. Without one, `bundleRelease` refuses to run, and a release APK builds unsigned with a warning.
 - **The release build carries the engine's release profile**: `android/app/build.gradle.kts` runs `android/build-engine.sh` with `PROFILE=release` before a release and `dev` before a debug build.
 - **R8 shrinks the release**, code and resources, with JNA and the generated bindings kept whole (`android/app/proguard-rules.pro`).
 - **The release ships only libraries the notices list** (`licenses/android-libraries.txt`, ADR-134).

@@ -51,7 +51,8 @@ android {
     // The upload key, kept outside the repository (ADR-175): a properties
     // file with storeFile, storePassword, keyAlias and keyPassword, named
     // by -Pdeptheos.signing or at ~/DeptheosKeys/android-upload.properties.
-    // Without it a release is built unsigned.
+    // Without it the bundle Play takes is refused and a release APK is built
+    // unsigned, with a warning.
     val upload = File(
         providers.gradleProperty("deptheos.signing").orNull
             ?: "${System.getProperty("user.home")}/DeptheosKeys/android-upload.properties",
@@ -63,6 +64,14 @@ android {
             storePassword = key.getProperty("storePassword")
             keyAlias = key.getProperty("keyAlias")
             keyPassword = key.getProperty("keyPassword")
+        }
+    } else {
+        val asked = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+        if ("bundleRelease" in asked) {
+            throw GradleException("no upload key at $upload: the bundle would be unsigned (ADR-175)")
+        }
+        if (asked.any { it.endsWith("Release") }) {
+            logger.error("warning: no upload key at $upload: the release is built unsigned (ADR-175)")
         }
     }
 

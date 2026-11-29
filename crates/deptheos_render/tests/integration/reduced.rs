@@ -99,3 +99,17 @@ fn at_full_size_the_reduced_copy_draws_as_the_source() {
         assert!(*worst <= 257 && mean < 8.0, "{kind}: {worst} codes apart, {mean:.2} on average");
     }
 }
+
+/// A failed readback of the response ramp leaves its fault for the
+/// caller's check rather than panicking.
+#[test]
+fn a_failed_read_of_the_ramp_is_left_for_the_check() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let pipeline = DngRenderPipeline::new(&ctx);
+    let raw = RenderParams::srgb_identity();
+    let constants =
+        *resolve_adjusted(Color::Linear(&raw), &Adjustments::NEUTRAL, OutputSpace::Srgb);
+    drop(crate::local_tone::bad_texture(&ctx));
+    drop(pipeline.encoding(&ctx, &constants));
+    assert!(ctx.check().is_err());
+}

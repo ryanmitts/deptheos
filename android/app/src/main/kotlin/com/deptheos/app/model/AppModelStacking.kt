@@ -10,6 +10,7 @@ import uniffi.deptheos_ffi.EngineException
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.RenderMade
 import uniffi.deptheos_ffi.Request
+import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.WorkingInfo
 import uniffi.deptheos_ffi.listAdd
 import uniffi.deptheos_ffi.newStackId
@@ -127,41 +128,64 @@ fun AppModel.stack() {
             return@launch
         }
         (running as? Running.Stacking)?.stack?.let { setStack(it.copy(stage = StackingState.Stage.Saving(made))) }
-        // A Library write is never canceled (ADR-143).
-        val render = withContext(NonCancellable) {
-            try {
-                engine.saveRender(listed, made, stack, RenderMade.Stacked(base))
-            } catch (e: Exception) {
-                error = ErrorMessage(string(R.string.stack_didnt_finish), message(e))
-                null
-            }
+        keep(made, listed, stack, base)
+    }
+}
+
+/**
+ * Keep `made`, shown as saving, as stack `stack`'s next render after
+ * `base`, `listed` as its list, and show it; said if it couldn't be kept.
+ */
+internal suspend fun AppModel.keep(made: StackResult, listed: List<String>, stack: String, base: String?): Boolean {
+    val engine = engine ?: return false
+    // A Library write is never canceled (ADR-143).
+    val render = withContext(NonCancellable) {
+        try {
+            engine.saveRender(listed, made, stack, RenderMade.Stacked(base))
+        } catch (e: Exception) {
+            error = ErrorMessage(string(R.string.stack_didnt_finish), message(e))
+            null
         }
-        if (render == null) {
-            made.destroy()
-            setRunning(Running.Idle)
-            return@launch
-        }
-        val left = made.notice()
-        history.saved(render)
-        if (render.stack == working.stack) {
-            setWorking(working.copy(base = render.id))
-            keepWorking()
-            // Landing here, the new render replaces any load on its way.
-            val picture = picture(made)
-            if (picture != null) {
-                setPhoto(Latest.Loaded(Photo(photoLoads.ticket(), render.id, made, picture)))
-            } else {
-                made.destroy()
-            }
+    }
+    if (render == null) {
+        made.destroy()
+        setRunning(Running.Idle)
+        return false
+    }
+    val left = made.notice()
+    history.saved(render)
+    if (render.stack == working.stack) {
+        setWorking(working.copy(base = render.id))
+        keepWorking()
+        // Landing here, the new render replaces any load on its way.
+        val picture = picture(made)
+        if (picture != null) {
+            setPhoto(Latest.Loaded(Photo(photoLoads.ticket(), render.id, made, picture)))
         } else {
             made.destroy()
         }
-        stateLog.debug { "stack: ended, kept" }
-        setRunning(Running.Idle)
-        // Frames left out, said over the photo, its controls shown.
-        notice = left
-        if (left != null) showControls()
+    } else {
+        made.destroy()
     }
+    stateLog.debug { "stack: ended, kept" }
+    setRunning(Running.Idle)
+    // Frames left out, said over the photo, its controls shown.
+    notice = left
+    if (left != null) showControls()
+    return true
+}
+
+/**
+ * Keep a burst's live stack (ADR-176) as the first render of the stack
+ * `openCapture` just opened on it.
+ */
+internal suspend fun AppModel.keepLiveStack(made: StackResult) {
+    chooseMethod(Method.PYRAMID)
+    setPanel(Panel.Closed)
+    notice = null
+    keepWorking()
+    setRunning(Running.Stacking(StackingState(Request.lasting(), StackingState.Stage.Saving(made))))
+    keep(made, rows.flatMap { it.files }, working.stack, working.base)
 }
 
 /** Stop the stack running, and its batch; what it made before it stops is kept. */

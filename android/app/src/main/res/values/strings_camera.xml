@@ -93,6 +93,30 @@
     <string name="camera_stack_with">Stack With</string>
     <!-- The camera screen's stack menu label. %1$s: the photo size and format ("12 MP RAW"); %2$s: the method ("Pyramid"). -->
     <string name="camera_stack_label">%1$s · %2$s</string>
+    <!-- The camera's stack menu label while Live Stack is on. %1$s is the stacking method (Pyramid). -->
+    <string name="camera_stack_live">%1$s, live</string>
+    <!-- A switch in the camera's stack menu: the burst is stacked while it is shot. A name, capitalized. -->
+    <string name="camera_live_stack">Live Stack</string>
+    <!-- Heading in the camera's stack menu over the choices of where the stack so far shows while a burst is stacked as it is shot. -->
+    <string name="camera_live_shown">Stack Preview While Shooting</string>
+    <!-- A choice under Stack Preview While Shooting: the stack so far is a small picture over the viewfinder. -->
+    <string name="camera_live_shown_corner">Small, in the Corner</string>
+    <!-- A choice under Stack Preview While Shooting: the stack so far fills the screen and the viewfinder is the small picture. -->
+    <string name="camera_live_shown_large">Large, Viewfinder in the Corner</string>
+    <!-- A choice under Stack Preview While Shooting: the stack so far isn't shown while shooting. -->
+    <string name="camera_live_shown_off">Off</string>
+    <!-- Camera status pill after a burst that is stacked as it is shot, while its last frames are stacked. %1$d is the frames stacked so far, %2$d how many the burst has. -->
+    <string name="camera_status_stacking">Stacking %1$d of %2$d</string>
+    <!-- Camera status pill while a burst stacked as it was shot is finished and saved. -->
+    <string name="camera_status_finishing">Finishing</string>
+    <!-- Under the camera's small picture of a burst being stacked as it is shot. %1$d is the frames stacked so far, %2$d the frames shot so far. -->
+    <string name="camera_live_count">Stacked %1$d of %2$d</string>
+    <!-- TalkBack label of the camera's small picture of a burst being stacked as it is shot. -->
+    <string name="camera_live_stack_so_far">Stack so far</string>
+    <!-- TalkBack label of the camera's small picture while the stack so far fills the screen: the camera's live picture. -->
+    <string name="camera_live_viewfinder">Viewfinder</string>
+    <!-- TalkBack's action on the camera's small picture while a burst is stacked as it is shot. -->
+    <string name="camera_live_swap">swap it with the large picture</string>
 
     <!-- Hint on the camera screen while a bracket counts down or is taken. -->
     <string name="camera_hint_cancel">Tap the shutter to cancel.</string>

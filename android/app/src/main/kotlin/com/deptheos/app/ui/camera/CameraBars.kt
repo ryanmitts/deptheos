@@ -62,6 +62,7 @@ import com.deptheos.app.R
 import com.deptheos.app.camera.CameraChoices
 import com.deptheos.app.camera.CaptureMode
 import com.deptheos.app.camera.Exposure
+import com.deptheos.app.camera.LiveStackShown
 import com.deptheos.app.camera.PhotoFormat
 import com.deptheos.app.camera.PhotoResolution
 import com.deptheos.app.camera.SessionState
@@ -69,6 +70,7 @@ import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.BracketEnd
 import com.deptheos.app.model.CameraModel
 import com.deptheos.app.model.CameraPhase
+import com.deptheos.app.model.LiveStack
 import com.deptheos.app.model.Metering
 import com.deptheos.app.model.Method
 import com.deptheos.app.model.closeCamera
@@ -360,7 +362,11 @@ private fun status(camera: CameraModel): String {
             phase.frames == 0 -> stringResource(R.string.camera_status_no_frames)
             else -> pluralStringResource(R.plurals.camera_frames_count, phase.frames, phase.frames)
         }
-        is CameraPhase.Saving -> pluralStringResource(R.plurals.camera_status_saving, phase.frames, phase.frames)
+        is CameraPhase.Saving -> when (val live = camera.live?.state) {
+            is LiveStack.State.Stacking -> stringResource(R.string.camera_status_stacking, live.taken, phase.frames)
+            LiveStack.State.Finishing, LiveStack.State.Ended -> stringResource(R.string.camera_status_finishing)
+            null -> pluralStringResource(R.plurals.camera_status_saving, phase.frames, phase.frames)
+        }
         CameraPhase.Denied, is CameraPhase.Failed -> stringResource(R.string.camera_status_unavailable)
     }
 }
@@ -470,15 +476,20 @@ private fun StackMenu(camera: CameraModel) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                stringResource(R.string.camera_stack_label, size, stringResource(methodLabel(method))),
+                stringResource(
+                    R.string.camera_stack_label,
+                    size,
+                    stringResource(methodLabel(method)).let { if (camera.choices.stacksLive) stringResource(R.string.camera_stack_live, it) else it },
+                ),
                 color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (camera.choices.mode == CaptureMode.SWEEP) {
                 Heading(stringResource(R.string.camera_burst_rate))
-                for (rate in CameraChoices.RATES) {
-                    Choice(if (rate == 0) stringResource(R.string.camera_rate_max) else stringResource(R.string.camera_rate, rate), camera.choices.framesPerSecond == rate) {
+                // Only the rates a sweep can take as it is set now.
+                for (rate in camera.offeredRates) {
+                    Choice(if (rate == 0) stringResource(R.string.camera_rate_max) else stringResource(R.string.camera_rate, rate), (camera.sweepRate ?: 0) == rate) {
                         open = false
                         camera.setFramesPerSecond(rate)
                     }
@@ -513,6 +524,22 @@ private fun StackMenu(camera: CameraModel) {
                 Choice(stringResource(methodLabel(m)), method == m) {
                     open = false
                     camera.setMethod(m)
+                }
+            }
+            if (method == Method.PYRAMID) {
+                HorizontalDivider()
+                Choice(stringResource(R.string.camera_live_stack), camera.choices.liveStack) {
+                    open = false
+                    camera.setLiveStack(!camera.choices.liveStack)
+                }
+                if (camera.choices.liveStack) {
+                    Heading(stringResource(R.string.camera_live_shown))
+                    for (shown in LiveStackShown.entries) {
+                        Choice(stringResource(shown.label), camera.choices.liveStackShown == shown) {
+                            open = false
+                            camera.setLiveStackShown(shown)
+                        }
+                    }
                 }
             }
         }

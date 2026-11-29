@@ -76,6 +76,8 @@ class CameraPreferences(context: Context) {
         val peaking = booleanPreferencesKey("CameraPeaking")
         val torch = floatPreferencesKey("CameraTorchLevel")
         val method = stringPreferencesKey("CaptureAlgorithm")
+        val live = booleanPreferencesKey("CameraLiveStack")
+        val liveShown = stringPreferencesKey("CameraLiveStackShown")
     }
 
     private fun read(from: Preferences): CameraChoices {
@@ -93,6 +95,8 @@ class CameraPreferences(context: Context) {
             peaking = from[Key.peaking] ?: d.peaking,
             torchLevel = from[Key.torch]?.takeIf { it in CameraChoices.TORCH_LEVELS } ?: d.torchLevel,
             method = from[Key.method]?.let(::storedMethod) ?: d.method,
+            liveStack = from[Key.live] ?: d.liveStack,
+            liveStackShown = LiveStackShown.entries.firstOrNull { it.stored == from[Key.liveShown] } ?: d.liveStackShown,
         )
     }
 
@@ -109,6 +113,8 @@ class CameraPreferences(context: Context) {
         to[Key.peaking] = from.peaking
         to[Key.torch] = from.torchLevel
         to[Key.method] = from.method.lowercase()
+        to[Key.live] = from.liveStack
+        to[Key.liveShown] = from.liveStackShown.stored
     }
 
     /** iOS keeps "pyramid", "depth" or "wavelet". */

@@ -22,9 +22,11 @@ import com.deptheos.app.camera.CameraChoices
 import com.deptheos.app.camera.CameraController
 import com.deptheos.app.camera.CameraPreferences
 import com.deptheos.app.camera.CaptureMode
+import com.deptheos.app.camera.LiveStackShown
 import com.deptheos.app.camera.PhotoFormat
 import com.deptheos.app.camera.PhotoResolution
 import com.deptheos.app.camera.SessionState
+import com.deptheos.app.camera.MAX_FRAMES
 import com.deptheos.app.camera.SPACE_RESERVE
 import com.deptheos.app.camera.beginBurst
 import com.deptheos.app.camera.cancelBurst
@@ -43,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Request
+import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.WorkingInfo
 import uniffi.deptheos_ffi.listAdd
 import uniffi.deptheos_ffi.listRows
@@ -167,6 +170,16 @@ class CameraModel internal constructor(private val model: AppModel) {
     /** Counts a bracket's exposures, each a blink of the picture. A sweep's would flash many times a second, so its count says it instead. */
     var blinks by mutableIntStateOf(0)
         private set
+    /**
+     * The burst being stacked as it is shot, if one is (ADR-176). Changed
+     * only by `beginLive`, `finishLive` and `cancelLive`.
+     */
+    private val liveState = mutableStateOf<LiveStack?>(null)
+    val live: LiveStack? get() = liveState.value
+    /** The stack so far has the viewfinder's place and the camera's picture the inset's; as chosen when the burst began, then swapped by a tap. */
+    var stackLarge by mutableStateOf(false)
+        private set
+
     /** The device's tilt as last sensed, clockwise from its natural way up to a quarter turn; `null` until sensed (the phone flat since the camera opened). */
     private var tilt: Int? = null
 
@@ -187,6 +200,8 @@ class CameraModel internal constructor(private val model: AppModel) {
     private val away = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
             cancelCountdown()
+            // Its burst is cut short with the camera, and stacked after.
+            live?.cancel()
             controller.pause()
         }
 
@@ -265,6 +280,7 @@ class CameraModel internal constructor(private val model: AppModel) {
         if (phase == CameraPhase.Closed) return
         (phase as? CameraPhase.Counting)?.job?.cancel()
         setPhase(CameraPhase.Closed)
+        cancelLive()
         orientation.disable()
         ProcessLifecycleOwner.get().lifecycle.removeObserver(away)
         controller.onSessionChange = null
@@ -344,12 +360,12 @@ class CameraModel internal constructor(private val model: AppModel) {
                 discard(folder)
                 return@launch
             }
-            controller.beginBurst(
-                folder,
-                deviceDegrees,
-                c.framesPerSecond.takeIf { it > 0 },
-                if (c.mode == CaptureMode.BRACKET) c.bracketPositions else null,
-            ) { result -> model.launch { finished(result, folder, c) } }
+            val bracket = if (c.mode == CaptureMode.BRACKET) c.bracketPositions else null
+            // Stacked as it is shot: each frame goes to the stack once written.
+            val stacking = if (c.stacksLive) beginLive(bracket?.size ?: MAX_FRAMES) else null
+            controller.beginBurst(folder, deviceDegrees, sweepRate, bracket, stacking?.let { { file -> it.push(file) } }) { result ->
+                model.launch { finished(result, folder, c) }
+            }
             if (letGo) controller.endBurst()
         }
     }
@@ -379,12 +395,14 @@ class CameraModel internal constructor(private val model: AppModel) {
         val error = result.exceptionOrNull()
         when {
             outcome != null && canceled -> {
+                cancelLive()
                 discard(folder)
                 setPhase(CameraPhase.Ready)
             }
             outcome is BurstOutcome.Partial -> setPhase(CameraPhase.Partial(folder, outcome.taken, outcome.planned, outcome.why))
             outcome == BurstOutcome.Complete && taken.mode == CaptureMode.SWEEP && Blocking.run { folder.list()?.size ?: 0 } < 2 -> {
                 // A tap where a hold was meant: nothing to stack; the hint says how.
+                cancelLive()
                 discard(folder)
                 setPhase(CameraPhase.Ready)
             }
@@ -393,10 +411,12 @@ class CameraModel internal constructor(private val model: AppModel) {
                 openCapture(folder, frames, taken)
             }
             error is BurstError.Interrupted || error is BurstError.Busy || error is BurstError.Canceled -> {
+                cancelLive()
                 discard(folder)
                 setPhase(CameraPhase.Ready)
             }
             else -> {
+                cancelLive()
                 discard(folder)
                 setPhase(CameraPhase.Declined(notSaved((error as? BurstError)?.text(model.context) ?: error?.message ?: "")))
             }
@@ -413,6 +433,7 @@ class CameraModel internal constructor(private val model: AppModel) {
     /** Partial's Discard. */
     fun discardPartial() {
         val now = phase as? CameraPhase.Partial ?: return
+        cancelLive()
         discard(now.folder)
         setPhase(CameraPhase.Ready)
     }
@@ -440,18 +461,98 @@ class CameraModel internal constructor(private val model: AppModel) {
         if (phase is CameraPhase.Declined) setPhase(CameraPhase.Ready)
     }
 
-    /** The burst of `frames` as a new stack, stacked with the method chosen; the camera closes on it. */
+    /**
+     * The burst of `frames` as a new stack; the camera closes on it: on
+     * its render if the burst was stacked as it was shot, once its last
+     * frames are in, else stacked now with the method chosen.
+     */
     private suspend fun openCapture(folder: File, frames: Int, taken: CameraChoices) {
-        when (val opened = model.openCapture(folder)) {
+        val made = finishLive()
+        if (phase == CameraPhase.Closed) {
+            made?.destroy()
+            return
+        }
+        val opened = model.openCapture(folder)
+        if (opened != CaptureOpen.Opened) made?.destroy()
+        when (opened) {
             CaptureOpen.Opened -> {
                 model.closeCamera()
-                model.stackCapture(Method.valueOf(taken.method))
+                if (made != null) model.keepLiveStack(made) else model.stackCapture(Method.valueOf(taken.method))
             }
             is CaptureOpen.Kept -> setPhase(CameraPhase.Kept(folder, frames, opened.text))
             is CaptureOpen.Declined -> setPhase(CameraPhase.Declined(opened.message))
             CaptureOpen.Failed -> setPhase(CameraPhase.Ready)
         }
     }
+
+    // ------------------------------------------------------------ the live stack
+
+    /** Start stacking the burst about to be shot, of at most `most` frames; none while the engine is down or the app busy, and the burst is stacked after. */
+    private fun beginLive(most: Int): LiveStack? {
+        val engine = model.engine ?: return null
+        if (model.busy || live != null) return null
+        val settings = model.settings.copy(algorithm = model.methodValues.of(Method.PYRAMID))
+        captureLog.info { "live stack: begun for at most $most frames" }
+        stackLarge = choices.liveStackShown == LiveStackShown.LARGE
+        return LiveStack(model, engine, most, settings, model.preferences.alignment).also { setLive(it) }
+    }
+
+    private fun setLive(to: LiveStack?) {
+        if ((live == null) != (to == null)) stateLog.debug { "live stack: ${if (to == null) "let go" else "begun"}" }
+        liveState.value = to
+    }
+
+    /** Stop the live stack and let it go: its burst was discarded, or is stacked after. */
+    private fun cancelLive() {
+        live?.cancel()
+        setLive(null)
+    }
+
+    /** The burst has ended: its live stack once its last frame is in; `null` when there was none or it wasn't made. */
+    private suspend fun finishLive(): StackResult? {
+        val now = live ?: return null
+        val made = now.finish()
+        if (live === now) setLive(null)
+        val took = (System.nanoTime() - now.started) / 1e9
+        return made.fold(
+            { stack ->
+                captureLog.info { "live stack: made of ${stack.frames().size} frames, ${"%.1f".format(took)} s after it began" }
+                stack
+            },
+            { e ->
+                captureLog.info { "live stack: not made (${model.message(e)}); the burst is stacked after" }
+                null
+            },
+        )
+    }
+
+    /** The stack so far, where it shows while a burst is stacked as it is shot. */
+    val livePicture: android.graphics.Bitmap?
+        get() = if (choices.liveStackShown == LiveStackShown.HIDDEN) null else live?.preview
+
+    /** A tap on the small picture swaps it with the large one. */
+    fun swapLive() {
+        if (livePicture != null) stackLarge = !stackLarge
+    }
+
+    /** The most frames a second a sweep takes as it is set now, while it would be stacked as it is shot; `null` otherwise. */
+    val liveSweepRate: Int?
+        get() = if (choices.stacksLive) CameraChoices.liveRate(shownFormat, shownResolution) else null
+
+    /** Frames a second a sweep takes as it is set now: the rate chosen, within `liveSweepRate`; `null` is as fast as the camera can. */
+    val sweepRate: Int?
+        get() {
+            val chosen = choices.framesPerSecond.takeIf { it > 0 }
+            val most = liveSweepRate ?: return chosen
+            return minOf(chosen ?: most, most)
+        }
+
+    /** The Burst Rate menu's rates: those a sweep can take as it is set now. */
+    val offeredRates: List<Int>
+        get() {
+            val most = liveSweepRate ?: return CameraChoices.RATES
+            return CameraChoices.RATES.filter { it in 1..most }.ifEmpty { listOf(most) }
+        }
 
     private fun discard(folder: File) {
         model.launch { Blocking.run(urgent = false) { folder.deleteRecursively() } }
@@ -503,6 +604,8 @@ class CameraModel internal constructor(private val model: AppModel) {
     fun setFormat(format: PhotoFormat) = change(choices.copy(format = format))
     fun setResolution(resolution: PhotoResolution) = change(choices.copy(resolution = resolution))
     fun setMethod(method: Method) = change(choices.copy(method = method.name))
+    fun setLiveStack(on: Boolean) = change(choices.copy(liveStack = on))
+    fun setLiveStackShown(shown: LiveStackShown) = change(choices.copy(liveStackShown = shown))
     fun setLens(id: String) = change(choices.copy(lens = id))
     fun setPeaking(on: Boolean) = change(choices.copy(peaking = on))
 

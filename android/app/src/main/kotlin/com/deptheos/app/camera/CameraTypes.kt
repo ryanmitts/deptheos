@@ -26,6 +26,15 @@ enum class PhotoFormat(val stored: String, @StringRes val label: Int, val extens
     RAW("raw", R.string.camera_format_raw, "dng"),
 }
 
+/** Where the stack so far shows while a burst is stacked as it is shot (ADR-176). `stored` never changes. */
+enum class LiveStackShown(val stored: String, @StringRes val label: Int) {
+    /** Small, in a corner of the viewfinder. */
+    CORNER("corner", R.string.camera_live_shown_corner),
+    /** In the viewfinder's place, the camera's picture small in the corner. */
+    LARGE("large", R.string.camera_live_shown_large),
+    HIDDEN("hidden", R.string.camera_live_shown_off),
+}
+
 /** A photo size, as the menu names it: about 12 MP, or the largest where it is 40 MP or more. */
 enum class PhotoResolution(val stored: Int) {
     TWELVE(12), LARGEST(48),
@@ -120,6 +129,10 @@ data class CameraChoices(
     val torchLevel: Float = 1f,
     /** The method a burst is stacked with, as `Method.name`. */
     val method: String = "PYRAMID",
+    /** Stack a burst as it is shot, where the method is Pyramid (ADR-176). */
+    val liveStack: Boolean = false,
+    /** Chosen before the burst, so nothing need be touched while shooting. */
+    val liveStackShown: LiveStackShown = LiveStackShown.CORNER,
 ) {
     /**
      * Nearest first. A step past the farthest is dropped, so a bracket can be
@@ -132,8 +145,22 @@ data class CameraChoices(
     /** Where the lens rests between bursts: Bracket at its first frame's focus, a sweep at closest focus. */
     val restLens: Float get() = if (mode == CaptureMode.BRACKET) bracketNear else 0f
 
+    /** A burst would be stacked as it is shot. */
+    val stacksLive: Boolean get() = liveStack && method == "PYRAMID"
+
     companion object {
         val RATES = listOf(5, 10, 15, 0)
+
+        /**
+         * The most frames a second a sweep takes while it is stacked as it
+         * is shot, the rate its frames stack at: slower, a hand-held sweep
+         * moves too far between frames for them to align.
+         */
+        fun liveRate(format: PhotoFormat, resolution: PhotoResolution): Int = when {
+            format == PhotoFormat.RAW -> 5
+            resolution == PhotoResolution.TWELVE -> 10
+            else -> 5
+        }
         val BRACKET_COUNTS = listOf(5, 10, 15, 20)
         val DELAYS = listOf(0, 2, 5)
         val TORCH_LEVELS = listOf(0.25f, 0.5f, 1f)

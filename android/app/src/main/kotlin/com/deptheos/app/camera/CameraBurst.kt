@@ -132,6 +132,8 @@ internal class Burst(
     val format: PhotoFormat,
     val size: Size,
     val zeroShutterLag: Boolean,
+    /** Given each frame's file once written, in the order shot. */
+    val onFrame: ((File) -> Unit)?,
     val completion: (Result<BurstOutcome>) -> Unit,
 ) {
     sealed interface Kind {
@@ -157,6 +159,10 @@ internal class Burst(
     var numbered = 0
     /** Frames on disk. */
     var written = 0
+    /** Frames written, or not (`null`), that `onFrame` hasn't been given: by number, as writes end in any order. */
+    val unfed = mutableMapOf<Int, File?>()
+    /** The last number `onFrame` was given, or passed over. */
+    var fed = 0
     var failedInRow = 0
     var retakes = 0
     var missed = 0
@@ -220,14 +226,16 @@ internal fun CameraController.setBurst(to: BurstState) {
 /**
  * Start a burst into `folder`, until `endBurst` (or `MAX_FRAMES`); with
  * `bracket` (lens positions, near to far) one photo per position, ending
- * itself. `completion` runs once every frame is on disk. Fails with
- * `Busy` during another and `Interrupted` while not running.
+ * itself. `completion` runs once every frame is on disk. `onFrame` gets
+ * each frame's file once written, in the order shot. Fails with `Busy`
+ * during another and `Interrupted` while not running.
  */
 fun CameraController.beginBurst(
     folder: File,
     deviceDegrees: Int,
     framesPerSecond: Int?,
     bracket: List<Float>?,
+    onFrame: ((File) -> Unit)? = null,
     completion: (Result<BurstOutcome>) -> Unit,
 ) {
     val chosen = unit
@@ -245,7 +253,7 @@ fun CameraController.beginBurst(
     burstsBegun += 1
     val burst = Burst(
         burstsBegun, kind, folder, (chosen.sensorOrientation + deviceDegrees) % 360, stillFormat, stillSize,
-        zeroShutterLag = bracket == null && zeroShutterLagWanted && chosen.zeroShutterLag, completion,
+        zeroShutterLag = bracket == null && zeroShutterLagWanted && chosen.zeroShutterLag, onFrame, completion,
     )
     setBurst(BurstState.Metering(burst, letGo = false))
     cameraLog.info {
@@ -551,7 +559,8 @@ private fun CameraController.landed(burst: Burst, id: Long, image: Image, result
     if (burst.numbered == 1) cameraLog.info { "first photo ${image.width}×${image.height} (asked for ${burst.size.width}×${burst.size.height})" }
     if (burst.firstExposure == null) burst.firstExposure = timestamp
     burst.lastExposure = timestamp
-    val file = File(burst.folder, "IMG_%04d.%s".format(burst.numbered, burst.format.extension))
+    val number = burst.numbered
+    val file = File(burst.folder, "IMG_%04d.%s".format(number, burst.format.extension))
     val raw = burst.format == PhotoFormat.RAW
     // A processed photo's bytes are copied out at once, so the reader has its image back.
     val bytes = if (raw) {
@@ -602,7 +611,7 @@ private fun CameraController.landed(burst: Burst, id: Long, image: Image, result
         } catch (e: Exception) {
             Result.failure(e)
         }
-        frameWritten(burst, id, written)
+        frameWritten(burst, id, number, file, written)
     }
     captureFinished(burst, id)
 }
@@ -612,8 +621,14 @@ private fun CameraController.landed(burst: Burst, id: Long, image: Image, result
  * short, as free space below `SPACE_RESERVE` does. A bracket step goes on
  * once its photo has both landed and been written.
  */
-private fun CameraController.frameWritten(burst: Burst, id: Long, written: Result<Long?>) {
+private fun CameraController.frameWritten(burst: Burst, id: Long, number: Int, file: File, written: Result<Long?>) {
     burst.writing -= id
+    // Handed on in the order shot, a frame not written passed over.
+    burst.unfed[number] = file.takeIf { written.isSuccess }
+    while (burst.unfed.containsKey(burst.fed + 1)) {
+        burst.fed += 1
+        burst.unfed.remove(burst.fed)?.let { burst.onFrame?.invoke(it) }
+    }
     if (burst.writing.isEmpty()) closeRetired()
     val running = burstState.burst === burst
     written.onSuccess { free ->

@@ -104,7 +104,7 @@ sequenceDiagram
   wavelet) → `finalize` → `CompletedStack` → `History::save`, every app's
   one save: `History::encode_render` on the pool → `History::save_encoded`
   on the store thread.
-- Live stack (the iOS camera, ADR-176): `LiveFeed::push` per frame written
+- Live stack (the phones' cameras, ADR-176): `LiveFeed::push` per frame written
   → `Engine::live_stack` → `StackingSession::run_live`
   (`FramePrefetcher::push` → `Aligner::align_prepared` →
   `Stacker::accumulate` → `Stacker::collapse_small`, the stack so far) →

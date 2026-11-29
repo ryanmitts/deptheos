@@ -19,6 +19,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -59,6 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -97,6 +107,7 @@ import com.deptheos.app.camera.SessionState
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.CameraModel
 import com.deptheos.app.model.CameraPhase
+import com.deptheos.app.model.LiveStack
 import com.deptheos.app.model.Metering
 import com.deptheos.app.model.closeCamera
 import com.deptheos.app.model.stateLog
@@ -256,7 +267,8 @@ private fun Controls(model: AppModel, camera: CameraModel, layout: CameraLayout,
     when (layout) {
         is CameraLayout.Overlaid -> Box(Modifier.fillMaxSize()) {
             val picture = if (layout.pinned == null) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(layout.pinned)
-            Viewfinder(camera, aspect, rotation, starting, picture)
+            // A pinned picture's top is under the top bar: the inset keeps to its bottom.
+            Viewfinder(camera, aspect, rotation, starting, picture, insetAtTop = layout.pinned == null)
             Column(Modifier.fillMaxSize().padding(CameraLayout.EDGE)) {
                 TopBar(model, camera)
                 Spacer(Modifier.weight(1f))
@@ -265,7 +277,7 @@ private fun Controls(model: AppModel, camera: CameraModel, layout: CameraLayout,
         }
         is CameraLayout.Below -> Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().heightIn(max = layout.picture).weight(1f)) {
-                Viewfinder(camera, aspect, rotation, starting, Modifier.fillMaxSize())
+                Viewfinder(camera, aspect, rotation, starting, Modifier.fillMaxSize(), insetAtTop = false)
                 Box(Modifier.padding(horizontal = CameraLayout.EDGE).padding(top = CameraLayout.EDGE)) { TopBar(model, camera) }
             }
             Spacer(Modifier.height(12.dp))
@@ -274,7 +286,7 @@ private fun Controls(model: AppModel, camera: CameraModel, layout: CameraLayout,
         is CameraLayout.Beside -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(CameraLayout.EDGE)) {
             // The status over the picture's top, so the column fits a short window.
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                Viewfinder(camera, aspect, rotation, starting, Modifier.fillMaxSize())
+                Viewfinder(camera, aspect, rotation, starting, Modifier.fillMaxSize(), insetAtTop = true)
                 StatusLines(camera, Modifier.align(Alignment.TopCenter).padding(top = CameraLayout.EDGE))
             }
             // Scrolls only where even that doesn't fit.
@@ -358,10 +370,13 @@ internal fun reducedMotion(context: Context): Boolean =
  * The picture, its whole shape fitted inside: the camera's frames drawn
  * with their peaking (`FocusPeaking`) into a `TextureView`. A tap meters
  * exposure there, marked for a moment; a bracket's picture blinks at
- * each exposure.
+ * each exposure. While a burst is stacked as it is shot (ADR-176), the
+ * stack so far is a small picture in a corner (the top one with
+ * `insetAtTop`, where no bar lies over it), and a tap swaps the two: the
+ * one camera picture is moved to the corner, not made again.
  */
 @Composable
-private fun Viewfinder(camera: CameraModel, aspect: Float, rotation: Int, starting: Boolean, modifier: Modifier) {
+private fun Viewfinder(camera: CameraModel, aspect: Float, rotation: Int, starting: Boolean, modifier: Modifier, insetAtTop: Boolean) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val fitted = CameraLayout.fitted(aspect, DpSize(maxWidth, maxHeight))
         val picture = camera.controller.picture
@@ -386,18 +401,32 @@ private fun Viewfinder(camera: CameraModel, aspect: Float, rotation: Int, starti
                 .size(fitted.width, fitted.height)
                 .pointerInput(rotation) {
                     detectTapGestures { at ->
-                        if (camera.phase != CameraPhase.Ready) return@detectTapGestures
+                        if (camera.phase != CameraPhase.Ready || camera.livePicture != null) return@detectTapGestures
                         val tap = (camera.metering as? Metering.At)?.tap?.plus(1) ?: 1
                         val sensor = sensorPoint(at.x / size.width, at.y / size.height, rotation)
                         camera.meter(Metering.At(at.x, at.y, tap), sensor)
                     }
                 },
         ) {
+            val stack = camera.livePicture
+            val stackLarge = stack != null && camera.stackLarge
+            // A corner of the picture, three tenths of its shorter side long.
+            val long = maxOf(96.dp, minOf(fitted.width, fitted.height) * 0.3f)
+            val small = Modifier
+                .align(if (insetAtTop) Alignment.TopStart else Alignment.BottomStart)
+                .padding(10.dp)
+                .size(if (aspect >= 1f) long else long * aspect, if (aspect >= 1f) long / aspect else long)
+                .clip(RoundedCornerShape(8.dp))
+            if (stack != null && stackLarge) LiveStackPicture(stack, Modifier.fillMaxSize())
             if (!starting && picture != null) {
                 val holder = remember { PictureSurface() }
                 SideEffect { holder.bind(picture) }
-                AndroidView(factory = { TextureView(it).apply { surfaceTextureListener = holder } }, modifier = Modifier.fillMaxSize())
+                AndroidView(
+                    factory = { TextureView(it).apply { surfaceTextureListener = holder } },
+                    modifier = if (stackLarge) small else Modifier.fillMaxSize(),
+                )
             }
+            if (stack != null && !stackLarge) LiveStackPicture(stack, small)
             Canvas(Modifier.fillMaxSize()) {
                 if (blink.value > 0f) drawRect(Color.Black.copy(alpha = blink.value))
                 val at = camera.metering as? Metering.At ?: return@Canvas
@@ -411,6 +440,52 @@ private fun Viewfinder(camera: CameraModel, aspect: Float, rotation: Int, starti
                     style = Stroke(with(density) { 1.5.dp.toPx() }),
                 )
             }
+            if (stack != null) LiveInset(camera, stackLarge, small)
+        }
+    }
+}
+
+/** The stack so far, the whole picture fitted. A photo, so never mirrored. */
+@Composable
+private fun LiveStackPicture(stack: android.graphics.Bitmap, modifier: Modifier) {
+    Image(
+        stack.asImageBitmap(),
+        contentDescription = null,
+        modifier = modifier.background(Color.Black),
+        contentScale = ContentScale.Fit,
+    )
+}
+
+/** The small picture's border, count and tap, which swaps it with the large one. */
+@Composable
+private fun LiveInset(camera: CameraModel, stackLarge: Boolean, modifier: Modifier) {
+    val state = camera.live?.state as? LiveStack.State.Stacking
+    val count = state?.let {
+        stringResource(R.string.camera_live_count, it.taken, maxOf(camera.phase.written ?: 0, it.taken + it.waiting))
+    }
+    val label = stringResource(if (stackLarge) R.string.camera_live_viewfinder else R.string.camera_live_stack_so_far)
+    val hint = stringResource(R.string.camera_live_swap)
+    Box(
+        modifier
+            .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = hint) { camera.swapLive() }
+            .semantics {
+                contentDescription = label
+                if (count != null) stateDescription = count
+            },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        if (count != null) {
+            Text(
+                count,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                modifier = Modifier
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
         }
     }
 }

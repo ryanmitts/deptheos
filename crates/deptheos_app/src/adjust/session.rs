@@ -488,9 +488,22 @@ impl Inner {
         commit: bool,
         to: impl FnOnce(&RenderAdjustments, &Panel) -> RenderAdjustments,
     ) {
+        self.change_if(|_| true, commit, to);
+    }
+
+    /// [`Self::change`], if `current` holds under the same lock.
+    fn change_if(
+        &self,
+        current: impl FnOnce(&Core) -> bool,
+        commit: bool,
+        to: impl FnOnce(&RenderAdjustments, &Panel) -> RenderAdjustments,
+    ) {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
+            if !current(&core) {
+                return;
+            }
             let (Some(status), Some(open)) = (core.machine.status(), core.current.clone()) else {
                 return;
             };
@@ -859,11 +872,14 @@ impl Inner {
                 return;
             }
         };
-        let current = crate::lock(&self.core).machine.is_settling(id);
-        if current {
+        // Queued under the lock, so no newer update or close goes before it.
+        let core = crate::lock(&self.core);
+        if core.machine.is_settling(id) {
             crate::lock(&self.outbox).queue.push_back(Update::OnScreen { picture, histogram });
+            drop(core);
             self.deliver();
         } else {
+            drop(core);
             tracing::debug!("adjust: a stale view on screen dropped");
             self.slot.give_back(picture);
         }
@@ -977,21 +993,20 @@ impl Inner {
         key: &RenderId,
         white: Result<deptheos_render::WhiteBalance, super::eyedropper::Refused>,
     ) {
-        let current = {
-            let core = crate::lock(&self.core);
-            core.eyedrops == token && core.machine.adjusting() == Some(key)
-        };
-        if !current {
-            return;
-        }
+        let current = |core: &Core| core.eyedrops == token && core.machine.adjusting() == Some(key);
         match white {
-            Ok(white_balance) => self.change(true, |current, _| RenderAdjustments {
+            Ok(white_balance) => self.change_if(current, true, |current, _| RenderAdjustments {
                 adjustments: Adjustments { white_balance, ..current.adjustments.clone() },
                 ..current.clone()
             }),
             Err(refused) => {
+                let core = crate::lock(&self.core);
+                if !current(&core) {
+                    return;
+                }
                 let text = refused.say(self.engine.words());
                 crate::lock(&self.outbox).queue.push_back(Update::Notice(text));
+                drop(core);
                 self.deliver();
             }
         }

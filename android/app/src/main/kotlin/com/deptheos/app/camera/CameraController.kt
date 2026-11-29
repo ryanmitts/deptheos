@@ -26,6 +26,7 @@ import android.view.Surface
 import androidx.annotation.MainThread
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.deptheos.app.R
@@ -151,7 +152,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
     private var bias = 0.0
     private var meterRegion: MeteringRectangle? = null
     /** 0 (off) to 1; off once the session stops, pauses or fails, as the light goes out with it. */
-    var torchLevel by mutableStateOf(0f)
+    var torchLevel by mutableFloatStateOf(0f)
         private set
     private var hot = false
     internal var zeroShutterLagWanted = true

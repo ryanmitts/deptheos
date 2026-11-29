@@ -331,7 +331,8 @@ class FileFacts(
                 } else if (size == 0L) {
                     size = (to - at).toLong()
                 }
-                if (size < body - at || at + size > to) break
+                // Compared with what remains, so a size near the maximum can't overflow.
+                if (size < body - at || size > to - at) break
                 boxes += Box(type, body, (at + size).toInt())
                 at += size.toInt()
             }
@@ -360,7 +361,7 @@ class FileFacts(
                     size = length - at
                 }
                 if (size < header) break
-                if (at + size > length) {
+                if (size > length - at) {
                     truncated = true
                     break
                 }

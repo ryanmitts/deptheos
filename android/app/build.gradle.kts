@@ -132,6 +132,14 @@ val checkEngineRelease by tasks.registering {
 }
 tasks.matching { it.name == "preReleaseBuild" || it.name == "preCheckBuild" }.configureEach { dependsOn(checkEngineRelease) }
 
+// Gradle's connected tests uninstall the app when they end, which deletes
+// the phone's Library: script/android-test.sh installs and runs them instead.
+tasks.matching { it.name.startsWith("connected") }.configureEach {
+    doFirst {
+        throw GradleException("$name uninstalls the app when it ends, deleting the phone's Library: run `just android-test`")
+    }
+}
+
 // The rules the compiler doesn't hold, the same as iOS's (script/check-phone-rules.sh).
 val checkRules by tasks.registering(Exec::class) {
     description = "Checks the app's threads and dispatchers (ADR-143, ADR-173)"

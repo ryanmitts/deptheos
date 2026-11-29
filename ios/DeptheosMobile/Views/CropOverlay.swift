@@ -16,6 +16,7 @@ struct CropTool {
 final class CropMarkView: UIView {
     private let dim = CAShapeLayer()
     private let border = CAShapeLayer()
+    private let grid = CAShapeLayer()
     private let handles = CAShapeLayer()
     private var area: CropArea?
     private var zoom: CGFloat = 1
@@ -27,9 +28,11 @@ final class CropMarkView: UIView {
         dim.fillColor = UIColor.black.withAlphaComponent(0.55).cgColor
         border.fillColor = nil
         border.strokeColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        grid.fillColor = nil
+        grid.strokeColor = UIColor.white.withAlphaComponent(0.35).cgColor
         handles.fillColor = nil
         handles.strokeColor = UIColor.white.cgColor
-        for layer in [dim, border, handles] { self.layer.addSublayer(layer) }
+        for layer in [dim, grid, border, handles] { self.layer.addSublayer(layer) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -52,6 +55,18 @@ final class CropMarkView: UIView {
         dim.path = outside.cgPath
         border.path = UIBezierPath(rect: rect).cgPath
         border.lineWidth = 1 / zoom
+        // The crop in thirds.
+        let thirds = UIBezierPath()
+        for i in 1...2 {
+            let x = rect.minX + rect.width * CGFloat(i) / 3
+            let y = rect.minY + rect.height * CGFloat(i) / 3
+            thirds.move(to: CGPoint(x: x, y: rect.minY))
+            thirds.addLine(to: CGPoint(x: x, y: rect.maxY))
+            thirds.move(to: CGPoint(x: rect.minX, y: y))
+            thirds.addLine(to: CGPoint(x: rect.maxX, y: y))
+        }
+        grid.path = thirds.cgPath
+        grid.lineWidth = 1 / zoom
         // An L at each corner and a bar at each side's middle, 18 points.
         let l = min(18 / zoom, rect.width / 3, rect.height / 3)
         let marks = UIBezierPath()

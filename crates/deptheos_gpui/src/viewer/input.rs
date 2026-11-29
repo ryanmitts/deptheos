@@ -12,7 +12,7 @@ use super::{PaintInput, Tool, Viewer, ViewerEvent};
 const CLICK_SLOP: f32 = 3.0;
 
 /// How near a crop edge or corner a press takes it, in points.
-const CROP_REACH: f32 = 10.0;
+pub(super) const CROP_REACH: f32 = 10.0;
 
 /// What a held mouse button is doing: one at a time; the other button's
 /// press is ignored and only the holder's release ends it.

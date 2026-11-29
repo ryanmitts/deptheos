@@ -12,7 +12,9 @@ use gpui::{
     px, quad, size, transparent_black,
 };
 
-use super::input::Gesture;
+use deptheos_app::adjust::crop::Handle;
+
+use super::input::{CROP_REACH, Gesture};
 use super::transform::{PANE_GAP, SplitLayout, split_pane};
 use deptheos_app::view::{Light, Mode};
 
@@ -57,6 +59,10 @@ pub(super) struct Frame {
     marks: Vec<(Bounds<Pixels>, Bounds<Pixels>)>,
     /// The crop tool's crop, its handles drawn: the pane, the crop.
     handles: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    /// The crop's edges and corners, each with its resize cursor.
+    crop_grabs: Vec<(Hitbox, CursorStyle)>,
+    /// The resize cursor of the crop handle being dragged.
+    crop_dragging: Option<CursorStyle>,
 }
 
 /// The paint source under the brush's inner circle, drawn over the canvas
@@ -115,6 +121,8 @@ impl Viewer {
             flat: None,
             marks: Vec::new(),
             handles: None,
+            crop_grabs: Vec::new(),
+            crop_dragging: None,
         };
 
         self.layout(bounds, window, &mut frame);
@@ -132,6 +140,16 @@ impl Viewer {
             let mark = Bounds::from_corners(at(area.left, area.top), at(area.right, area.bottom));
             frame.marks = vec![(clip, mark)];
             frame.handles = Some((clip, mark));
+            match self.gesture {
+                Gesture::Crop { handle, .. } => frame.crop_dragging = resize_cursor(handle),
+                _ if !self.held_keys.space => {
+                    frame.crop_grabs = crop_grabs(clip, mark)
+                        .into_iter()
+                        .map(|(b, style)| (window.insert_hitbox(b, HitboxBehavior::Normal), style))
+                        .collect();
+                }
+                _ => {}
+            }
         }
         if let Some(&(clip, rect)) = self.panes.last() {
             self.sync_adjust_view(clip, rect, cx);
@@ -481,6 +499,12 @@ impl Viewer {
         if let Some(h) = &frame.divider_hitbox {
             window.set_cursor_style(CursorStyle::ResizeLeftRight, h);
         }
+        for (h, style) in &frame.crop_grabs {
+            window.set_cursor_style(*style, h);
+        }
+        if let Some(style) = frame.crop_dragging {
+            window.set_cursor_style(style, &frame.hitbox);
+        }
         Self::listen(&frame, view, window);
     }
 
@@ -695,10 +719,52 @@ fn paint_crop_mark(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pixel
     });
 }
 
-/// The crop tool's thirds and its eight handles over `mark`.
+/// The resize cursor over a crop handle; none inside.
+fn resize_cursor(handle: Handle) -> Option<CursorStyle> {
+    Some(match handle {
+        Handle::Top | Handle::Bottom => CursorStyle::ResizeUpDown,
+        Handle::Left | Handle::Right => CursorStyle::ResizeLeftRight,
+        Handle::TopLeft | Handle::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        Handle::TopRight | Handle::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+        Handle::Inside => return None,
+    })
+}
+
+/// Where a press takes each of `mark`'s edges and corners, as
+/// `CropFrame::handle_at` reaches, within the pane `clip`: edges first, so
+/// the corners over them win.
+fn crop_grabs(clip: Bounds<Pixels>, mark: Bounds<Pixels>) -> Vec<(Bounds<Pixels>, CursorStyle)> {
+    let r = px(CROP_REACH);
+    let (l, t, rt, b) = (mark.left(), mark.top(), mark.right(), mark.bottom());
+    let span = |x0: Pixels, y0: Pixels, x1: Pixels, y1: Pixels| {
+        Bounds::from_corners(point(x0, y0), point(x1.max(x0), y1.max(y0)))
+    };
+    let at = |x: Pixels, y: Pixels| span(x - r, y - r, x + r, y + r);
+    [
+        (span(l + r, t - r, rt - r, t + r), Handle::Top),
+        (span(l + r, b - r, rt - r, b + r), Handle::Bottom),
+        (span(l - r, t + r, l + r, b - r), Handle::Left),
+        (span(rt - r, t + r, rt + r, b - r), Handle::Right),
+        (at(l, t), Handle::TopLeft),
+        (at(rt, t), Handle::TopRight),
+        (at(rt, b), Handle::BottomRight),
+        (at(l, b), Handle::BottomLeft),
+    ]
+    .into_iter()
+    .filter_map(|(area, handle)| {
+        let area = area.intersect(&clip);
+        let style = resize_cursor(handle)?;
+        (area.size.width > px(0.0) && area.size.height > px(0.0)).then_some((area, style))
+    })
+    .collect()
+}
+
+/// The crop tool's thirds and its eight handles over `mark`, each handle
+/// white with a dark edge, as the brush ring is, to show on any picture.
 fn paint_crop_handles(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pixels>) {
     let thirds: Hsla = gpui::opaque_grey(1.0, 0.35);
     let handle: Hsla = gpui::white();
+    let edge: Hsla = gpui::opaque_grey(0.0, 0.7);
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         let (l, t, w, h) = (mark.origin.x, mark.origin.y, mark.size.width, mark.size.height);
         for k in [1.0 / 3.0, 2.0 / 3.0] {
@@ -723,7 +789,49 @@ fn paint_crop_handles(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pi
                 origin: point(c.x - side / 2.0, c.y - side / 2.0),
                 size: size(side, side),
             };
+            window.paint_quad(fill(b.dilate(px(1.0)), edge));
             window.paint_quad(fill(b, handle));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cursor over window point (`x`, `y`): the last grab there wins.
+    fn cursor_at(grabs: &[(Bounds<Pixels>, CursorStyle)], x: f32, y: f32) -> Option<CursorStyle> {
+        let p = point(px(x), px(y));
+        grabs.iter().rev().find(|(b, _)| b.contains(&p)).map(|&(_, style)| style)
+    }
+
+    #[test]
+    fn each_crop_edge_and_corner_shows_its_resize_cursor() {
+        let clip = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(400.0), px(300.0)) };
+        let mark = Bounds { origin: point(px(50.0), px(50.0)), size: size(px(200.0), px(100.0)) };
+        let grabs = crop_grabs(clip, mark);
+        let cases = [
+            ((52.0, 48.0), Some(CursorStyle::ResizeUpLeftDownRight)),
+            ((248.0, 148.0), Some(CursorStyle::ResizeUpLeftDownRight)),
+            ((250.0, 50.0), Some(CursorStyle::ResizeUpRightDownLeft)),
+            ((50.0, 150.0), Some(CursorStyle::ResizeUpRightDownLeft)),
+            ((150.0, 55.0), Some(CursorStyle::ResizeUpDown)),
+            ((150.0, 145.0), Some(CursorStyle::ResizeUpDown)),
+            ((45.0, 100.0), Some(CursorStyle::ResizeLeftRight)),
+            ((255.0, 100.0), Some(CursorStyle::ResizeLeftRight)),
+            ((150.0, 100.0), None),
+            ((150.0, 20.0), None),
+        ];
+        for ((x, y), want) in cases {
+            assert_eq!(cursor_at(&grabs, x, y), want, "at ({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn crop_grabs_stay_inside_the_pane() {
+        let clip = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(200.0), px(100.0)) };
+        let grabs = crop_grabs(clip, clip);
+        assert!(grabs.iter().all(|(b, _)| clip.contains(&b.origin)), "{grabs:?}");
+        assert_eq!(cursor_at(&grabs, 1.0, 1.0), Some(CursorStyle::ResizeUpLeftDownRight));
+    }
 }

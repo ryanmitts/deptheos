@@ -25,11 +25,13 @@ import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.deleteLibrary
+import com.deptheos.app.model.enabled
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.LibraryDeletable
 import uniffi.deptheos_ffi.Words
 
 private val log = AppLog("files")
@@ -46,16 +48,6 @@ sealed interface Unused {
     data object Counting : Unused
     data class Counted(val folders: List<File>, val bytes: Long) : Unused
     data object Deleting : Unused
-}
-
-/** Whether Delete Library… can run now, and if not why; derived, never stored. */
-sealed interface LibraryDeletable {
-    /** The engine hasn't started: what the Library holds isn't known. */
-    data object Unread : LibraryDeletable
-    data object Empty : LibraryDeletable
-    /** A stack or an open holds the app. */
-    data object Busy : LibraryDeletable
-    data class Ready(val stacks: Int, val renders: Int) : LibraryDeletable
 }
 
 /** Delete Library…'s question, in the engine's words. */
@@ -156,16 +148,8 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
         }
     }
 
-    val deletable: LibraryDeletable
-        get() = when {
-            model.engine == null -> LibraryDeletable.Unread
-            model.history.renders.isEmpty() && model.history.failures.isEmpty() && model.history.unstacked.isEmpty() -> LibraryDeletable.Empty
-            model.busy -> LibraryDeletable.Busy
-            else -> {
-                val stacks = (model.history.renders.map { it.stack } + model.history.failures.map { it.stack } + model.history.unstacked.map { it.stack })
-                LibraryDeletable.Ready(stacks.toSet().size, model.history.renders.size)
-            }
-        }
+    /** Whether Delete Library… can run now, in the engine's rules (`AppModel.enabled`). */
+    val deletable: LibraryDeletable get() = model.enabled.deleteLibrary
 
     /** With what the Library holds and frees: its renders once all are measured, and Recently Deleted, which goes too. */
     fun ask() {
@@ -173,7 +157,7 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
         if (deleting != DeleteLibrary.Idle) return
         val counted = usage as? Usage.Counted
         val frees = counted?.renders?.let { size(it + (counted.deleted ?: 0)) }
-        val asked = words.deleteLibraryQuestion(ready.stacks.toUInt(), ready.renders.toUInt(), frees)
+        val asked = words.deleteLibraryQuestion(ready.stacks, ready.renders, frees)
         setDeleting(DeleteLibrary.Asking(Question(asked.title, asked.message, asked.button)))
     }
 

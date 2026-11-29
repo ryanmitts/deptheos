@@ -34,8 +34,10 @@ extension AppModel {
     /// Shown once there is a result.
     var compareState: ViewCompare? { viewState.compare }
 
+    /// The view's comparison, where the engine's rules let one show
+    /// (`enabled`).
     var comparing: Bool {
-        compareState != nil && result?.display != nil && stacking == nil && viewing
+        compareState != nil && enabled.compare
     }
 
     var showsFrameAlone: Bool {

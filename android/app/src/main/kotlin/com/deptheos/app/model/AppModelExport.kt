@@ -98,10 +98,8 @@ class ExportModel internal constructor(private val model: AppModel) {
         Blocking.run(urgent = false) { folder.deleteRecursively() }
     }
 
-    /** A render is shown, and nothing is stacking, opening or presented. */
-    val canExport: Boolean
-        get() = model.photo.shown != null && model.running is Running.Idle &&
-            model.opening is Opening.None && model.presented is Presented.None
+    /** In the engine's rules (`AppModel.enabled`): between a batch's stacks too. */
+    val canExport: Boolean get() = model.enabled.export
 
     /** Stacking's Export…: the sheet for the render shown, its sheet closed first. */
     fun exportShown() {

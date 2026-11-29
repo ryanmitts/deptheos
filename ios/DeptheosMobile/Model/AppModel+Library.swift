@@ -310,26 +310,10 @@ extension Batch {
 
 private let deleteLog = AppLog(category: "app")
 
-/// Whether Delete Library… can run now, and if not why; derived, never
-/// stored.
-enum LibraryDeletable: Equatable {
-    /// The history hasn't been read: what it holds isn't known.
-    case unread
-    /// Nothing is in it.
-    case empty
-    /// A stack, batch, open or Retouch holds the app.
-    case busy
-    case ready(stacks: Int, renders: Int)
-}
-
 extension AppModel {
-    /// Not while anything runs or opens, in Retouch, or when empty.
-    var libraryDeletable: LibraryDeletable {
-        guard history.read == .read else { return .unread }
-        if libraryIsEmpty { return .empty }
-        if busy || !viewing { return .busy }
-        return .ready(stacks: library(.all, query: "").count(.all), renders: history.renders.count)
-    }
+    /// Whether Delete Library… can run now, in the engine's rules
+    /// (`enabled`).
+    var libraryDeletable: LibraryDeletable { enabled.deleteLibrary }
 
     /// Delete the whole Library (Settings asks first): every stack and the
     /// working version, which an empty stack replaces; settings stay. The

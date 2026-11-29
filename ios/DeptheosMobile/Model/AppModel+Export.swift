@@ -20,10 +20,8 @@ final class ExportRun {
 
 /// Export of the render shown.
 extension AppModel {
-    /// Nothing is stacking, and no other render's picture is on its way.
-    var canExport: Bool {
-        result != nil && stacking == nil && opening == nil
-    }
+    /// In the engine's rules (`enabled`): between a batch's stacks too.
+    var canExport: Bool { enabled.export }
 
     /// Whether `stack` is a render with adjustments set, which decides what
     /// the Export sheet offers; `nil` on failure, which is shown.

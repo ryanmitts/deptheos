@@ -156,7 +156,7 @@ struct DeleteLibrarySection: View {
         let frees = model.history.sizeBytes(model.history.renders.map(\.id))
             .map { AppModel.size(Int64(clamping: $0 + model.history.deletedBytes)) }
         let asked = AppWords.words.deleteLibraryQuestion(
-            stacks: UInt32(clamping: stacks), renders: UInt32(clamping: renders), frees: frees)
+            stacks: stacks, renders: renders, frees: frees)
         deleting = .asking(Question(title: asked.title, message: asked.message, button: asked.button))
     }
 

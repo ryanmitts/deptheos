@@ -34,8 +34,9 @@ extension AppModel {
         adjust.start(engine)
     }
 
-    /// As for Retouch: a result is shown and nothing is stacking.
-    var canAdjust: Bool { canPaint }
+    /// Adjust can open on the render shown, in the engine's rules
+    /// (`enabled`).
+    var canAdjust: Bool { enabled.edit }
 
     /// Adjust the result: the view becomes Adjust's (the result alone).
     func startAdjusting() {

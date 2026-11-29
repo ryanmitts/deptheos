@@ -9,9 +9,8 @@ import uniffi.deptheos_ffi.SourceKind
 // whether it can open, what the brush can paint from and the titles.
 // Retouch itself is `paint`'s (`PaintModel.kt`).
 
-/** A render is shown, nothing replaces it and nothing runs: Retouch can open on it. */
-val AppModel.canRetouch: Boolean
-    get() = photo.shown != null && !busy && running is Running.Idle && mode is RenderMode.Viewing
+/** Retouch can open on the render shown, in the engine's rules (`AppModel.enabled`). */
+val AppModel.canRetouch: Boolean get() = enabled.edit
 
 /** The stack's other renders, newest first: what Paint From offers besides the frames and the original. */
 val AppModel.paintRenders: List<RenderInfo>

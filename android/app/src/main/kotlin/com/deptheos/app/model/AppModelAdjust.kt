@@ -15,9 +15,8 @@ import uniffi.deptheos_ffi.ViewEvent
 /** Adjust is open. */
 val AppModel.adjusting: Boolean get() = mode is RenderMode.Adjusting
 
-/** A render is shown, landed, and nothing is stacking or opening. */
-val AppModel.canAdjust: Boolean
-    get() = mode == RenderMode.Viewing && photo is Latest.Loaded && running is Running.Idle && !busy
+/** Adjust can open on the render shown, in the engine's rules (`AppModel.enabled`). */
+val AppModel.canAdjust: Boolean get() = enabled.edit
 
 /** Adjust the render shown: the view becomes Adjust's (the result alone). */
 fun AppModel.startAdjusting() {

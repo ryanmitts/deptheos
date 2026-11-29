@@ -8,6 +8,7 @@
 //! [`Engine`], which converts and caches RAW frames and returns CPU images.
 
 pub mod adjust;
+pub mod enabled;
 pub mod engine;
 mod error;
 pub mod frames;

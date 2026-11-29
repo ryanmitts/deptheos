@@ -15,9 +15,9 @@ import uniffi.deptheos_ffi.ViewState
 /** `file`'s number in the list, from 1. */
 fun AppModel.frameNumber(file: String?): Int? = rows.indexOfFirst { it.file == file }.takeIf { it >= 0 }?.plus(1)
 
-/** A comparison is on screen: the view's, with a result shown and no stack running. */
+/** A comparison is on screen: the view's, where the engine's rules let one show (`AppModel.enabled`). */
 val AppModel.comparing: Boolean
-    get() = viewer.state is ViewState.Compare && photo.shown != null && running is Running.Idle
+    get() = viewer.state is ViewState.Compare && enabled.compare
 
 /** What the result is compared with: a render's id, or the frame compared (`ViewerModel.compareFrame`). */
 val AppModel.compareTarget: CompareSource?

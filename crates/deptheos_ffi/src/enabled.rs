@@ -1,0 +1,97 @@
+//! What the phones' commands can do now (`deptheos_app::enabled`): both
+//! apps ask this one call rather than each writing the rules.
+
+use deptheos_app::enabled::{
+    self, AppNow, Enabled, LibraryDeletable, LibraryRead, OpeningKind, RenderShown, RunState,
+    WorkMode,
+};
+
+/// The render on screen.
+#[uniffi::remote(Enum)]
+pub enum RenderShown {
+    Nothing,
+    /// A picture shows, but not yet the one asked for.
+    Held,
+    Landed,
+}
+
+/// What runs.
+#[uniffi::remote(Enum)]
+pub enum RunState {
+    Idle,
+    /// A stack, alone or a batch's.
+    Stacking,
+    /// A batch paused or between its stacks.
+    BatchBetween,
+}
+
+/// What is opening.
+#[uniffi::remote(Enum)]
+pub enum OpeningKind {
+    None,
+    /// Another render of the stack shown: the stack stays.
+    Render,
+    /// A stack, a sample, a revert: what is on screen is replaced.
+    Stack,
+}
+
+/// What is being done to the render shown.
+#[uniffi::remote(Enum)]
+pub enum WorkMode {
+    Viewing,
+    Retouching,
+    Adjusting,
+}
+
+/// The Library as last read.
+#[uniffi::remote(Enum)]
+pub enum LibraryRead {
+    Unread,
+    Read { stacks: u32, renders: u32 },
+}
+
+/// What an app holds that decides what is enabled.
+#[uniffi::remote(Record)]
+pub struct AppNow {
+    pub shown: RenderShown,
+    pub run: RunState,
+    pub opening: OpeningKind,
+    pub mode: WorkMode,
+    /// Frames being picked or copied in, or a sample's copy.
+    pub adding: bool,
+    /// A sheet is presented over the screen.
+    pub covered: bool,
+    pub library: LibraryRead,
+}
+
+/// Whether Delete Library… can run now, and if not why.
+#[uniffi::remote(Enum)]
+pub enum LibraryDeletable {
+    /// What the Library holds isn't known yet.
+    Unread,
+    Empty,
+    /// A stack, batch, open, Retouch or Adjust holds the app.
+    Busy,
+    Ready {
+        stacks: u32,
+        renders: u32,
+    },
+}
+
+/// What can be done now.
+#[uniffi::remote(Record)]
+pub struct Enabled {
+    /// The render shown can be exported: between a batch's stacks too.
+    pub export: bool,
+    /// A comparison can show, while viewing.
+    pub compare: bool,
+    /// Retouch or Adjust can open on the render shown.
+    pub edit: bool,
+    pub delete_library: LibraryDeletable,
+}
+
+/// What `now` enables.
+#[uniffi::export]
+pub fn enabled_now(now: AppNow) -> Enabled {
+    enabled::enabled(&now)
+}

@@ -100,10 +100,9 @@ extension AppModel {
         paint.start(engine)
     }
 
-    /// A result is shown (every one is a render) and nothing is stacking.
-    var canPaint: Bool {
-        result?.display != nil && !busy
-    }
+    /// Retouch can open on the render shown, in the engine's rules
+    /// (`enabled`).
+    var canPaint: Bool { enabled.edit }
 
     /// Retouch the result, from the frame selected if it is one of its
     /// frames, on its picture until the tiles come. The view underneath

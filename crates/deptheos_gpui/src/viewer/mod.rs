@@ -523,13 +523,17 @@ impl Viewer {
         self.secondary.as_ref().map(|p| (p.width, p.height))
     }
 
-    /// The tool a left drag uses. Leaving Paint ends a stroke in progress.
+    /// The tool a left drag uses. Leaving Paint ends a stroke in progress;
+    /// any change ends a crop drag.
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         if tool != Tool::Paint
             && let Gesture::Stroke { button, .. } = self.gesture
         {
             self.set_gesture(Gesture::Spent(button));
             cx.emit(ViewerEvent::Paint(PaintInput::End));
+        }
+        if tool != self.tool {
+            self.end_crop_drag(cx);
         }
         // The crop tool shows the picture uncropped (`view::Tool::Crop`).
         let crop = |t: Tool| matches!(t, Tool::Crop(_));
@@ -1029,6 +1033,48 @@ mod tests {
             v.mouse_move(at(150.0), false, cx);
         });
         assert_eq!(crops(&f), [Reframe::NONE], "out to the picture's edge: the whole picture");
+    }
+
+    /// A crop drag ends, committed, when the tool or the turn changes under
+    /// it; the held button does nothing more.
+    #[gpui::test]
+    fn a_crop_drag_ends_on_a_tool_or_turn(cx: &mut TestAppContext) {
+        use deptheos_app::adjust::crop::Aspect;
+        use deptheos_app::reframe::Turn;
+        let f = fixture(cx);
+        let at = |x: f32| point(px(x), px(50.0));
+        let changes: [fn(&mut Viewer, &mut Context<Viewer>); 3] = [
+            |v, cx| v.set_tool(Tool::Crop(Aspect::Ratio(1, 1)), cx),
+            |v, cx| v.set_tool(Tool::Pan, cx),
+            |v, cx| {
+                let turned = Reframe { turn: Turn::Quarter, ..v.reframe_of_shown() };
+                v.reframe_shown(turned, cx)
+            },
+        ];
+        for change in changes {
+            f.events.borrow_mut().clear();
+            f.viewer.update(cx, |v, cx| {
+                cropping(v, cx);
+                v.mouse_down(at(80.0), MouseButton::Left, false, cx);
+                v.mouse_move(at(70.0), true, cx);
+                change(v, cx);
+                assert_eq!(v.gesture, Gesture::Spent(MouseButton::Left));
+                v.mouse_move(at(60.0), true, cx);
+                assert!(!v.mouse_up(MouseButton::Left, cx));
+                assert!(v.gesture == Gesture::Idle && !v.held.get());
+            });
+            let events = f.events.borrow();
+            let kinds: Vec<&str> = events
+                .iter()
+                .map(|e| match e {
+                    ViewerEvent::Crop(_) => "crop",
+                    ViewerEvent::CropEnd => "end",
+                    _ => "other",
+                })
+                .filter(|k| *k != "other")
+                .collect();
+            assert_eq!(kinds, ["crop", "end"]);
+        }
     }
 
     /// Zoom keys anchor at the pointer, else the center; touchpad scroll

@@ -42,6 +42,7 @@ impl Viewer {
             let turned = Orient::of(self.reframe, size) != Orient::of(reframe, size);
             (self.picture, self.reframe) = (picture, reframe);
             if turned {
+                self.end_crop_drag(cx);
                 self.turned(cx);
             }
             cx.notify();

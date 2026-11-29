@@ -36,7 +36,8 @@ pub(super) enum Gesture {
         button: MouseButton,
         pane: usize,
     },
-    /// Held after its stroke ended (Paint tool left): inert until released.
+    /// Held after its stroke or crop drag ended (the tool, or the turn or
+    /// flip, changed): inert until released.
     Spent(MouseButton),
     /// The crop tool's `handle` dragged from shown point `at`, the crop
     /// then `from`, now `now`; mapped through `pane` inside it or not, so
@@ -252,6 +253,17 @@ impl Viewer {
             }
             Gesture::Pan(_) => self.view.drag(x, y) || ring_moved,
             Gesture::Idle | Gesture::Spent(_) => ring_moved,
+        }
+    }
+
+    /// A crop drag in progress ends where it is, its change committed: the
+    /// tool or the picture's turn or flip changed under it. The held
+    /// button does nothing more.
+    pub(super) fn end_crop_drag(&mut self, cx: &mut Context<Self>) {
+        if let Gesture::Crop { button, .. } = self.gesture {
+            tracing::debug!("viewer gesture: crop -> spent");
+            self.set_gesture(Gesture::Spent(button));
+            cx.emit(ViewerEvent::CropEnd);
         }
     }
 

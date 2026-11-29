@@ -19,12 +19,14 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- One window (singleTask): a share reaches it through onNewIntent, never a second window in the sharing app's task. -->
             <!-- Images shared to Deptheos, or opened with it, become a new stack; camera RAW is typed image/x-…. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

@@ -159,6 +159,8 @@ pub struct StackResult {
     /// The reframe its pictures were handed over under, turned and
     /// flipped; the app draws the crop.
     reframe: deptheos_render::Reframe,
+    /// The reframe its saved adjustments had when last read for an export.
+    exported: Mutex<Option<deptheos_render::Reframe>>,
 }
 
 /// A result's display and map levels, full size down: for 44 MP about
@@ -194,6 +196,7 @@ impl StackResult {
             }),
             saved: std::sync::OnceLock::new(),
             reframe,
+            exported: Mutex::new(None),
         })
     }
 
@@ -213,6 +216,7 @@ impl StackResult {
             displays: Mutex::new(Displays::Released),
             saved: std::sync::OnceLock::new(),
             reframe: deptheos_render::Reframe::NONE,
+            exported: Mutex::new(None),
         })
     }
 
@@ -355,11 +359,14 @@ impl StackResult {
     }
 
     /// The size of a rendered export (not DNG, which keeps the whole
-    /// picture): its reframe's crop, turned.
+    /// picture): its saved reframe's crop, turned, as read by
+    /// [`Self::export_adjusted`] or an export; until then the reframe its
+    /// pictures came with.
     pub fn output_size(&self) -> crate::picture::PictureSize {
         let whole =
             deptheos_render::reframe::Size { width: self.stack.width, height: self.stack.height };
-        let size = self.reframe.output_size(whole).unwrap_or(whole);
+        let reframe = crate::lock(&self.exported).unwrap_or(self.reframe);
+        let size = reframe.output_size(whole).unwrap_or(whole);
         crate::picture::PictureSize { width: size.width, height: size.height }
     }
 
@@ -379,7 +386,8 @@ impl StackResult {
     }
 
     /// Whether it is a render with adjustments set, which decides what the
-    /// Export sheet offers; read on the pool for `request`.
+    /// Export sheet offers, and its reframe for [`Self::output_size`]; read
+    /// on the pool for `request`.
     pub async fn export_adjusted(self: Arc<Self>, request: Arc<Request>) -> Result<bool> {
         let this = self.clone();
         let read = move || this.adjusted();
@@ -477,10 +485,12 @@ impl StackResult {
     /// The adjustments of the render it is, read after their pending
     /// writes; a result not saved has none.
     pub(crate) fn saved_adjustments(&self) -> Result<RenderAdjustments> {
-        match self.saved.get() {
-            Some((history, id)) => history.adjustments_to_export(id).told(self.engine.words()),
-            None => Ok(RenderAdjustments::NONE),
-        }
+        let saved = match self.saved.get() {
+            Some((history, id)) => history.adjustments_to_export(id).told(self.engine.words())?,
+            None => RenderAdjustments::NONE,
+        };
+        *crate::lock(&self.exported) = Some(saved.reframe);
+        Ok(saved)
     }
 
     /// To `directory` as `<name>.<extension>` with `save`; returns the path.

@@ -204,6 +204,15 @@ fn a_render_adjusted_through_the_bindings() {
     // Cropped and turned a quarter.
     let size = image::image_dimensions(&adjusted).unwrap();
     assert_eq!(size, (40, 64));
+    // The size an export writes, once its adjustments are read: for the
+    // result opened before the crop, and for one loaded without them.
+    let pixels =
+        now(engine.clone().load_render_pixels(crate::tests::req(), render.id.clone())).unwrap();
+    for result in [result.clone(), pixels] {
+        assert!(now(result.clone().export_adjusted(crate::tests::req())).unwrap());
+        let written = result.output_size();
+        assert_eq!((written.width, written.height), (40, 64));
+    }
 
     // Pasted onto another render: the sliders, not its crop.
     let (other_result, other) = saved(&engine, dir.path(), &crate::new_stack_id());

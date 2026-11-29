@@ -40,7 +40,8 @@ The crates:
 The apps: `ios/DeptheosMobile` (SwiftUI over the bridge), `android/`
 (Kotlin and Compose over the bridge, ADR-173), `web/` (an Astro
 site whose docs figures are in `web/src/labs/`), `tools/stackrig` (a macOS
-tool that drives a camera and turntable).
+tool that drives a camera and turntable). `docs/parity.md` lists each
+feature's entry point on every front end.
 
 Who owns what:
 

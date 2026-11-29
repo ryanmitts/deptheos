@@ -2,7 +2,8 @@
 
 How the code is put together, so a change lands in the right crate and on
 the right thread. Why each part is built as it is lives in the decision
-records it cites (`docs/decisions/`).
+records it cites (`docs/decisions/`). Which features each front end has is
+in `docs/parity.md`.
 
 ## The crates
 

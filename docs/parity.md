@@ -1,0 +1,32 @@
+# Parity
+
+Which user-facing features each front end has, and where each one starts. Each cell is the feature's entry point, or the ADR saying why it is absent; "none" is an absence no ADR covers yet, and "—" a feature that isn't the website's. Paths are short: `gpui/src/` and `cli/src/` are the crates `deptheos_gpui` and `deptheos_cli`, iOS's are under `ios/DeptheosMobile/` and Android's under `android/app/src/main/kotlin/com/deptheos/app/`.
+
+| Feature | Desktop | iOS | Android | CLI | Website |
+|---|---|---|---|---|---|
+| Stack with Pyramid | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/pyramid/` |
+| Stack with Depth Map | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/depth-map/` |
+| Stack with Wavelet | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/wavelet/` |
+| Batch | `gpui/src/batch_dialog.rs` | `Views/BatchSheet.swift` | `ui/BatchSheet.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
+| Grow and turntable sequences | `gpui/src/app/sequence.rs` | none | none | `cli/src/sequence/` | — |
+| Library and a stack's renders | `gpui/src/renders/library.rs` | `Views/LibraryView.swift` | `ui/LibraryScreen.kt` | ADR-103 | `web/src/pages/docs/library/` |
+| Render Info | `gpui/src/renders/info.rs` | `Views/RenderInfoView.swift` | `ui/Inspector.kt` | ADR-103 | — |
+| Recently Deleted | `gpui/src/renders/library_deleted.rs` | `Views/RecentlyDeletedView.swift` | `ui/RecentlyDeletedScreen.kt` | ADR-103 | — |
+| Retouch | `gpui/src/app/retouch.rs` | `Views/RetouchDeck.swift` | `ui/retouch/RetouchScreen.kt` | ADR-103 | `web/src/pages/docs/retouching/` |
+| Adjust | `gpui/src/adjust.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustScreen.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| Crop, turn and flip | `gpui/src/app/cropping.rs` | `Views/AdjustCropDeck.swift` | `ui/adjust/AdjustCropDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| Export: format, quality, bit depth, color space | `gpui/src/export_dialog.rs` | `Views/ExportSheet.swift` | `ui/ExportSheet.kt` | `cli/src/args.rs` | `web/src/pages/docs/export/` |
+| Compare: split, side by side, flicker | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/compare/` |
+| Contribution and the depth map | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/depth-map/` |
+| Camera: Take Burst | none (`tools/stackrig/` drives a camera from a Mac, ADR-167) | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
+| Add frames and folders | `gpui/src/app/list.rs` | `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
+| Folders read in place | `gpui/src/app/list.rs` | `Views/FoldersView.swift` | `settings/FoldersPage.kt` | `cli/src/args.rs` | — |
+| Images shared to or opened with Deptheos | `gpui/src/main.rs` | none | `model/AppModelAdding.kt` | — | — |
+| Long work outlasting the screen | — | `Model/ContinuedWork.swift` (ADR-165) | `model/ContinuedWork.kt` (ADR-173) | — | — |
+| Try a sample stack | `gpui/src/app/sample.rs` | `Model/AppModel+Sample.swift` | `model/Samples.kt` | — | — |
+| Settings | `gpui/src/prefs_window.rs` | `Views/SettingsSheet.swift` | `settings/SettingsScreen.kt` | `cli/src/args.rs` | — |
+| Storage and Delete Library | `gpui/src/app/library_delete.rs` | `Views/StorageSection.swift` | `settings/StoragePage.kt` | ADR-103 | — |
+| Benchmark | `gpui/src/bench_dialog.rs` | `Views/BenchmarkView.swift` | `settings/BenchmarkPage.kt` | `cli/src/bench.rs` | — |
+| Verbose logging and diagnostics | `gpui/src/app/diagnostics.rs` | `Views/AboutView.swift` | `settings/DiagnosticsPage.kt` | `cli/src/main.rs` | `web/src/pages/docs/troubleshooting/` |
+
+This page is kept by hand: a change that adds, removes or moves a feature's entry point on any front end updates its row in the same commit.

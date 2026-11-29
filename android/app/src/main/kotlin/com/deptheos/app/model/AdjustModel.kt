@@ -71,6 +71,8 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  *
  *     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
  *     overlay: none ──a tick, or the view on screen──▶ shown ──settled, away or a critical shed──▶ none
+ *     eyedropping: off ──the eyedropper──▶ on ──a pick, the eyedropper again, Crop──▶ off
+ *     notice: none ──the session's notice──▶ shown ──its time up──▶ none
  */
 data class AdjustOpen(
     /** Which open this is, so a late report for an earlier one is dropped. */
@@ -84,6 +86,12 @@ data class AdjustOpen(
     val overlay: AdjustOverlay? = null,
     val histogram: AdjustHistogram? = null,
     val before: Latest<BeforeAsked, BeforeMade> = Latest.None,
+    /** A tap on the photo picks the white balance. */
+    val eyedropping: Boolean = false,
+    /** The crop's shape while dragging it. */
+    val aspect: CropAspect = CropAspect.Original,
+    /** Said briefly over the photo (the eyedropper's refusal). */
+    val notice: String? = null,
 )
 
 /**
@@ -115,14 +123,31 @@ class AdjustModel(private val app: AppModel) {
     /** What Copy Adjustments holds, for Paste. */
     var copied: AdjustValue? by mutableStateOf(null)
         internal set
-    /** Said briefly over the photo (the eyedropper's refusal). */
-    var notice: String? by mutableStateOf(null)
     /** The strip's histogram over the photo's corner. */
     var histogramShown by mutableStateOf(false)
-    /** A tap on the photo picks the white balance. */
-    var eyedropping by mutableStateOf(false)
-    /** The crop's shape while dragging it. */
-    var aspect: CropAspect by mutableStateOf(CropAspect.Original)
+
+    /** The open's (`AdjustOpen`); set only while open. */
+    var notice: String?
+        get() = open?.notice
+        set(to) {
+            if (open == null || open?.notice == to) return
+            stateLog.debug { "adjust: notice ${if (to == null) "gone" else "shown"}" }
+            whileOpen { it.copy(notice = to) }
+        }
+    var eyedropping: Boolean
+        get() = open?.eyedropping == true
+        set(to) {
+            if (open == null || open?.eyedropping == to) return
+            stateLog.debug { "adjust: eyedropping ${if (to) "on" else "off"}" }
+            whileOpen { it.copy(eyedropping = to) }
+        }
+    var aspect: CropAspect
+        get() = open?.aspect ?: CropAspect.Original
+        set(to) {
+            if (open == null || open?.aspect == to) return
+            stateLog.debug { "adjust: aspect $to" }
+            whileOpen { it.copy(aspect = to) }
+        }
 
     val open: AdjustOpen? get() = (app.mode as? RenderMode.Adjusting)?.open
     val render: String? get() = open?.render
@@ -240,7 +265,6 @@ class AdjustModel(private val app: AppModel) {
         toldView = null
         viewArgs = null
         lastReframe = null
-        eyedropping = false
         previews.reopen()
         app.setMode(RenderMode.Adjusting(AdjustOpen(++opens, render, result, result.reframe())))
         refresh()
@@ -255,8 +279,6 @@ class AdjustModel(private val app: AppModel) {
         app.setMode(RenderMode.Viewing)
         letGo(open, null)
         previews.close()
-        eyedropping = false
-        notice = null
     }
 
     // ------------------------------------------------------------ changes

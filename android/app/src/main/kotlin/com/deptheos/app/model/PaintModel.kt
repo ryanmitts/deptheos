@@ -87,10 +87,16 @@ sealed interface PaintCanvasState {
 /** The source the worker delivered last, lined up with the render: what the panes and the peek show. */
 class PaintSource(val kind: SourceKind, val picture: PanePicture)
 
-/** Painting, or leaving with the paint's display asked for (`ask`, by number), which the photo then shows. */
+/**
+ * Painting, or leaving with the paint's display asked for (`ask`, by
+ * number), which the photo then shows; `wait` leaves without it if it
+ * doesn't come.
+ */
 sealed interface RetouchStage {
     data object Painting : RetouchStage
-    data class Leaving(val ask: Int) : RetouchStage
+    data class Leaving(val ask: Int, val wait: Job) : RetouchStage {
+        override fun toString() = "Leaving($ask)"
+    }
 }
 
 /**
@@ -177,7 +183,6 @@ class PaintModel(private val app: AppModel) {
     private var lastLayout = PaintLayout.CANVAS
     /** Numbers each leaving's ask. */
     private var leaves = 0
-    private var leaveWait: Job? = null
     /** The photo whose paint was last asked for, so a photo is asked once. */
     private var presentAsked: Photo? = null
 
@@ -310,14 +315,14 @@ class PaintModel(private val app: AppModel) {
             return leave(open, answered = false)
         }
         val ask = ++leaves
-        setStage(RetouchStage.Leaving(ask))
-        leaveWait = app.launch {
+        val wait = app.launch {
             delay(LEAVE_WAIT_MS)
             val now = this@PaintModel.open ?: return@launch
             if ((now.stage as? RetouchStage.Leaving)?.ask != ask) return@launch
             paintLog.warning { "the paint's display didn't come: Retouch left without it" }
             leave(now, answered = false)
         }
+        setStage(RetouchStage.Leaving(ask, wait))
     }
 
     /**
@@ -338,8 +343,7 @@ class PaintModel(private val app: AppModel) {
 
     /** The session lets the render go and the mode is viewing again, the result alone. */
     private fun close(open: RetouchOpen) {
-        leaveWait?.cancel()
-        leaveWait = null
+        (this.open?.stage as? RetouchStage.Leaving)?.wait?.cancel()
         lastLayout = open.view.layout
         session?.finish()
         app.setMode(RenderMode.Viewing)

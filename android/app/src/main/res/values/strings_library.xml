@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Library's and Recently Deleted's words, as the iOS app's.
+     Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- Library filter: every stack. -->
+    <string name="library_filter_all">All Stacks</string>
+    <!-- Library filter: stacks with a starred render. -->
+    <string name="library_filter_starred">Starred</string>
+    <!-- Library filter: stacks whose batch stack didn't finish. -->
+    <string name="library_filter_failed">Failed</string>
+    <!-- Placeholder of the Library's search field: what it searches. -->
+    <string name="library_search_hint">Stack and render names</string>
+    <!-- The Library bar's button that opens its search. -->
+    <string name="library_search">Search</string>
+    <!-- The Library bar's button that closes its search, or ends selecting. -->
+    <string name="library_close">Close</string>
+    <!-- The Library bar's button that opens Settings, and the Settings screen's title. -->
+    <string name="library_settings">Settings</string>
+    <!-- The Library's button that starts a new, empty stack. -->
+    <string name="library_new_stack">New Stack</string>
+    <!-- The Library bar's menu: Try a Sample Stack and Select. -->
+    <string name="library_more">More options</string>
+    <!-- Library menu item, and a tile's: starts selecting stacks to delete several at once. -->
+    <string name="library_select">Select</string>
+    <!-- The Library's bar while selecting: how many stacks are selected. %1$d: how many. -->
+    <plurals name="library_selected">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <!-- The Library's bar while selecting: moves the stacks selected to Recently Deleted. -->
+    <string name="library_delete_selected">Delete</string>
+
+    <!-- Library, the heading over the stacks made today. -->
+    <string name="library_today">Today</string>
+    <!-- Library, the heading over the stacks made yesterday. -->
+    <string name="library_yesterday">Yesterday</string>
+    <!-- A count of stacks: beside a day's heading, over Not Stacked Yet, on a batch card. %1$d: how many. -->
+    <plurals name="stacks_count">
+        <item quantity="one">%1$d stack</item>
+        <item quantity="other">%1$d stacks</item>
+    </plurals>
+    <!-- A count of renders, in a Library tile's accessibility label. %1$d: how many. -->
+    <plurals name="renders_count">
+        <item quantity="one">%1$d render</item>
+        <item quantity="other">%1$d renders</item>
+    </plurals>
+    <!-- How many frames are included, of how many in the list, on a Library tile; the plural is the listed count's. %1$d: included; %2$d: listed. -->
+    <plurals name="frames_included">
+        <item quantity="one">%1$d of %2$d frame</item>
+        <item quantity="other">%1$d of %2$d frames</item>
+    </plurals>
+    <!-- Library heading over the stacks that have frames and no render yet. -->
+    <string name="library_not_stacked_yet">Not Stacked Yet</string>
+    <!-- On a Library tile of a stack with frames and no render yet. -->
+    <string name="not_stacked_label">Not stacked yet</string>
+    <!-- First item of a batch card's line in the Library, such as 'Batch · 3 stacks · 14:05'. -->
+    <string name="library_batch">Batch</string>
+    <!-- Last item of a batch card's line, in red: how many of its stacks didn't finish. %1$d: how many. -->
+    <plurals name="batch_failed">
+        <item quantity="one">%1$d failed</item>
+        <item quantity="other">%1$d failed</item>
+    </plurals>
+    <!-- Accessibility label of a batch card's menu. -->
+    <string name="batch_options">Batch options</string>
+    <!-- Accessibility state of a batch card's header: its stacks are shown. -->
+    <string name="batch_expanded">Expanded</string>
+    <!-- Accessibility state of a batch card's header: its stacks are hidden. -->
+    <string name="batch_collapsed">Collapsed</string>
+    <!-- Library menu item, in the Failed filter while searching, and on a batch card: moves the failed stacks shown to Recently Deleted. %1$d: how many. -->
+    <plurals name="delete_failed_stacks">
+        <item quantity="one">Delete %1$d Failed Stack</item>
+        <item quantity="other">Delete %1$d Failed Stacks</item>
+    </plurals>
+    <!-- Batch card menu item, off, when the batch has no failed stacks. -->
+    <string name="delete_failed_stacks_none">Delete Failed Stacks</string>
+    <!-- Library button in the Failed filter: moves every failed stack to Recently Deleted. -->
+    <string name="delete_all_failed_stacks">Delete All Failed Stacks</string>
+    <!-- Batch card menu item: moves every stack the batch made to Recently Deleted. %1$d: how many. -->
+    <plurals name="delete_batch">
+        <item quantity="one">Delete Batch (%1$d Stack)</item>
+        <item quantity="other">Delete Batch (%1$d Stacks)</item>
+    </plurals>
+
+    <!-- Library tile menu item: opens the stack in Stacking. -->
+    <string name="tile_open">Open</string>
+    <!-- Library tile menu item: stars the stack's one render. -->
+    <string name="tile_star">Star</string>
+    <!-- Library tile menu item: takes the star off the stack's one render. -->
+    <string name="tile_unstar">Unstar</string>
+    <!-- Library tile menu item: stars the render the tile shows. %1$d: its number. -->
+    <string name="tile_star_number">Star #%1$d</string>
+    <!-- Library tile menu item: takes the star off the render the tile shows. %1$d: its number. -->
+    <string name="tile_unstar_number">Unstar #%1$d</string>
+    <!-- Stack menu item: asks for a new name for the stack. -->
+    <string name="tile_rename_stack">Rename Stack…</string>
+    <!-- Library tile menu item, off: the stack has no starred render, or nothing else to delete. -->
+    <string name="tile_keep_only_starred">Keep Only Starred</string>
+    <!-- Library tile menu item, Keep Only Starred with how many it deletes: moves the stack's unstarred renders to Recently Deleted. %1$d: how many. -->
+    <plurals name="tile_delete_unstarred">
+        <item quantity="one">Delete %1$d Unstarred Render</item>
+        <item quantity="other">Delete %1$d Unstarred Renders</item>
+    </plurals>
+    <!-- Library tile menu item: moves the stack with every render to Recently Deleted. -->
+    <string name="tile_delete_stack">Delete Stack</string>
+    <!-- Failed tile menu item: opens the stack's frames and settings to stack them again. -->
+    <string name="tile_open_to_retry">Open to Retry</string>
+    <!-- Failed tile menu item: moves the failed stack to Recently Deleted. -->
+    <string name="tile_delete_failed_stack">Delete Failed Stack</string>
+    <!-- On a Library tile: the batch stack didn't finish. -->
+    <string name="tile_failed">Failed</string>
+    <!-- Under a failed Library tile: a tap opens its frames and settings to stack again. -->
+    <string name="tile_tap_to_retry">Tap to open and retry</string>
+    <!-- Accessibility label of a Library tile. %1$s: the stack's name; %2$s: how many renders it has, such as '3 renders'. -->
+    <string name="tile_spoken">%1$s, %2$s</string>
+    <!-- Accessibility label of a Library tile of a stack with no render yet. %1$s: the stack's name. -->
+    <string name="tile_unstacked_spoken">%1$s, not stacked yet</string>
+    <!-- Accessibility action of a failed Library tile. -->
+    <string name="tile_retry_action">Open its frames and settings in Stacking to try again</string>
+
+    <!-- Library empty-state title of the Starred filter. -->
+    <string name="library_no_starred">No Starred Renders</string>
+    <!-- Library empty-state title of the Failed filter. -->
+    <string name="library_no_failed">No Failed Stacks</string>
+    <!-- Library empty-state title while searching, with nothing found. %1$s: what was searched for. -->
+    <string name="library_no_results">No Results for “%1$s”</string>
+    <!-- Library empty-state text while searching, with nothing found. -->
+    <string name="library_no_results_text">Check the spelling or try a new search.</string>
+
+    <!-- Title of the alert that renames a stack. -->
+    <string name="rename_stack_title">Rename Stack</string>
+    <!-- Rename Stack alert: placeholder of the name field. -->
+    <string name="rename_stack_name">Name</string>
+    <!-- Rename Stack alert: gives the stack the name typed. -->
+    <string name="rename_stack_rename">Rename</string>
+    <!-- Rename Stack alert's text. -->
+    <string name="rename_stack_text">Every render of this stack takes the new name. Leave it empty to use the folder\'s name.</string>
+
+    <!-- The Library's row that opens the list of stacks and renders deleted in the last 30 days, and that list's title. -->
+    <string name="recently_deleted">Recently Deleted</string>
+    <!-- Button of the notice after a delete: puts back what was just deleted. -->
+    <string name="undo">Undo</string>
+    <!-- Recently Deleted: a row's button and menu item that put it back in the Library. -->
+    <string name="deleted_restore">Restore</string>
+    <!-- Recently Deleted's bar while selecting: stops selecting. -->
+    <string name="deleted_done">Done</string>
+    <!-- Recently Deleted's bar: selects rows to restore several at once. -->
+    <string name="deleted_select">Select</string>
+    <!-- Recently Deleted's bottom button while selecting: puts the rows selected back. %1$d: how many. -->
+    <plurals name="deleted_restore_items">
+        <item quantity="one">Restore %1$d Item</item>
+        <item quantity="other">Restore %1$d Items</item>
+    </plurals>
+    <!-- Recently Deleted: the note under its list, on how long things stay and what Restore does. -->
+    <string name="deleted_footer">Stacks and renders stay here for 30 days, then are deleted for good. Restore puts one back with its renders and retouching.</string>
+    <!-- Recently Deleted: the button that asks before deleting everything in the list for good. -->
+    <string name="deleted_empty">Empty Recently Deleted…</string>
+</resources>

@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-Deptheos ships the desktop app for macOS, Windows and Linux, and the iOS app, from one repository. Users need the app, the `deptheos` command-line tool (ADR-103) and a way to learn of a new version. Focus stacking holds many full-resolution frames in system and GPU memory (ADR-111), and every platform build is checked on real hardware before a release (ADR-113, the device table in `docs/releasing.md`).
+Deptheos ships the desktop app for macOS, Windows and Linux, and the iOS and Android apps, from one repository. Users need the app, the `deptheos` command-line tool (ADR-103) and a way to learn of a new version. Focus stacking holds many full-resolution frames in system and GPU memory (ADR-111), and every platform build is checked on real hardware before a release (ADR-113, the device table in `docs/releasing.md`).
 
 ## Decision
 
@@ -14,6 +14,7 @@ Deptheos ships the desktop app for macOS, Windows and Linux, and the iOS app, fr
 
 - **macOS:** Apple silicon (`aarch64-apple-darwin`) only, macOS 27.0 or later. `min_macos` in `script/bundle-mac.sh` sets the build's `MACOSX_DEPLOYMENT_TARGET`, the icon's and `LSMinimumSystemVersion`. 27 is the macOS the owner can test on; the floor follows the test Mac rather than the oldest the code might build for.
 - **iPhone and iPad:** iOS and iPadOS 26.0 or later (`IPHONEOS_DEPLOYMENT_TARGET` in `ios/DeptheosMobile.xcodeproj` and `ios/build-xcframework.sh`).
+- **Android phones:** Android 13 (API 33) or later, `arm64-v8a` only (`minSdk` and `abiFilters` in `android/app/build.gradle.kts`, `API_LEVEL` in `android/build-engine.sh`), with a Vulkan GPU. Built and installed by hand from the repository for now; it isn't in the release workflow.
 - **Windows:** `x86_64`, built with MSVC, Windows 10 or later (`MinVersion` in `packaging/windows/deptheos.iss`).
 - **Linux, as a preview:** `x86_64` and `arm64`, each built natively on Ubuntu 22.04, so the packages run on any distribution with its `glibc` (2.35) or newer.
 

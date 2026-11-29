@@ -319,10 +319,11 @@ impl From<Region> for PictureRegion {
 }
 
 /// One flat picture of the drag preview, or of the view on screen as it
-/// settles: `width` × `height` 8-bit BGRA, covering `covers` of the stored
+/// settles: `width` × `height` 8-bit display pixels (BGRA on iOS, RGBA on
+/// Android), covering `covers` of the stored
 /// picture turned and flipped as the render's reframe says (the crop left
 /// to the app). The app reads its pixels where they are
-/// ([`Self::bgra_address`], ADR-139) for as long as it holds it; its buffer
+/// ([`Self::pixels_address`], ADR-139) for as long as it holds it; its buffer
 /// then goes back to the session for the next tick, so let go of each once
 /// it is replaced on screen.
 #[derive(uniffi::Object)]
@@ -378,15 +379,15 @@ impl AdjustPreview {
     }
 
     /// Where its pixels are: `width` × `height` × 4 bytes, rows tightly
-    /// packed, BGRA. They stay there, unchanged, until this preview is let
+    /// packed, in the display's order. They stay there, unchanged, until this preview is let
     /// go of, so the app reads them in place while it holds it (a
     /// `CGDataProvider` whose release lets go). Nothing writes them while
     /// it lives: the buffer goes back to the session only on its drop.
-    pub fn bgra_address(&self) -> u64 {
+    pub fn pixels_address(&self) -> u64 {
         crate::lock(&self.picture).as_ref().map_or(0, |p| p.pixels.as_ptr() as u64)
     }
 
-    /// The bytes at [`Self::bgra_address`].
+    /// The bytes at [`Self::pixels_address`].
     pub fn byte_count(&self) -> u64 {
         crate::lock(&self.picture).as_ref().map_or(0, |p| p.pixels.len() as u64)
     }

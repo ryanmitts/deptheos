@@ -77,13 +77,18 @@ typedef struct DtRawDecode DtRawDecode;
 
 // Functions returning int32_t return a LibRaw error code: 0 (LIBRAW_SUCCESS)
 // on success, otherwise a code dt_raw_strerror describes.
+//
+// Those taking a `path` also take `fd`: -1 to open the path, else a
+// descriptor of that file the caller holds open for the call, which is read
+// instead (ADR-174). `path` still names the file.
 
 // Metadata only: open_file() (which runs identify()), no unpack or demosaic.
-int32_t dt_raw_read_metadata(const DtRawPathChar *path, DtRawMetadata *out);
+int32_t dt_raw_read_metadata(const DtRawPathChar *path, int32_t fd, DtRawMetadata *out);
 
 // The upright size dt_raw_decode will return for `path`, from open_file()
 // alone: identify() with the decode's params, no unpack or demosaic.
-int32_t dt_raw_read_size(const DtRawPathChar *path, int32_t *width, int32_t *height);
+int32_t dt_raw_read_size(const DtRawPathChar *path, int32_t fd, int32_t *width,
+                         int32_t *height);
 
 // A decode's handle, NULL if there is no memory for one.
 DtRawDecode *dt_raw_decoder(void);
@@ -99,6 +104,7 @@ void dt_raw_interrupt(DtRawDecode *decode);
 // once nonzero; `threads` (0 for LibRaw's own) sizes OpenMP's team.
 int32_t dt_raw_decode(
     const DtRawPathChar *path,
+    int32_t fd,
     DtRawMetadata *meta,
     DtRawDecode *decode,
     int32_t *width,
@@ -131,6 +137,7 @@ typedef struct DtRawPreview DtRawPreview;
 // 3 = 180°, 5 = 90° CCW, 6 = 90° CW). `data` lives until dt_raw_preview_free.
 int32_t dt_raw_preview(
     const DtRawPathChar *path,
+    int32_t fd,
     int32_t min_size,
     DtRawPreview **out,
     int32_t *format,
@@ -150,6 +157,7 @@ void dt_raw_preview_free(DtRawPreview *preview);
 // `threads` as for dt_raw_decode.
 int32_t dt_raw_decode_half(
     const DtRawPathChar *path,
+    int32_t fd,
     DtRawDecode *decode,
     int32_t *width,
     int32_t *height,

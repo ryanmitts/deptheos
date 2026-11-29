@@ -81,6 +81,7 @@ Copying doubles storage (gigabytes per RAW stack) and makes batch-stacking from 
 
 - A Library without `sources.json` has no frames to show. Adding a frame reads 128 KiB of it for the fingerprint, over a share too.
 - On iOS a drive or share comes back through one pick of its top folder after it has been unmounted, not by itself; the Folders list says so. Renders stay viewable and exportable from the Library while their frames are away.
+- Android copies where iOS does and reads a device's or card's folder in place, through a mirror of links whose frames are read through their documents (ADR-173, ADR-174).
 - Windows has no bookmarks and no single persistent volume id: the format-time serial is stored, the volume's GUID path only as a hint on that computer. Linux uses the file system's UUID (the serial on FAT and exFAT).
 - Use Them Where They Are… is offered by count and adds the frames picked, not the folder's others. It and frames kept in place rely on a picked file's path lying under its folder's path as the bookmark resolves it; where they differ, the frames are copied.
 

@@ -255,12 +255,12 @@ impl AdjustTickProbe {
 
     /// Where the last tick's pixels are, for a read in place: valid until
     /// the next tick.
-    pub fn bgra_address(&self) -> u64 {
+    pub fn pixels_address(&self) -> u64 {
         crate::lock(&self.last).as_ref().map_or(0, |p| p.pixels.as_ptr() as u64)
     }
 
-    /// The last tick's pixels, copied out as `AdjustPreview::bgra` does.
-    pub fn bgra(&self) -> Vec<u8> {
+    /// The last tick's pixels, copied out as `AdjustPreview::pixels` does.
+    pub fn pixels(&self) -> Vec<u8> {
         crate::lock(&self.last).as_ref().map(|p| p.pixels.clone()).unwrap_or_default()
     }
 }

@@ -16,24 +16,29 @@ const GAUSSIAN: array<f32, 5> = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625)
 fn gaussian_upsample(gid: vec2u, coarse: texture_2d<f32>) -> vec4f {
     let cmax = vec2i(textureDimensions(coarse)) - 1;
     let c = vec2i(gid / 2u);
-    var wx = array<f32, 3>(GAUSSIAN[0], GAUSSIAN[2], GAUSSIAN[4]);
-    if ((gid.x & 1u) == 1u) {
-        wx = array<f32, 3>(0.0, GAUSSIAN[1], GAUSSIAN[3]);
-    }
-    var wy = array<f32, 3>(GAUSSIAN[0], GAUSSIAN[2], GAUSSIAN[4]);
-    if ((gid.y & 1u) == 1u) {
-        wy = array<f32, 3>(0.0, GAUSSIAN[1], GAUSSIAN[3]);
-    }
+    let odd = (gid & vec2u(1u)) == vec2u(1u);
 
     var sum = vec4f(0.0);
     for (var jj: i32 = 0; jj < 3; jj++) {
         let y = clamp(c.y - 1 + jj, 0, cmax.y);
+        let wy = parity_weight(odd.y, jj);
         for (var ii: i32 = 0; ii < 3; ii++) {
             let x = clamp(c.x - 1 + ii, 0, cmax.x);
-            sum += textureLoad(coarse, vec2i(x, y), 0) * (wx[ii] * wy[jj]);
+            sum += textureLoad(coarse, vec2i(x, y), 0) * (parity_weight(odd.x, ii) * wy);
         }
     }
     return sum * 4.0;
+}
+
+// EXPAND's weight of coarse tap `i` (0…2) along an axis: (1, 6, 1) / 16 at
+// an even fine position, (0, 4, 4) / 16 at an odd one. Read from GAUSSIAN
+// by index, not from a function's array chosen in a branch, which Adreno's
+// compiler gets wrong (ADR-110).
+fn parity_weight(odd: bool, i: i32) -> f32 {
+    if (odd) {
+        return select(GAUSSIAN[max(2 * i - 1, 0)], 0.0, i == 0);
+    }
+    return GAUSSIAN[2 * i];
 }
 
 // The focus metric: the mean per-channel relative Laplacian

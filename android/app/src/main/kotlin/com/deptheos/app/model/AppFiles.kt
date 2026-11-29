@@ -1,0 +1,118 @@
+package com.deptheos.app.model
+
+import android.content.Context
+import android.os.storage.StorageManager
+import androidx.datastore.preferences.preferencesDataStoreFile
+import com.deptheos.app.engine.Blocking
+import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Where the app keeps its files, all in its own storage: the Library, the
+ * frames copied in (Imports), the camera's bursts (Captures) and the
+ * bundled samples unpacked from the APK (ADR-173). An end-to-end run
+ * keeps its own under `E2E` (`model/E2E.kt`).
+ */
+class AppFiles(private val context: Context) {
+    /** The app's own folder, which the engine keeps its state under. */
+    val app: File = E2E.run?.let { File(context.filesDir, "E2E") } ?: context.filesDir
+
+    /** The Library (ADR-140); the engine takes `library.lock` in it. */
+    val library: File get() = File(app, "Library")
+
+    /** Frames copied into Deptheos: a sample's, the Photo Picker's, a share's and a folder's copy. */
+    val imports: File get() = File(app, "Imports").apply { mkdirs() }
+
+    /** The camera's bursts, a folder each (ADR-162): the frames' only copy, so a transfer to a new phone takes them. */
+    val captures: File get() = File(app, "Captures").apply { mkdirs() }
+
+    /** The app's preferences (`AppPreferences`). */
+    val preferences: File
+        get() = if (app == context.filesDir) context.preferencesDataStoreFile("preferences") else File(app, "preferences.preferences_pb")
+
+    /**
+     * A new copy in Imports, made whole before it is used: written into
+     * `part`, then renamed to `folder` (`Import.commit`), so a copy stopped
+     * or cut short never leaves half a folder to be listed. `named` for a
+     * folder's copy, which names its stack as the original would; else
+     * "Import" and the time. Blocking.
+     */
+    fun newImport(named: String? = null): Import {
+        val name = named ?: SimpleDateFormat("'Import' yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
+        val root = imports
+        var n = 1
+        while (true) {
+            val candidate = if (n == 1) name else "$name $n"
+            val folder = File(root, candidate)
+            val part = File(root, "$candidate$PART")
+            if (!folder.exists() && !part.exists()) {
+                if (part.mkdirs()) return Import(folder, part)
+                throw IOException("a folder couldn't be made in Imports")
+            }
+            n += 1
+        }
+    }
+
+    /** A copy on its way into Imports: `part` until committed as `folder`. */
+    data class Import(val folder: File, val part: File) {
+        /** `name` in the copy, numbered when taken (two cameras' DSC_0001.JPG). */
+        fun unusedName(name: String): File {
+            val dot = name.lastIndexOf('.')
+            val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+            var file = File(part, name)
+            var n = 2
+            while (file.exists()) {
+                file = File(part, "$stem $n$ext")
+                n += 1
+            }
+            return file
+        }
+
+        /** The copy is whole: renamed into place. `false` when it couldn't be. */
+        fun commit(): Boolean = part.renameTo(folder)
+
+        /** Stopped or empty: what was copied goes. */
+        fun discard() {
+            part.deleteRecursively()
+        }
+
+        val isEmpty: Boolean get() = part.listFiles().isNullOrEmpty()
+    }
+
+    /** Copies an earlier launch left unfinished. Blocking; nothing copies at launch. */
+    fun sweepParts() {
+        imports.listFiles()?.filter { it.isDirectory && it.name.endsWith(PART) }?.forEach { it.deleteRecursively() }
+    }
+
+    /** Bytes the app may write where it keeps its files, the system's cache it can clear counted in. */
+    suspend fun free(): Long = Blocking.run {
+        val storage = context.getSystemService(StorageManager::class.java)
+        storage.getAllocatableBytes(storage.getUuidForPath(context.filesDir))
+    }
+
+    /**
+     * The APK's `folder` of assets as files the engine can read, unpacked
+     * once: whole into a temporary folder, then renamed, so a launch cut
+     * short never leaves half a sample to be reused.
+     */
+    suspend fun unpacked(folder: String): File = Blocking.run {
+        val root = File(context.cacheDir, "bundled").apply { mkdirs() }
+        val to = File(root, folder)
+        if (to.isDirectory) return@run to
+        val part = File(root, "$folder.part").apply { deleteRecursively(); mkdirs() }
+        for (name in context.assets.list(folder).orEmpty()) {
+            context.assets.open("$folder/$name").use { from ->
+                File(part, name).outputStream().use { from.copyTo(it) }
+            }
+        }
+        check(part.renameTo(to)) { "the sample couldn't be unpacked" }
+        to
+    }
+
+    private companion object {
+        const val PART = ".part"
+    }
+}

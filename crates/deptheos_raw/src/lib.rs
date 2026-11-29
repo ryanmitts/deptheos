@@ -203,12 +203,18 @@ const SUCCESS: c_int = 0;
 // The C API (`native/raw_c_api.h`). Every entry point turns C++ exceptions
 // into error codes, so none unwinds into Rust.
 unsafe extern "C" {
-    fn dt_raw_read_metadata(path: *const PathChar, out: *mut DtRawMetadata) -> c_int;
-    fn dt_raw_read_size(path: *const PathChar, width: *mut i32, height: *mut i32) -> c_int;
+    fn dt_raw_read_metadata(path: *const PathChar, fd: c_int, out: *mut DtRawMetadata) -> c_int;
+    fn dt_raw_read_size(
+        path: *const PathChar,
+        fd: c_int,
+        width: *mut i32,
+        height: *mut i32,
+    ) -> c_int;
     fn dt_raw_decoder() -> *mut DtRawDecode;
     fn dt_raw_interrupt(decode: *mut DtRawDecode);
     fn dt_raw_decode(
         path: *const PathChar,
+        fd: c_int,
         meta: *mut DtRawMetadata,
         decode: *mut DtRawDecode,
         width: *mut i32,
@@ -221,6 +227,7 @@ unsafe extern "C" {
     fn dt_raw_decode_free(decode: *mut DtRawDecode);
     fn dt_raw_preview(
         path: *const PathChar,
+        fd: c_int,
         min_size: i32,
         out: *mut *mut DtRawPreview,
         format: *mut i32,
@@ -233,6 +240,7 @@ unsafe extern "C" {
     fn dt_raw_preview_free(preview: *mut DtRawPreview);
     fn dt_raw_decode_half(
         path: *const PathChar,
+        fd: c_int,
         decode: *mut DtRawDecode,
         width: *mut i32,
         height: *mut i32,
@@ -388,20 +396,20 @@ pub fn is_raw_path(path: &Path) -> bool {
 /// A RAW file's camera, lens and color metadata without decoding it
 /// (`open_file` + `identify`, milliseconds), unlike [`read`]'s demosaic.
 pub fn read_metadata(path: &Path) -> Result<RawMetadata> {
-    let c_path = c_path(path)?;
+    let source = Source::open(path)?;
     let mut meta = RawMetadata::zeroed();
     // SAFETY: the C side fills the struct on success.
-    check(path, unsafe { dt_raw_read_metadata(c_path.as_ptr(), &mut *meta.0) })?;
+    check(path, unsafe { dt_raw_read_metadata(source.path(), source.fd(), &mut *meta.0) })?;
     Ok(meta)
 }
 
 /// The upright size [`read`] decodes `path` to, from metadata alone, so a
 /// stack can be sized before any frame decodes.
 pub fn read_size(path: &Path) -> Result<(u32, u32)> {
-    let c_path = c_path(path)?;
+    let source = Source::open(path)?;
     let (mut width, mut height) = (0, 0);
     // SAFETY: the C side writes the two out-parameters on success.
-    check(path, unsafe { dt_raw_read_size(c_path.as_ptr(), &mut width, &mut height) })?;
+    check(path, unsafe { dt_raw_read_size(source.path(), source.fd(), &mut width, &mut height) })?;
     Ok((width as u32, height as u32))
 }
 
@@ -409,14 +417,15 @@ pub fn read_size(path: &Path) -> Result<(u32, u32)> {
 /// balance, gamma 1.0), upright, for the DNG color-science path, within
 /// `budget`.
 pub fn read(path: &Path, budget: Budget) -> Result<RawImage> {
-    let c_path = c_path(path)?;
+    let source = Source::open(path)?;
     let mut meta = RawMetadata::zeroed();
     let decode = Decode::new(path, &budget)?;
     let (mut width, mut height, mut channels) = (0, 0, 0);
     // SAFETY: the C side fills the struct and the out-parameters on success.
     decode.ended(path, &budget, unsafe {
         dt_raw_decode(
-            c_path.as_ptr(),
+            source.path(),
+            source.fd(),
             &mut *meta.0,
             decode.ptr,
             &mut width,
@@ -466,15 +475,16 @@ pub struct Preview {
 /// long edge: the smallest at least that big, else the largest, letterboxed
 /// ones last. Reads only that preview; errors when none is a JPEG or bitmap.
 pub fn read_preview(path: &Path, min_size: u32) -> Result<Preview> {
-    let c_path = c_path(path)?;
+    let source = Source::open(path)?;
     let mut preview = std::ptr::null_mut();
     let (mut format, mut width, mut height, mut flip) = (0, 0, 0, 0);
     let (mut data, mut len) = (std::ptr::null(), 0usize);
-    // SAFETY: `c_path` is NUL-terminated and outlives the call; every
+    // SAFETY: `source` outlives the call, its path NUL-terminated; every
     // out-pointer is a live local.
     check(path, unsafe {
         dt_raw_preview(
-            c_path.as_ptr(),
+            source.path(),
+            source.fd(),
             min_size.min(i32::MAX as u32) as i32,
             &mut preview,
             &mut format,
@@ -518,14 +528,15 @@ pub fn read_preview(path: &Path, min_size: u32) -> Result<Preview> {
 /// upright. Several times faster than [`read`], but it still reads every
 /// raw pixel.
 pub fn read_half_size(path: &Path, budget: Budget) -> Result<(Vec<u8>, u32, u32)> {
-    let c_path = c_path(path)?;
+    let source = Source::open(path)?;
     let decode = Decode::new(path, &budget)?;
     let (mut width, mut height) = (0, 0);
-    // SAFETY: `c_path` is NUL-terminated and outlives the call; every
+    // SAFETY: `source` outlives the call, its path NUL-terminated; every
     // out-pointer is a live local, and the flag outlives the call.
     decode.ended(path, &budget, unsafe {
         dt_raw_decode_half(
-            c_path.as_ptr(),
+            source.path(),
+            source.fd(),
             decode.ptr,
             &mut width,
             &mut height,
@@ -600,6 +611,40 @@ fn check(path: &Path, code: c_int) -> Result<()> {
         path: path.display().to_string(),
         reason: reason.to_string_lossy().into_owned(),
     })
+}
+
+/// A frame as the C API takes it: its path, and the descriptor its host
+/// opened it with, which LibRaw reads instead (`deptheos_open`, ADR-174).
+struct Source {
+    path: Vec<PathChar>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    hosted: Option<std::fs::File>,
+}
+
+impl Source {
+    fn open(path: &Path) -> Result<Self> {
+        let hosted = deptheos_open::hosted(path).transpose().map_err(|e| {
+            RawError::DecodeFailed { path: path.display().to_string(), reason: e.to_string() }
+        })?;
+        Ok(Self { path: c_path(path)?, hosted })
+    }
+
+    fn path(&self) -> *const PathChar {
+        self.path.as_ptr()
+    }
+
+    /// The host's descriptor, or -1 to open the path.
+    fn fd(&self) -> c_int {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            self.hosted.as_ref().map_or(-1, |file| file.as_raw_fd())
+        }
+        #[cfg(not(unix))]
+        {
+            -1
+        }
+    }
 }
 
 /// The path as the NUL-terminated string the C API takes: UTF-16 on Windows

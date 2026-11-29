@@ -35,7 +35,7 @@ DNG is both an input (camera DNGs, the converter's output) and the RAW export fo
 
 ### The SDK is always built
 
-The DNG SDK, with the XMP toolkit, libjpeg and libjxl beside it, is compiled into the engine on every platform it builds for (macOS, iOS, Windows and Linux), as LibRaw is (ADR-134). `crates/deptheos_dng/build.rs` fails the build on any other target.
+The DNG SDK, with the XMP toolkit, libjpeg and libjxl beside it, is compiled into the engine on every platform it builds for (macOS, iOS, Android, Windows and Linux), as LibRaw is (ADR-134). `crates/deptheos_dng/build.rs` fails the build on any other target.
 
 ### Fast read paths
 
@@ -85,7 +85,7 @@ A linear DNG through `CIRAWFilter` would be developed again by Apple from data t
 - LibRaw and Adobe DNG Converter crop and demosaic differently, so frames decoded by different backends do not line up pixel for pixel; hence the backend recorded in each render.
 - The converter is a child process: canceling a stack kills the conversions in flight. The cache keeps at most 8 GB of conversions nobody holds. Depth and Wavelet hold every frame's conversion until pass 2 has read it, so once the first conversion says how large they are, the session checks the disk and stops with `Error::NoConversionSpace` if the rest would leave less than 1 GB free.
 - DCP matching needs the exact camera model ("Canon EOS R5" never matches "Canon EOS R50"). Without the preferred profile it falls back to the other standard profile, then any profile for that camera, then LibRaw's matrices.
-- Linux uses LibRaw, with any DCP folders the user adds. LibRaw on iOS has no Adobe profiles to find: camera RAW it decodes there is colored by LibRaw's matrices unless a DCP is found.
+- Linux uses LibRaw, with any DCP folders the user adds. Android decodes camera RAW with LibRaw only, since it has no system RAW decoder, so a stack there can always export DNG. LibRaw on iOS and Android has no Adobe profiles to find: camera RAW it decodes there is colored by LibRaw's matrices unless a DCP is found.
 - Neither the SDK nor LibRaw applies a mosaic DNG's `OpcodeList1` and `OpcodeList2` (bad pixels, lens shading gain maps): a phone's or drone's gain map is not applied to its mosaic DNGs.
 - An X-Trans mosaic DNG's crop origin is rounded down to its 6×6 pattern by LibRaw; its size is still the `DefaultCrop`'s.
 - On iOS, a stack of the camera's Bayer bursts is a standard-image stack by default; RAW Decoder set to LibRaw makes it linear, with DNG export. The iOS app is a few megabytes larger for LibRaw.

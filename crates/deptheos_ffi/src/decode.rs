@@ -14,6 +14,9 @@ pub enum SampleDepth {
     Eight,
     /// Native-endian.
     Sixteen,
+    /// IEEE 16-bit float, native-endian (an Android `RGBA_F16` bitmap),
+    /// widened to 32-bit float as it arrives.
+    Half,
     /// 32-bit float, native-endian.
     Float,
 }
@@ -131,6 +134,16 @@ fn zeroed<T: Clone + Default>(n: usize) -> Option<Vec<T>> {
 }
 
 impl HostDecoder for HostAdapter {
+    /// Android's bitmap decoder reads WebP and no TIFF, which the engine's
+    /// own decoder takes.
+    fn extensions(&self) -> &'static [&'static str] {
+        if cfg!(target_os = "android") {
+            &["jpg", "jpeg", "png", "heic", "heif", "webp"]
+        } else {
+            io::HOST_EXTENSIONS
+        }
+    }
+
     fn open(&self, path: &Path) -> deptheos_core::Result<Box<dyn OpenFrame>> {
         let undecodable = |message: String| CoreError::Decode { path: path.to_path_buf(), message };
         let opened =
@@ -151,7 +164,7 @@ impl HostDecoder for HostAdapter {
             depth: match header.depth {
                 SampleDepth::Eight => io::StoredDepth::U8,
                 SampleDepth::Sixteen => io::StoredDepth::U16,
-                SampleDepth::Float => io::StoredDepth::F32,
+                SampleDepth::Half | SampleDepth::Float => io::StoredDepth::F32,
             },
             layout: match header.layout {
                 FrameLayout::Gray => io::Layout::Gray,
@@ -219,6 +232,16 @@ impl OpenFrame for HostFrame {
                     fill::<u16>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
                 io::Samples::U16(if skip { skip_fourth(pixels) } else { pixels })
             }
+            SampleDepth::Half => {
+                let halves =
+                    fill::<u16>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
+                let halves = if skip { skip_fourth(halves) } else { halves };
+                let mut pixels = zeroed::<f32>(halves.len()).ok_or_else(no_memory)?;
+                for (f, h) in pixels.iter_mut().zip(halves) {
+                    *f = half::f16::from_bits(h).to_f32();
+                }
+                io::Samples::F32(pixels)
+            }
             SampleDepth::Float => {
                 let pixels =
                     fill::<f32>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
@@ -240,4 +263,53 @@ fn skip_fourth<T: Copy>(mut samples: Vec<T>) -> Vec<T> {
     samples.truncate(pixels * 3);
     samples.shrink_to_fit();
     samples
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One RGBX pixel of half floats, as an Android `RGBA_F16` bitmap holds.
+    struct HalfPixel;
+
+    impl FrameDecoder for HalfPixel {
+        fn open_frame(&self, _: PathBuf) -> std::result::Result<Arc<dyn OpenedFrame>, EngineError> {
+            Ok(Arc::new(HalfPixel))
+        }
+    }
+
+    impl OpenedFrame for HalfPixel {
+        fn header(&self) -> FrameHeader {
+            FrameHeader {
+                width: 1,
+                height: 1,
+                depth: SampleDepth::Half,
+                layout: FrameLayout::Rgbx,
+                color: FrameColor::Untagged,
+                orientation: 1,
+            }
+        }
+
+        fn decode_into(
+            &self,
+            destination: u64,
+            length: u64,
+        ) -> std::result::Result<(), EngineError> {
+            let halves = [0.5f32, 1.0, 0.25, 7.0].map(|v| half::f16::from_f32(v).to_bits());
+            assert_eq!(length, 8);
+            // SAFETY: the engine hands a live buffer of `length` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(halves.as_ptr(), destination as *mut u16, 4) };
+            Ok(())
+        }
+    }
+
+    /// Half floats arrive as 32-bit floats, the fourth sample skipped.
+    #[test]
+    fn half_floats_arrive_as_floats() {
+        let frame = HostAdapter(Arc::new(HalfPixel)).open(Path::new("half.heic")).unwrap();
+        assert_eq!(frame.header().depth, io::StoredDepth::F32);
+        let decoded = frame.decode().unwrap();
+        let io::Samples::F32(samples) = decoded.samples else { panic!("not f32") };
+        assert_eq!(samples, [0.5, 1.0, 0.25]);
+    }
 }

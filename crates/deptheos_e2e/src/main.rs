@@ -1,25 +1,26 @@
 //! `e2e-check`: the end-to-end checks on files exported outside a Rust
-//! test, as iOS's are (`script/e2e-ios.sh`).
+//! test, as the phones' are (`script/e2e-ios.sh`, `script/e2e-android.sh`).
 //!
 //!     e2e-check stack SET FILE [--bits N] [--reference PNG] [--bless]
 //!     e2e-check paint SET PLAIN PAINTED SOURCE_FRAME
-//!     e2e-check notes SET EXPORTS --case NAME [--references DIR] [--bless]
+//!     e2e-check notes SET EXPORTS --case NAME [--android] [--references DIR] [--bless]
 //!     e2e-check manifest SET          write a set's manifest, once (each frame's size and SHA-256)
 //!     e2e-check eight FROM TO         a 16-bit image as an 8-bit PNG, rounded, its profile kept (the sets' PNG-8)
 //!     e2e-check fit FROM TO SIDE      a 16-bit TIFF shrunk to SIDE on its long side, 16 bits, tags and profile kept (the Simulator's sets)
 //!     e2e-check cases                 the cases in e2e.toml
-//!     e2e-check case NAME             one, as JSON with its set's frames, for the iOS app and its test
+//!     e2e-check case NAME [--android] one, as JSON with its set's frames, for a phone app and its test (iOS's unless --android)
 //!
-//! `notes` reads the iOS test hook's `<file>.json` beside each export and
-//! checks a plain one as a stack and a retouched one against the plain
-//! TIFF before it, against the case as iOS runs it (`Case::on_ios`).
+//! `notes` reads the phone test hook's `<file>.json` beside each export
+//! and checks a plain one as a stack and a retouched one against the
+//! plain TIFF before it, against the case as that phone runs it
+//! (`Case::run_on`).
 //! Exits 1 when a check fails.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use deptheos_app::library::export::ExportFormat;
-use deptheos_e2e::cases::{Case, Config};
+use deptheos_e2e::cases::{Case, Config, Platform};
 use deptheos_e2e::{Expect, Frames, Report, Set, check_paint, check_stack};
 
 fn main() -> ExitCode {
@@ -73,7 +74,8 @@ fn main() -> ExitCode {
         }
         Some("case") => {
             let name = args.get(1).cloned().unwrap_or_default();
-            return config_command(move |config| config.case(&name)?.for_ios(config));
+            let phone = phone_of(&args);
+            return config_command(move |config| config.case(&name)?.for_phone(config, phone));
         }
         _ => {}
     }
@@ -359,13 +361,19 @@ fn run(args: &[String]) -> Result<Vec<Report>, String> {
         [cmd, set, exports] if *cmd == "notes" => {
             let name = value("--case").ok_or("notes needs --case NAME")?;
             let config = Config::load(&config_path())?;
-            let case = config.case(&name.to_string_lossy())?.on_ios(&config)?;
-            notes(Path::new(set), Path::new(exports), value("--references").as_deref(), &case, bless)
+            let phone = phone_of(args);
+            let case = config.case(&name.to_string_lossy())?.run_on(&config, phone)?;
+            notes(Path::new(set), Path::new(exports), value("--references").as_deref(), &case, phone, bless)
         }
         _ => Err("usage: e2e-check stack SET FILE [--bits N] [--reference PNG] [--bless] | \
-                  paint SET PLAIN PAINTED SOURCE_FRAME | manifest SET | notes SET EXPORTS --case NAME [--references DIR] [--bless]"
+                  paint SET PLAIN PAINTED SOURCE_FRAME | manifest SET | notes SET EXPORTS --case NAME [--android] [--references DIR] [--bless]"
             .into()),
     }
+}
+
+/// The phone a `case` or `notes` is for: Android with `--android`, else iOS.
+fn phone_of(args: &[String]) -> Platform {
+    if args.iter().any(|a| a == "--android") { Platform::Android } else { Platform::Ios }
 }
 
 /// The bits `--bits` asks for, if given: 8 or 16, anything else refused.
@@ -379,7 +387,7 @@ fn bits_given(args: &[String]) -> Result<Option<u8>, String> {
     }
 }
 
-/// The iOS test hook's note beside an export (`<file>.json`), e.g.
+/// A phone test hook's note beside an export (`<file>.json`), e.g.
 /// `{"file": "1 Spider.tif", "format": "tiff", "bits": 16, "paintedFrom": "spider-01.jpg"}`;
 /// `paintedFrom` is null when not retouched.
 #[derive(serde::Deserialize)]
@@ -397,6 +405,7 @@ fn notes(
     exports: &Path,
     references: Option<&Path>,
     case: &Case,
+    phone: Platform,
     bless: bool,
 ) -> Result<Vec<Report>, String> {
     // The plain exports in the case's order, then the TIFF the test adds
@@ -425,9 +434,9 @@ fn notes(
         let note = read_note(&path, exports)?;
         match &note.painted_from {
             None => {
-                // By what it is ("ios-tiff-16.png"), not when it was made.
+                // By the phone and what it is ("ios-tiff-16.png"), not when it was made.
                 let reference = references.map(|r| {
-                    r.join(format!("ios-{:?}-{}.png", note.format, note.bits).to_lowercase())
+                    r.join(format!("{phone:?}-{:?}-{}.png", note.format, note.bits).to_lowercase())
                 });
                 let bits = expected.next().unwrap_or(8);
                 reports.push(check_stack(
@@ -462,7 +471,7 @@ fn read_note(path: &Path, dir: &Path) -> Result<Note, String> {
     Ok(Note { file: dir.join(note.file), ..note })
 }
 
-/// A note's format, as the iOS hook names it (`"tiff"`).
+/// A note's format, as the phones' hooks name it (`"tiff"`).
 fn format_named<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ExportFormat, D::Error> {
     let name = <String as serde::Deserialize>::deserialize(d)?;
     ExportFormat::ALL

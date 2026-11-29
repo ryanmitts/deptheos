@@ -1,8 +1,8 @@
 # Working in Deptheos
 
-A GPU focus-stacking engine (Rust, `crates/`) with three front ends: the
-desktop app (`crates/deptheos_gpui`), the iOS app (`ios/`, over
-`crates/deptheos_ffi`) and the website (`web/`), plus the CLI
+A GPU focus-stacking engine (Rust, `crates/`) with four front ends: the
+desktop app (`crates/deptheos_gpui`), the iOS app (`ios/`) and the Android
+app (`android/`), both over `crates/deptheos_ffi`, and the website (`web/`), plus the CLI
 (`crates/deptheos_cli`) and the camera rig tool (`tools/stackrig`).
 `docs/architecture.md` has the crate graph, the stack pipeline across its
 threads, the main code paths and the Library on disk.
@@ -22,17 +22,21 @@ The crates:
 - `deptheos_dng`: the Adobe DNG SDK, to read, render and write DNG.
 - `deptheos_raw`: LibRaw, for camera RAW. `native_build`: the build-script
   helpers both native crates share.
+- `deptheos_open`: opening a frame to read, for every decoder, which the
+  host can take over (Android, ADR-174).
 - `deptheos_app`: what every front end shares: `Engine`, `StackingSession`,
   the Library (`History`), paint, the batch machine, the view reducer, the
   work pool and store thread, logs and the user's sentences (`Words`).
 - `deptheos_gpui`: the desktop app, on GPUI (ADR-101).
-- `deptheos_ffi`: the iOS bridge (UniFFI), every call `async` (ADR-143).
+- `deptheos_ffi`: the phones' bridge (UniFFI: Swift for iOS, Kotlin for
+  Android), every call `async` (ADR-143).
 - `deptheos_cli`: the `deptheos` command line.
 - `deptheos_e2e`: the end-to-end checker of exports (`e2e.toml`).
 - `deptheos_webexport`: the website's `manifest.json`, from the engine's
   own parameters (ADR-160).
 
-The apps: `ios/DeptheosMobile` (SwiftUI over the bridge), `web/` (an Astro
+The apps: `ios/DeptheosMobile` (SwiftUI over the bridge), `android/`
+(Kotlin and Compose over the bridge, ADR-173), `web/` (an Astro
 site whose docs figures are in `web/src/labs/`), `tools/stackrig` (a macOS
 tool that drives a camera and turntable).
 
@@ -103,6 +107,10 @@ names its states and what changes it, followed by its transitions.
 - iOS: `Running` in `ios/DeptheosMobile/Model/AppModel.swift` and `Panel`
   in `ios/DeptheosMobile/Model/Panel.swift`, changed only by `setRunning`
   and `setPanel` and their kin in `AppModel.swift` (ADR-163).
+- Android: sealed interfaces in `android/app/src/main/kotlin/com/deptheos/app/model/`
+  (`Screen`, `Panel`, `Running`, `Opening` and their kin; every viewer
+  load through a `LatestLoad`), owned by `AppModel` and
+  changed only by its `set…` methods (ADR-173).
 
 Call order is enforced by types where callers already follow it: the
 sequence writer's `close(self)`, `ImageUploader::prepare*` returning a
@@ -130,10 +138,17 @@ request: check after every `await`, before changing anything.
   `Model/MemoryPressure.swift`, which `ios/build-xcframework.sh` checks.
   Observers are one `AsyncStream` each, read on the main actor. Every load
   of the viewer goes through a `LatestLoad` (`Model/LatestLoad.swift`).
+- Android: every engine call is the bridge's suspend function, wrapped in
+  `Request.ask` (`engine/Requests.kt`), which cancels its `Request` with its
+  coroutine; a Library write runs `NonCancellable`. The app's own blocking
+  work goes through `Blocking` (`engine/Blocking.kt`); no `GlobalScope` or
+  `Dispatchers.IO`, and no thread of its own but the camera's peaking,
+  which `android/check-rules.sh` checks on every build. Observers are one
+  conflated `Channel` each, read on the main thread (ADR-173).
 
 ## Logs
 
-Every front end logs through `tracing`. The desktop and iOS apps set it up
+Every front end logs through `tracing`. The desktop and phone apps set it up
 with `deptheos_app::engine::logs::install` (`crates/deptheos_app/src/engine/logs.rs`):
 stderr, plus a file per launch that users send with bug reports (the CLI
 logs to stderr only, `install_logs` in `deptheos_cli/src/main.rs`). `info`
@@ -154,7 +169,8 @@ file, write a label or sentence whole as one message with a comment naming
 its arguments; a count that picks a plural is a number argument,
 everything else finished text. `just test-words` checks the ids and
 renders every message against each crate's `src/words/english.snap`. The
-CLI's and stackrig's own strings stay in code. The words to use are in
+Android app's own strings are in `android/app/src/main/res/values/strings.xml`,
+each with a comment. The CLI's and stackrig's own strings stay in code. The words to use are in
 `docs/terms-and-usage.md`.
 
 ## Quick checks
@@ -174,6 +190,7 @@ just web-smoke      # the pages in a real browser, with `just web` running
 just e2e            # e2e.toml's cases through the desktop app, each export checked
 just e2e canon1     # one case
 just e2e-ios canon1 # one case in the Simulator (minutes)
+just e2e-android canon1 # one case on the connected phone (minutes)
 just bless canon1   # accept a case's current pictures as its references
 just lifecycles     # every lifecycle's doc comment
 ```
@@ -187,3 +204,9 @@ iOS has a UI test target (`ios/DeptheosMobileUITests`, the end-to-end
 test) and no unit tests. After a Rust change, `just ios-engine`, then
 `just ios-build`, which builds by scheme: building by target doesn't
 resolve the local engine package.
+
+Android's Gradle build runs `just android-engine` before it builds the app.
+`just android-app` builds, installs and opens it on the connected phone;
+`just android-test` runs its instrumented tests there. The end-to-end test
+(`EndToEndTest`) runs only under `script/e2e-android.sh`, in a Library of
+its own, so the phone's is never touched.

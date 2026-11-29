@@ -21,7 +21,7 @@ const MOST_ENTRIES: u16 = 1024;
 /// 0) is a mosaic. Linear DNGs (Adobe DNG Converter's `-l`, Apple ProRAW)
 /// are not. An error when the file isn't a TIFF or has no main image.
 pub fn is_mosaic(path: &Path) -> io::Result<bool> {
-    let mut file = File::open(path)?;
+    let mut file = deptheos_open::open(path)?;
     let mut header = [0u8; 8];
     file.read_exact(&mut header)?;
     let big = match &header[..4] {

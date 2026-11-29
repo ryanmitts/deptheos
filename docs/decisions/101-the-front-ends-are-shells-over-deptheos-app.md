@@ -1,4 +1,4 @@
-# ADR-101: The front ends are shells over `deptheos_app`: the desktop on GPUI, iOS in SwiftUI over UniFFI
+# ADR-101: The front ends are shells over `deptheos_app`: the desktop on GPUI, iOS in SwiftUI and Android in Compose over UniFFI
 
 ## Status
 
@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-Deptheos has three front ends: the desktop app (`crates/deptheos_gpui`), the iOS app (`ios/DeptheosMobile`, through `crates/deptheos_ffi`) and the command line (`crates/deptheos_cli`; ADR-103). When session setup, alignment orchestration, crop, the color model, history grouping, option names and batch state lived in each front end, the copies diverged and caused bugs particular to one front end.
+Deptheos has four front ends: the desktop app (`crates/deptheos_gpui`), the iOS and Android apps (`ios/DeptheosMobile` and `android/`, both through `crates/deptheos_ffi`) and the command line (`crates/deptheos_cli`; ADR-103). When session setup, alignment orchestration, crop, the color model, history grouping, option names and batch state lived in each front end, the copies diverged and caused bugs particular to one front end.
 
 The desktop app needs a native-feeling component set on macOS, Windows and Linux. The iPad and iPhone app needs a native SwiftUI interface, and Apple's frameworks (ImageIO, `CIRAWFilter`) already decode JPEG, HEIC and camera RAW there.
 
@@ -39,6 +39,11 @@ The desktop app keeps its Library, the working list (`list.json`), each stack's 
 - **Decoding.** Standard images go to the app's `FrameDecoder` foreign trait (`decode.rs`; ADR-132); DNG and camera RAW stay with the engine's decoders unless a stack chooses Apple's (ADR-131).
 - **The engine's own types cross as they are**, exported with `#[uniffi::remote]` (`Source`, `Split`, `AlignMode`, `RawBackend`, `ExportFormat`, the history's `Batch` and others).
 - Results come back as CPU pixels, 8-bit BGRA for Core Graphics, and as files written by the engine's savers (ADR-100).
+
+### Android: Compose over the same bridge
+
+- A Kotlin and Jetpack Compose app, `android/`, over the same `deptheos_ffi`, its bindings from UniFFI's Kotlin generator (`crates/deptheos_ffi/uniffi.toml`) and the library built as a `cdylib` by `android/build-engine.sh`. Its threading, state and storage are ADR-173's.
+- The bridge's calls are the same `async` functions, suspend functions in Kotlin; display pixels come as 8-bit RGBA, a bitmap's own order (`DISPLAY_FORMAT`), and standard images are decoded by the app's `FrameDecoder` on `ImageDecoder`.
 
 ### One running desktop app per user
 
@@ -79,7 +84,7 @@ Open With Deptheos on a folder or photo in Explorer or a Linux file manager whil
 - A behavior fixed in `deptheos_app` is fixed on every front end, and `batch::Machine`'s table tests (`cargo test -p deptheos_app --lib batch`) cover all three shells.
 - Behavior shared by more than one front end belongs in `deptheos_app`; a front end keeps presentation and platform work (dialogs, file access, decoding on iOS). `batch::Machine` stays free of I/O.
 - iOS stacks with the same stackers, aligner, history and batch machine as the desktop; decoding and UI differ. Camera RAW decoded by Apple arrives as 16-bit Display P3 and stacks as a standard image; tests that depend on the backend assert both.
-- After a Rust change, `ios/build-xcframework.sh` (`just ios-engine`) runs before Xcode builds the app.
+- After a Rust change, `ios/build-xcframework.sh` (`just ios-engine`) runs before Xcode builds the app; Android's Gradle build runs `just android-engine` itself.
 - The desktop follows Zed's release cadence through snapshot crates; an upgrade moves three pins at once.
 - What GPUI lacks is added around it: `applicationShouldTerminate:` is added to GPUI's macOS app delegate so a quit from the Dock waits for writes in flight (`crates/deptheos_gpui/src/app/quit.rs`).
 - Desktop tests run headless through GPUI's harness (`#[gpui::test]`), on the real engine.
@@ -92,4 +97,5 @@ Open With Deptheos on a folder or photo in Explorer or a Linux file manager whil
 - `crates/deptheos_gpui/src/instance.rs`, `crates/deptheos_gpui/src/main.rs`.
 - `crates/deptheos_ffi/src/`, `crates/deptheos_ffi/Cargo.toml`, `crates/deptheos_core/src/io/load.rs`.
 - `ios/build-xcframework.sh`, `ios/DeptheosEngine/`, `ios/DeptheosMobile/`.
+- `android/build-engine.sh`, `android/app/`.
 - `Cargo.toml`: the `gpui`, `gpui-kit` and `rfd` pins.

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stack Settings: the working version's method, sliders and alignment, as the iOS app's.
+     The help lines, the change line and why Stack is off are the engine's.
+     Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- The name of a stacking method, Pyramid. -->
+    <string name="method_pyramid">Pyramid</string>
+    <!-- The name of a stacking method, Depth. -->
+    <string name="method_depth">Depth</string>
+    <!-- The name of a stacking method, Wavelet. -->
+    <string name="method_wavelet">Wavelet</string>
+    <!-- Stack Settings: the heading over the stacking method's switch. -->
+    <string name="stack_method">Method</string>
+
+    <!-- Stack Settings: the Pyramid method's slider, a name. -->
+    <string name="setting_smoothness">Smoothness</string>
+    <!-- Stack Settings: under the Smoothness slider's low end. -->
+    <string name="setting_smoothness_low">Crisp, more noise</string>
+    <!-- Stack Settings: under the Smoothness slider's high end. -->
+    <string name="setting_smoothness_high">Calm, softer</string>
+    <!-- Stack Settings: the Depth method's main slider, a name. -->
+    <string name="setting_smoothing">Smoothing</string>
+    <!-- Stack Settings: under the Smoothing slider's low end. -->
+    <string name="setting_smoothing_low">Narrow outlines</string>
+    <!-- Stack Settings: under the Smoothing slider's high end. -->
+    <string name="setting_smoothing_high">Even backgrounds</string>
+    <!-- Stack Settings: the Wavelet method's slider, a name. -->
+    <string name="setting_denoise">Denoise</string>
+    <!-- Stack Settings: under the Denoise slider's low end. -->
+    <string name="setting_denoise_low">All detail</string>
+    <!-- Stack Settings: under the Denoise slider's high end. -->
+    <string name="setting_denoise_high">Less noise</string>
+    <!-- Stack Settings, for Depth: the row that shows or hides its Radius and Blend Range sliders. -->
+    <string name="setting_advanced">Advanced</string>
+    <!-- Stack Settings, for Depth: beside Advanced, what it holds. -->
+    <string name="setting_advanced_holds">Radius, blend range</string>
+    <!-- Stack Settings, Depth's Advanced: a slider, a name. -->
+    <string name="setting_radius">Radius</string>
+    <!-- Stack Settings: under the Radius slider's low end. -->
+    <string name="setting_radius_low">Thin detail</string>
+    <!-- Stack Settings: under the Radius slider's high end. -->
+    <string name="setting_radius_high">Steadier</string>
+    <!-- Stack Settings, Depth's Advanced: a slider, a name. -->
+    <string name="setting_blend_range">Blend Range</string>
+    <!-- Stack Settings: under the Blend Range slider's low end. -->
+    <string name="setting_blend_range_low">One frame per spot</string>
+    <!-- Stack Settings: under the Blend Range slider's high end. -->
+    <string name="setting_blend_range_high">Mixed, softer</string>
+
+    <!-- Stack Settings: the section header over the alignment settings. -->
+    <string name="stack_alignment">Alignment</string>
+    <!-- Stack Settings switch: line the frames up before stacking. -->
+    <string name="setting_align_frames">Align frames</string>
+    <!-- Stack Settings: the picker of the aligner, ECC or Grid search. -->
+    <string name="setting_aligner">Aligner</string>
+    <!-- Stack Settings switch: crop the result to the area all the aligned frames cover. -->
+    <string name="setting_crop">Crop to the area every frame covers</string>
+    <!-- Stack Settings button: puts the method's sliders back to their defaults. -->
+    <string name="reset_settings">Reset Settings</string>
+
+    <!-- Button beside the change line in Stack Settings, and the confirming button of the dialog it may ask with: makes the working version the frames and settings of the render shown. -->
+    <string name="revert">Revert</string>
+    <!-- Stack Settings button beside how many frames the result shown left out: shows the first of them. -->
+    <string name="left_out_show">Show</string>
+    <!-- TalkBack: a setting or render changed since the base render. -->
+    <string name="edited_changed">Changed</string>
+    <!-- On the base render's thumbnail in Renders: the stack's working version has changed since its base render. -->
+    <string name="edited">Edited</string>
+    <!-- TalkBack hint of the notice over the photo after a stack: a tap hides it. -->
+    <string name="notice_hide">Hide this notice</string>
+</resources>

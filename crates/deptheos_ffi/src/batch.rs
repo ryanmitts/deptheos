@@ -7,7 +7,7 @@ use deptheos_app::engine::work::{self, Lane};
 use deptheos_app::frames::folder::{self, Source};
 use deptheos_app::runs::batch::sources::Sources;
 use deptheos_app::runs::batch::{self, Input, Split};
-use deptheos_app::{Platform, RawBackend, Words as AppWords};
+use deptheos_app::{RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
 use crate::{ListInfo, Request, Result, Told, Words};
@@ -300,7 +300,7 @@ pub async fn folders_inside(
     deep: bool,
 ) -> Result<Vec<PathBuf>> {
     let read = move || Ok(folder::folders_inside(&parent, deep));
-    let words = AppWords::english(Platform::Ios);
+    let words = AppWords::english(crate::PLATFORM);
     on_pool(&words, &request, Lane::Interactive, Ask::Own("batch-folders"), read).await
 }
 

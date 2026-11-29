@@ -6,9 +6,9 @@ Accepted.
 
 ## Context
 
-Deptheos runs on macOS, Windows, Linux and iOS. Swift and Metal serve only Apple platforms, so the engine needed a cross-platform GPU and systems stack.
+Deptheos runs on macOS, Windows, Linux, iOS and Android. Swift and Metal serve only Apple platforms, so the engine needed a cross-platform GPU and systems stack.
 
-Each front end draws with a device of its own: the desktop's GPUI with its native renderer (Metal on macOS, Direct3D on Windows, wgpu on Linux; ADR-101), the iOS app with SwiftUI and Core Graphics. Neither can take a `wgpu::Texture` from the engine.
+Each front end draws with a device of its own: the desktop's GPUI with its native renderer (Metal on macOS, Direct3D on Windows, wgpu on Linux; ADR-101), the iOS app with SwiftUI and Core Graphics, the Android app with Compose and its bitmaps (ADR-173). None can take a `wgpu::Texture` from the engine.
 
 During a stack, the prefetch decode threads allocate and free several frame-sized buffers per frame (decoded pixels, the aligner's gray levels). The system allocator on Windows returns each to the OS, and the next frame faults it back in zero-filled, page by page.
 
@@ -41,7 +41,7 @@ It can't run on Windows or Linux.
 
 ### Another GPU API than wgpu
 
-`wgpu` gives one compute pipeline across Metal (macOS, iOS), Direct3D 12 and Vulkan (Windows, Linux) from one set of WGSL shaders.
+`wgpu` gives one compute pipeline across Metal (macOS, iOS), Direct3D 12 and Vulkan (Windows, Linux, Android) from one set of WGSL shaders.
 
 ### Share the toolkit's device (zero-copy display)
 
@@ -61,7 +61,7 @@ GPU upload staging does use an explicit `StagingPool` (`crates/deptheos_core/src
 
 ## Consequences
 
-- One engine runs on macOS (Metal), Windows (DX12 or Vulkan), Linux (Vulkan) and iOS (Metal, through `deptheos_ffi`; ADR-101).
+- One engine runs on macOS (Metal), Windows (DX12 or Vulkan), Linux (Vulkan) iOS (Metal) and Android (Vulkan), the phones through `deptheos_ffi` (ADR-101, ADR-173).
 - The `wgpu` pin is the engine's to move, since no toolkit shares its device, but `naga_oil` and `wgpu-profiler` move with it, and gpui-kit's own `wgpu` (its Linux renderer) should match to keep one copy in the build (`Cargo.toml`).
 - Unified memory on Apple hardware hides readback and texture-lifetime costs that discrete GPUs expose; GPU paths are measured on discrete GPUs as well.
 - The UI's and the engine's GPUs are independent, and each can fall back alone. On a Linux VM with Mesa's Venus driver (which computes but can't present), the window draws on lavapipe while stacks run on the GPU (`draw_beside_venus` in `crates/deptheos_gpui/src/main.rs`). A Windows VM with only WARP stacks on the software renderer.

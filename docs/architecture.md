@@ -7,21 +7,26 @@ records it cites (`docs/decisions/`).
 ## The crates
 
 The front ends depend on `deptheos_app` and nothing below it but what they
-must: the desktop on `deptheos_app` alone, the iOS bridge on `deptheos_core`
+must: the desktop on `deptheos_app` alone, the phones' bridge on `deptheos_core`
 too for its decoder (`set_host_decoder`) and errors, the CLI on
 `deptheos_gpu` for `bench`'s GPU profile. The stackers in `deptheos_core`
 use the aligner only in their tests, and can't reach the color render,
 which is `deptheos_render`'s, over them; `StackingSession` in `deptheos_app`
 joins the two (`crates/deptheos_app/src/runs/session.rs`). `deptheos_dng` reads a mosaic DNG's
-pixels through `deptheos_raw` (ADR-131). Dotted lines are build and dev
+pixels through `deptheos_raw` (ADR-131). Every read of a frame, by those
+two and `deptheos_core`'s decoders, opens it through `deptheos_open`, which
+the phones' bridge lets Android take over (ADR-174); `deptheos_app` reads
+frames' small blocks through it too. Dotted lines are build and dev
 dependencies.
 
 ```mermaid
 graph TD
   ios["ios/DeptheosMobile (SwiftUI)"] --> ffi
+  android["android/ (Compose)"] --> ffi
   gpui["deptheos_gpui (desktop)"] --> app
-  ffi["deptheos_ffi (iOS bridge)"] --> app
+  ffi["deptheos_ffi (phones' bridge)"] --> app
   ffi --> core
+  ffi --> open
   cli[deptheos_cli] --> app
   cli --> gpu
   e2e[deptheos_e2e] --> app
@@ -34,6 +39,7 @@ graph TD
   app --> dng
   app --> gpu
   app --> raw
+  app --> open
   app --> render[deptheos_render]
   render --> core
   render --> dng
@@ -42,6 +48,9 @@ graph TD
   core --> dng[deptheos_dng]
   core --> raw[deptheos_raw]
   dng --> raw
+  dng --> open[deptheos_open]
+  raw --> open
+  core --> open
   dng -. build .-> nb[native_build]
   raw -. build .-> nb
   gpui -. dev .-> e2e
@@ -61,7 +70,7 @@ which takes every Library write in order, so two writes never race.
 
 ```mermaid
 sequenceDiagram
-  participant UI as app (UI thread; iOS, the bridge's async call)
+  participant UI as app (UI thread; the phones, the bridge's async call)
   participant S as stack thread
   participant P as frame-prefetch threads
   participant W as pool (background lane)
@@ -91,9 +100,10 @@ sequenceDiagram
   `LinearColor` (ADR-130). With Adobe DNG Converter chosen,
   `StackConversions` converts each frame to DNG first. Shown and exported
   in a look through `DngRenderPipeline::draw` (ADR-130, ADR-135).
-- iOS decode: `io::load_frame` → `HostAdapter` (`crates/deptheos_ffi/src/decode.rs`,
-  installed by `set_host_decoder` in `Engine::new`) → Swift's
-  `AppleFrameDecoder.openFrame` and `decodeInto` → `input_frame` (ADR-132).
+- Phone decode: `io::load_frame` → `HostAdapter` (`crates/deptheos_ffi/src/decode.rs`,
+  installed by `set_host_decoder` in `Engine::start`) → Swift's
+  `AppleFrameDecoder.openFrame` and `decodeInto`, or Kotlin's
+  `AndroidFrameDecoder` (`android/app/src/main/kotlin/com/deptheos/app/engine/AndroidFrameDecoder.kt`) → `input_frame` (ADR-132).
   DNG and camera RAW stay with the engine's decoders unless a stack asks
   for `CameraRaw::Host`.
 - View: desktop `AppView::view` → `Viewer::on`, iOS `AppModel.view(_:)` →

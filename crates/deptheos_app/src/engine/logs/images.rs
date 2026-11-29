@@ -54,7 +54,7 @@ fn loaded(_exe: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
     images
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn loaded(exe: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
     unsafe extern "C" fn each(
         info: *mut libc::dl_phdr_info,
@@ -97,7 +97,13 @@ fn loaded(exe: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", windows)))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "android",
+    windows
+)))]
 fn loaded(_exe: &std::path::Path) -> Vec<(std::path::PathBuf, usize)> {
     Vec::new()
 }

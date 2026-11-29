@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The stack's renders in the sources sheet, their menu and Render Info, as the iOS app's.
+     Render names, method summaries and Render Info's rows are the engine's.
+     Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- The Renders list's empty-state text, under No Renders. -->
+    <string name="renders_empty_text">Each Stack makes a render, kept here with its frames and settings.</string>
+    <!-- TalkBack label of the button that opens a render's menu in Renders. -->
+    <string name="render_options">Render options</string>
+    <!-- Render menu item, and the title of the page it opens: a render's frames and settings as stacked, read-only. -->
+    <string name="render_info">Render Info</string>
+    <!-- Render menu item: lays the render out with the render shown, the result. -->
+    <string name="render_compare_with_result">Compare with Result</string>
+    <!-- Render menu item: makes the working version that render's frames and settings, based on it. %1$d: its number. -->
+    <string name="revert_to_number">Revert to #%1$d</string>
+    <!-- Render menu item: asks for a custom name for this render. -->
+    <string name="rename_render">Rename Render…</string>
+    <!-- Render menu item: marks the render to keep. -->
+    <string name="render_star">Star</string>
+    <!-- Render menu item: takes the star off the render. -->
+    <string name="render_unstar">Unstar</string>
+    <!-- Render menu item: moves the render to Recently Deleted. -->
+    <string name="delete_render">Delete Render</string>
+    <!-- Render menu item: moves the stack's other unstarred renders to Recently Deleted. %1$d: how many. -->
+    <plurals name="delete_other_renders">
+        <item quantity="one">Delete %1$d Other Render</item>
+        <item quantity="other">Delete %1$d Other Renders</item>
+    </plurals>
+    <!-- Render menu item, off: the stack has no other unstarred render. -->
+    <string name="delete_other_renders_none">Delete Other Renders</string>
+
+    <!-- Title of the dialog that renames a render. -->
+    <string name="rename_render_title">Rename Render</string>
+    <!-- Rename Render dialog's text. -->
+    <string name="rename_render_text">Give this render a short label to tell it apart in Renders and Search. Leave empty to clear.</string>
+    <!-- Rename Render dialog: placeholder of the name field. -->
+    <string name="rename_render_name">Name</string>
+    <!-- Rename Render dialog: gives the render the name typed. -->
+    <string name="rename_render_rename">Rename</string>
+
+    <!-- TalkBack, in Render Info: the render is starred. -->
+    <string name="render_starred">Starred</string>
+    <!-- TalkBack label of Render Info's back button: back to the stack's renders. -->
+    <string name="render_info_back">Renders</string>
+</resources>

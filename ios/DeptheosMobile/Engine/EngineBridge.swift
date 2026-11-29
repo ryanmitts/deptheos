@@ -55,7 +55,7 @@ extension DisplayImage {
     /// 8-bit BGRA as an image tagged with its space, without a copy.
     nonisolated func makeCGImage() -> CGImage? {
         guard width > 0, height > 0,
-              let provider = CGDataProvider(data: bgra as CFData),
+              let provider = CGDataProvider(data: pixels as CFData),
               let space = self.space.cgColorSpace
         else { return nil }
         let info = CGBitmapInfo(
@@ -74,7 +74,7 @@ extension AdjustPreview {
     /// the image keeps this preview alive, and its release lets go, which
     /// gives the buffer back to the session for a later tick.
     nonisolated func makeCGImage() -> CGImage? {
-        let address = bgraAddress()
+        let address = pixelsAddress()
         let bytes = Int(byteCount())
         guard width() > 0, height() > 0, bytes == Int(width()) * Int(height()) * 4,
               let pixels = UnsafeRawPointer(bitPattern: UInt(address))

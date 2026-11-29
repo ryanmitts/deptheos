@@ -1,0 +1,230 @@
+package com.deptheos.app.model
+
+import android.content.res.AssetFileDescriptor
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import androidx.annotation.MainThread
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.deptheos.app.engine.AppLog
+import com.deptheos.app.engine.Blocking
+import com.deptheos.app.engine.FrameFiles
+import com.deptheos.app.engine.ask
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import uniffi.deptheos_ffi.Reach
+import uniffi.deptheos_ffi.Request
+import uniffi.deptheos_ffi.RootInfo
+
+private val log = AppLog("files")
+
+/**
+ * A frame's thumbnail in the Frames list.
+ *
+ * Lifecycle: none until wanted with its file there, loading (its job),
+ * shown or failed (the file's stamp). Changed only by
+ * `FramesModel.setThumb`.
+ *
+ *     (none) ──wanted, its file there──▶ loading ──read──▶ shown
+ *                                           └──unreadable──▶ failed
+ *     failed ──its file changed (`checkFiles`)──▶ (none)
+ *     any ──its row gone──▶ (none), a load canceled
+ */
+sealed interface FrameThumb {
+    data class Loading(val job: Job) : FrameThumb
+    data class Shown(val bitmap: Bitmap) : FrameThumb
+    /** `null` when the file's stamp couldn't be read. */
+    data class Failed(val stamp: Long?) : FrameThumb
+
+    val name: String
+        get() = when (this) {
+            is Loading -> "loading"
+            is Shown -> "shown"
+            is Failed -> "failed"
+        }
+}
+
+/** Why a frame of the list can't be read now. */
+sealed interface FrameState {
+    /** Not where the list says, or its folder's grant is gone: Locate…. */
+    data object Missing : FrameState
+
+    /** Its card or drive isn't mounted. */
+    data class NotConnected(val place: Place?) : FrameState
+}
+
+/** Frames just added to a stack that had frames: offers New Stack Instead in case they are another subject. */
+data class AddedToExisting(
+    /** "Added 12 frames to canon1.", worded by the engine. */
+    val text: String,
+    val files: List<String>,
+)
+
+/**
+ * The Frames list's side of the model: each frame's thumbnail and
+ * whether it can be read, the folders it is read from, and the roots'
+ * access (`FolderAccess`), its frames' mirrors held open while listed
+ * (ADR-145, ADR-146). Owned by `AppModel`, on the main thread.
+ */
+@MainThread
+class FramesModel(private val model: AppModel) {
+    val access = FolderAccess(model.context, model.scope)
+
+    private val thumbs = mutableStateMapOf<String, FrameThumb>()
+
+    /** The list's frames that can't be read, by path. */
+    var unavailable: Map<String, FrameState> by mutableStateOf(emptyMap())
+        private set
+
+    /** The roots the list's frames are under, in list order. */
+    var listRoots: List<RootInfo> by mutableStateOf(emptyList())
+        private set
+
+    var addedToExisting: AddedToExisting? by mutableStateOf(null)
+
+    /** Numbers reads into the list, so an overtaken one drops (`Adding.Reading`). */
+    internal val reads = Tickets()
+
+    private val fileChecks = Tickets()
+
+    /** The list's roots, held until the list is looked at again. */
+    private var listLease: Lease = Lease.NONE
+
+    /** Images shared to Deptheos before the engine was ready. */
+    internal var waitingShares: List<Uri> = emptyList()
+
+    fun thumbnail(file: String): Bitmap? = (thumbs[file] as? FrameThumb.Shown)?.bitmap
+
+    /** The list's missing frames, in order. */
+    val missing: List<String> get() = model.rows.map { it.file }.filter { unavailable[it] == FrameState.Missing }
+
+    /** The folder of the first missing frame: what Locate… asks for. */
+    val firstMissingFolder: String?
+        get() = missing.firstOrNull()?.let { File(it).parent }
+
+    /** Where the list's frames are read in place on a drive ("On SanDisk SD card"). */
+    val framesPlace: Place? get() = listRoots.firstNotNullOfOrNull { Place.of(model.context, it.bookmark) }
+
+    /** What the unreachable frames are on, when it is a drive not mounted. */
+    val offlinePlace: Place?
+        get() = unavailable.values.firstNotNullOfOrNull { (it as? FrameState.NotConnected)?.place }
+
+    /**
+     * Look again at which frames of the list are there, their roots held
+     * open (`listLease`), then load thumbnails. A frame whose drive isn't
+     * mounted is not connected rather than missing.
+     */
+    fun checkFiles() {
+        val check = fileChecks.next()
+        val files = model.rows.map { it.file }
+        val failed = thumbs.mapNotNull { (file, thumb) -> (thumb as? FrameThumb.Failed)?.let { file to it.stamp } }
+        // Rows gone: their loads stop, their thumbnails go.
+        thumbs.keys.filter { it !in files }.forEach { setThumb(it, null) }
+        model.launch {
+            val lease = model.access(files)
+            if (!fileChecks.isCurrent(check)) return@launch lease.close()
+            listLease.close()
+            listLease = lease
+            val changed = Blocking.run { failed.filter { (file, stamp) -> stamp(file) != stamp }.map { it.first } }
+            val engine = model.engine ?: return@launch
+            val answer = try {
+                Request().ask { engine.rootsOf(it, files) } to Request().ask { engine.reach(it, files) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.error { "the list's frames couldn't be looked at: ${e.message}" }
+                return@launch
+            }
+            if (!fileChecks.isCurrent(check)) return@launch
+            val (roots, reach) = answer
+            unavailable = files.indices.mapNotNull { index ->
+                when (reach[index]) {
+                    Reach.THERE -> null
+                    Reach.MISSING, Reach.NOT_CONNECTED -> files[index] to state(roots[index], reach[index])
+                }
+            }.toMap()
+            listRoots = roots.filterNotNull().distinctBy { it.root }
+            for (file in changed) if (thumbs[file] is FrameThumb.Failed) setThumb(file, null)
+            loadThumbnails()
+        }
+    }
+
+    /** A frame under a drive not mounted is not connected; under a grant gone, or moved, missing. */
+    private fun state(root: RootInfo?, reach: Reach): FrameState {
+        val tree = root?.bookmark?.let(TreeBookmark::uri)
+        val why = (tree?.let { access.access(it) } as? FolderAccess.Access.Unreachable)?.why
+        return if (reach == Reach.NOT_CONNECTED || why == Mirror.Why.NOT_MOUNTED) {
+            FrameState.NotConnected(Place.of(model.context, root?.bookmark))
+        } else {
+            FrameState.Missing
+        }
+    }
+
+    /**
+     * Load each missing thumbnail, of a file that is there: the platform's
+     * decode at a reduced sample size (a RAW's embedded preview), on the
+     * background lane, the file opened through `FrameFiles` (ADR-174). A
+     * failed one waits for its file to change.
+     */
+    private fun loadThumbnails() {
+        for (row in model.rows) {
+            val file = row.file
+            if (thumbs[file] != null || unavailable[file] != null) continue
+            val job = model.launch {
+                val read = Blocking.run(urgent = false) {
+                    val bitmap = readThumbnail(file)
+                    bitmap to (if (bitmap == null) stamp(file) else null)
+                }
+                // Its row gone meanwhile: nothing applied.
+                if (!isActive || thumbs[file] !is FrameThumb.Loading) {
+                    read.first?.recycle()
+                    return@launch
+                }
+                setThumb(file, read.first?.let { FrameThumb.Shown(it) } ?: FrameThumb.Failed(read.second))
+            }
+            setThumb(file, FrameThumb.Loading(job))
+        }
+    }
+
+    /** The only place `thumbs` changes; a load left is canceled. */
+    private fun setThumb(file: String, to: FrameThumb?) {
+        val was = thumbs[file]
+        if (was is FrameThumb.Loading && to !is FrameThumb.Shown && to !is FrameThumb.Failed) was.job.cancel()
+        stateLog.debug { "frame thumbnail: ${was?.name ?: "none"} → ${to?.name ?: "none"}" }
+        if (to == null) thumbs.remove(file) else thumbs[file] = to
+    }
+
+    companion object {
+        /** About the list's 36 dp at the densest screens. */
+        private const val SIDE = 160
+
+        private fun readThumbnail(path: String): Bitmap? = try {
+            ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource { AssetFileDescriptor(FrameFiles.open(path), 0, AssetFileDescriptor.UNKNOWN_LENGTH) },
+            ) { decoder, info, _ ->
+                val sample = minOf(info.size.width, info.size.height) / SIDE
+                if (sample > 1) decoder.setTargetSampleSize(Integer.highestOneBit(sample))
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } catch (e: IOException) {
+            null
+        } catch (e: RuntimeException) {
+            // A decoder's refusal of a file it misreads.
+            log.debug { "a frame's thumbnail couldn't be read: ${e.javaClass.simpleName}" }
+            null
+        }
+
+        /** A file's size and modification time together, to tell it changed. */
+        private fun stamp(path: String): Long? {
+            val file = File(path)
+            if (!file.exists()) return null
+            return file.length() * 31 + file.lastModified()
+        }
+    }
+}

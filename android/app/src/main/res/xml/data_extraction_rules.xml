@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What leaves the device (ADR-173). Only what is included goes; everything
+     else stays: Imports (copies of frames that are in Photos or Files too),
+     the folders' mirrors (app_Folders: links to this launch's descriptors),
+     the cache (logs, exports, unpacked samples) and Recently Deleted.
+     The cloud backup holds the preferences alone: the Library is far over
+     its quota, which would stop the whole backup. A transfer to a new phone
+     also takes the Library and the camera's Captures, as an iPhone's backup
+     does, but for Recently Deleted and the Library's lock. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="datastore/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="datastore/" />
+        <include domain="file" path="Library/" />
+        <include domain="file" path="Captures/" />
+        <exclude domain="file" path="Library/Deleted/" />
+        <exclude domain="file" path="Library/library.lock" />
+    </device-transfer>
+</data-extraction-rules>

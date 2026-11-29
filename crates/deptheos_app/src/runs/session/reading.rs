@@ -289,7 +289,7 @@ pub(super) struct Reading {
 }
 
 /// What the app has left before the system ends it, read before each frame
-/// with [`MemoryPool::Shared`] (iOS): the estimate's safety net. The stack
+/// with [`MemoryPool::Shared`] (a phone): the estimate's safety net. The stack
 /// stops with [`GpuError::LowMemory`] on a second low reading in a row (one
 /// may be memory not yet returned).
 ///

@@ -22,10 +22,11 @@ fn tick() -> u64 {
     CLOCK.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The newest undo steps [`UndoStack::shed`] never drops. One on iOS: a
-/// stroke over a whole 45 MP render holds 360 MB, so three would pass a
+/// The newest undo steps [`UndoStack::shed`] never drops. One on a phone:
+/// a stroke over a whole 45 MP render holds 360 MB, so three would pass a
 /// gigabyte.
-pub(crate) const KEPT_STEPS: usize = if cfg!(target_os = "ios") { 1 } else { 3 };
+pub(crate) const KEPT_STEPS: usize =
+    if cfg!(any(target_os = "ios", target_os = "android")) { 1 } else { 3 };
 
 /// Where one tile's pixels are: in RAM in every state but `Evicted`, in the
 /// spill in `Stored` and `Evicted`.
@@ -623,7 +624,7 @@ pub(crate) mod tests {
         assert_eq!(doc.history.shed(usize::MAX, 1), 0, "redo is never trimmed");
         redo_all(&mut doc);
         assert_eq!(flat(&doc), painted);
-        if cfg!(target_os = "ios") {
+        if cfg!(any(target_os = "ios", target_os = "android")) {
             assert_eq!(KEPT_STEPS, 1);
         }
     }

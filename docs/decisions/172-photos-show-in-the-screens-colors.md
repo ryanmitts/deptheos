@@ -27,6 +27,11 @@ The engine can draw a picture in Display P3 (ADR-135). How an app gets it onto t
 - **Color Management off is unchanged:** windows untagged, the sRGB theme, the engine passing values through, nothing converted.
 - **Windows and Linux stay sRGB.**
 
+### Android
+
+- **The window follows its display** (`android/app/src/main/kotlin/com/deptheos/app/ui/ScreenGamut.kt`): on a wide-gamut display the activity's window is put in `COLOR_MODE_WIDE_COLOR_GAMUT` and the engine draws Display P3; otherwise the window keeps its default mode and the engine draws sRGB. It is read as the window starts, when its configuration changes and when its display does. As on iOS it is a setting: pictures shown before keep their tags.
+- **Every bitmap is tagged with its picture's space** (`android/app/src/main/kotlin/com/deptheos/app/engine/Pictures.kt`), and the system converts it to the window's.
+
 ## Alternatives considered
 
 ### Draw in sRGB and let the system convert
@@ -51,6 +56,7 @@ Half-float pictures would hold any gamut and let the system convert, but double 
 ## Code
 
 - `ios/DeptheosMobile/Views/ScreenGamut.swift`, `ios/DeptheosMobile/Views/ContentView.swift`.
+- `android/app/src/main/kotlin/com/deptheos/app/ui/ScreenGamut.kt`, `android/app/src/main/kotlin/com/deptheos/app/engine/Pictures.kt`.
 - `ios/DeptheosMobile/Engine/EngineBridge.swift`.
 - `crates/deptheos_ffi/src/images.rs`.
 - `ios/DeptheosMobile/Views/Automation.swift` (`-DumpShown`).

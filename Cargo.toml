@@ -21,6 +21,7 @@ deptheos_dng = { path = "crates/deptheos_dng" }
 deptheos_app = { path = "crates/deptheos_app" }
 deptheos_render = { path = "crates/deptheos_render" }
 deptheos_adjust = { path = "crates/deptheos_adjust" }
+deptheos_open = { path = "crates/deptheos_open" }
 
 # Pinned to 29 (naga_oil 0.22 = naga 29). The GUI does not share this
 # device with a toolkit, so the pin is ours to move; gpui-kit's own wgpu
@@ -37,6 +38,7 @@ encase = { version = "0.10", features = ["glam"] }
 # ShaderType for — a newer glam is a different crate to the trait system.
 glam = "0.29"
 bytemuck = "1.21"
+half = "2.7"
 # No default features here, so `deptheos_aligner` does not pull in the
 # image codecs; every crate that decodes or encodes asks for the formats
 # Deptheos reads and writes (JPEG, PNG, TIFF) and rayon, never the

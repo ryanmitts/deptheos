@@ -313,7 +313,7 @@ impl StackProblem {
     pub fn text(self, words: &Words) -> String {
         match self {
             Self::Empty => match words.platform() {
-                Platform::Ios => say!(words, "stack-problem-empty-ios"),
+                Platform::Ios | Platform::Android => say!(words, "stack-problem-empty-ios"),
                 Platform::Desktop | Platform::CommandLine => say!(words, "stack-problem-empty"),
             },
             Self::TooFew => say!(words, "stack-problem-too-few"),
@@ -373,8 +373,9 @@ mod tests {
         let w = Words::english(Platform::Desktop);
         assert_eq!(Missing(2).text(&w), "2 included frames can't be found.");
         assert_eq!(Empty.text(&w), "Add frames to stack.");
-        let ios = Words::english(Platform::Ios);
-        assert_eq!(Empty.text(&ios), "Add frames, or take a burst.");
+        for phone in [Platform::Ios, Platform::Android] {
+            assert_eq!(Empty.text(&Words::english(phone)), "Add frames, or take a burst.");
+        }
     }
 
     fn touch(dir: &Path, names: &[&str]) -> Vec<PathBuf> {

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The notification channel for a stack, batch or export going on outside the app, in Settings ▸ Notifications. -->
+    <string name="continued_channel">Stacks and exports</string>
+    <!-- The notification channel's description in Settings ▸ Notifications. -->
+    <string name="continued_channel_description">Progress of a stack, batch or export while it runs</string>
+    <!-- Title of the ongoing notification for a stack. %1$s: the stack's name. -->
+    <string name="continued_stacking">Stacking %1$s</string>
+    <!-- Title of the ongoing notification for an export. -->
+    <string name="continued_exporting">Exporting</string>
+    <!-- Title of the ongoing notification for work the app has no line for. -->
+    <string name="continued_working">Deptheos is working</string>
+    <!-- Alert text: the time Android gives a stack in the background ran out. -->
+    <string name="continued_stack_expired">Android stopped the stack in the background before it finished.</string>
+    <!-- Alert text: the time Android gives an export in the background ran out. -->
+    <string name="continued_export_expired">Android stopped the export in the background before it finished.</string>
+</resources>

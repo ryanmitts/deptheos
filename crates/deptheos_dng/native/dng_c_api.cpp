@@ -299,25 +299,26 @@ int32_t dt_dng_frame_of(const char *path, double *user_crop, uint32_t *orientati
 }
 #endif // DEPTHEOS_TEST_HOOKS
 
-DtDngImage *dt_dng_read_into(const char *path, int32_t bypass_cache, uint64_t max_pixels,
+DtDngImage *dt_dng_read_into(const char *path, int32_t fd, int32_t bypass_cache,
+                             uint64_t max_pixels,
                              DtDngPixelAlloc alloc, void *ctx, uint32_t threads,
                              const uint8_t *cancel, DtStatus *status) {
     if (!path || !alloc) {
         return nullptr;
     }
     return guarded<DtDngImage *>("read_dng", path, status, [&] {
-        return wrap(deptheos_dng_read_into(path, bypass_cache != 0, max_pixels,
+        return wrap(deptheos_dng_read_into(path, fd, bypass_cache != 0, max_pixels,
                                            [&](size_t count) { return alloc(ctx, count); },
                                            threads, cancel));
     });
 }
 
-DtDngImage *dt_dng_read_metadata(const char *path, DtStatus *status) {
+DtDngImage *dt_dng_read_metadata(const char *path, int32_t fd, DtStatus *status) {
     if (!path) {
         return nullptr;
     }
     return guarded<DtDngImage *>("read_dng_metadata", status,
-                                 [&] { return wrap(deptheos_dng_read_metadata(path)); });
+                                 [&] { return wrap(deptheos_dng_read_metadata(path, fd)); });
 }
 
 int32_t dt_dng_width(const DtDngImage *img) { return img ? img->result.width : 0; }

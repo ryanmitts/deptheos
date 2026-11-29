@@ -28,7 +28,7 @@ const MAX_DECODE_ALLOC: u64 = 4 << 30;
 /// Open the standard image at `path` with the decoder its content calls
 /// for.
 pub(super) fn open(path: &Path) -> Result<Box<dyn OpenFrame>> {
-    let mut file = File::open(path)?;
+    let mut file = deptheos_open::open(path)?;
     let mut magic = [0u8; 4];
     let read = file.read(&mut magic)?;
     file.seek(SeekFrom::Start(0))?;

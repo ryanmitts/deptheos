@@ -99,9 +99,10 @@ fn largest(a: &[u16], b: &[u16]) -> u16 {
 /// How far the adjusted path with neutral values may be from the
 /// unadjusted picture, in 16-bit codes. In its own profile a stack
 /// round-trips within f32's error, a few codes where a pure power curve is
-/// flat near black (Adobe RGB, 8). In sRGB it lands within the CPU
-/// conversion's own rounding (20).
-const OWN_BOUND: u16 = 16;
+/// flat near black (Adobe RGB: 8 on Apple GPUs, 17 on an Adreno 825, whose
+/// `pow` is coarser). In sRGB it lands within the CPU conversion's own
+/// rounding (20).
+const OWN_BOUND: u16 = 24;
 const SRGB_BOUND: u16 = 32;
 /// A table-based profile, linearized on the CPU, against the CPU display:
 /// both interpolate its table, differently. The test's table is coarse

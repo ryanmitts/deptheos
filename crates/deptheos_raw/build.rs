@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use native_build::build_sources::collect_sources;
-use native_build::flags::Flags;
+use native_build::flags::{self, Flags};
 use native_build::native_cache;
 
 /// LibRaw's placeholder stubs for builds without postprocessing. They define
@@ -51,8 +51,54 @@ fn main() {
         libraw_build(&manifest, &libraw, Code::LibRaw).files(&sources).compile("deptheos_libraw");
     });
     // After LibRaw, which uses it, and on a cached build too.
-    if is_linux_gcc(cc::Build::new().cpp(true)) {
-        println!("cargo:rustc-link-lib=gomp");
+    OpenMp::of(cc::Build::new().cpp(true)).link();
+    flags::link_android_libcxx();
+}
+
+/// Where LibRaw's OpenMP comes from. LibRaw parallelizes decoding and
+/// demosaicing with it (GCD on Apple, no flag); without it a 45 MP CR3
+/// takes about 1.1 s on one core.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMp {
+    /// MSVC's, `vcomp140.dll`, which the Windows installer ships with the
+    /// VC++ runtime.
+    Msvc,
+    /// GCC's libgomp on Linux, which ships with GCC. Clang there would need
+    /// LLVM's libomp, so a clang build stays on one core.
+    Gomp,
+    /// None: Apple, Linux with clang, and Android, where the NDK's static
+    /// libomp crashes in LibRaw's `omp critical` on a second read, once the
+    /// thread that first used it has exited.
+    Off,
+}
+
+impl OpenMp {
+    fn of(build: &cc::Build) -> Self {
+        let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+        let compiler = build.get_compiler();
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            Self::Msvc
+        } else if os == "linux" && compiler.is_like_gnu() {
+            Self::Gomp
+        } else {
+            Self::Off
+        }
+    }
+
+    fn compile_flag(self) -> Option<&'static str> {
+        match self {
+            Self::Msvc => Some("/openmp"),
+            Self::Gomp => Some("-fopenmp"),
+            Self::Off => None,
+        }
+    }
+
+    /// Prints the runtime's link lines.
+    fn link(self) {
+        match self {
+            Self::Gomp => println!("cargo:rustc-link-lib=gomp"),
+            Self::Msvc | Self::Off => {}
+        }
     }
 }
 
@@ -80,25 +126,8 @@ fn libraw_build(manifest: &Path, libraw: &Path, code: Code) -> cc::Build {
         build.define("LIBRAW_NODLL", None);
         build.define("NOMINMAX", None);
     }
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        // LibRaw parallelizes decoding and demosaicing with OpenMP (GCD on
-        // Apple, no flag); without it a 45 MP CR3 takes about 1.1 s on one
-        // core. The binaries then load vcomp140.dll, which the Windows
-        // installer must ship with the VC++ runtime.
-        build.flag("/openmp");
-    }
-    if is_linux_gcc(&build) {
-        // The same OpenMP on Linux, through GCC's libgomp, which ships with
-        // GCC (`main` links it). Clang would need LLVM's libomp, so a
-        // clang build stays on one core.
-        build.flag("-fopenmp");
+    if let Some(flag) = OpenMp::of(&build).compile_flag() {
+        build.flag(flag);
     }
     build
-}
-
-/// Whether this is a Linux build compiled by GCC, the one that gets OpenMP
-/// through libgomp.
-fn is_linux_gcc(build: &cc::Build) -> bool {
-    std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
-        && build.get_compiler().is_like_gnu()
 }

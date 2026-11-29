@@ -139,6 +139,11 @@ web-check:
 web-smoke url="http://localhost:5173":
     cd web && npx tsx scripts/smoke.ts {{url}} && npx tsx scripts/touch-check.ts {{url}}
 
+# Both phone apps compiled against the bridge as it is (minutes): it checked for Android and the Kotlin built on its bindings, then `ios-engine` and `ios-build`
+[group('test')]
+phones: && ios-engine ios-build
+    script/check-android-bridge.sh
+
 # The camera rig tool
 [group('test')]
 test-stackrig:

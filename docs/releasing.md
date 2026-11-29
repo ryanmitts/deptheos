@@ -23,7 +23,8 @@ ones that ship. Tick each line as it passes.
 
 ### 1. Before the tag
 
-- [ ] `just check`, `just lint`, `just test-words`, `just test-examples`.
+- [ ] `just check`, `just lint`, `just test-words`, `just test-examples`,
+      `just phones`.
 - [ ] `just e2e` (every desktop case), `just e2e-ios <case>` for each
       iOS case and `just e2e-android <case>` for each Android case (`on`
       in `e2e.toml`). A case without references yet is judged only by its

@@ -189,6 +189,7 @@ just test retouch   # one test or group by name
 just lint           # the files docs and comments name, clippy with the tests, and the formatting
 just test-words     # the user-facing sentences, both apps
 just test-examples  # the benches, probes and iOS smoke run still build
+just phones         # both phone apps compiled against the bridge (after any bridge change)
 just web-smoke      # the pages in a real browser, with `just web` running
 just e2e            # e2e.toml's cases through the desktop app, each export checked
 just e2e canon1     # one case

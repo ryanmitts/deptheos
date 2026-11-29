@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +75,8 @@ sealed interface CanvasCover {
  * or a moment passes, so a second finger landing meanwhile makes a pinch.
  * With Sharpest Frame on, or before the tiles come, one finger moves the
  * view and a tap picks. The zoom is the viewer's (`AppModel.viewerZoom`),
- * shared with the source's pane and kept on leaving.
+ * shared with the source's pane and kept on leaving, measured against the
+ * whole render where the viewer's is against a crop (`ViewerZoom.onCanvas`).
  *
  * A canvas that leaves mid-stroke (its activity made again) ends the
  * stroke, which the session keeps as one step of undo.
@@ -113,6 +115,8 @@ fun PaintCanvas(
         ?: Size.Zero
     var view by remember { mutableStateOf(Size.Zero) }
     val fitter = remember(view, imageSize, fitEdges, panEdges) { ZoomToFit(view, imageSize, fitEdges, panEdges) }
+    // Measured against the whole render, converted from a crop's pane.
+    SideEffect { if (fitter.hasSize) zoom.onCanvas(imageSize) { ZoomToFit(view, it, fitEdges, panEdges) } }
     val scope = rememberCoroutineScope()
 
     val tiles = remember(ready) { ready?.let { PaintTiles(paint, it.levels, scope) } }

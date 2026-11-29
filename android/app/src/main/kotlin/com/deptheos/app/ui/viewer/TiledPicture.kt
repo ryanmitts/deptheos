@@ -104,6 +104,8 @@ fun TiledPicture(
     val decay = rememberSplineBasedDecay<Offset>()
 
     if (fitsNewPicture) SideEffect { zoom.showing(picture) }
+    // Measured against the window shown, converted from Retouch's canvas.
+    SideEffect { if (fitter.hasSize) zoom.inPane(window, picture.size) { ZoomToFit(view, it, fitEdges, panEdges) } }
 
     // Drawn from here until the pane leaves it: its holder's release waits for that.
     DisposableEffect(picture) {

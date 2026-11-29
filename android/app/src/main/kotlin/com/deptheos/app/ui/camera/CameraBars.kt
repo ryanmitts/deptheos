@@ -1,8 +1,12 @@
 package com.deptheos.app.ui.camera
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,8 +47,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +72,7 @@ import com.deptheos.app.model.CameraPhase
 import com.deptheos.app.model.Metering
 import com.deptheos.app.model.Method
 import com.deptheos.app.model.closeCamera
+import com.deptheos.app.ui.TouchTarget
 import kotlin.math.roundToInt
 
 // The camera screen's bars: the top bar, the bottom bar and the bracket's controls, as iOS's.
@@ -87,21 +93,27 @@ private fun GlassButton(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Box(
+    val press = remember { MutableInteractionSource() }
+    TouchTarget(
         Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(tint?.copy(alpha = 0.55f) ?: glass)
-            .alpha(if (enabled) 1f else 0.4f)
-            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(press, indication = null, enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .semantics {
                 contentDescription = label
                 role = Role.Button
                 state?.let { stateDescription = it }
             },
-        contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = if (tint != null) Color.White else Color.White.copy(alpha = 0.8f))
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(tint?.copy(alpha = 0.55f) ?: glass)
+                .alpha(if (enabled) 1f else 0.4f)
+                .indication(press, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), contentDescription = null, tint = if (tint != null) Color.White else Color.White.copy(alpha = 0.8f))
+        }
     }
 }
 
@@ -277,17 +289,20 @@ private fun StatusPill(camera: CameraModel) {
     if (camera.phase == CameraPhase.Ready && lenses.size > 1) {
         var open by remember { mutableStateOf(false) }
         Box {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(glass)
-                    .combinedClickableSimple { open = true }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics { contentDescription = text },
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(painterResource(R.drawable.ic_unfold_more), contentDescription = null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.6f))
+            val press = remember { MutableInteractionSource() }
+            TouchTarget(Modifier.clickable(press, indication = null) { open = true }.semantics { contentDescription = text }) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(glass)
+                        .indication(press, LocalIndication.current)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .clearAndSetSemantics {},
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(painterResource(R.drawable.ic_unfold_more), contentDescription = null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.6f))
+                    }
                 }
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -537,17 +552,19 @@ private fun BracketControls(camera: CameraModel) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             var frames by remember { mutableStateOf(false) }
             Box {
-                Box(
-                    Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f))
-                        .combinedClickableSimple { if (!busy) frames = true }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            pluralStringResource(R.plurals.camera_bracket_frames, positions.size, positions.size),
-                            color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                        )
-                        Icon(painterResource(R.drawable.ic_unfold_more), contentDescription = null, Modifier.size(12.dp), tint = Color.White.copy(alpha = 0.6f))
+                val press = remember { MutableInteractionSource() }
+                val framesText = pluralStringResource(R.plurals.camera_bracket_frames, positions.size, positions.size)
+                TouchTarget(Modifier.clickable(press, indication = null) { if (!busy) frames = true }.semantics { contentDescription = framesText }) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f))
+                            .indication(press, LocalIndication.current)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .clearAndSetSemantics {},
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(framesText, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Icon(painterResource(R.drawable.ic_unfold_more), contentDescription = null, Modifier.size(12.dp), tint = Color.White.copy(alpha = 0.6f))
+                        }
                     }
                 }
                 DropdownMenu(expanded = frames, onDismissRequest = { frames = false }) {
@@ -568,24 +585,29 @@ private fun BracketControls(camera: CameraModel) {
             }
             val delayLabel = stringResource(R.string.camera_delay)
             Box {
-                Box(
-                    Modifier
-                        .height(28.dp)
-                        .widthIn(min = 30.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (c.bracketDelay > 0) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f))
-                        .combinedClickableSimple { if (!busy) delay = true }
-                        .padding(horizontal = 6.dp)
-                        .semantics {
-                            contentDescription = delayLabel
-                            stateDescription = delayText
-                        },
-                    contentAlignment = Alignment.Center,
+                val press = remember { MutableInteractionSource() }
+                TouchTarget(
+                    Modifier.clickable(press, indication = null) { if (!busy) delay = true }.semantics {
+                        contentDescription = delayLabel
+                        stateDescription = delayText
+                    },
                 ) {
-                    if (c.bracketDelay == 0) {
-                        Icon(painterResource(R.drawable.ic_timer), contentDescription = null, Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.75f))
-                    } else {
-                        Text("${c.bracketDelay}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                    Box(
+                        Modifier
+                            .height(28.dp)
+                            .widthIn(min = 30.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (c.bracketDelay > 0) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f))
+                            .indication(press, LocalIndication.current)
+                            .padding(horizontal = 6.dp)
+                            .clearAndSetSemantics {},
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (c.bracketDelay == 0) {
+                            Icon(painterResource(R.drawable.ic_timer), contentDescription = null, Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.75f))
+                        } else {
+                            Text("${c.bracketDelay}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
                 DropdownMenu(expanded = delay, onDismissRequest = { delay = false }) {

@@ -2,10 +2,13 @@ package com.deptheos.app.ui.viewer
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -63,14 +68,16 @@ import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.CompareSource
 import com.deptheos.app.model.Latest
 import com.deptheos.app.model.compareTarget
-import com.deptheos.app.model.cropWindow
 import com.deptheos.app.model.comparing
+import com.deptheos.app.model.cropWindow
 import com.deptheos.app.model.depthMapLabel
 import com.deptheos.app.model.frameLabel
 import com.deptheos.app.model.label
 import com.deptheos.app.model.resultLabel
 import com.deptheos.app.model.shownLitFile
 import com.deptheos.app.model.standIn
+import com.deptheos.app.ui.MinTouch
+import com.deptheos.app.ui.TouchTarget
 import uniffi.deptheos_ffi.CompareLayout
 import uniffi.deptheos_ffi.Overlay
 import uniffi.deptheos_ffi.ViewCompare
@@ -324,9 +331,9 @@ private fun SplitDivider(x: Dp, top: Dp, bottom: Dp, fraction: Float, onDrag: (F
     val dragNow by rememberUpdatedState(onDrag)
     Box(
         Modifier
-            .offset(x = x - 22.dp)
+            .offset(x = x - MinTouch / 2)
             .padding(top = top, bottom = bottom)
-            .width(44.dp)
+            .width(MinTouch)
             .fillMaxHeight()
             .pointerInput(Unit) { detectHorizontalDragGestures { change, dx -> change.consume(); dragNow(dx) } }
             .semantics {
@@ -389,21 +396,29 @@ fun PhotoLabel(text: String) {
 private fun DepthMapLabel(text: String, close: () -> Unit, wholeMap: (() -> Unit)?) {
     val closeLabel = stringResource(R.string.viewer_close_depth_map)
     val whole = stringResource(R.string.viewer_show_whole_map)
-    Surface(
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.55f),
-        contentColor = Color.White,
-        modifier = Modifier
-            .clickable(role = Role.Button, onClick = close)
+    val press = remember { MutableInteractionSource() }
+    TouchTarget(
+        Modifier
+            .clickable(press, indication = null, role = Role.Button, onClick = close)
             .semantics {
                 contentDescription = closeLabel
                 stateDescription = text
                 if (wholeMap != null) customActions = listOf(CustomAccessibilityAction(whole) { wholeMap(); true })
             },
     ) {
-        Row(Modifier.padding(horizontal = 10.dp).height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
-            Icon(painterResource(R.drawable.ic_close), null, Modifier.padding(start = 6.dp).size(14.dp))
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.55f),
+            contentColor = Color.White,
+            modifier = Modifier.clearAndSetSemantics {},
+        ) {
+            Row(
+                Modifier.indication(press, LocalIndication.current).padding(horizontal = 10.dp).height(32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                Icon(painterResource(R.drawable.ic_close), null, Modifier.padding(start = 6.dp).size(14.dp))
+            }
         }
     }
 }

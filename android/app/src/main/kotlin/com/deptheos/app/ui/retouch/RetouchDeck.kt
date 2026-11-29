@@ -66,6 +66,7 @@ import com.deptheos.app.model.numberLabel
 import com.deptheos.app.model.paintRenders
 import com.deptheos.app.model.paintSourceLabel
 import com.deptheos.app.model.railFrames
+import com.deptheos.app.ui.TouchTarget
 import com.deptheos.app.ui.viewer.FocusRail
 import java.text.NumberFormat
 import kotlin.math.log2
@@ -148,12 +149,8 @@ private fun Eye(model: AppModel) {
     val paint = model.paint
     val peeking = paint.peeking
     val label = stringResource(R.string.retouch_show_source)
-    Surface(
-        shape = CircleShape,
-        color = if (peeking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (peeking) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier
-            .size(40.dp)
+    TouchTarget(
+        Modifier
             .semantics {
                 role = Role.Button
                 contentDescription = label
@@ -176,8 +173,15 @@ private fun Eye(model: AppModel) {
                 })
             },
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(painterResource(if (peeking) R.drawable.ic_visibility else R.drawable.ic_visibility_off), null, Modifier.size(20.dp))
+        Surface(
+            shape = CircleShape,
+            color = if (peeking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = if (peeking) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(painterResource(if (peeking) R.drawable.ic_visibility else R.drawable.ic_visibility_off), null, Modifier.size(20.dp))
+            }
         }
     }
 }

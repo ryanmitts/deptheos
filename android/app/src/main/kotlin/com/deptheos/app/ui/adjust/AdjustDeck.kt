@@ -74,10 +74,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.ui.HudBackground
 import com.deptheos.app.ui.HudBorder
+import com.deptheos.app.ui.touchHeight
 import kotlin.math.abs
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
@@ -527,7 +529,7 @@ private fun SliderRow(
             }
         },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.zIndex(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 info.label,
                 Modifier.pointerInput(info.slider, enabled) {
@@ -558,7 +560,8 @@ private fun SliderRow(
                 adjust.commit()
             },
             enabled = enabled,
-            modifier = Modifier.height(32.dp),
+            // Touched 48 dp tall; the name above, drawn over it, keeps its own taps.
+            modifier = Modifier.touchHeight(32.dp),
             track = { if (neutral > 0.001f) NeutralTrack(it, neutral, enabled) else SliderDefaults.Track(it, enabled = enabled) },
         )
     }

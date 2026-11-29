@@ -607,6 +607,7 @@ private fun CameraController.landed(burst: Burst, id: Long, image: Image, result
  */
 private fun CameraController.frameWritten(burst: Burst, id: Long, written: Result<Long?>) {
     burst.writing -= id
+    if (burst.writing.isEmpty()) closeRetired()
     val running = burstState.burst === burst
     written.onSuccess { free ->
         burst.written += 1
@@ -635,6 +636,16 @@ private fun CameraController.captureFinished(burst: Burst, id: Long) {
     if (id !in burst.writing) stepFinished(id)
     captureNext()
     finishIfDone()
+}
+
+/** A closed session's reader: closed now, or once no frame is being written from its images. */
+internal fun CameraController.retire(reader: ImageReader) {
+    if (burstState.burst?.writing?.isNotEmpty() == true) retired += reader else reader.close()
+}
+
+private fun CameraController.closeRetired() {
+    retired.forEach { it.close() }
+    retired.clear()
 }
 
 // ------------------------------------------------------------ a bracket's lens

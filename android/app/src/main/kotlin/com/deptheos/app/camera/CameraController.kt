@@ -159,6 +159,9 @@ class CameraController(internal val context: Context, internal val scope: Corout
     internal var burstsBegun = 0
     internal var requestsMade = 0L
 
+    /** Readers of a closed session whose images are still being written; closed by `closeRetired`. */
+    internal val retired = mutableListOf<ImageReader>()
+
     /** Images that came before their capture's start, by sensor time; few and brief. */
     internal val orphans = mutableMapOf<Long, android.media.Image>()
 
@@ -366,7 +369,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
         orphans.clear()
         capture = null
         device = null
-        reader?.close()
+        reader?.let { retire(it) }
         reader = null
         lastResult = null
     }

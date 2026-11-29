@@ -18,7 +18,7 @@ struct AdjustSessionView: View {
     @AppStorage("adjustHistogramShown") private var histogramShown = false
     /// A tap on the photo picks the white balance.
     @State private var eyedropping = false
-    /// The crop's shape while dragging it.
+    /// The crop's shape while dragging it, set as Crop opens.
     @State private var aspect = CropAspect.original
 
     private var adjust: AdjustModel { model.adjust }
@@ -64,8 +64,10 @@ struct AdjustSessionView: View {
             .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
         }
         .environment(\.colorScheme, .dark)
-        .onChange(of: model.adjustView?.tool) { _, tool in
-            if tool == .crop { eyedropping = false }
+        .onChange(of: model.adjustView?.tool, initial: true) { _, tool in
+            guard tool == .crop else { return }
+            eyedropping = false
+            if let reframe = adjust.value?.reframe() { aspect = cropAspectOpening(reframe: reframe) }
         }
     }
 

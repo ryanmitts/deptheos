@@ -170,6 +170,19 @@ pub fn crop_aspect_turned(aspect: CropAspect) -> CropAspect {
     crop::Aspect::from(aspect).turned().into()
 }
 
+/// The aspect Crop opens on: free over a crop already made, the picture's
+/// own over none.
+#[uniffi::export]
+pub fn crop_aspect_opening(reframe: Reframe) -> CropAspect {
+    if reframe.crop.is_some() { CropAspect::Free } else { CropAspect::Original }
+}
+
+/// Whether swapping width and height changes `aspect`: a ratio not square.
+#[uniffi::export]
+pub fn crop_aspect_swaps(aspect: CropAspect) -> bool {
+    crop_aspect_turned(aspect) != aspect
+}
+
 /// `reframe` turned a quarter as shown, right (clockwise) or left.
 #[uniffi::export]
 pub fn reframe_turned(reframe: Reframe, right: bool) -> Reframe {

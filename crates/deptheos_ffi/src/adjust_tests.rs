@@ -350,7 +350,8 @@ fn a_display_made_again_after_the_background_keeps_the_adjustments() {
 #[test]
 fn the_crop_tools_turns_flips_and_drags_are_the_engines() {
     use crate::crop::{
-        CropAspect, CropFrame, CropHandle, crop_aspect_turned, reframe_flipped, reframe_turned,
+        CropAspect, CropFrame, CropHandle, crop_aspect_opening, crop_aspect_swaps,
+        crop_aspect_turned, reframe_flipped, reframe_turned,
     };
     let none = Reframe::NONE;
     assert_eq!(reframe_turned(none, true).turn, Turn::Quarter);
@@ -360,6 +361,12 @@ fn the_crop_tools_turns_flips_and_drags_are_the_engines() {
         crop_aspect_turned(CropAspect::Ratio { width: 4, height: 5 }),
         CropAspect::Ratio { width: 5, height: 4 }
     );
+    assert!(crop_aspect_swaps(CropAspect::Ratio { width: 4, height: 5 }));
+    assert!(!crop_aspect_swaps(CropAspect::Ratio { width: 1, height: 1 }));
+    assert!(!crop_aspect_swaps(CropAspect::Free));
+    assert_eq!(crop_aspect_opening(none), CropAspect::Original);
+    let cropped = Reframe { crop: Some(Rect { x: 0, y: 0, width: 10, height: 10 }), ..none };
+    assert_eq!(crop_aspect_opening(cropped), CropAspect::Free);
     let frame = CropFrame::new(400, 300, reframe_turned(none, true));
     let whole = frame.area();
     assert_eq!((whole.right, whole.bottom), (300.0, 400.0), "turned: shown 300 wide");

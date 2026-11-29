@@ -178,11 +178,16 @@ impl StackingSession {
     /// known.
     pub(super) fn read_ahead_at_least(&self, reading: &mut Reading, window: usize) {
         let ReadAhead::Sized { window: chosen, frame } = reading.ahead else { return };
-        if chosen >= window || self.fit(reading.budget, window..=window, frame).is_err() {
+        if chosen >= window {
+            tracing::debug!("live stack: reading {chosen} ahead, as chosen");
+            return;
+        }
+        if self.fit(reading.budget, window..=window, frame).is_err() {
+            tracing::debug!("live stack: reading {chosen} ahead: {window} don't fit in memory");
             return;
         }
         let next = ReadAhead::Sized { window, frame };
-        tracing::debug!("read-ahead: {:?} → {next:?}", reading.ahead);
+        tracing::debug!("live stack: reading {window} ahead, not {chosen}");
         reading.ahead = next;
         reading.staging = StagingPool::new(window + 2);
     }

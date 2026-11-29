@@ -39,9 +39,14 @@ struct CameraView: View {
     /// Frames a second; 0 is as fast as the camera can.
     @AppStorage("BurstFramesPerSecond") var framesPerSecond = 10
     static let rates = [5, 10, 15, 0]
-    /// The most frames a second a RAW sweep takes while it is stacked as
-    /// it is shot: a frame takes about 170 ms to stack.
-    static let liveRawRate = 5
+    /// The most frames a second a sweep takes while it is stacked as it is
+    /// shot: a RAW frame takes about 170 ms to stack, a HEIC about 80.
+    static func liveRate(_ format: PhotoFormat) -> Int {
+        switch format {
+        case .raw: 5
+        case .heic: 10
+        }
+    }
     @AppStorage("CameraMode") var mode = CaptureMode.sweep
     @AppStorage("BracketFrames") var bracketFrames = 10
     static let bracketCounts = [5, 10, 15, 20]

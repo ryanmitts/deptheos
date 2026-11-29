@@ -42,9 +42,20 @@ pub(crate) fn source_counts(painted_from: &[SourceKind]) -> (usize, usize) {
     (frames, renders)
 }
 
-/// A key as the key list and the hints show it.
+/// A key as the panels' key lists show it, in the theme's colors.
 pub(crate) fn key_cap(text: &'static str, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
+    cap(text).border_color(theme.border).bg(theme.secondary).text_color(theme.muted_foreground)
+}
+
+/// A key in a hint on [`Fill::Hud`], in the `hud` tokens, the same in both
+/// modes.
+fn hud_key_cap(text: &'static str) -> impl IntoElement {
+    let brand = crate::color::brand();
+    cap(text).border_color(gpui::rgba(brand.hud_border)).text_color(crate::look::hud_text())
+}
+
+fn cap(text: &'static str) -> gpui::Div {
     div()
         .px_1()
         .min_w(px(16.0))
@@ -52,10 +63,7 @@ pub(crate) fn key_cap(text: &'static str, cx: &App) -> impl IntoElement {
         .justify_center()
         .rounded(px(3.0))
         .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
         .text_xs()
-        .text_color(theme.muted_foreground)
         .child(text)
 }
 
@@ -373,7 +381,7 @@ impl AppView {
                 .justify_between()
                 .child(chip().font_weight(FontWeight::SEMIBOLD).child(what))
                 .when(!peeking, |el| {
-                    el.child(chip().child(before).child(key_cap(HOLD_KEY, cx)).child(after))
+                    el.child(chip().child(before).child(hud_key_cap(HOLD_KEY)).child(after))
                 }),
         )
     }

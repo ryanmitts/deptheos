@@ -46,7 +46,8 @@ internal val cameraLog = AppLog("camera")
  * it; another app taking the camera or the app sent away interrupts it,
  * and the camera free again or the app back reopens it; an error the
  * camera doesn't recover from, or `MAX_RESTARTS` within
- * `RESTART_WINDOW_MS`, fails it.
+ * `RESTART_WINDOW_MS`, fails it; after those restarts it opens again once
+ * `RESTART_WINDOW_MS` has passed.
  */
 sealed interface SessionState {
     data object Stopped : SessionState
@@ -215,6 +216,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
 
     /** A running burst ends first, canceled, so its completion still runs. */
     fun stop() {
+        main.removeCallbacks(reopen)
         end(Ending.Canceled)
         unwatch()
         closeDevice()
@@ -326,9 +328,19 @@ class CameraController(internal val context: Context, internal val scope: Corout
             cameraLog.info { "opening the camera again (${restarts.size} of $MAX_RESTARTS within ${RESTART_WINDOW_MS / 1000} s)" }
             open(chosen)
         } else {
-            cameraLog.error { "camera not opened again: $MAX_RESTARTS errors within ${RESTART_WINDOW_MS / 1000} s" }
+            cameraLog.error { "camera not opened again: $MAX_RESTARTS errors within ${RESTART_WINDOW_MS / 1000} s; trying again in ${RESTART_WINDOW_MS / 1000} s" }
             become(SessionState.Failed)
+            main.removeCallbacks(reopen)
+            main.postDelayed(reopen, RESTART_WINDOW_MS)
         }
+    }
+
+    /** A session failed after its restarts opens again once their window has passed, if still failed. */
+    private val reopen = Runnable {
+        if (session != SessionState.Failed) return@Runnable
+        val chosen = unit ?: return@Runnable
+        cameraLog.info { "opening the failed camera again" }
+        open(chosen)
     }
 
     /**

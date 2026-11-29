@@ -1,13 +1,13 @@
 package com.deptheos.app.camera
 
 /**
- * The OpenGL ES 3.1 sources for `FocusPeaking`: the picture's draw and
- * each compute step of the measure, ported from the iOS camera's Metal
+ * The OpenGL ES sources for `FocusPeaking`: the picture's draw (ES 3.0) and
+ * each compute step of the measure (ES 3.1), ported from the iOS camera's Metal
  * kernels (ADR-162). The steps are in `FocusPeaking`'s comment.
  */
 internal object PeakingShaders {
     /** A whole-surface quad; `rotation` turns the picture upright (0, 90, 180 or 270, clockwise). */
-    const val QUAD_VERTEX = """#version 310 es
+    const val QUAD_VERTEX = """#version 300 es
         uniform int rotation;
         out vec2 uv;
         void main() {
@@ -22,7 +22,7 @@ internal object PeakingShaders {
     """
 
     /** The camera's frame into the measure's grid, unturned; four taps where it is scaled down. */
-    const val FRAME_FRAGMENT = """#version 310 es
+    const val FRAME_FRAGMENT = """#version 300 es
         #extension GL_OES_EGL_image_external_essl3 : require
         precision highp float;
         uniform samplerExternalOES camera;
@@ -45,7 +45,7 @@ internal object PeakingShaders {
     """
 
     /** The picture on screen, turned upright, the peaking's marks over it. */
-    const val SHOW_FRAGMENT = """#version 310 es
+    const val SHOW_FRAGMENT = """#version 300 es
         #extension GL_OES_EGL_image_external_essl3 : require
         precision highp float;
         uniform samplerExternalOES camera;

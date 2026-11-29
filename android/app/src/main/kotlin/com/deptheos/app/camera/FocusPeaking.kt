@@ -65,6 +65,8 @@ class FocusPeaking(private var feed: Size) {
     private var oes = 0
     private val transform = FloatArray(16)
     private var pipeline: Pipeline? = null
+    /** The context has ES 3.1's compute shaders, which the measure needs. */
+    private var computes = false
     private var showProgram = 0
     private var frameWaiting = false
     private var frames = 0
@@ -98,12 +100,7 @@ class FocusPeaking(private var feed: Size) {
                 EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
                 cameraTexture?.setDefaultBufferSize(to.width, to.height)
                 pipeline?.release()
-                pipeline = try {
-                    Pipeline(grid(to), to)
-                } catch (e: Exception) {
-                    log.error { "focus peaking's shaders didn't build: ${e.message}" }
-                    null
-                }
+                pipeline = measure(to)
             }
             main.post(done)
         }
@@ -125,15 +122,16 @@ class FocusPeaking(private var feed: Size) {
         handler.post { windowSize = Size(width, height) }
     }
 
-    /** The view's surface is going: drawing stops, and the surface is released here. */
+    /** The view's surface is going: drawing stops, and the surface is released here, or now once the thread is gone. */
     fun detach(texture: SurfaceTexture) {
-        handler.post {
+        val posted = handler.post {
             if (windowTexture === texture) detachNow()
             texture.release()
         }
+        if (!posted) texture.release()
     }
 
-    /** Everything goes, the thread too. */
+    /** Everything goes, the thread too; the view's surface goes with `detach`. */
     fun release() {
         handler.post {
             detachNow()
@@ -192,15 +190,26 @@ class FocusPeaking(private var feed: Size) {
         cameraTexture = camera
         surface = Surface(camera)
         showProgram = program(PeakingShaders.QUAD_VERTEX, PeakingShaders.SHOW_FRAGMENT)
-        pipeline = try {
+        val major = IntArray(1)
+        val minor = IntArray(1)
+        GLES31.glGetIntegerv(GLES31.GL_MAJOR_VERSION, major, 0)
+        GLES31.glGetIntegerv(GLES31.GL_MINOR_VERSION, minor, 0)
+        computes = major[0] > 3 || (major[0] == 3 && minor[0] >= 1)
+        pipeline = measure(feed)
+        log.info {
+            "picture ${feed.width}×${feed.height}, GL ${GLES31.glGetString(GLES31.GL_VERSION)}, " +
+                "peaking ${pipeline?.let { "${it.width}×${it.height}" } ?: if (computes) "off" else "off: no ES 3.1"}"
+        }
+    }
+
+    /** The measure for `feed`; `null`, the plain picture, without ES 3.1 or should its shaders not build. */
+    private fun measure(feed: Size): Pipeline? {
+        if (!computes) return null
+        return try {
             Pipeline(grid(feed), feed)
         } catch (e: Exception) {
             log.error { "focus peaking's shaders didn't build: ${e.message}" }
             null
-        }
-        log.info {
-            "picture ${feed.width}×${feed.height}, GL ${GLES31.glGetString(GLES31.GL_VERSION)}, " +
-                "peaking ${pipeline?.let { "${it.width}×${it.height}" } ?: "off"}"
         }
     }
 

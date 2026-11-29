@@ -261,7 +261,8 @@ private fun DeletedRow(model: AppModel, item: DeletedInfo, state: DeletedList) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selecting != null) {
-            Checkbox(checked = item.id in selecting.ids, onCheckedChange = { toggle(model, selecting, item.id) })
+            // The row toggles it, so TalkBack has one target.
+            Checkbox(checked = item.id in selecting.ids, onCheckedChange = null)
         }
         Box(
             Modifier

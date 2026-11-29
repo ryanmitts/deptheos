@@ -360,6 +360,7 @@ private fun BrushCard(model: AppModel, onPreviewBrush: (Boolean) -> Unit) {
                     onValueChange = { brush.radius = 2f.pow(it).coerceIn(ranges.radius.min, ranges.radius.max) },
                     range = low..high,
                     label = stringResource(R.string.retouch_size),
+                    state = stringResource(R.string.retouch_size_value, brush.radius.roundToInt()),
                     onPreview = onPreviewBrush,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -371,6 +372,7 @@ private fun BrushCard(model: AppModel, onPreviewBrush: (Boolean) -> Unit) {
                     onValueChange = { brush.hardness = it },
                     range = ranges.hardness.min..ranges.hardness.max,
                     label = stringResource(R.string.retouch_hardness),
+                    state = hardnessFormat.format(brush.hardness.toDouble()),
                     onPreview = onPreviewBrush,
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                 )
@@ -421,6 +423,8 @@ private fun PreviewingSlider(
     onValueChange: (Float) -> Unit,
     range: ClosedFloatingPointRange<Float>,
     label: String,
+    /** The value as the chip shows it, for TalkBack. */
+    state: String,
     onPreview: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
@@ -433,7 +437,10 @@ private fun PreviewingSlider(
         onValueChange = onValueChange,
         valueRange = range,
         interactionSource = interaction,
-        modifier = modifier.semantics { contentDescription = label },
+        modifier = modifier.semantics {
+            contentDescription = label
+            stateDescription = state
+        },
     )
 }
 

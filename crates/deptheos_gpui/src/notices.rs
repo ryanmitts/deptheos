@@ -9,16 +9,18 @@
 //! reason and advice are in the app's [`Words`] (`crate::words`), the rest
 //! in the desktop's own.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use deptheos_app::library::history::StackId;
 use deptheos_app::words::explain::fault as fault_reason;
 use deptheos_app::{Explain, Explanation, ExplanationCause, ExplanationKind, Words};
 use gpui::{
     App, Global, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, Window, WindowId, div,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowId, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_kit::component::button::Button;
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -198,8 +200,10 @@ const INFO_STAYS: Duration = Duration::from_secs(8);
 pub(crate) enum Kind {
     /// Something finished as asked: hides by itself (the kit's 5 s).
     Done,
-    /// Worth knowing, or an offer: hides after [`INFO_STAYS`] on its own
-    /// timer (the kit's auto-hide is a fixed 5 s), which hover doesn't pause.
+    /// Worth knowing, or an offer: hides on its own timer (the kit's
+    /// auto-hide is a fixed 5 s) [`INFO_STAYS`] after it was posted or the
+    /// pointer last left its text and buttons, and never while the pointer
+    /// is over them ([`Pointer`]).
     Info,
     /// Worth knowing and staying until closed: an offer whose button must be
     /// reachable (an update), or a lasting state (quitting after writes).
@@ -272,6 +276,21 @@ pub(crate) fn show_folder(w: &DesktopWords, folder: std::path::PathBuf) -> Actio
     Action::new(crate::renders::reveal_label(w), move |_, _| crate::renders::reveal(&folder))
 }
 
+/// How often a hovered [`Kind::Info`] notice's timer looks again.
+const HOVER_POLL: Duration = Duration::from_millis(250);
+
+/// Where the pointer is for one [`Kind::Info`] notice, which its timer reads.
+///
+/// Lifecycle: `Away` (since it was posted, or since the pointer left) ↔
+/// `Over` (the pointer on its text or buttons), changed by their hover; then
+/// `Closed` once the notice closes for any reason, which ends the timer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pointer {
+    Away { since: Instant },
+    Over,
+    Closed,
+}
+
 /// The kit's id type for every notice [`post`] shows.
 struct Notice;
 
@@ -331,20 +350,16 @@ pub(crate) fn post_titled(
     // The kit's `action` has one slot and disables auto-hide, so buttons are
     // drawn as content and auto-hide is set here.
     let mut notice = Notification::new()
-        .message(text)
         .with_type(kind_of)
         .id1::<Notice>(key.clone())
         .autohide(kind == Kind::Done);
     if let Some(title) = title {
         notice = notice.title(title);
     }
-    if !actions.is_empty() {
-        notice = notice.content(move |_, _, cx| {
-            h_flex()
-                .mt_2()
-                .gap_2()
-                .flex_wrap()
-                .children(actions.iter().enumerate().map(|(ix, action)| {
+    let buttons = (!actions.is_empty()).then(|| {
+        move |cx: &mut gpui::Context<Notification>| {
+            h_flex().mt_2().gap_2().flex_wrap().children(actions.iter().enumerate().map(
+                |(ix, action)| {
                     let run = action.run.clone();
                     let button = Button::new(("notice-action", ix))
                         .label(action.label.clone())
@@ -357,29 +372,82 @@ pub(crate) fn post_titled(
                             window.defer(cx, move |window, cx| run(window, cx));
                         }));
                     div().debug_selector(move || format!("notice-action-{ix}")).child(button)
-                }))
-                .into_any_element()
-        });
+                },
+            ))
+        }
+    });
+    if kind != Kind::Info {
+        notice = notice.message(text);
+        if let Some(buttons) = buttons {
+            notice = notice.content(move |_, _, cx| buttons(cx).into_any_element());
+        }
+        window.push_notification(notice, cx);
+        return;
     }
+
+    // An Info notice draws its text and buttons itself, to know the pointer
+    // is over them.
+    let pointer = Rc::new(Cell::new(Pointer::Away { since: cx.background_executor().now() }));
+    let hover = pointer.clone();
+    let closed = pointer.clone();
+    notice = notice
+        .content(move |_, _, cx| {
+            let hover = hover.clone();
+            div()
+                .id("notice-body")
+                .debug_selector(|| "notice-body".into())
+                .on_hover(move |&over, _, cx| {
+                    if hover.get() == Pointer::Closed {
+                        return;
+                    }
+                    let now = if over {
+                        Pointer::Over
+                    } else {
+                        Pointer::Away { since: cx.background_executor().now() }
+                    };
+                    tracing::debug!(from = ?hover.get(), to = ?now, "notice pointer");
+                    hover.set(now);
+                })
+                .child(div().text_sm().child(text.clone()))
+                .when_some(buttons.as_ref(), |el, buttons| el.child(buttons(cx)))
+                .into_any_element()
+        })
+        .on_close(move |_, _| closed.set(Pointer::Closed));
     window.push_notification(notice, cx);
 
-    if kind == Kind::Info {
-        window
-            .spawn(cx, async move |cx| {
-                cx.background_executor().timer(INFO_STAYS).await;
-                cx.update(|window, cx| {
-                    let current = cx
-                        .try_global::<Posted>()
-                        .and_then(|p| p.latest.get(&(window_id, key.clone())))
-                        == Some(&serial);
-                    if current {
-                        window.remove_notification1::<Notice>(key.clone(), cx);
+    let subject_key = key.clone();
+    // Each look applies only while this notice is still the latest on its
+    // subject.
+    let current = move |cx: &App| {
+        cx.try_global::<Posted>().and_then(|p| p.latest.get(&(window_id, key.clone())))
+            == Some(&serial)
+    };
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                let now = cx.update(|_, cx| current(cx).then(|| cx.background_executor().now()));
+                let Ok(Some(now)) = now else { return };
+                let wait = match pointer.get() {
+                    Pointer::Closed => return,
+                    Pointer::Over => HOVER_POLL,
+                    Pointer::Away { since } => {
+                        let left = (since + INFO_STAYS).saturating_duration_since(now);
+                        if left.is_zero() {
+                            break;
+                        }
+                        left
                     }
-                })
-                .ok();
+                };
+                cx.background_executor().timer(wait).await;
+            }
+            cx.update(|window, cx| {
+                if current(cx) {
+                    window.remove_notification1::<Notice>(subject_key.clone(), cx);
+                }
             })
-            .detach();
-    }
+            .ok();
+        })
+        .detach();
 }
 
 /// What the last notice posted in `window` said.
@@ -563,6 +631,29 @@ mod tests {
             post_in(cx, window, Kind::Error, Subject::Alone, Vec::new());
             post_in(cx, window, Kind::Error, Subject::Alone, Vec::new());
             assert_eq!(shown(cx, window), 5);
+        }
+
+        /// An Info notice stays while the pointer is over it, and its time
+        /// runs again from when the pointer leaves.
+        #[gpui::test]
+        fn an_info_notice_stays_while_hovered(cx: &mut TestAppContext) {
+            let window = window(cx);
+            post_in(cx, window, Kind::Info, Subject::Deleted, vec![Action::new("Undo", |_, _| {})]);
+            let mut vcx = gpui::VisualTestContext::from_window(window, cx);
+            let body = vcx.debug_bounds("notice-body").expect("the notice's text");
+            vcx.simulate_mouse_move(body.center(), None, gpui::Modifiers::none());
+            wait(cx, 30.0);
+            assert_eq!(shown(cx, window), 1, "it stays while hovered");
+            let mut vcx = gpui::VisualTestContext::from_window(window, cx);
+            vcx.simulate_mouse_move(
+                gpui::point(gpui::px(1.0), gpui::px(1.0)),
+                None,
+                gpui::Modifiers::none(),
+            );
+            wait(cx, 7.0);
+            assert_eq!(shown(cx, window), 1, "its time runs again from the leave");
+            wait(cx, 1.5);
+            assert_eq!(shown(cx, window), 0, "and then it hides");
         }
 
         /// An Info timer closes only its own notice: a replacement keeps its

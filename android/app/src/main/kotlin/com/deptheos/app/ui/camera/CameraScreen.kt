@@ -524,7 +524,7 @@ private fun Alerts(camera: CameraModel) {
         is CameraPhase.Kept -> AlertDialog(
             onDismissRequest = {},
             title = { Text(stringResource(R.string.camera_kept_title)) },
-            text = { Text(stringResource(R.string.camera_kept)) },
+            text = { Text(phase.text) },
             confirmButton = {
                 TextButton(onClick = { camera.stackKept() }, enabled = camera.canStackKept) { Text(stringResource(R.string.camera_stack_it)) }
             },

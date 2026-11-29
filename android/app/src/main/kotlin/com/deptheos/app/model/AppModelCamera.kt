@@ -59,8 +59,8 @@ private val captureLog = AppLog("capture")
  * Lifecycle: starting (the choices read, access asked), denied (camera
  * access off), opening (the camera started), ready, counting (a bracket's
  * delay), capturing, saving, canceling, partial (stack what there is, or
- * discard it), kept (saved while the app was busy: stack it once it
- * isn't, or discard it), declined (why), failed or closed. Changed only
+ * discard it), kept (saved but not stacked, the app busy or the burst
+ * not read: stack it again, or discard it), declined (why), failed or closed. Changed only
  * by `CameraModel.setPhase`; closed is the last.
  *
  *     starting ──access refused──▶ denied ──access given in the Settings app──▶ starting
@@ -73,9 +73,9 @@ private val captureLog = AppLog("capture")
  *     saving ──not taken, or a sweep too short to stack──▶ ready
  *     saving ──a bracket without all its steps, or any burst cut short with 2 frames or more──▶ partial ──Stack Them──▶ saving
  *     partial ──Discard──▶ ready
- *     saving ──not stacked (the app busy)──▶ kept ──Stack It, once the app isn't busy──▶ saving
+ *     saving ──not stacked (the app busy, or the burst not read)──▶ kept ──Stack It, once the app isn't busy──▶ saving
  *     kept ──Discard──▶ ready
- *     saving ──cut short with fewer than 2 frames, or not read──▶ declined ──OK──▶ ready
+ *     saving ──cut short with fewer than 2 frames──▶ declined ──OK──▶ ready
  *     ready ──no room for the bracket──▶ declined
  *     opening ──the camera couldn't start──▶ failed
  *     any ──the camera closed──▶ closed
@@ -98,8 +98,8 @@ sealed interface CameraPhase {
     data object Canceling : CameraPhase
     /** Short of its steps, or cut short (`why`) with two frames or more: stack or discard. `planned` for a bracket. */
     data class Partial(val folder: File, val taken: Int, val planned: Int?, val why: String?) : CameraPhase
-    /** Saved in Captures but not stacked, as the app was busy: stack once it isn't, or discard. */
-    data class Kept(val folder: File, val frames: Int) : CameraPhase
+    /** Saved in Captures but not stacked, the app busy or the burst not read (`text` says which): stack again, or discard. */
+    data class Kept(val folder: File, val frames: Int, val text: String) : CameraPhase
     data class Declined(val message: ErrorMessage) : CameraPhase
     data class Failed(val message: String) : CameraPhase
     data object Closed : CameraPhase
@@ -447,7 +447,7 @@ class CameraModel internal constructor(private val model: AppModel) {
                 model.closeCamera()
                 model.stackCapture(Method.valueOf(taken.method))
             }
-            CaptureOpen.Busy -> setPhase(CameraPhase.Kept(folder, frames))
+            is CaptureOpen.Kept -> setPhase(CameraPhase.Kept(folder, frames, opened.text))
             is CaptureOpen.Declined -> setPhase(CameraPhase.Declined(opened.message))
             CaptureOpen.Failed -> setPhase(CameraPhase.Ready)
         }
@@ -583,27 +583,28 @@ private fun newCaptureFolder(root: File): File {
 
 internal sealed interface CaptureOpen {
     data object Opened : CaptureOpen
-    /** Not stacked, as the app is busy; kept in Captures. */
-    data object Busy : CaptureOpen
+    /** Not stacked, as the app is busy or the burst wasn't read (`text`, why); kept in Captures. */
+    data class Kept(val text: String) : CaptureOpen
     /** Not stacked, and why: the camera, still open, says so itself. */
     data class Declined(val message: ErrorMessage) : CaptureOpen
     /** Already reported. */
     data object Failed : CaptureOpen
 }
 
-/** A burst too short to stack is thrown away; one that finished while the app was busy is kept (ADR-162). */
+/** A burst too short to stack is thrown away; one that finished while the app was busy, or wasn't read, is kept (ADR-162). */
 internal suspend fun AppModel.openCapture(folder: File): CaptureOpen {
-    if (busy) return CaptureOpen.Busy
+    val busyNow = CaptureOpen.Kept(string(R.string.camera_kept))
+    if (busy) return busyNow
     val empty = ListInfo(emptyList(), emptyList(), working.list.source)
     val captured = try {
         Request().ask { listAdd(it, empty, listOf(folder.path)) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        return CaptureOpen.Declined(ErrorMessage(null, string(R.string.camera_unreadable, message(e))))
+        return CaptureOpen.Kept(string(R.string.camera_unreadable, message(e)))
     }
     // A stack, a batch or an open may have started while it listed.
-    if (busy) return CaptureOpen.Busy
+    if (busy) return busyNow
     if (listRows(captured).size < 2) {
         Blocking.run(urgent = false) { folder.deleteRecursively() }
         return CaptureOpen.Declined(ErrorMessage(null, string(R.string.camera_too_few)))

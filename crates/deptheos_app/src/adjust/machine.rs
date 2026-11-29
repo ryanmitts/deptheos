@@ -476,6 +476,15 @@ impl Machine {
         matches!(&self.state, State::Ready { pace: Pace::Settling { full, .. }, .. } if *full == id)
     }
 
+    /// Whether full picture `id` is still wanted: settled on, or the last
+    /// of a render being left.
+    pub fn wants_full(&self, id: RequestId) -> bool {
+        match &self.state {
+            State::Leaving { full, .. } => *full == Some(id),
+            _ => self.is_settling(id),
+        }
+    }
+
     /// Results dropped as stale so far.
     pub fn stale(&self) -> u64 {
         self.stale

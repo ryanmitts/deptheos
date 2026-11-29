@@ -544,7 +544,8 @@ impl Inner {
             }
             Action::DrawFull { id, value } => {
                 let Some(open) = core.current.clone() else { return };
-                let shown = core.shown;
+                // Leaving, the view on screen is not shown.
+                let shown = core.shown.filter(|_| core.machine.is_settling(id));
                 self.settle(id, open, value, shown);
             }
             Action::CountHistogram { id, value } => {
@@ -791,7 +792,11 @@ impl Inner {
                 if let Some(shown) = shown {
                     inner.on_screen(id, &open, &value, shown);
                 }
-                let drawn = inner.drawing(&open, &value);
+                let drawn = match inner.drawing(id, &open, &value) {
+                    Ok(None) => return tracing::debug!("adjust: a stale full picture not drawn"),
+                    Ok(Some(drawn)) => Ok(drawn),
+                    Err(e) => Err(e),
+                };
                 let mut updates = Vec::new();
                 {
                     let mut core = crate::lock(&inner.core);
@@ -864,6 +869,9 @@ impl Inner {
     /// The settled picture of `shown`, handed over at once if full picture
     /// `id` is still the one settled on; a failure waits for the full draw.
     fn on_screen(&self, id: RequestId, open: &Opened, value: &RenderAdjustments, shown: Shown) {
+        if !crate::lock(&self.core).machine.is_settling(id) {
+            return;
+        }
         let drawn = self.drawing_shown(open, value, shown, Draft::Settled);
         let (picture, histogram) = match drawn {
             Ok(drawn) => drawn,
@@ -885,32 +893,48 @@ impl Inner {
         }
     }
 
-    /// The full picture of `value` of `open`, its clipping counted over
-    /// every pixel. On a Display P3 screen the clipping is counted over a
-    /// second full draw, in sRGB, after the first is let go of.
-    fn drawing(&self, open: &Opened, value: &RenderAdjustments) -> crate::Result<Drawn> {
+    /// Full picture `id` of `value` of `open`, its clipping counted over
+    /// every pixel; `None` once the machine no longer wants it. On a
+    /// Display P3 screen the clipping is counted over a second full draw,
+    /// in sRGB. The copies' lock is let go between the two, so a preview
+    /// tick can draw.
+    fn drawing(
+        &self,
+        id: RequestId,
+        open: &Opened,
+        value: &RenderAdjustments,
+    ) -> crate::Result<Option<Drawn>> {
         let engine = &self.engine;
+        let crop = value.reframe.crop;
+        let wanted = || crate::lock(&self.core).machine.wants_full(id);
+        if !wanted() {
+            return Ok(None);
+        }
+        let (picture, clipping) = {
+            let mut gpu = crate::lock(&self.copies);
+            let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
+            let full = copies.draw_full(engine, &drawing.shown);
+            let picture = engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?;
+            let clipping = match drawing.counted == drawing.shown {
+                true => Some(histogram::clipping(engine, &full, crop)?),
+                false => None,
+            };
+            (picture, clipping)
+        };
+        if clipping.is_none() && !wanted() {
+            return Ok(None);
+        }
         let mut gpu = crate::lock(&self.copies);
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
-        let crop = value.reframe.crop;
-        let full = copies.draw_full(engine, &drawing.shown);
-        let (picture, clipping) = match drawing.counted == drawing.shown {
-            true => {
-                let clipping = histogram::clipping(engine, &full, crop)?;
-                (engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?, clipping)
-            }
-            false => {
-                let picture = engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?;
-                drop(full);
-                let counted = copies.draw_full(engine, &drawing.counted);
-                (picture, histogram::clipping(engine, &counted, crop)?)
-            }
+        let clipping = match clipping {
+            Some(clipping) => clipping,
+            None => histogram::clipping(engine, &copies.draw_full(engine, &drawing.counted), crop)?,
         };
         let picture = Self::orient(open, value).presented(picture);
         let histogram = copies
             .histogram(engine, &drawing.counted, crop, Draft::Settled)?
             .with_clipping(clipping);
-        Ok(Drawn::Settled { key: open.key.clone(), picture, histogram })
+        Ok(Some(Drawn::Settled { key: open.key.clone(), picture, histogram }))
     }
 
     /// `value` of `open` drawn for `shown` as one flat picture, with the

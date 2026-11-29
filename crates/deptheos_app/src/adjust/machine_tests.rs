@@ -564,7 +564,7 @@ fn undo_while_the_full_picture_draws_settles_on_the_undone_value() {
     assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
     assert_eq!(shown(&m.on(Event::FullDrawn(second))), [second]);
     assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 1.0");
-    // Redo, then undo and redo before it lands: back on the value drawing.
+    // Redo, then undo and redo before it lands: each step draws its value.
     let [(third, 2.0)] = fulls(&m.on(Event::Redo))[..] else { panic!() };
     let [(_, 1.0)] = fulls(&m.on(Event::Undo))[..] else { panic!() };
     let [(fifth, 2.0)] = fulls(&m.on(Event::Redo))[..] else { panic!() };
@@ -584,4 +584,20 @@ fn undo_while_the_first_full_picture_draws_settles_on_the_undone_value() {
     assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
     assert_eq!(shown(&m.on(Event::FullDrawn(second))), [second]);
     assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 0.0");
+}
+
+#[test]
+fn a_full_picture_is_wanted_while_settled_on_or_left_on() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
+    m.on(Event::Commit);
+    let full = fulls(&m.on(Event::PreviewDrawn(tick)))[0].0;
+    assert!(m.wants_full(full) && m.is_settling(full));
+    m.on(Event::Set(at(2.0)));
+    assert!(!m.wants_full(full), "a drag made it stale");
+    let a = m.on(Event::Leave);
+    let [(last, 2.0)] = fulls(&a)[..] else { panic!("{a:?}") };
+    assert!(m.wants_full(last) && !m.is_settling(last), "leaving: no view on screen");
+    m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
+    assert!(!m.wants_full(last), "another render opened");
 }

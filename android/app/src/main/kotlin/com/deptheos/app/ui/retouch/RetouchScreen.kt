@@ -93,6 +93,7 @@ import com.deptheos.app.model.retouchTitle
 import com.deptheos.app.model.strokesText
 import com.deptheos.app.ui.DeptheosDarkTheme
 import com.deptheos.app.ui.ExportButton
+import com.deptheos.app.ui.ViewerBackground
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
 import kotlinx.coroutines.delay
@@ -112,7 +113,7 @@ fun RetouchScreen(model: AppModel, open: RetouchOpen) {
     BackHandler { paint.done() }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     DeptheosDarkTheme {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(ViewerBackground)) {
             // What the bars cover: the canvas fits between them, and zoomed in drags clear of them.
             var topBar by remember { mutableIntStateOf(0) }
             var bottomBar by remember { mutableIntStateOf(0) }

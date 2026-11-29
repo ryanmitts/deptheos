@@ -235,6 +235,11 @@ check-paths:
 lifecycles:
     git grep -n 'Lifecycle:' -- crates ios android/app/src web/src tools
 
+# Write the apps' colors from design/tokens.json (design/README.md); `just tokens --check` fails on one out of date
+[group('tidy')]
+tokens *args:
+    node script/tokens.mjs {{args}}
+
 # ---------------------------------------------------------------- iOS
 
 # Rebuild the Rust engine for iOS (after any engine change)

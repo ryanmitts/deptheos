@@ -98,7 +98,7 @@ fun StackingScreen(model: AppModel) {
     val controls = model.panel != Panel.PhotoOnly
     // Stacking is dark in its own views, not the window's.
     DeptheosDarkTheme {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(ViewerBackground)) {
             // What the bars cover: the photo fits between them, and zoomed in drags clear of them.
             // Measured while they show, so hiding them doesn't refit the photo.
             var topBar by remember { mutableIntStateOf(0) }

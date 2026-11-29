@@ -1,6 +1,6 @@
 # Deptheos design language
 
-The brand's colors, corners and type live in one file, `tokens.json`. The desktop and iOS apps' themes are generated from it, so they stay in step. The website sets its own (below).
+The brand's colors, corners and type live in one file, `tokens.json`. The desktop, iOS and Android apps' colors are generated from it, so they stay in step. The website sets its own (below).
 
 ## Rules
 
@@ -17,7 +17,7 @@ The brand's colors, corners and type live in one file, `tokens.json`. The deskto
 
 ## The website's own layer
 
-The website does not read `tokens.json`. Its palette, type and spacing are in `web/src/site/site-tokens.css`, a hand-written file that only the website reads, so nothing there reaches the desktop or iOS app:
+The website does not read `tokens.json`. Its palette, type and spacing are in `web/src/site/site-tokens.css`, a hand-written file that only the website reads, so nothing there reaches the apps:
 
 - **Palette.** The same cool grays and the app icon's blue (`#1f57a3` in light), tuned for long reading: a background a shade off the panels, body text a step softer than headings (`--body`), a stronger line for table heads (`--line-strong`), an accent hover and tint. Dark mode keeps the photo backdrop neutral.
 - **Type.** IBM Plex Sans for text and IBM Plex Mono for data (captions in camera-data form, labels, numbers, figure readouts), both OFL and self-hosted from `@fontsource`, with the system stack as fallback. A scale of about 1.25 on 17 px.
@@ -29,10 +29,10 @@ Change an app value in `tokens.json` and a website value in `site-tokens.css`. A
 ## Changing a value
 
 1. Edit `design/tokens.json`.
-2. Run `node script/tokens.mjs`.
+2. Run `node script/tokens.mjs` (`just tokens`).
 3. Commit the token file and the generated files together. `node script/tokens.mjs --check` fails if they differ.
 
-A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (only colors the desktop paints itself, in `brand.rs`). The generator refuses a `viewer` or `hud*` token that differs between light and dark; `node --test script/` runs its tests.
+A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (the chrome over the photo, and colors the desktop paints itself). The generator refuses a `viewer` or `hud*` token that differs between light and dark; `node --test script/` runs its tests.
 
 ## Generated files
 
@@ -45,6 +45,7 @@ A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (only colors the de
 | `ios/DeptheosMobile/Assets.xcassets/Hud*.colorset` | iOS | Chrome over the photo (`Color.hud`, `Color.hudBorder`, `Color.hudText`). |
 | `crates/deptheos_gpui/themes/deptheos.json` | Desktop | gpui-kit light and dark themes, loaded at startup. The generator maps each token to gpui-kit's keys. |
 | `crates/deptheos_gpui/src/brand.rs` | Desktop | Colors the app paints itself (viewer backdrop, marks and chrome over the photo). |
+| `android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt` | Android | The photo backdrop (`ViewerBackground`) and chrome over the photo (`HudBackground`, `HudBorder`, `HudText`); the rest of its chrome takes the system's dynamic colors. |
 
 ## Tokens
 

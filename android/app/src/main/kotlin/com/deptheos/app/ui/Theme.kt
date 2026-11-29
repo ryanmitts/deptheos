@@ -30,14 +30,6 @@ fun DeptheosDarkTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = dynamicDarkColorScheme(context), content = content)
 }
 
-/** Neutral dark backdrop behind photos (`design/tokens.json` `viewer`). */
-internal val ViewerBackground = Color(0xFF1A1A1A)
-
-/** Translucent dark HUD surface over photos (`design/tokens.json` `hud`, `hud-border`, `hud-text`). */
-internal val HudBackground = Color(0xD9121418)
-internal val HudBorder = Color(0x26FFFFFF)
-internal val HudText = Color(0xFFF3F5F7)
-
 /** A screen's content clear of the system bars, the cutout and the keyboard. */
 internal val ScreenInsets: WindowInsets
     @Composable get() = WindowInsets.safeDrawing

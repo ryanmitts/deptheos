@@ -1,4 +1,4 @@
-# ADR-160: The website is static Astro pages whose numbers come from the engine and whose figures show the app's own renders; one tokens file colors both apps, and the website keeps its own
+# ADR-160: The website is static Astro pages whose numbers come from the engine and whose figures show the app's own renders; one tokens file colors the apps, and the website keeps its own
 
 ## Status
 
@@ -10,7 +10,7 @@ The website (`web/`) is static marketing, gallery and documentation pages. Its p
 
 A figure can't be computed from a crop in the browser and be true to the app. Stacking a small crop is not stacking the full frame and cropping after: smaller dimensions build fewer Laplacian pyramid levels (on the PCB stack at Smoothness 4, a black capacitor measured 0.8/255 in the full-frame stack and 10.5/255 stacked as a 1024×768 crop), Depth's Radius 50 blur is wider than a small crop's map grid, and its confidence stretch uses whole-frame percentiles. In-browser stackers also need WebGPU, are slow on phones, and compute the same few outputs on every visit for a control with fixed stops.
 
-Deptheos has three visual interfaces: the desktop app (`gpui-kit` JSON themes plus colors it paints itself), the iOS app (asset catalog color sets) and the website (CSS). The two apps share dense, system-font chrome around a dark-neutral photo backdrop; the website is for long-form reading.
+Deptheos has four visual interfaces: the desktop app (`gpui-kit` JSON themes plus colors it paints itself), the iOS app (asset catalog color sets), the Android app (Compose colors in Kotlin) and the website (CSS). The apps share dense, system-font chrome around a dark-neutral photo backdrop; the website is for long-form reading.
 
 ## Decision
 
@@ -35,13 +35,14 @@ Deptheos has three visual interfaces: the desktop app (`gpui-kit` JSON themes pl
 
 ### Colors and type
 
-- **`design/tokens.json` is the one source of the desktop's and iOS's colors**, tokens named by role (`accent`, `surface`, `viewer`, `hud*`, …). `node script/tokens.mjs` writes:
+- **`design/tokens.json` is the one source of the desktop's, iOS's and Android's own colors**, tokens named by role (`accent`, `surface`, `viewer`, `hud*`, …). `node script/tokens.mjs` (`just tokens`) writes:
   - the iOS color sets in `ios/DeptheosMobile/Assets.xcassets` (`AccentColor`, `Viewer`, `AccentFill`, `Edited`, `Hud`, `HudBorder`, `HudText`);
   - `crates/deptheos_gpui/themes/deptheos.json`, the light and dark `gpui-kit` themes;
-  - `crates/deptheos_gpui/src/brand.rs`, the colors the desktop paints itself.
-- **The generator refuses a token file it can't use** (`validate` in `script/tokens.mjs`): colors are lowercase `#rrggbb`, or `#rrggbbaa` where see-through, which only the desktop's own `brand.rs` colors may be; `hud`, `hud-border` and `hud-text` must exist; and a `viewer` or `hud*` token must be one value in light and dark, because chrome drawn over a photo must not change with the window's theme.
+  - `crates/deptheos_gpui/src/brand.rs`, the colors the desktop paints itself;
+  - `android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt`, the Android app's photo backdrop and chrome over the photo.
+- **The generator refuses a token file it can't use** (`validate` in `script/tokens.mjs`): colors are lowercase `#rrggbb`, or `#rrggbbaa` where see-through; `hud`, `hud-border` and `hud-text` must exist; and a `viewer` or `hud*` token must be one value in light and dark, because chrome drawn over a photo must not change with the window's theme.
 - **`node script/tokens.mjs --check` fails when a generated file is out of date**; the release workflow runs it (`.github/workflows/release.yml`).
-- **On iOS only the accent (its tint and the one primary button's fill), the viewer backdrop, the edited dot and the chrome over the photo are custom;** lists, backgrounds and controls use the system's colors (`design/README.md`).
+- **On iOS only the accent (its tint and the one primary button's fill), the viewer backdrop, the edited dot and the chrome over the photo are custom;** lists, backgrounds and controls use the system's colors (`design/README.md`). On Android only the photo backdrop and the chrome over the photo are custom; the rest takes the system's dynamic colors (`DeptheosTheme` in `android/app/src/main/kotlin/com/deptheos/app/ui/Theme.kt`).
 - **The website has its own hand-written layer, `web/src/site/site-tokens.css`**, for long reading: the apps' cool grays with the page a shade off its panels and running text a step softer than headings, a 17 px type scale, and IBM Plex Sans and IBM Plex Mono self-hosted from `@fontsource`, so no request leaves the site for fonts.
 
 ## Alternatives considered
@@ -77,4 +78,4 @@ Long-form pages need softer text contrast, other surface steps and reading type,
 - `web/astro.config.mjs`, `web/src/integrations/deptheos.ts`, `web/src/layouts/BaseLayout.astro`, `web/src/layouts/DocsLayout.astro`, `web/src/components/Param.astro`, `web/src/components/Measured.astro`, `web/src/lib/site-data.ts`, `web/src/pages.ts`, `web/src/data/docs.ts`, `web/src/latest.ts`, `web/README.md`.
 - `crates/deptheos_webexport/src/main.rs`, `crates/deptheos_webexport/src/params.rs`, `web/generated/manifest.json`, `.github/workflows/tests.yml`, `web/scripts/bench.sh`, `web/measured/benchmarks/`.
 - `web/scripts/make-lab-assets.ts`, `web/scripts/lab-manifest.ts`, `crates/deptheos_core/examples/web_lab.rs`, `web/src/labs/mixer-math.ts`, `web/src/labs/laplacian.ts`, `web/src/labs/moves.ts`.
-- `design/tokens.json`, `design/README.md`, `script/tokens.mjs`, `crates/deptheos_gpui/themes/deptheos.json`, `crates/deptheos_gpui/src/brand.rs`, `web/src/site/site-tokens.css`.
+- `design/tokens.json`, `design/README.md`, `script/tokens.mjs`, `crates/deptheos_gpui/themes/deptheos.json`, `crates/deptheos_gpui/src/brand.rs`, `android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt`, `web/src/site/site-tokens.css`.

@@ -305,7 +305,7 @@ extension AppModel {
                 let start = DispatchTime.now()
                 let tick = try probe.tick(step: UInt32(step), screenWidth: sw, screenHeight: sh, region: region)
                 let drawn = DispatchTime.now()
-                let pixels = DisplayImage(width: tick.width, height: tick.height, bgra: probe.bgra(), space: .srgb)
+                let pixels = DisplayImage(width: tick.width, height: tick.height, pixels: probe.pixels(), space: .srgb)
                 let copied = DispatchTime.now()
                 guard let cgImage = pixels.makeCGImage() else { continue }
                 let made = DispatchTime.now()
@@ -317,7 +317,7 @@ extension AppModel {
                 context?.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
                 let end = DispatchTime.now()
                 // The same pixels read where the engine holds them.
-                let address = probe.bgraAddress()
+                let address = probe.pixelsAddress()
                 let bytes = Int(tick.width * tick.height * 4)
                 if address != 0, let pointer = UnsafeRawPointer(bitPattern: UInt(address)),
                    let provider = CGDataProvider(dataInfo: nil, data: pointer, size: bytes, releaseData: { _, _, _ in }),

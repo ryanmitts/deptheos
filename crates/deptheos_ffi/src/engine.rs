@@ -13,8 +13,7 @@ use deptheos_app::preferences::AlignmentPreferences;
 use deptheos_app::runs::session::Progress;
 use deptheos_app::words::ios::Line;
 use deptheos_app::{
-    CompletedStack, Engine as AppEngine, Explain, Platform, RawBackend, SessionOptions,
-    Words as AppWords,
+    CompletedStack, Engine as AppEngine, Explain, RawBackend, SessionOptions, Words as AppWords,
 };
 
 use crate::request::{Ask, on_pool, on_store, on_thread};
@@ -54,9 +53,10 @@ impl Engine {
     /// Sentences are worded in `language`, the one iOS chose for the app
     /// (`Bundle.main.preferredLocalizations.first`, such as "en" or
     /// "pt-BR"), or English when the engine lacks it. Opened on the pool:
-    /// the GPU and history take a moment.
+    /// the GPU and history take a moment. Named, not `new`: Kotlin's
+    /// primary constructor can't suspend, a named one can.
     #[uniffi::constructor]
-    pub async fn new(
+    pub async fn start(
         decoder: Arc<dyn FrameDecoder>,
         history_directory: PathBuf,
         app_directory: Option<PathBuf>,
@@ -64,7 +64,7 @@ impl Engine {
     ) -> Result<Arc<Self>> {
         // The app installs the log at launch; without that, stderr only.
         logging::install_fallback();
-        let words = AppWords::new(&[language], Platform::Ios);
+        let words = AppWords::new(&[language], crate::PLATFORM);
         let open = move || {
             // One decoder for the process: a later engine's replaces this one.
             deptheos_core::io::set_host_decoder(Arc::new(HostAdapter(decoder)));
@@ -84,7 +84,7 @@ impl Engine {
                 stack_reads: Mutex::default(),
             }))
         };
-        let english = AppWords::english(Platform::Ios);
+        let english = AppWords::english(crate::PLATFORM);
         on_pool(&english, &Request::lasting(), Lane::Interactive, Ask::Own("engine-start"), open)
             .await
     }

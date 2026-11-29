@@ -191,7 +191,9 @@ pub enum Anchor {
     App,
 }
 
-/// A front end's bookmark for a root's folder (written as hex).
+/// A front end's bookmark for a root's folder, its own bytes, never read
+/// here (written as hex): a security-scoped bookmark on iOS, a persisted
+/// tree URI on Android.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Bookmark(pub Vec<u8>);

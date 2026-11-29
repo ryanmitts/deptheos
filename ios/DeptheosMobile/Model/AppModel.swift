@@ -510,7 +510,7 @@ final class AppModel {
             try? await Blocking.run(.background) { AppFiles.sweepTemporaryFolders() }
             let directory = try AppFiles.historyDirectory()
             let container = try AppFiles.containerDirectory()
-            let engine = try await Engine(
+            let engine = try await Engine.start(
                 decoder: AppleFrameDecoder(), historyDirectory: directory.path,
                 appDirectory: container.path, language: AppWords.language)
             engineState = .ready(engine, Bookmarks())

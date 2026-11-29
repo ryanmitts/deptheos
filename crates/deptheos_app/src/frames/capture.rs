@@ -24,7 +24,6 @@
 //! an I/O failure is an error.
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -64,7 +63,7 @@ impl CaptureTime {
 
 /// The capture info of the file at `path`.
 pub(crate) fn read_capture_info(path: &Path) -> io::Result<CaptureInfo> {
-    read_from(File::open(path)?)
+    read_from(deptheos_open::open(path)?)
 }
 
 /// The capture info of a file read through `reader`.
@@ -121,7 +120,7 @@ pub struct SourceTags {
 
 /// The [`SourceTags`] of the file at `path`.
 pub(crate) fn read_source_tags(path: &Path) -> io::Result<SourceTags> {
-    let mut src = Source::new(File::open(path)?)?;
+    let mut src = Source::new(deptheos_open::open(path)?)?;
     let mut tags = SourceTags::default();
     for base in tiff_streams(&mut src) {
         if let Some((s, ifd0)) = tiff_header(&mut src, base) {
@@ -134,7 +133,7 @@ pub(crate) fn read_source_tags(path: &Path) -> io::Result<SourceTags> {
 /// The file's metadata TIFF streams, each from its header on (up to
 /// [`MAX_BYTES`]), for the end-to-end checker on formats it can't open.
 pub fn metadata_streams(path: &Path) -> io::Result<Vec<Vec<u8>>> {
-    let mut file = File::open(path)?;
+    let mut file = deptheos_open::open(path)?;
     let bases = tiff_streams(&mut Source::new(&mut file)?);
     let len = file.seek(SeekFrom::End(0))?;
     bases

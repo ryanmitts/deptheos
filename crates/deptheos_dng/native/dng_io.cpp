@@ -4,6 +4,11 @@
 
 #include <chrono>
 
+#if !qWinOS
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 static void rebuild_hue_sat_map(dng_hue_sat_map &map,
                                  const DngHueSatDims &dims,
                                  const std::vector<float> &data) {
@@ -382,10 +387,11 @@ struct ReadRequest {
     bool metadataOnly() const { return alloc == nullptr; }
 };
 
-// `path`, the file `stream` reads, lets an uncompressed stage 1 be read on
+// `frame`, the file `stream` reads, lets an uncompressed stage 1 be read on
 // several threads (dng_fast_read.cpp). Stage times are logged at debug.
 static DngReadResult read_dng_from_stream(deptheos_host &host, dng_stream &stream,
-                                          const std::string &path, const ReadRequest &request) {
+                                          const frame_file &frame, const ReadRequest &request) {
+    const std::string &path = frame.path;
     auto mark = std::chrono::steady_clock::now();
     auto lap = [&mark] {
         const auto now = std::chrono::steady_clock::now();
@@ -448,7 +454,7 @@ static DngReadResult read_dng_from_stream(deptheos_host &host, dng_stream &strea
 
     const double parseMs = lap();
     const stage1_read stage1 =
-        read_stage1_fast(host, stream, info, *negative, path, request.bypassCache);
+        read_stage1_fast(host, stream, info, *negative, frame, request.bypassCache);
     if (stage1 == stage1_read::not_read) negative->ReadStage1Image(host, stream, info);
     // Which path stage 1 took, for the log.
     const char *stage1Path = "";
@@ -531,17 +537,34 @@ static DngReadResult read_dng_from_stream(deptheos_host &host, dng_stream &strea
     return result;
 }
 
-DngReadResult deptheos_dng_read_into(const std::string &path, bool bypassCache,
+DngReadResult deptheos_dng_read_into(const std::string &path, int fd, bool bypassCache,
                                      uint64_t maxPixels, const DngPixelAlloc &alloc,
                                      uint32_t threads, const uint8_t *cancel) {
     deptheos_host host(threads, cancel);
-    utf8_file_stream stream(path);
-    return read_dng_from_stream(host, stream, path,
+    const frame_file frame{path, fd};
+    const auto stream = open_frame_stream(frame);
+    return read_dng_from_stream(host, *stream, frame,
                                 ReadRequest::pixels(alloc, bypassCache, maxPixels));
 }
 
-DngReadResult deptheos_dng_read_metadata(const std::string &path) {
+DngReadResult deptheos_dng_read_metadata(const std::string &path, int fd) {
     deptheos_host host;
-    utf8_file_stream stream(path);
-    return read_dng_from_stream(host, stream, path, ReadRequest::metadata());
+    const frame_file frame{path, fd};
+    const auto stream = open_frame_stream(frame);
+    return read_dng_from_stream(host, *stream, frame, ReadRequest::metadata());
+}
+
+std::unique_ptr<dng_stream> open_frame_stream(const frame_file &frame) {
+#if !qWinOS
+    if (frame.fd >= 0) {
+        const int own = fcntl(frame.fd, F_DUPFD_CLOEXEC, 0);
+        FILE *file = own < 0 ? nullptr : fdopen(own, "rb");
+        if (!file) {
+            if (own >= 0) close(own);
+            ThrowOpenFile();
+        }
+        return std::make_unique<dng_file_stream>(file);
+    }
+#endif
+    return std::make_unique<utf8_file_stream>(frame.path);
 }

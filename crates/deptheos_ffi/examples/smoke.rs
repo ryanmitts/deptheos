@@ -1,7 +1,8 @@
-//! Stack each folder given through the FFI as the iOS app does: the `image`
-//! crate stands in for Apple's decoder (non-DNG), the DNG SDK reads DNGs.
-//! Each stack is exported in every format it allows, kept as a render and
-//! loaded back. Every call is the bridge's async one, awaited as Swift does.
+//! Stack each folder given through the FFI with each stacker, as the apps
+//! do: the `image` crate stands in for the app's decoder (non-DNG), the DNG
+//! SDK reads DNGs. Each stack is exported in every format it allows, kept
+//! as a render and loaded back. Every call is the bridge's async one,
+//! awaited as Swift and Kotlin do.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -78,7 +79,8 @@ fn main() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| temp.path().to_path_buf());
     let engine =
-        block_on(Engine::new(Arc::new(ImageCrateDecoder), store_path, None, "en".into())).unwrap();
+        block_on(Engine::start(Arc::new(ImageCrateDecoder), store_path, None, "en".into()))
+            .unwrap();
     // The app's preferences as a fresh install has them.
     let preferences = default_preferences();
 
@@ -98,11 +100,13 @@ fn main() {
         println!("{folder}: {} frames", frames.len());
 
         let before = block_on(engine.clone().list_renders(Request::new())).unwrap().len();
-        // Both renders of a folder are one stack, #1 and #2.
+        // A folder's renders, one per stacker, are one stack, #1 to #3.
         let stack = new_stack_id();
+        let wavelet = deptheos_app::WaveletConfig::default();
         for algorithm in [
             Algorithm::Pyramid { smoothness: 4.0 },
             Algorithm::Depth { radius: 8.0, smoothing: 5.0, blend_range: 3.0 },
+            Algorithm::Wavelet { denoise: wavelet.denoise, consistency: wavelet.consistency },
         ] {
             let settings = StackSettings {
                 algorithm,
@@ -134,7 +138,7 @@ fn main() {
             let display =
                 block_on(result.clone().picture(Request::new(), PictureOf::Display, 4096));
             let display = display.unwrap().unwrap().base.unwrap();
-            assert_eq!(display.bgra.len(), (display.width * display.height * 4) as usize);
+            assert_eq!(display.pixels.len(), (display.width * display.height * 4) as usize);
             let map = block_on(result.clone().picture(Request::new(), PictureOf::Map, 512));
             assert!(map.unwrap().is_some());
             for format in result.export_formats() {
@@ -172,9 +176,9 @@ fn main() {
             assert_eq!(list_rows(working.unwrap().list).len(), frames.len());
         }
         let renders = block_on(engine.clone().list_renders(Request::new())).unwrap();
-        assert_eq!(renders.len(), before + 2);
+        assert_eq!(renders.len(), before + 3);
         let numbers: Vec<u32> = renders[before..].iter().map(|r| r.number).collect();
-        assert_eq!(numbers, [1, 2]);
+        assert_eq!(numbers, [1, 2, 3]);
         let name = renders[before].stack_name.as_deref().unwrap_or("an untitled stack");
         println!("  {name} has {} renders", renders.len() - before);
     }

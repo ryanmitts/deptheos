@@ -28,6 +28,8 @@
 # Allow README images
 !images/
 !images/**
+# The Android decoder's test frames
+!android/app/src/androidTest/assets/decode/*
 
 # The Linux packages' icons (packaging/linux/README.md)
 !packaging/linux/icons/**

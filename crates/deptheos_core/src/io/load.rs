@@ -12,15 +12,26 @@ use super::profile::IccProfile;
 use crate::error::{CoreError, Result};
 use crate::upload::FrameDepth;
 
-/// A decoder the host application supplies (iOS: Apple's frameworks), for
-/// standard images, and for camera RAW and mosaic DNGs under
+/// A decoder the host application supplies (iOS: Apple's frameworks;
+/// Android: its bitmap decoder), for the standard images it names, and for
+/// camera RAW and mosaic DNGs under
 /// [`CameraRaw::Host`], rendered to Display P3. A linear DNG always goes
 /// through the DNG SDK. Called from several prefetch threads at once.
 pub trait HostDecoder: Send + Sync {
     /// The frame at `path` opened, as stored, for the input stage
     /// ([`input::input_frame`]).
     fn open(&self, path: &Path) -> Result<Box<dyn OpenFrame>>;
+
+    /// The standard images it decodes, by lower-case extension; the rest
+    /// go to the engine's own decoders ([`decoders::open`]).
+    fn extensions(&self) -> &'static [&'static str] {
+        HOST_EXTENSIONS
+    }
 }
+
+/// A host decoder's formats unless it names its own: the standard images
+/// and HEIF.
+pub const HOST_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif"];
 
 static HOST_DECODER: RwLock<Option<Arc<dyn HostDecoder>>> = RwLock::new(None);
 
@@ -57,18 +68,13 @@ impl CameraRaw {
 const STANDARD_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 
 /// Every extension the loader accepts, lower-case; the single source for
-/// file dialogs and argv filters. HEIC too with a [`HostDecoder`].
+/// file dialogs and argv filters. A [`HostDecoder`]'s own formats too.
 pub fn supported_extensions() -> Vec<&'static str> {
-    if host_decoder().is_some() {
-        let host: &[&str] = &["heic", "heif"];
-        return STANDARD_EXTENSIONS
-            .iter()
-            .chain(host)
-            .chain(deptheos_raw::RAW_EXTENSIONS)
-            .copied()
-            .collect();
-    }
-    STANDARD_EXTENSIONS.iter().chain(deptheos_raw::RAW_EXTENSIONS).copied().collect()
+    let host = host_decoder().map_or(&[][..], |h| h.extensions());
+    let mut all: Vec<&'static str> = STANDARD_EXTENSIONS.to_vec();
+    all.extend(host.iter().filter(|e| !STANDARD_EXTENSIONS.contains(e)));
+    all.extend(deptheos_raw::RAW_EXTENSIONS);
+    all
 }
 
 /// Which decoder reads a frame: the one place that decides, so loading a
@@ -97,8 +103,18 @@ fn decoder_for(path: &Path, raw: CameraRaw) -> Decoder {
     } else if is_raw_file(path) {
         Decoder::LibRaw
     } else {
-        host_decoder().map_or(Decoder::Image, Decoder::Host)
+        match host_decoder() {
+            Some(host) if host.extensions().contains(&extension(path).as_str()) => {
+                Decoder::Host(host)
+            }
+            _ => Decoder::Image,
+        }
     }
+}
+
+/// `path`'s extension, lower-case; empty without one.
+fn extension(path: &Path) -> String {
+    path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
 
 /// Whether [`CameraRaw`] decides how `path` decodes: camera RAW and mosaic

@@ -12,6 +12,7 @@ publish = false
 links = "deptheos_raw"
 
 [dependencies]
+deptheos_open = { workspace = true }
 thiserror = { workspace = true }
 
 [build-dependencies]

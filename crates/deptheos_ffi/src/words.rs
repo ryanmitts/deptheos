@@ -6,9 +6,7 @@ use std::sync::Arc;
 use deptheos_app::library::export::ExportFormat;
 use deptheos_app::library::history::{self, Batch};
 use deptheos_app::preferences::{self as shared, ExportPreferences, Preference};
-use deptheos_app::{
-    AlignMode, ExportSpace, Platform, SettingHelp, TiffCompression, Words as AppWords,
-};
+use deptheos_app::{AlignMode, ExportSpace, SettingHelp, TiffCompression, Words as AppWords};
 
 use crate::{Algorithm, DeletedInfo};
 
@@ -36,7 +34,7 @@ impl Words {
     /// lacks it.
     #[uniffi::constructor]
     pub fn new(language: String) -> Arc<Self> {
-        Arc::new(Self { words: AppWords::new(&[language], Platform::Ios) })
+        Arc::new(Self { words: AppWords::new(&[language], crate::PLATFORM) })
     }
 
     // ---- a stack's settings

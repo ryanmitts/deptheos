@@ -207,12 +207,12 @@ fn exif_thumbnail(path: &Path, size: u32) -> Option<io::Frame> {
 fn reduced_jpeg(path: &Path, size: u32) -> Option<io::Frame> {
     // Check the magic first, so another format isn't read twice.
     let mut start = [0u8; 2];
-    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut start)).ok()?;
+    deptheos_open::open(path).and_then(|mut file| file.read_exact(&mut start)).ok()?;
     if start != [0xFF, 0xD8] {
         return None;
     }
     let image = io::standard_header(path, io::CameraRaw::here()).ok()??;
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = deptheos_open::read(path).ok()?;
     let (rgb, w, h) = deptheos_dng::jpeg::decode_scaled(&bytes, size)?;
     as_image(path, image, rgb, w, h)
 }

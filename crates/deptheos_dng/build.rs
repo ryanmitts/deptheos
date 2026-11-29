@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use native_build::build_sources::collect_sources;
-use native_build::flags::Flags;
+use native_build::flags::{self, Flags};
 use native_build::native_cache;
 
 /// The platforms the native build is configured for, read once from
@@ -17,6 +17,7 @@ enum Target {
     Ios,
     Windows,
     Linux,
+    Android,
 }
 
 impl Target {
@@ -26,6 +27,7 @@ impl Target {
             "ios" => Ok(Self::Ios),
             "windows" => Ok(Self::Windows),
             "linux" => Ok(Self::Linux),
+            "android" => Ok(Self::Android),
             other => Err(other.to_string()),
         }
     }
@@ -37,8 +39,8 @@ fn main() {
 
     let target = Target::current().unwrap_or_else(|target_os| {
         panic!(
-            "deptheos_dng: the DNG SDK's build is configured for macOS, iOS, Windows and \
-             Linux, not {target_os:?}"
+            "deptheos_dng: the DNG SDK's build is configured for macOS, iOS, Windows, \
+             Linux and Android, not {target_os:?}"
         )
     });
     if test_hooks() {
@@ -92,6 +94,7 @@ fn main() {
         build_libjpeg(&vendor);
     });
     link_system_libraries(target);
+    flags::link_android_libcxx();
 }
 
 /// The platform libraries the DNG SDK and XMP call into.
@@ -108,7 +111,7 @@ fn link_system_libraries(target: Target) {
             println!("cargo:rustc-link-lib=user32");
             println!("cargo:rustc-link-lib=ole32");
         }
-        Target::Linux => {}
+        Target::Linux | Target::Android => {}
     }
 }
 
@@ -265,7 +268,9 @@ fn xmp_includes(target: Target, toolkit: &Path) -> Vec<PathBuf> {
     // Platform resource dirs carry expat_config.h and the build config.
     let resource = match target {
         Target::Windows => "win",
-        Target::Linux => "linux",
+        // Android builds as Unix: XMP's ANDROID_ENV needs jni.h and a
+        // cached JavaVM.
+        Target::Linux | Target::Android => "linux",
         Target::Mac | Target::Ios => "mac", // iOS uses the mac resources too
     };
     paths.push(toolkit.join(format!("XMPCore/resource/{resource}")));
@@ -290,7 +295,7 @@ fn os_defines(build: &mut cc::Build, target: Target) {
             .define("NOMINMAX", None)
             .define("UNICODE", None)
             .define("_UNICODE", None),
-        Target::Linux => build.define("UNIX_ENV", "1"),
+        Target::Linux | Target::Android => build.define("UNIX_ENV", "1"),
     };
 }
 
@@ -308,6 +313,11 @@ fn xmp_defines(build: &mut cc::Build, target: Target) {
         .define("HAVE_EXPAT_CONFIG_H", "1")
         .define("XMP_64", "1")
         .define("ENABLE_CPP_DOM_MODEL", "1");
+    // The bundled Boost uses std::auto_ptr unless told not to, and the
+    // NDK's libc++ has none in C++17.
+    if target == Target::Android {
+        build.define("BOOST_NO_AUTO_PTR", None);
+    }
 }
 
 /// Where expat's hash salt comes from on `target`: the source file to
@@ -315,7 +325,9 @@ fn xmp_defines(build: &mut cc::Build, target: Target) {
 /// selects `rand_s`). The toolkit's `expat_config.h` names no source.
 fn expat_entropy(target: Target) -> (&'static str, Option<&'static str>) {
     match target {
-        Target::Mac | Target::Ios => ("random_arc4random_buf.c", Some("HAVE_ARC4RANDOM_BUF")),
+        Target::Mac | Target::Ios | Target::Android => {
+            ("random_arc4random_buf.c", Some("HAVE_ARC4RANDOM_BUF"))
+        }
         Target::Linux => ("random_dev_urandom.c", Some("XML_DEV_URANDOM")),
         Target::Windows => ("random_rand_s.c", None),
     }
@@ -491,7 +503,7 @@ fn dng_settings(build: &mut cc::Build, target: Target) {
 }
 
 /// Platform switches the DNG SDK keys off (`qMacOS` / `qWinOS` / `qiPhone` /
-/// `qLinux`), with XMP's.
+/// `qLinux` / `qAndroid`), with XMP's.
 fn dng_platform_defines(build: &mut cc::Build, target: Target) {
     os_defines(build, target);
     match target {
@@ -508,6 +520,11 @@ fn dng_platform_defines(build: &mut cc::Build, target: Target) {
         Target::Windows => build.define("qWinOS", "1").define("qMacOS", "0"),
         Target::Linux => build
             .define("qLinux", "1")
+            .define("qMacOS", "0")
+            .define("qWinOS", "0")
+            .define("NO_EXCEPT_FALSE", "noexcept"),
+        Target::Android => build
+            .define("qAndroid", "1")
             .define("qMacOS", "0")
             .define("qWinOS", "0")
             .define("NO_EXCEPT_FALSE", "noexcept"),

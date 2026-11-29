@@ -15,11 +15,11 @@ use std::sync::{Arc, Mutex, Weak};
 
 use super::GpuContext;
 
-/// The most bytes a pool keeps by default; on iOS, where the GPU's memory
-/// is the app's, less.
-#[cfg(not(target_os = "ios"))]
+/// The most bytes a pool keeps by default; on a phone, where the GPU's
+/// memory is the app's, less.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub const POOL_LIMIT: u64 = 768 << 20;
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub const POOL_LIMIT: u64 = 256 << 20;
 
 /// Every context's pool, for [`trim_pools`].

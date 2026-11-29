@@ -36,6 +36,7 @@ The Frames list shows a thumbnail beside every frame. Decoding a RAW file's sens
 - **Orientation and color go through the frame's own input stage** (ADR-132): the EXIF thumbnail is read with its image's header (color tag and orientation), so it is turned once, by the frame's rule, and shown converted to sRGB from the frame's own space.
 - **In memory only.** The desktop reads them on the pool's background lane (`crates/deptheos_gpui/src/thumbs.rs`, ADR-143) and keeps them while their files are in the list; no thumbnail cache is written to disk.
 - **iOS** reads them with ImageIO (`ImagePreview` in `ios/DeptheosMobile/Engine/EngineBridge.swift`: a RAW's stored preview when it is large enough and shows the whole image, else ImageIO's decode) through `Blocking`'s interactive queue, three at a time, and never of a frame in iCloud not downloaded, so listing a folder never starts a download (`loadThumbnails` in `Model/AppModel+Files.swift`).
+- **Android** reads them with the platform's `ThumbnailUtils` (an EXIF or RAW embedded preview, else a reduced decode) on `Blocking`'s background lane, as the engine's reader isn't on the bridge (`loadThumbnails` in `android/app/src/main/kotlin/com/deptheos/app/model/FramesModel.kt`).
 - The Library's tiles use the render's own `thumb.jpg` (ADR-140), not these.
 
 ## Alternatives considered

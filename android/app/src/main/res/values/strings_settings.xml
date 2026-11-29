@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings and its pages; the shared preferences' names, help and ranges
+     are the engine's (ADR-150). Wording follows docs/terms-and-usage.md. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The Library's gear button, and the title of the screen it opens: the app's options. -->
+    <string name="settings">Settings</string>
+    <!-- The back button of Settings and its pages. -->
+    <string name="settings_back">Back</string>
+
+    <!-- Settings: the page on how exports are written and named, its row and title. -->
+    <string name="settings_export">Export</string>
+    <!-- Settings: the page on Grid search's limits and exposure compensation, its row and title. -->
+    <string name="settings_alignment">Alignment</string>
+    <!-- Settings: the page on the copies Deptheos keeps and Delete Library…, its row and title. -->
+    <string name="settings_storage">Storage</string>
+    <!-- Settings: the page that times focus stacking on this device, its row and title. -->
+    <string name="settings_benchmark">Benchmark</string>
+    <!-- Settings: the page with Verbose logging and Send Diagnostics…, its row and title. -->
+    <string name="settings_diagnostics">Diagnostics</string>
+    <!-- Settings: the row that opens the app's version, license and notices, and that page's title. -->
+    <string name="settings_about">About Deptheos</string>
+    <!-- Settings: the button at the end of a page that sets every option on it back to its default. -->
+    <string name="settings_reset">Reset to Defaults</string>
+
+    <!-- Settings ▸ Export: the header over 16-bit, TIFF compression and JPEG quality, which the Export sheet starts from. -->
+    <string name="export_defaults">Defaults for new exports</string>
+    <!-- Export sheet and Settings ▸ Export switch for PNG and TIFF: write 16 bits per color channel rather than 8. -->
+    <string name="export_sixteen_bit">16 bits per channel</string>
+    <!-- Settings ▸ Export: the help under the 16 bits per channel switch. -->
+    <string name="export_sixteen_bit_help">For PNG and TIFF. Off writes 8 bits per channel, in smaller files.</string>
+    <!-- Settings ▸ Export: the button that closes the TIFF compression choice without changing it. -->
+    <string name="settings_cancel">Cancel</string>
+
+    <!-- Settings ▸ Storage: the header of the sections on the copies Deptheos keeps. -->
+    <string name="storage_frames">Frames</string>
+    <!-- Settings ▸ Storage: the row showing how much the frames copied into Deptheos take. -->
+    <string name="storage_copied">Copied into Deptheos</string>
+    <!-- Settings ▸ Storage: the footer under Copied into Deptheos. -->
+    <string name="storage_copied_footer">Frames from the Photo Picker, and from folders that can\'t be read where they are, are copied into Deptheos\'s own storage; the originals are left as they were. Bursts taken with the camera are kept there too.</string>
+    <!-- Settings ▸ Storage: the row showing how many copied folders no stack or render uses, and their size. -->
+    <string name="storage_unused">Unused copies</string>
+    <!-- Settings ▸ Storage: the Unused copies row's value. %1$d: how many folders; %2$s: their size, such as "1.2 GB". -->
+    <plurals name="storage_unused_value">
+        <item quantity="one">%1$d folder · %2$s</item>
+        <item quantity="other">%1$d folders · %2$s</item>
+    </plurals>
+    <!-- Settings ▸ Storage: a row's value when there is nothing. -->
+    <string name="storage_none">None</string>
+    <!-- Settings ▸ Storage: the button that asks before deleting the unused copies. -->
+    <string name="storage_delete_unused">Delete Unused Copies…</string>
+    <!-- Settings ▸ Storage: the title of the dialog that confirms Delete Unused Copies…. -->
+    <string name="storage_delete_unused_title">Delete the unused copies?</string>
+    <!-- Settings ▸ Storage: the message of the dialog that confirms Delete Unused Copies…. -->
+    <string name="storage_delete_unused_message">The folders in Imports that no stack or render uses are deleted. This can\'t be undone.</string>
+    <!-- Settings ▸ Storage: confirms deleting the unused copies. -->
+    <string name="storage_delete">Delete</string>
+    <!-- Settings ▸ Storage: the footer under Unused copies. -->
+    <string name="storage_unused_footer">These are frames copied into Deptheos that no stack or render uses any more.</string>
+    <!-- Settings ▸ Storage: the header of the section with Delete Library…. -->
+    <string name="storage_library">Library</string>
+    <!-- Settings ▸ Storage: the row showing how much the Library's renders take. -->
+    <string name="storage_renders">Renders</string>
+    <!-- Settings ▸ Storage: the row showing how much Recently Deleted takes. -->
+    <string name="storage_recently_deleted">Recently Deleted</string>
+    <!-- Settings ▸ Storage: the button that asks before deleting every stack and render in the Library. -->
+    <string name="storage_delete_library">Delete Library…</string>
+    <!-- Settings ▸ Storage: the footer under Delete Library… while the Library hasn't been read yet. -->
+    <string name="storage_library_unread">The Library is still being read.</string>
+    <!-- Settings ▸ Storage: the footer under Delete Library… when there is nothing to delete. -->
+    <string name="storage_library_empty">The Library is empty.</string>
+    <!-- Settings ▸ Storage: the footer under Delete Library… while a stack or open holds the app. -->
+    <string name="storage_library_busy">Available once nothing is stacking or opening.</string>
+    <!-- Settings ▸ Storage: the footer under Delete Library…, on what it deletes and leaves. -->
+    <string name="storage_library_ready">Deletes every stack, render and failed stack, with their retouching, the working version and everything in Recently Deleted, for good, leaving the Library empty. Your frames and exported files are left alone; copies of frames that nothing uses then are unused copies, below.</string>
+
+    <!-- Settings ▸ Diagnostics: the switch that adds detail to the log for bug reports. -->
+    <string name="diagnostics_verbose">Verbose logging</string>
+    <!-- Settings ▸ Diagnostics: the button that zips the log and opens the share sheet. -->
+    <string name="diagnostics_send">Send Diagnostics…</string>
+    <!-- Settings ▸ Diagnostics: the footer under Verbose logging and Send Diagnostics…. -->
+    <string name="diagnostics_footer">Verbose logging adds detail to the log until Deptheos quits. Send Diagnostics… shares the log of Deptheos\'s recent launches, as a file to email to support@deptheos.com.</string>
+    <!-- Alert title when Send Diagnostics… couldn't zip the log. -->
+    <string name="diagnostics_failed">The diagnostics file couldn\'t be made</string>
+    <!-- The file name of Send Diagnostics…'s zip. %1$s: the date, such as 2026-11-28. -->
+    <string name="diagnostics_file" translatable="false">Deptheos Diagnostics %1$s.zip</string>
+
+    <!-- About Deptheos: the row showing the app's version and build. -->
+    <string name="about_version">Version</string>
+    <!-- About Deptheos: the version and build. %1$s: the version, such as 0.2.1; %2$s: the build number. -->
+    <string name="about_version_value" translatable="false">%1$s (%2$s)</string>
+    <!-- About Deptheos: the text under the version, on the app's license. -->
+    <string name="about_license_footer">Deptheos is free software under the GNU General Public License version 3, with an additional permission for the Adobe DNG SDK and XMP Toolkit. It includes software by others under their own licenses, listed in the third-party notices.</string>
+    <!-- About Deptheos: the row that opens the app's license, and that page's title. -->
+    <string name="about_license">License</string>
+    <!-- About Deptheos: the row that opens the licenses of the software Deptheos includes, and that page's title. -->
+    <string name="about_notices">Third-Party Notices</string>
+    <!-- About Deptheos: the link to the app's source code on GitHub. -->
+    <string name="about_source">Source Code</string>
+    <!-- About Deptheos: the link to the privacy policy on the website. -->
+    <string name="about_privacy">Privacy Policy</string>
+    <!-- Shown in place of the license or the notices when the app's copy of the file is missing. %1$s: the file's name, such as LICENSE.md. -->
+    <string name="about_missing">This copy of Deptheos is missing \"%1$s\". Reinstall Deptheos to read it.</string>
+
+    <!-- Benchmark: the picker of the stack to time. -->
+    <string name="bench_stack">Stack</string>
+    <!-- Benchmark: the picker of how many runs and how long a pause. -->
+    <string name="bench_mode">Mode</string>
+    <!-- Benchmark: the header over Stack and Mode. -->
+    <string name="bench_configuration">Configuration</string>
+    <!-- Benchmark: the footer under Stack and Mode, on what is timed. -->
+    <string name="bench_footer" tools:ignore="TypographyDashes">Times Pyramid + ECC end to end (disk read, decode, align, stack, and viewer image). Thorough matches `deptheos bench --live --repeat 5 --cool 30`.</string>
+    <!-- Benchmark: the Quick mode. -->
+    <string name="bench_quick">Quick (3 runs · 5 s pause)</string>
+    <!-- Benchmark: the Thorough mode. -->
+    <string name="bench_thorough">Thorough (5 runs · 30 s cooldown)</string>
+    <!-- Benchmark: the stack on screen, by name and frames. %1$s: its name; %2$d: how many frames. -->
+    <plurals name="bench_stack_frames">
+        <item quantity="one">%1$s (%2$d frame)</item>
+        <item quantity="other">%1$s (%2$d frames)</item>
+    </plurals>
+    <!-- Benchmark: the name of the stack on screen when it has none. -->
+    <string name="bench_current_stack">Current Stack</string>
+    <!-- Benchmark: the Hornet sample. -->
+    <string name="bench_sample_hornet">Sample: Hornet (66 frames · 11 MP)</string>
+    <!-- Benchmark: the Circuit Board sample. -->
+    <string name="bench_sample_circuit_board">Sample: Circuit Board (200 frames · 11 MP)</string>
+    <!-- Benchmark: the button that starts timing. -->
+    <string name="bench_run">Run Benchmark</string>
+    <!-- Benchmark: the status while the frames are found or unpacked. -->
+    <string name="bench_preparing">Preparing frames…</string>
+    <!-- Benchmark: the status while the GPU's shaders are built. -->
+    <string name="bench_warmup">Warming up GPU shaders…</string>
+    <!-- Benchmark: the status between runs. %1$d: the next run; %2$d: how many runs; %3$d: seconds left. -->
+    <string name="bench_cooldown">Cooling down before run %1$d of %2$d (%3$d s)…</string>
+    <!-- Benchmark: the status during a run. %1$d: the run; %2$d: how many runs; %3$d: the frame; %4$d: how many frames. -->
+    <string name="bench_running">Run %1$d of %2$d · Frame %3$d of %4$d</string>
+    <!-- Benchmark: the error when a sample's frames can't be found. -->
+    <string name="bench_no_sample">Bundled sample frames could not be found.</string>
+    <!-- Benchmark: the error when the stack has fewer than two frames. -->
+    <string name="bench_too_few">Need at least 2 frames to run a benchmark.</string>
+    <!-- Benchmark: the header over the timings. -->
+    <string name="bench_results">Results</string>
+    <!-- Benchmark: the median time's row. -->
+    <string name="bench_median">Median</string>
+    <!-- Benchmark: the megapixels per second's row. -->
+    <string name="bench_throughput">Throughput</string>
+    <!-- Benchmark: the time per frame's row. -->
+    <string name="bench_per_frame">Per Frame</string>
+    <!-- Benchmark: the fastest and slowest runs' row. -->
+    <string name="bench_range">Range</string>
+    <!-- Benchmark: the button that copies the results as Markdown. -->
+    <string name="bench_copy">Copy Summary</string>
+    <!-- Benchmark: Copy Summary once it has copied. -->
+    <string name="bench_copied">Copied Summary</string>
+    <!-- Benchmark: the button that shares the results' JSON file. -->
+    <string name="bench_share">Share JSON…</string>
+</resources>

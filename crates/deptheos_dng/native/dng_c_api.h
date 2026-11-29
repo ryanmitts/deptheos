@@ -80,13 +80,16 @@ typedef uint16_t *(*DtDngPixelAlloc)(void *ctx, size_t count);
 // core); a nonzero `cancel` (may be NULL) stops the read. An image or
 // default crop over `max_pixels` is refused before allocating, with
 // DT_ERROR_TOO_LARGE. Returns NULL on failure.
-DtDngImage *dt_dng_read_into(const char *path, int32_t bypass_cache, uint64_t max_pixels,
+// `fd`: -1 to open `path`, else a descriptor of it the caller holds open for
+// the call, read instead (ADR-174); the same for dt_dng_read_metadata.
+DtDngImage *dt_dng_read_into(const char *path, int32_t fd, int32_t bypass_cache,
+                             uint64_t max_pixels,
                              DtDngPixelAlloc alloc, void *ctx, uint32_t threads,
                              const uint8_t *cancel, DtStatus *status);
 
 // Parses the file's color science and geometry without its image: a
 // `meta_source` with no pixels (dt_dng_channels == 0). NULL on failure.
-DtDngImage *dt_dng_read_metadata(const char *path, DtStatus *status);
+DtDngImage *dt_dng_read_metadata(const char *path, int32_t fd, DtStatus *status);
 
 int32_t dt_dng_width(const DtDngImage *img);
 int32_t dt_dng_height(const DtDngImage *img);

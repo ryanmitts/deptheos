@@ -4,6 +4,7 @@
 #   just e2e                 every desktop case
 #   just e2e canon1          one (or several: canon1,canon1-depth)
 #   just e2e-ios canon1      one in the iOS Simulator
+#   just e2e-android canon1  one on the connected Android phone
 #   just bless canon1        accept its current pictures as the references
 #
 # A case:
@@ -33,12 +34,14 @@
 #   decoder       the desktop's RAW decoder for camera RAW frames: "libraw"
 #                 or "adobe-dng" (Adobe DNG Converter, installed). Named
 #                 so a case runs alike on every Mac, as Automatic picks the
-#                 converter only where it is installed; desktop only (a
-#                 case on iOS too stacks its `ios_set` there)
+#                 converter only where it is installed; a case on iOS too
+#                 stacks its `ios_set` there, and Android, which decodes
+#                 with LibRaw, takes only "libraw"
 #   check_set     the set the exports are checked against when not `set`:
 #                 the same frames, one for one by name, as another decoder
 #                 makes them (desktop only)
-#   on            ["desktop", "ios"] (default both)
+#   on            of "desktop", "ios" and "android" (default desktop and
+#                 iOS); Android stacks `set` as it is
 #   tier          smoke, full (default), stress or converter: `just e2e`
 #                 runs smoke and full, `just e2e-smoke` and `just e2e-tier`
 #                 the others; a case named runs whatever its tier
@@ -49,6 +52,9 @@
 #                 `set`'s frames: on iOS each axis is scaled by the
 #                 ios_set's frame size over the set's and rounded, in what
 #                 the driver is sent and the exports are checked against
+#   android_set   the set the Android phone stacks, when not `set`: smaller
+#                 frames where `set`'s need more memory than the phone
+#                 gives the app; a crop is scaled to it as to an ios_set
 #   adjust        the sliders set before exporting, a table, each optional
 #                 (its default otherwise): exposure (-5–5 stops), contrast,
 #                 highlights, shadows, whites, blacks, clarity, texture,
@@ -100,6 +106,7 @@ stack_bits = 8
 method = "pyramid"
 exports = ["jpeg", "tiff-8"]
 paint = true
+on = ["desktop", "ios", "android"]
 
 [[case]]
 name = "canon1-depth"
@@ -120,6 +127,7 @@ ios_set = "sim/p3/hornet"
 stack_bits = 8
 method = "wavelet"
 exports = ["jpeg", "tiff-8"]
+on = ["desktop", "ios", "android"]
 
 # One channel, in a gray profile (sips): stacked and exported as stored.
 [[case]]
@@ -192,6 +200,9 @@ exports = ["tiff-16", "jpeg"]
 adjust = { exposure = 0.4, kelvin = 5600, tint = 6, contrast = 20, highlights = -40, shadows = 30, clarity = 15, saturation = 10, vignette = -20 }
 space = "display-p3"
 reframe = { crop = [1200, 800, 5200, 3400], turn = 90 }
+# 46 full-size CR3s need more memory than the phone gives: iOS's frames.
+android_set = "sim/dng/canon1"
+on = ["desktop", "ios", "android"]
 
 # Through Adobe DNG Converter, which must be installed: checked against
 # the converter's own DNGs of the frames, whose color and crop the stack

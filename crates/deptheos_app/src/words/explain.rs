@@ -71,11 +71,13 @@ pub enum Kind {
 }
 
 /// Which front end the words are for, where advice differs (choosing a
-/// GPU, rerunning a command). A [`Words`] carries it.
+/// GPU, rerunning a command). A [`Words`] carries it. The two phones say
+/// the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     Desktop,
     Ios,
+    Android,
     CommandLine,
 }
 
@@ -838,7 +840,7 @@ impl Explain for GpuError {
 /// How to start over after the GPU failed.
 fn start_again(w: &Words) -> String {
     match w.platform() {
-        Platform::Desktop | Platform::Ios => say!(w, "start-again-app"),
+        Platform::Desktop | Platform::Ios | Platform::Android => say!(w, "start-again-app"),
         Platform::CommandLine => say!(w, "start-again-command"),
     }
 }
@@ -851,7 +853,7 @@ fn said_gpu(error: &GpuError, w: &Words) -> Said {
             say!(w, "gpu-start"),
             match platform {
                 Platform::Desktop => say!(w, "gpu-start-advice-desktop"),
-                Platform::Ios | Platform::CommandLine => start_again(w),
+                Platform::Ios | Platform::Android | Platform::CommandLine => start_again(w),
             },
         ),
         // A wait that timed out is a GPU that stopped responding.
@@ -866,7 +868,7 @@ fn said_gpu(error: &GpuError, w: &Words) -> Said {
             let (size, needed, budget) =
                 (dimensions((*width, *height)), size_text(*needed, w), size_text(*budget, w));
             match platform {
-                Platform::Ios => user(
+                Platform::Ios | Platform::Android => user(
                     say!(w, "gpu-budget-ios", size = size, needed = needed, budget = budget),
                     say!(w, "gpu-too-large-advice"),
                 ),
@@ -886,7 +888,9 @@ fn said_gpu(error: &GpuError, w: &Words) -> Said {
             };
             let advice = match platform {
                 Platform::Desktop => say!(w, "gpu-too-large-advice-desktop"),
-                Platform::Ios | Platform::CommandLine => say!(w, "gpu-too-large-advice"),
+                Platform::Ios | Platform::Android | Platform::CommandLine => {
+                    say!(w, "gpu-too-large-advice")
+                }
             };
             user(reason, advice)
         }
@@ -1478,7 +1482,8 @@ mod tests {
 
     #[test]
     fn every_user_error_is_worded_as_sentences() {
-        for platform in [Platform::Desktop, Platform::Ios, Platform::CommandLine] {
+        for platform in [Platform::Desktop, Platform::Ios, Platform::Android, Platform::CommandLine]
+        {
             let words = english(platform);
             for (name, error) in user_errors() {
                 let e = error.explain(&words);
@@ -1584,22 +1589,24 @@ mod tests {
         assert_eq!(e.explain(&english(Platform::Ios)).advice, "Stack smaller frames.");
     }
 
-    /// On iOS closing other apps barely helps, so only smaller frames are
-    /// advised.
+    /// On a phone closing other apps barely helps, so only smaller frames
+    /// are advised.
     #[test]
-    fn a_stack_over_budget_is_worded_for_ios_apart() {
+    fn a_stack_over_budget_is_worded_for_phones_apart() {
         let e = Error::Core(CoreError::Gpu(GpuError::OverBudget {
             width: 8064,
             height: 6048,
             needed: 2_400_000_000,
             budget: 1_900_000_000,
         }));
-        let ios = e.explain(&english(Platform::Ios));
-        assert_eq!(
-            ios.reason,
-            "Frames of 8064 × 6048 need about 2.4 GB of memory, but Deptheos can use only 1.9 GB now."
-        );
-        assert_eq!(ios.advice, "Stack smaller frames.");
+        for phone in [Platform::Ios, Platform::Android] {
+            let said = e.explain(&english(phone));
+            assert_eq!(
+                said.reason,
+                "Frames of 8064 × 6048 need about 2.4 GB of memory, but Deptheos can use only 1.9 GB now."
+            );
+            assert_eq!(said.advice, "Stack smaller frames.");
+        }
         for platform in [Platform::Desktop, Platform::CommandLine] {
             let said = e.explain(&english(platform));
             assert_eq!(

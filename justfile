@@ -181,6 +181,11 @@ e2e-clean exports="~/DeptheosE2E/exports" review="~/DeptheosE2E/review":
 e2e-ios case="canon1":
     script/e2e-ios.sh {{quote(case)}}
 
+# Real frames through the Android app on the connected phone: one case of e2e.toml
+[group('end to end')]
+e2e-android case="canon1":
+    script/e2e-android.sh {{quote(case)}}
+
 # Accept the desktop's current pictures as the references: every desktop case, or those named (comma-separated)
 [group('end to end')]
 bless case="":
@@ -190,6 +195,11 @@ bless case="":
 [group('end to end')]
 bless-ios case="canon1":
     script/e2e-ios.sh {{quote(case)}} --bless
+
+# Accept the Android app's current pictures as the references for a case
+[group('end to end')]
+bless-android case="canon1":
+    script/e2e-android.sh {{quote(case)}} --bless
 
 # List the end-to-end cases
 [group('end to end')]
@@ -217,7 +227,7 @@ check-paths:
 # Every lifecycle in the code, by its `Lifecycle:` doc line
 [group('tidy')]
 lifecycles:
-    git grep -n 'Lifecycle:' -- crates ios web/src tools
+    git grep -n 'Lifecycle:' -- crates ios android/app/src web/src tools
 
 # ---------------------------------------------------------------- iOS
 
@@ -238,6 +248,35 @@ ios-layout device="iPad Pro 13-inch (M5)":
     xcodebuild -project ios/DeptheosMobile.xcodeproj -scheme DeptheosMobile \
         -destination 'platform=iOS Simulator,name={{device}}' \
         -only-testing:DeptheosMobileUITests/LayoutTests test -quiet
+
+# ---------------------------------------------------------------- Android
+
+# Rebuild the Rust engine for Android and its Kotlin bindings (after any engine change)
+[group('android')]
+android-engine:
+    PROFILE=dev android/build-engine.sh
+
+# The release: the bundle Play takes and an APK, signed with the upload key when there is one (ADR-175)
+[group('android')]
+android-release:
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:bundleRelease :app:assembleRelease
+    ls android/app/build/outputs/bundle/release/*.aab android/app/build/outputs/apk/release/*.apk
+
+# The app, built (the engine first), installed and opened on the connected phone
+[group('android')]
+android-app:
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:installDebug
+    "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb" shell am start -n com.deptheos.app/.MainActivity
+
+# Android lint over the app's own code (the engine built first)
+[group('android')]
+android-lint:
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:lintDebug
+
+# The instrumented tests on the connected phone, over the installed app, its Library kept (one class: just android-test EngineTest)
+[group('android')]
+android-test class="":
+    script/android-test.sh {{quote(class)}}
 
 # ---------------------------------------------------------------- release
 
@@ -275,6 +314,11 @@ upstream *rev:
 [group('release')]
 notices:
     script/notices.sh
+
+# List the Android app's Java and Kotlin libraries for the notices (then `just notices`)
+[group('release')]
+android-licenses:
+    script/android-licenses.sh
 
 # Check THIRD_PARTY_NOTICES.txt is up to date
 [group('release')]

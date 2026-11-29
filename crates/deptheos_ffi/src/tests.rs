@@ -368,7 +368,7 @@ pub(crate) fn req() -> Arc<Request> {
 }
 
 pub(crate) fn engine(dir: &Path) -> Arc<Engine> {
-    now(Engine::new(
+    now(Engine::start(
         Arc::new(crate::paint::tests::ImageCrate),
         dir.join("History"),
         None,
@@ -386,7 +386,7 @@ fn an_engine_whose_library_wont_open_says_why() {
     let history = dir.path().join("History");
     let start = || {
         let decoder = Arc::new(crate::paint::tests::ImageCrate);
-        match now(Engine::new(decoder, history.clone(), None, "en".into())) {
+        match now(Engine::start(decoder, history.clone(), None, "en".into())) {
             Err(EngineError::Failed { message }) => message,
             Err(EngineError::Canceled) => panic!("canceled"),
             Ok(_) => panic!("started"),
@@ -416,7 +416,7 @@ fn a_frame_in_the_app_follows_its_container() {
         let history = app.join("Library/History");
         std::fs::create_dir_all(&history).unwrap();
         let decoder = Arc::new(crate::paint::tests::ImageCrate);
-        now(Engine::new(decoder, history, Some(PathBuf::from(app)), "en".into())).unwrap()
+        now(Engine::start(decoder, history, Some(PathBuf::from(app)), "en".into())).unwrap()
     };
     let app = dir.path().join("Container-1");
     let imports = app.join("Documents/Imports/Bee");
@@ -842,7 +842,7 @@ fn frames_and_renders_compare_with_the_result() {
             .unwrap();
     assert_eq!(white.size(), PictureSize { width, height });
     let white = white.base(4096).unwrap();
-    assert!(white.bgra[..3].iter().all(|&b| b > 250), "the white frame");
+    assert!(white.pixels[..3].iter().all(|&b| b > 250), "the white frame");
     assert!(
         !gray.has_contribution()
             || compared(
@@ -855,7 +855,7 @@ fn frames_and_renders_compare_with_the_result() {
     let other = compared(&gray, PictureOf::ComparedRender { other: black }).unwrap();
     assert_eq!(other.size(), PictureSize { width, height });
     let other = other.base(4096).unwrap();
-    assert!(other.bgra[..3].iter().all(|&b| b < 5), "the black render");
+    assert!(other.pixels[..3].iter().all(|&b| b < 5), "the black render");
 }
 
 /// Trying a failed batch stack again joins its stack, with no base.
@@ -1425,7 +1425,7 @@ fn the_depth_map_is_lit_frame_by_frame() {
     // A pixel of the map (BGRA) as an sRGB color.
     let at = |image: &DisplayImage, x: u32| {
         let i = (x * 4) as usize;
-        let p = &image.bgra[i..i + 4];
+        let p = &image.pixels[i..i + 4];
         LegendColor { red: p[2], green: p[1], blue: p[0] }
     };
     let whole = result.picture_of(&PictureOf::Map).unwrap().unwrap().base(64).unwrap();
@@ -1463,7 +1463,8 @@ fn the_depth_map_is_lit_frame_by_frame() {
     .unwrap();
     assert!(result.held(false).is_some() && result.held(true).is_none());
     assert!(
-        result.picture_of(&PictureOf::Map).unwrap().unwrap().base(64).unwrap().bgra == whole.bgra
+        result.picture_of(&PictureOf::Map).unwrap().unwrap().base(64).unwrap().pixels
+            == whole.pixels
     );
 
     // The lit map is made from the stack, so it outlives the displays.
@@ -1484,8 +1485,8 @@ fn a_wide_result_is_shown_at_the_size_asked_for() {
         assert_eq!(shown.width, long, "{width} px wide");
         let expected = (height * long + width / 2) / width;
         assert_eq!(shown.height, expected.max(1), "{width} px wide");
-        assert_eq!(shown.bgra.len(), (shown.width * shown.height * 4) as usize);
-        assert!(shown.bgra.chunks(4).all(|p| p == [128, 128, 128, 255]), "{width} px wide");
+        assert_eq!(shown.pixels.len(), (shown.width * shown.height * 4) as usize);
+        assert!(shown.pixels.chunks(4).all(|p| p == [128, 128, 128, 255]), "{width} px wide");
     }
 }
 

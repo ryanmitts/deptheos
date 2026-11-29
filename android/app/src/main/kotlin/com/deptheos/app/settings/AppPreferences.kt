@@ -1,0 +1,193 @@
+package com.deptheos.app.settings
+
+import androidx.annotation.MainThread
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.deptheos.app.engine.AppLog
+import com.deptheos.app.engine.Blocking
+import java.io.File
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.AlignmentPreferences
+import uniffi.deptheos_ffi.ExportFormat
+import uniffi.deptheos_ffi.ExportPreferences
+import uniffi.deptheos_ffi.ExportSpace
+import uniffi.deptheos_ffi.SharedPreferences
+import uniffi.deptheos_ffi.TiffCompression
+import uniffi.deptheos_ffi.defaultPreferences
+import uniffi.deptheos_ffi.sanitizedPreferences
+
+private val log = AppLog("settings")
+
+/**
+ * The preferences Android shares with the desktop and iOS (ADR-150):
+ * exports and Grid search, with the engine's defaults, ranges and words;
+ * and the app's own, the Export sheet's format per kind of stack. Kept in
+ * DataStore under iOS's keys, read once at launch (`load`), clamped as
+ * read (`sanitizedPreferences`), and written on the background lane, the
+ * newest value only.
+ */
+@MainThread
+class AppPreferences(file: File) {
+    /** The kinds of stack the Export sheet remembers a format for. */
+    enum class ExportKind(val stored: String) {
+        /** JPEG, PNG and TIFF frames. */
+        STANDARD("standard"),
+        /** RAW and DNG frames: DNG too. */
+        DNG("dng"),
+    }
+
+    private data class Stored(val shared: SharedPreferences, val formats: Map<ExportKind, ExportFormat>)
+
+    private val scope = Blocking.backgroundScope()
+    private val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+    private var stored by mutableStateOf(Stored(defaultPreferences(), emptyMap()))
+    private val pending = Channel<Stored>(Channel.CONFLATED)
+
+    /** The shared preferences now, the defaults until `load`. */
+    val shared: SharedPreferences get() = stored.shared
+    val export: ExportPreferences get() = stored.shared.export
+    val alignment: AlignmentPreferences get() = stored.shared.alignment
+
+    init {
+        scope.launch {
+            for (next in pending) {
+                try {
+                    store.edit { write(it, next) }
+                } catch (e: Exception) {
+                    log.error { "preferences not written: ${e.message}" }
+                }
+            }
+        }
+    }
+
+    /** Read what is stored, once at launch, before a stack or export needs it. */
+    suspend fun load() {
+        val read = try {
+            store.data.first()
+        } catch (e: Exception) {
+            log.error { "preferences not read, the defaults used: ${e.message}" }
+            return
+        }
+        stored = read(read)
+    }
+
+    fun setExport(export: ExportPreferences) {
+        if (export != this.export) save(stored.copy(shared = shared.copy(export = export)))
+    }
+
+    fun setAlignment(alignment: AlignmentPreferences) {
+        if (alignment != this.alignment) save(stored.copy(shared = shared.copy(alignment = alignment)))
+    }
+
+    fun lastFormat(kind: ExportKind): ExportFormat? = stored.formats[kind]
+
+    fun remember(format: ExportFormat, kind: ExportKind) {
+        if (stored.formats[kind] != format) save(stored.copy(formats = stored.formats + (kind to format)))
+    }
+
+    private fun save(next: Stored) {
+        stored = next
+        pending.trySend(next)
+    }
+
+    private object Key {
+        val fileName = stringPreferencesKey("ExportFileName")
+        val jpegQuality = intPreferencesKey("ExportJpegQuality")
+        val sixteenBit = booleanPreferencesKey("ExportSixteenBit")
+        val tiffCompression = stringPreferencesKey("ExportTiffCompression")
+        val space = stringPreferencesKey("ExportSpace")
+        val gridHorizontal = floatPreferencesKey("GridHorizontalPercent")
+        val gridVertical = floatPreferencesKey("GridVerticalPercent")
+        val gridRotation = floatPreferencesKey("GridRotationDegrees")
+        val gridMagnification = floatPreferencesKey("GridMagnificationPercent")
+        val exposureCompensation = booleanPreferencesKey("ExposureCompensation")
+
+        fun format(kind: ExportKind) = stringPreferencesKey("ExportFormat-${kind.stored}")
+    }
+
+    /** What is stored, over the defaults, in its ranges. */
+    private fun read(from: Preferences): Stored {
+        val defaults = defaultPreferences()
+        val export = defaults.export.let { d ->
+            d.copy(
+                fileNamePattern = from[Key.fileName] ?: d.fileNamePattern,
+                // Clamped below; a stored value can be anything.
+                jpegQuality = from[Key.jpegQuality]?.coerceIn(0, 255)?.toUByte() ?: d.jpegQuality,
+                sixteenBit = from[Key.sixteenBit] ?: d.sixteenBit,
+                tiffCompression = from[Key.tiffCompression]?.let(::tiffCompression) ?: d.tiffCompression,
+                space = from[Key.space]?.let(::exportSpace) ?: d.space,
+            )
+        }
+        val alignment = defaults.alignment.let { d ->
+            d.copy(
+                gridHorizontalPct = from[Key.gridHorizontal] ?: d.gridHorizontalPct,
+                gridVerticalPct = from[Key.gridVertical] ?: d.gridVerticalPct,
+                gridRotationDeg = from[Key.gridRotation] ?: d.gridRotationDeg,
+                gridMagnificationPct = from[Key.gridMagnification] ?: d.gridMagnificationPct,
+                exposureCompensation = from[Key.exposureCompensation] ?: d.exposureCompensation,
+            )
+        }
+        val formats = ExportKind.entries.mapNotNull { kind ->
+            from[Key.format(kind)]?.let(::exportFormat)?.let { kind to it }
+        }.toMap()
+        return Stored(sanitizedPreferences(SharedPreferences(export, alignment)), formats)
+    }
+
+    private fun write(to: MutablePreferences, from: Stored) {
+        val export = from.shared.export
+        val alignment = from.shared.alignment
+        to[Key.fileName] = export.fileNamePattern
+        to[Key.jpegQuality] = export.jpegQuality.toInt()
+        to[Key.sixteenBit] = export.sixteenBit
+        to[Key.tiffCompression] = export.tiffCompression.stored
+        to[Key.space] = export.space.stored
+        to[Key.gridHorizontal] = alignment.gridHorizontalPct
+        to[Key.gridVertical] = alignment.gridVerticalPct
+        to[Key.gridRotation] = alignment.gridRotationDeg
+        to[Key.gridMagnification] = alignment.gridMagnificationPct
+        to[Key.exposureCompensation] = alignment.exposureCompensation
+        from.formats.forEach { (kind, format) -> to[Key.format(kind)] = format.stored }
+    }
+}
+
+// What is stored for each choice, iOS's and the desktop's: never changes.
+
+val ExportFormat.stored: String
+    get() = when (this) {
+        ExportFormat.JPEG -> "jpeg"
+        ExportFormat.PNG -> "png"
+        ExportFormat.TIFF -> "tiff"
+        ExportFormat.DNG -> "dng"
+    }
+
+fun exportFormat(stored: String): ExportFormat? = ExportFormat.entries.firstOrNull { it.stored == stored }
+
+val TiffCompression.stored: String
+    get() = when (this) {
+        TiffCompression.NONE -> "none"
+        TiffCompression.LZW -> "lzw"
+        TiffCompression.ZIP -> "zip"
+    }
+
+fun tiffCompression(stored: String): TiffCompression? = TiffCompression.entries.firstOrNull { it.stored == stored }
+
+val ExportSpace.stored: String
+    get() = when (this) {
+        ExportSpace.SRGB -> "srgb"
+        ExportSpace.DISPLAY_P3 -> "display_p3"
+        ExportSpace.ADOBE_RGB -> "adobe_rgb"
+        ExportSpace.PRO_PHOTO -> "pro_photo"
+    }
+
+fun exportSpace(stored: String): ExportSpace? = ExportSpace.entries.firstOrNull { it.stored == stored }

@@ -3,7 +3,7 @@
 
 use deptheos_app::library::history::{RenderId, StackId};
 use deptheos_app::words::ios::Line;
-use deptheos_app::{Explain, Explanation, ExplanationKind, Platform, Words as AppWords};
+use deptheos_app::{Explain, Explanation, ExplanationKind, Words as AppWords};
 
 /// What a call tells the app went wrong. `Failed`'s message is what the
 /// user reads: full sentences in the app's language
@@ -103,7 +103,7 @@ impl<T, E: Explain> Told<T> for std::result::Result<T, E> {
 /// language to hand, the fault is said in English.
 impl From<uniffi::UnexpectedUniFFICallbackError> for EngineError {
     fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        let words = AppWords::english(Platform::Ios);
+        let words = AppWords::english(crate::PLATFORM);
         Self::fault(&words, None, format!("callback failed: {}", e.reason))
     }
 }

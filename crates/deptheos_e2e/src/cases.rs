@@ -29,6 +29,7 @@ pub struct Config {
 pub enum Platform {
     Desktop,
     Ios,
+    Android,
 }
 
 /// How often a case runs: `just e2e` runs smoke and full, the others only
@@ -104,12 +105,13 @@ pub struct Case {
     #[serde(default)]
     pub paint: bool,
     /// The frame painted from, by file name. By default (and always on
-    /// iOS) the app picks the one with the least detail under the stroke,
+    /// the phones) the app picks the one with the least detail under the stroke,
     /// so the stroke shows.
     pub paint_from: Option<String>,
     /// The desktop's RAW decoder, named so the case runs the same on every
     /// Mac (Automatic depends on Adobe DNG Converter being installed).
-    /// Desktop only: a case on iOS too needs an `ios_set`.
+    /// A case on iOS too needs an `ios_set`; Android decodes with LibRaw,
+    /// so only `libraw` runs there.
     pub decoder: Option<Decoder>,
     /// The set its exports are checked against, when not `set`: the same
     /// frames by name from another decoder (the converter's DNGs, whose
@@ -124,6 +126,9 @@ pub struct Case {
     /// The set the Simulator stacks, when not `set`: its frames shrunk to
     /// what its GPU takes (about 16.7 MP, ADR-110) by script/e2e-sets.sh.
     pub ios_set: Option<String>,
+    /// The set the Android phone stacks, when not `set`: smaller frames
+    /// where `set`'s need more memory than the phone gives the app.
+    pub android_set: Option<String>,
     /// The sliders set before exporting ([`Adjust`]).
     pub adjust: Option<Adjust>,
     /// The output space of a camera RAW stack's rendered exports.
@@ -263,7 +268,7 @@ pub enum OutputSpace {
 }
 
 /// A case's reframe: `crop` as left, top, width and height in the
-/// stack's pixels of `set`'s frames (iOS scales it to its `ios_set`'s,
+/// stack's pixels of `set`'s frames (a phone scales it to its own set's,
 /// [`CaseReframe::scaled`]), then `flip`, then `turn` clockwise in degrees.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -479,18 +484,18 @@ impl Case {
         config.sets_dir().join(self.check_set.as_ref().unwrap_or(&self.set))
     }
 
-    /// The case as JSON, for the iOS app and its test.
+    /// The case as JSON, for the phone apps and their tests.
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("a case is plain data")
     }
 
-    /// The case for `script/e2e-ios.sh`: its JSON as iOS runs it
-    /// ([`Case::on_ios`]) plus the Simulator's set folder (`setDir`) and
-    /// that set's readable frames in name order (`frames`), which the
-    /// script copies.
-    pub fn for_ios(&self, config: &Config) -> Result<String, String> {
-        let case = self.on_ios(config)?;
-        let dir = config.sets_dir().join(self.ios_set.as_ref().unwrap_or(&self.set));
+    /// The case for `script/e2e-ios.sh` or `script/e2e-android.sh`: its
+    /// JSON as `phone` runs it ([`Case::run_on`]) plus the set's folder
+    /// it stacks (`setDir`, [`Case::set_on`]) and that set's readable
+    /// frames in name order (`frames`), which the script copies.
+    pub fn for_phone(&self, config: &Config, phone: Platform) -> Result<String, String> {
+        let case = self.run_on(config, phone)?;
+        let dir = config.sets_dir().join(self.set_on(phone));
         let set = crate::Set::open_checked(&dir)?;
         let mut json: serde_json::Value =
             serde_json::from_str(&case.to_json()).expect("a case is plain data");
@@ -499,15 +504,29 @@ impl Case {
         Ok(json.to_string())
     }
 
-    /// The case as iOS runs it: on its `ios_set`, the crop scaled from
-    /// `set`'s frames to the ios_set's ([`CaseReframe::scaled`]).
-    pub fn on_ios(&self, config: &Config) -> Result<Case, String> {
+    /// The set `platform` stacks: a phone's own where the case names one,
+    /// else `set`.
+    pub fn set_on(&self, platform: Platform) -> &str {
+        let own = match platform {
+            Platform::Ios => self.ios_set.as_deref(),
+            Platform::Android => self.android_set.as_deref(),
+            Platform::Desktop => None,
+        };
+        own.unwrap_or(&self.set)
+    }
+
+    /// The case as `platform` runs it: on its set ([`Case::set_on`]), the
+    /// crop scaled from `set`'s frames to that set's
+    /// ([`CaseReframe::scaled`]).
+    pub fn run_on(&self, config: &Config, platform: Platform) -> Result<Case, String> {
         let mut case = self.clone();
-        if let (Some(ios_set), Some(reframe)) = (&self.ios_set, &mut case.reframe)
+        let set = self.set_on(platform);
+        if let Some(reframe) = &mut case.reframe
             && reframe.crop.is_some()
+            && set != self.set
         {
             let from = frame_size(&config.sets_dir().join(&self.set))?;
-            let to = frame_size(&config.sets_dir().join(ios_set))?;
+            let to = frame_size(&config.sets_dir().join(set))?;
             *reframe = reframe.scaled(from, to);
         }
         Ok(case)
@@ -558,11 +577,19 @@ impl Case {
         if self.ios_set.is_some() && !self.on.contains(&Platform::Ios) {
             return Err("ios_set without on = [\"ios\", …]".into());
         }
-        if self.check_set.is_some() && self.on.contains(&Platform::Ios) {
+        if self.android_set.is_some() && !self.on.contains(&Platform::Android) {
+            return Err("android_set without on = [\"android\", …]".into());
+        }
+        let phones = self.on.contains(&Platform::Ios) || self.on.contains(&Platform::Android);
+        if self.check_set.is_some() && phones {
             return Err("check_set is the desktop's: give on = [\"desktop\"]".into());
         }
         if self.decoder.is_some() && self.on.contains(&Platform::Ios) && self.ios_set.is_none() {
             return Err("decoder is the desktop's: give on = [\"desktop\"] or an ios_set".into());
+        }
+        // The phone decodes camera RAW with LibRaw alone.
+        if self.decoder == Some(Decoder::AdobeDng) && self.on.contains(&Platform::Android) {
+            return Err("decoder adobe-dng is the desktop's: leave out \"android\"".into());
         }
         let dng = self.exports.iter().any(|e| e.format == ExportFormat::Dng);
         if let Some(adjust) = &self.adjust {
@@ -761,7 +788,8 @@ mod tests {
     }
 
     /// On iOS a case is sent and checked with its crop on the ios_set's
-    /// frames; the desktop keeps it as given.
+    /// frames; the desktop, and Android without a set of its own, keep it
+    /// as given.
     #[test]
     fn ios_runs_the_crop_on_its_sets_frames() {
         let sets = tempfile::tempdir().unwrap();
@@ -779,9 +807,16 @@ mod tests {
         );
         let config = parse(&text).unwrap();
         let case = &config.cases[0];
-        assert_eq!(case.on_ios(&config).unwrap().reframe.unwrap().crop, Some([20, 15, 100, 50]));
+        assert_eq!(
+            case.run_on(&config, Platform::Ios).unwrap().reframe.unwrap().crop,
+            Some([20, 15, 100, 50])
+        );
+        assert_eq!(
+            case.run_on(&config, Platform::Android).unwrap().reframe.unwrap().crop,
+            Some([40, 30, 200, 100])
+        );
         let json: serde_json::Value =
-            serde_json::from_str(&case.for_ios(&config).unwrap()).unwrap();
+            serde_json::from_str(&case.for_phone(&config, Platform::Ios).unwrap()).unwrap();
         assert_eq!(json["reframe"]["crop"], serde_json::json!([20, 15, 100, 50]));
         assert_eq!(json["reframe"]["turn"], 90);
         assert_eq!(case.reframe.unwrap().crop, Some([40, 30, 200, 100]));
@@ -845,7 +880,8 @@ mod tests {
         );
         let config = parse(&text).unwrap();
         let json: serde_json::Value =
-            serde_json::from_str(&config.cases[0].for_ios(&config).unwrap()).unwrap();
+            serde_json::from_str(&config.cases[0].for_phone(&config, Platform::Ios).unwrap())
+                .unwrap();
         let frames: Vec<&str> = json["frames"]
             .as_array()
             .unwrap()

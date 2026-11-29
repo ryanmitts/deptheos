@@ -17,6 +17,12 @@
 #include <omp.h>
 #endif
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 // What this file relies on in LibRaw, to re-check on a LibRaw update:
 // - color.dng_levels.parsedfields is never set; an absent BaselineExposure
 //   keeps its -999 sentinel (read_metadata).
@@ -62,17 +68,65 @@ static_assert(offsetof(DtRawMetadata, has_baseline_exposure) == 1068, "DtRawMeta
 static_assert(offsetof(DtRawMetadata, linear_response_limit) == 1072, "DtRawMetadata layout changed");
 static_assert(offsetof(DtRawMetadata, has_linear_response_limit) == 1076, "DtRawMetadata layout changed");
 
+namespace {
+
+#ifndef _WIN32
+// LibRaw's own file stream, on a duplicate of a descriptor the caller holds
+// (ADR-174).
+class descriptor_datastream : public LibRaw_bigfile_datastream {
+public:
+    descriptor_datastream(int fd, const char *path) : LibRaw_bigfile_datastream("") {
+        filename = path;
+        const int own = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+        if (own < 0) return;
+        struct stat st;
+        if (fstat(own, &st) == 0) _fsize = st.st_size;
+        f = fdopen(own, "rb");
+        if (!f) {
+            close(own);
+            return;
+        }
+        // The duplicate shares the caller's offset.
+        fseeko(f, 0, SEEK_SET);
+    }
+};
+#endif
+
+} // namespace
+
+// LibRaw opening a frame by its path, or through the caller's descriptor
+// (`fd` >= 0), which it then owns as it owns a file it opened.
+class Processor : public LibRaw {
+public:
+    int open(const DtRawPathChar *path, int32_t fd) {
+#ifndef _WIN32
+        if (fd >= 0) {
+            LibRaw_abstract_datastream *stream;
+            try {
+                stream = new descriptor_datastream(fd, path);
+            } catch (const std::bad_alloc &) {
+                return LIBRAW_UNSUFFICIENT_MEMORY;
+            }
+            return libraw_openfile_tail(stream);
+        }
+#else
+        (void)fd;
+#endif
+        return open_file(path);
+    }
+};
+
 // The `LibRaw` object is ≈ 750 KB, too big for a worker thread's stack
 // (512 KB is common), so it always lives on the heap. Decoding itself
 // needs little stack: a PPG decode of CR3/ORF/DNG/RAF fits in 64 KB.
 struct DtRawDecode {
-    LibRaw processor;
+    Processor processor;
 };
 
 // A preview LibRaw unpacked: a JPEG points into the processor's buffer; a
 // bitmap is converted to 8-bit RGB in `rgb`.
 struct DtRawPreview {
-    LibRaw processor;
+    Processor processor;
     std::vector<uint8_t> rgb;
 };
 
@@ -377,17 +431,17 @@ struct TeamSize {
 // it between stages; dt_raw_interrupt stops it inside one. `threads` (0:
 // LibRaw's own) sizes OpenMP's team for the regions this thread starts.
 template <typename Configure, typename Finish>
-int32_t decode_with(DtRawDecode *decode, const DtRawPathChar *path, const uint8_t *cancel,
-                    int32_t threads, Configure configure, Finish finish) {
+int32_t decode_with(DtRawDecode *decode, const DtRawPathChar *path, int32_t fd,
+                    const uint8_t *cancel, int32_t threads, Configure configure, Finish finish) {
     return guarded([&]() -> int32_t {
-        LibRaw &processor = decode->processor;
+        Processor &processor = decode->processor;
         processor.set_progress_handler(stop_when_canceled, const_cast<uint8_t *>(cancel));
 #ifdef _OPENMP
         const TeamSize team(threads);
 #else
         (void)threads;
 #endif
-        int err = processor.open_file(path);
+        int err = processor.open(path, fd);
         if (err != LIBRAW_SUCCESS) {
             return err;
         }
@@ -406,6 +460,7 @@ extern "C" {
 
 int32_t dt_raw_preview(
     const DtRawPathChar *path,
+    int32_t fd,
     int32_t min_size,
     DtRawPreview **out,
     int32_t *format,
@@ -421,8 +476,8 @@ int32_t dt_raw_preview(
     std::unique_ptr<DtRawPreview> preview;
     const int32_t err = guarded([&]() -> int32_t {
         preview = std::make_unique<DtRawPreview>();
-        LibRaw &processor = preview->processor;
-        const int err = processor.open_file(path);
+        Processor &processor = preview->processor;
+        const int err = processor.open(path, fd);
         if (err != LIBRAW_SUCCESS) {
             return err;
         }
@@ -467,6 +522,7 @@ void dt_raw_interrupt(DtRawDecode *decode) {
 
 int32_t dt_raw_decode_half(
     const DtRawPathChar *path,
+    int32_t fd,
     DtRawDecode *decode,
     int32_t *width,
     int32_t *height,
@@ -476,7 +532,7 @@ int32_t dt_raw_decode_half(
         return LIBRAW_UNSPECIFIED_ERROR;
     }
     return decode_with(
-        decode, path, cancel, threads,
+        decode, path, fd, cancel, threads,
         [](LibRaw &processor) {
             libraw_output_params_t &params = processor.imgdata.params;
             params.half_size = 1;
@@ -504,13 +560,13 @@ int32_t dt_raw_copy_pixels8(DtRawDecode *decode, uint8_t *dest, size_t count) {
     });
 }
 
-int32_t dt_raw_read_metadata(const DtRawPathChar *path, DtRawMetadata *out) {
+int32_t dt_raw_read_metadata(const DtRawPathChar *path, int32_t fd, DtRawMetadata *out) {
     if (!path || !out) {
         return LIBRAW_UNSPECIFIED_ERROR;
     }
     return guarded([&]() -> int32_t {
-        const auto processor = std::make_unique<LibRaw>();
-        const int err = processor->open_file(path);
+        const auto processor = std::make_unique<Processor>();
+        const int err = processor->open(path, fd);
         if (err == LIBRAW_SUCCESS) {
             fill_metadata(out, processor->imgdata);
         }
@@ -518,13 +574,14 @@ int32_t dt_raw_read_metadata(const DtRawPathChar *path, DtRawMetadata *out) {
     });
 }
 
-int32_t dt_raw_read_size(const DtRawPathChar *path, int32_t *width, int32_t *height) {
+int32_t dt_raw_read_size(const DtRawPathChar *path, int32_t fd, int32_t *width,
+                         int32_t *height) {
     if (!path || !width || !height) {
         return LIBRAW_UNSPECIFIED_ERROR;
     }
     return guarded([&]() -> int32_t {
-        const auto processor = std::make_unique<LibRaw>();
-        const int err = processor->open_file(path);
+        const auto processor = std::make_unique<Processor>();
+        const int err = processor->open(path, fd);
         if (err != LIBRAW_SUCCESS) {
             return err;
         }
@@ -547,6 +604,7 @@ int32_t dt_raw_read_size(const DtRawPathChar *path, int32_t *width, int32_t *hei
 
 int32_t dt_raw_decode(
     const DtRawPathChar *path,
+    int32_t fd,
     DtRawMetadata *meta,
     DtRawDecode *decode,
     int32_t *width,
@@ -557,7 +615,7 @@ int32_t dt_raw_decode(
     if (!path || !meta || !decode || !width || !height || !channels) {
         return LIBRAW_UNSPECIFIED_ERROR;
     }
-    return decode_with(decode, path, cancel, threads, configure_linear,
+    return decode_with(decode, path, fd, cancel, threads, configure_linear,
                        [&](LibRaw &processor) -> int32_t {
         fill_metadata(meta, processor.imgdata);
         int bps = 0;

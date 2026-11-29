@@ -1,0 +1,12 @@
+# The Kotlin bindings (`just android-engine`) are for Android: its JNA, and
+# android.system.SystemCleaner (API 33, the app's minSdk) to free what Rust
+# objects a collected Kotlin one held.
+[bindings.kotlin]
+android = true
+android_cleaner = true
+
+# Names Kotlin's own types already hold: AutoCloseable's close() and
+# Throwable's message.
+[bindings.kotlin.rename]
+"PaintSession.close" = "finish"
+"EngineError.Failed.message" = "reason"

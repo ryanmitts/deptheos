@@ -16,6 +16,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deptheos.app.model.E2E
+import com.deptheos.app.model.PaintCanvasState
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -65,8 +67,9 @@ class EndToEndTest {
             // Retouch: one drag across the photo's middle.
             click(hasTestTag("retouch"), "Retouch", 30_000)
             waitFor(hasTestTag("paint-canvas"), "Retouch's canvas", LONG_MS)
-            // Its tiles and the frame painted from load meanwhile.
-            Thread.sleep(5_000)
+            waitUntil("Retouch's tiles and the frame painted from", LONG_MS) {
+                onMain { model.paint.open?.let { it.canvas is PaintCanvasState.Ready && it.source != null } == true }
+            }
             compose.onNode(hasTestTag("paint-canvas")).performTouchInput {
                 val y = height / 2f
                 down(Offset(width * 0.25f, y))
@@ -120,14 +123,38 @@ class EndToEndTest {
         compose.waitUntil(LONG_MS) { compose.onAllNodes(hasTestTag("export-test-folder")).fetchSemanticsNodes().isEmpty() }
     }
 
-    /** Adjust: the case's sliders and reframe set by the app's hook as it opens (`E2E.adjust`), then Done once saved. */
+    /**
+     * Adjust: the case's sliders and reframe set by the app's hook as it
+     * opens (`E2E.adjust`), all at once, then Done once the Library holds
+     * the value shown.
+     */
     private fun adjust() {
         click(hasTestTag("adjust"), "Adjust", 30_000)
         waitFor(hasContentDescription(context.getString(R.string.adjust_undo)) and isEnabled(), "Undo after the adjustments", LONG_MS)
-        // Settled and saved before Done.
-        Thread.sleep(5_000)
+        val render = onMain { model.adjust.render } ?: error("Adjust closed")
+        waitUntil("the adjustments saved", LONG_MS) { saved(render) }
         click(hasTestTag("adjust-done"), "Done", 30_000)
         compose.waitUntil(LONG_MS) { compose.onAllNodes(hasTestTag("adjust-done")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** Whether the Library's value of `render` is the one Adjust shows, each slider and the reframe. */
+    private fun saved(render: String): Boolean {
+        val (shown, sliders) = onMain {
+            model.adjust.value to model.adjust.open?.panel?.groups.orEmpty().flatMap { group -> group.sliders.map { it.slider } }
+        }
+        if (shown == null) return false
+        val engine = model.engine ?: error("no engine")
+        // Read after every write queued before it.
+        return runBlocking { engine.renderAdjustments(render) }.use { stored ->
+            stored.reframe() == shown.reframe() && sliders.all { stored.get(it) == shown.get(it) }
+        }
+    }
+
+    /** `read` on the main thread, which owns the model. */
+    private fun <T> onMain(read: () -> T): T {
+        var value: Result<T>? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { value = runCatching(read) }
+        return value!!.getOrThrow()
     }
 
     private val model get() = (context.applicationContext as DeptheosApp).model
@@ -137,11 +164,15 @@ class EndToEndTest {
     private fun isOn() = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
 
     /** Wait for `matcher`, failing at once if the app shows an error alert instead. */
-    private fun waitFor(matcher: SemanticsMatcher, what: String, timeout: Long) {
+    private fun waitFor(matcher: SemanticsMatcher, what: String, timeout: Long) =
+        waitUntil(what, timeout) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Wait for `done`, failing at once if the app shows an error alert instead. */
+    private fun waitUntil(what: String, timeout: Long, done: () -> Boolean) {
         try {
             compose.waitUntil(timeout) {
                 model.error?.let { throw AssertionError("waiting for $what: ${it.title}: ${it.text}") }
-                compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+                done()
             }
         } catch (e: AssertionError) {
             throw e

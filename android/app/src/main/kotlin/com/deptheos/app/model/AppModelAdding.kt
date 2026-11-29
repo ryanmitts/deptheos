@@ -459,6 +459,7 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
         jobs += item.images.map { CopyJob(it.uri, it.name, into) }
     }
     var notKept: String? = null
+    val taken = mutableListOf<Uri>()
     try {
         if (plan.loose.isNotEmpty()) copyLoose(plan.loose.flatMap { it.images })
         for (item in plan.copied.filter { it.picked.isFolder }) copyFolder(item)
@@ -468,7 +469,7 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
                 is Kept.Failed -> if (kept.why == Mirror.Why.UNREADABLE) {
                     // Its provider's descriptors can't be read again: copied instead.
                     log.info { "a folder is copied: it can't be read where it is" }
-                    releaseGrant(item.picked.uri)
+                    if (kept.taken) taken += item.picked.uri
                     copyFolder(item)
                 } else {
                     notKept = notKept ?: item.name
@@ -484,10 +485,12 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
         }
     } catch (e: IOException) {
         Blocking.run { made.forEach { it.discard() } }
+        for (tree in taken) releaseGrant(tree)
         return failAdding(message(e))
     }
     if (cancel.isCanceled) {
         Blocking.run { made.forEach { it.discard() } }
+        for (tree in taken) releaseGrant(tree)
         return setAdding(Adding.None)
     }
     var failed = 0
@@ -522,10 +525,10 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
             }
         }
     }
+    // A grant this add took for a folder it copied instead; one another stack uses stays.
+    for (tree in taken) releaseGrant(tree)
     if (cancel.isCanceled) return setAdding(Adding.None)
     paths += committed
-    // Folders copied from another provider needed their grant only for the copy.
-    for (item in plan.copied.filter { it.picked.isFolder }) releaseGrant(item.picked.uri)
     // One thing is said: a folder left out, before files of the rest.
     val left = notKept
     val problem = when {

@@ -70,6 +70,8 @@ internal suspend fun AppModel.findRootsAgain() {
  * The mirror's folder, or why it can't be read where it is.
  */
 internal suspend fun AppModel.keep(tree: Uri): Kept {
+    // Held already when another stack reads the same folder.
+    val had = Blocking.run { Documents.granted(context, tree) }
     val persisted = Blocking.run {
         try {
             context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -79,12 +81,12 @@ internal suspend fun AppModel.keep(tree: Uri): Kept {
             false
         }
     }
-    if (!persisted) return Kept.Failed(Mirror.Why.NO_PERMISSION)
+    if (!persisted) return Kept.Failed(Mirror.Why.NO_PERMISSION, taken = false)
     val folder = when (val opened = frames.access.open(tree)) {
-        is Mirror.Outcome.Failed -> return Kept.Failed(opened.why)
+        is Mirror.Outcome.Failed -> return Kept.Failed(opened.why, taken = !had)
         is Mirror.Outcome.Built -> opened.mirror.folder.path
     }
-    val moved = write { it.keepFolder(folder, TreeBookmark.of(tree)) } ?: return Kept.Failed(Mirror.Why.UNREADABLE)
+    val moved = write { it.keepFolder(folder, TreeBookmark.of(tree)) } ?: return Kept.Failed(Mirror.Why.UNREADABLE, taken = !had)
     relinked(moved)
     return Kept.There(folder)
 }
@@ -92,13 +94,15 @@ internal suspend fun AppModel.keep(tree: Uri): Kept {
 /** What `keep` came to. */
 sealed interface Kept {
     data class There(val folder: String) : Kept
-    data class Failed(val why: Mirror.Why) : Kept
+
+    /** `taken`: the grant is this keep's own, so given back when the folder is copied instead. */
+    data class Failed(val why: Mirror.Why, val taken: Boolean) : Kept
 }
 
 /** Alert text when a picked folder can't be kept readable. */
 internal fun AppModel.accessNotKept(name: String): String = string(R.string.add_access_not_kept, name)
 
-/** A grant Deptheos took and no longer needs: a folder copied, not read in place. */
+/** A grant Deptheos took and no longer needs: Forget Folder, or a folder copied after its own keep took it. */
 internal suspend fun AppModel.releaseGrant(tree: Uri) {
     Blocking.run {
         try {

@@ -298,20 +298,23 @@ class BatchSheetModel internal constructor(private val model: AppModel) {
         val copies = Blocking.run {
             context.getSharedPreferences(CHOICES, Context.MODE_PRIVATE).getBoolean(source.preferenceKey, source.copiesByDefault)
         }
+        var taken: Uri? = null
         if (source.readsInPlace && !copies) {
             when (val kept = model.keep(tree)) {
                 is Kept.There -> return kept.folder
                 is Kept.Failed -> if (kept.why == Mirror.Why.UNREADABLE) {
                     // Its provider's descriptors can't be read again: copied instead.
                     log.info { "a batch's folder is copied: it can't be read where it is" }
-                    model.releaseGrant(tree)
+                    if (kept.taken) taken = tree
                 } else {
                     return say(model.accessNotKept(name))
                 }
             }
         }
-        if (cancel.isCanceled) return null
-        return copyIn(tree, name, listOf("" to images), cancel)
+        val path = if (cancel.isCanceled) null else copyIn(name, listOf("" to images), cancel)
+        // Needed only for the copy; one another stack uses stays.
+        taken?.let { model.releaseGrant(it) }
+        return path
     }
 
     /** A copy of `tree` with each folder inside it that holds frames, at every depth. */
@@ -328,7 +331,7 @@ class BatchSheetModel internal constructor(private val model: AppModel) {
         val (name, folders) = walked
         if (folders.isEmpty()) return say(model.string(R.string.batch_no_subfolders, name))
         log.info { "a batch's parent is copied: ${folders.size} folders" }
-        return copyIn(tree, name, folders, cancel)
+        return copyIn(name, folders, cancel)
     }
 
     /**
@@ -337,7 +340,6 @@ class BatchSheetModel internal constructor(private val model: AppModel) {
      * none when stopped or nothing came through.
      */
     private suspend fun copyIn(
-        tree: Uri,
         name: String,
         folders: List<Pair<String, List<PickedImage>>>,
         cancel: FetchCancel,
@@ -381,8 +383,6 @@ class BatchSheetModel internal constructor(private val model: AppModel) {
                 else -> false.also { into.discard() }
             }
         }
-        // Its grant was needed only for the copy.
-        model.releaseGrant(tree)
         if (cancel.isCanceled) return null
         if (!committed) return say(model.context.resources.getQuantityString(R.plurals.add_copy_failed, total, total))
         if (failed > 0) say(model.context.resources.getQuantityString(R.plurals.add_copy_failed, failed, failed))

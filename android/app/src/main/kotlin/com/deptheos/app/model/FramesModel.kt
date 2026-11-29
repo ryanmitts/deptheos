@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import uniffi.deptheos_ffi.Reach
 import uniffi.deptheos_ffi.Request
@@ -96,8 +97,8 @@ class FramesModel(private val model: AppModel) {
     /** The list's roots, held until the list is looked at again. */
     private var listLease: Lease = Lease.NONE
 
-    /** Images shared to Deptheos before the engine was ready. */
-    internal var waitingShares: List<Uri> = emptyList()
+    /** Shares to Deptheos, in order, each waiting until the app is free (`receiveShares`). */
+    internal val shares = Channel<List<Uri>>(Channel.UNLIMITED)
 
     fun thumbnail(file: String): Bitmap? = (thumbs[file] as? FrameThumb.Shown)?.bitmap
 

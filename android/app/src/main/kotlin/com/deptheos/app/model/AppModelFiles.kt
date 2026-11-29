@@ -59,8 +59,7 @@ internal suspend fun AppModel.lease(roots: List<RootInfo>): Lease {
 
 /**
  * At launch, once the Library is read: every root's mirror is built, so
- * a folder renamed is followed, and a share waiting for the engine is
- * added.
+ * a folder renamed is followed.
  */
 internal suspend fun AppModel.findRootsAgain() {
     val roots = ask { engine, request -> engine.bookmarkedRoots(request) } ?: return

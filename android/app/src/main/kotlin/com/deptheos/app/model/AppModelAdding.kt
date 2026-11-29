@@ -3,6 +3,7 @@ package com.deptheos.app.model
 import android.content.Context
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.edit
 import com.deptheos.app.R
 import com.deptheos.app.engine.AppLog
@@ -13,6 +14,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import uniffi.deptheos_ffi.AddPlan
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Listed
@@ -578,24 +580,31 @@ fun AppModel.addPhotos(photos: List<Uri>, into: PickedInto = PickedInto.STACK_ON
 
 /**
  * Images shared to Deptheos or opened with it: copied in as a new stack,
- * as a pick from the Photo Picker into the empty Library. Before the
- * engine is ready they wait for it (`receiveWaitingShares`).
+ * as a pick from the Photo Picker into the empty Library. Each waits in
+ * order until the app is free (`receiveShares`).
  */
 fun AppModel.receiveShared(images: List<Uri>) {
     if (images.isEmpty()) return
     log.info { "shared to Deptheos: ${images.size} files" }
-    if (engine == null) {
-        frames.waitingShares = images
-        return
-    }
-    startAdding(PickedInto.NEW_STACK) { copyPhotos(images, R.plurals.add_shared_some_unread, R.string.add_shared_none_read) }
+    frames.shares.trySend(images)
 }
 
-/** What was shared while the engine started. */
-internal fun AppModel.receiveWaitingShares() {
-    val waiting = frames.waitingShares
-    frames.waitingShares = emptyList()
-    receiveShared(waiting)
+/**
+ * The shares, one at a time, each once the app is free: the engine
+ * ready, nothing stacking, opening, copying or being added. From launch,
+ * for the process.
+ */
+internal suspend fun AppModel.receiveShares() {
+    for (images in frames.shares) {
+        snapshotFlow { engine != null && !busy && !adding.isActive }.first { it }
+        try {
+            startNewStack()
+            copyPhotos(images, R.plurals.add_shared_some_unread, R.string.add_shared_none_read)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            log.error { "a share couldn't be added: ${e.javaClass.simpleName}" }
+        }
+    }
 }
 
 private suspend fun AppModel.copyPhotos(images: List<Uri>, someUnread: Int, noneRead: Int) {

@@ -209,7 +209,7 @@ class AppModel(internal val context: Context) {
                 history.refresh()
                 findRootsAgain()
                 viewer.foldersOpened()
-                receiveWaitingShares()
+                launch { receiveShares() }
                 openTestFrames()
             } catch (e: CancellationException) {
                 throw e

@@ -155,7 +155,11 @@ class Mirror private constructor(
                 return Outcome.Built(Mirror(folder, opened, links, made))
             } catch (e: Exception) {
                 log.info { "a folder can't be read where it is: ${e.javaClass.simpleName} ${e.message?.let { private(it) }}" }
-                links.forEach { FrameFiles.remove(it, made) }
+                // The links go before their descriptors, whose numbers the process reuses.
+                for (link in links) {
+                    FrameFiles.remove(link, made)
+                    runCatching { Files.deleteIfExists(link.toPath()) }
+                }
                 opened.forEach { runCatching { it.close() } }
                 return Outcome.Failed(if (e is SecurityException) Why.NO_PERMISSION else Why.UNREADABLE)
             }

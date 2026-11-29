@@ -213,9 +213,10 @@ e2e-cases:
 fmt:
     cargo fmt --all
 
-# Lint all the Rust, tests included, check its formatting, and check that no doc or comment names a file that doesn't exist
+# Lint all the Rust, tests included, check its formatting, the phone apps' thread rules, and that no doc or comment names a file that doesn't exist
 [group('tidy')]
 lint: check-paths
+    script/check-phone-rules.sh
     cargo clippy --workspace --tests
     cargo fmt --all --check
 

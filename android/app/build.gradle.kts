@@ -113,10 +113,10 @@ val buildEngineRelease by engine("release")
 tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(buildEngineDebug) }
 tasks.matching { it.name == "preReleaseBuild" || it.name == "preCheckBuild" }.configureEach { dependsOn(buildEngineRelease) }
 
-// The rules the compiler doesn't hold, as the iOS build checks its own (check-rules.sh).
+// The rules the compiler doesn't hold, the same as iOS's (script/check-phone-rules.sh).
 val checkRules by tasks.registering(Exec::class) {
     description = "Checks the app's threads and dispatchers (ADR-143, ADR-173)"
-    commandLine("bash", rootDir.resolve("check-rules.sh").path)
+    commandLine("bash", rootDir.parentFile.resolve("script/check-phone-rules.sh").path, "android")
 }
 tasks.named("preBuild") { dependsOn(checkRules) }
 

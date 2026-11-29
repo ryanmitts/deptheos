@@ -44,28 +44,8 @@ CURRENT_PROJECT_VERSION = ${build}
 XCCONFIG
 echo "==> Version ${version} (${build})"
 
-# The app's threads (ADR-143): engine calls are the bridge's async ones,
-# and the app's own blocking work goes through Blocking. Neither runs in a
-# detached task or on a global queue; only the bookmark resolver does,
-# which waits on the file provider with a deadline (Bookmarks.swift), and
-# the memory-pressure source, which hears iOS's warnings off the main
-# thread and hands them to the engine without waiting
-# (MemoryPressure.swift).
-if grep -rnE 'Task\.detached|DispatchQueue\.global' ios/DeptheosMobile --include='*.swift' \
-    | grep -vE '^ios/DeptheosMobile/(Engine/Blocking|Model/Bookmarks|Model/MemoryPressure)\.swift:' \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
-    echo "error: Task.detached or DispatchQueue.global outside Blocking (ADR-143)" >&2
-    exit 1
-fi
-
-# Every geometry reading goes through `measure`, which watches for a
-# layout loop (ADR-169).
-if grep -rn 'onGeometryChange' ios/DeptheosMobile --include='*.swift' \
-    | grep -vE '^ios/DeptheosMobile/Views/Measure\.swift:' \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
-    echo "error: onGeometryChange outside Measure.swift; use measure (ADR-169)" >&2
-    exit 1
-fi
+# The app's rules the compiler doesn't hold (ADR-143, ADR-169).
+script/check-phone-rules.sh ios
 
 TARGETS=(aarch64-apple-ios aarch64-apple-ios-sim)
 for target in "${TARGETS[@]}"; do

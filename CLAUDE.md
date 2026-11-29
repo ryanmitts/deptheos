@@ -135,16 +135,19 @@ request: check after every `await`, before changing anything.
   write is never canceled. The app's own blocking work goes through
   `Blocking` (`Engine/Blocking.swift`); no `Task.detached` or
   `DispatchQueue.global` but the bookmark resolver and
-  `Model/MemoryPressure.swift`, which `ios/build-xcframework.sh` checks.
+  `Model/MemoryPressure.swift`, no thread held waiting, and no thread,
+  queue or timer of its own but the camera's capture queues.
   Observers are one `AsyncStream` each, read on the main actor. Every load
   of the viewer goes through a `LatestLoad` (`Model/LatestLoad.swift`).
 - Android: every engine call is the bridge's suspend function, wrapped in
   `Request.ask` (`engine/Requests.kt`), which cancels its `Request` with its
   coroutine; a Library write runs `NonCancellable`. The app's own blocking
-  work goes through `Blocking` (`engine/Blocking.kt`); no `GlobalScope` or
-  `Dispatchers.IO`, and no thread of its own but the camera's peaking,
-  which `android/check-rules.sh` checks on every build. Observers are one
+  work goes through `Blocking` (`engine/Blocking.kt`); no `GlobalScope`,
+  `Dispatchers.IO` or `Dispatchers.Default`, no `runBlocking`, and no
+  thread or timer of its own but the camera's peaking. Observers are one
   conflated `Channel` each, read on the main thread (ADR-173).
+- Both phones' rules are `script/check-phone-rules.sh`, which `just lint`,
+  the Android build and `ios/build-xcframework.sh` run.
 
 ## Logs
 

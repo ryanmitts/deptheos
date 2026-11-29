@@ -69,7 +69,7 @@ Android differs from iOS where those rules touch the platform. An activity is to
 
 - **The end-to-end test drives the app as iOS's does** (`script/e2e-android.sh`, `EndToEndTest`): Stack, the case's adjustments and reframe, each export, a stroke in Retouch, then `e2e-check` checks the exports against Android's own references. The run is handed over by the test's runner (`E2ERunner`) before the app starts, in place of iOS's launch environment, since the engine starts with the process, before any activity's intent. Its hooks are debug-only (`model/E2E.kt`); one sets the case's sliders and reframe as Adjust opens. A case whose frames need more memory than the phone gives the app stacks an `android_set` of smaller ones (`e2e.toml`).
 - **A run keeps a Library and preferences of its own**, emptied as it starts, so the test needs no fresh install and never touches the phone's Library. The frames reach the app through `run-as` into its cache: a folder adb makes on shared storage is the shell's, which the app can't read.
-- **`android/check-rules.sh` runs before every build**: no `GlobalScope` or `Dispatchers.IO` outside `Blocking`, and no thread of the app's own but its pools and the camera's peaking.
+- **`script/check-phone-rules.sh android` runs before every build**, the same rules as iOS's half: no `GlobalScope`, `Dispatchers.IO` or `Dispatchers.Default` outside `Blocking`, no `runBlocking` or sleep, and no thread or timer of the app's own but its pools and the camera's peaking.
 - **A release build checks its libraries are in the notices**: `licenses/android-libraries.txt` must list every library the release ships (`script/android-licenses.sh` writes it), and `script/notices.sh` puts them, the NDK's static libc++ and JNA in the notices' Part 3.
 
 ## Alternatives considered
@@ -99,7 +99,7 @@ Simpler, but it doubles the space a large bracket takes and loses reading in pla
 
 ## Code
 
-- `android/app/build.gradle.kts`, `android/build-engine.sh`, `android/check-rules.sh`, `crates/deptheos_ffi/uniffi.toml`.
+- `android/app/build.gradle.kts`, `android/build-engine.sh`, `script/check-phone-rules.sh`, `crates/deptheos_ffi/uniffi.toml`.
 - Tests: `script/e2e-android.sh`, `android/app/src/androidTest/kotlin/com/deptheos/app/EndToEndTest.kt`, `android/app/src/androidTest/kotlin/com/deptheos/app/E2ERunner.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/E2E.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/DeptheosApp.kt`, `android/app/src/main/kotlin/com/deptheos/app/MainActivity.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/model/AppModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Panel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/LatestLoad.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelOpening.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Running.kt`.

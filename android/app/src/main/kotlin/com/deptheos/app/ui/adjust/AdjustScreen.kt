@@ -73,6 +73,7 @@ import kotlinx.coroutines.delay
 import uniffi.deptheos_ffi.Group
 import uniffi.deptheos_ffi.Slider
 import uniffi.deptheos_ffi.Tool
+import uniffi.deptheos_ffi.ViewEvent
 
 /**
  * Adjust over Stacking (ADR-171), as iOS's `Views/AdjustSessionView.swift`:
@@ -80,12 +81,18 @@ import uniffi.deptheos_ffi.Tool
  * Done), and the deck. In a window taller than wide the deck is a bottom
  * group bar with an overlay slider drawer that fades out while dragging; in a
  * wider one a column beside the photo, 340 dp wide from 1,000 dp of window and
- * 300 below. Back is Done.
+ * 300 below. Back leaves Crop or the eyedropper first, else is Done.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdjustScreen(model: AppModel) {
-    BackHandler { model.stopAdjusting() }
+    BackHandler {
+        when {
+            model.adjust.eyedropping -> model.adjust.eyedropping = false
+            model.viewer.adjustView?.tool == Tool.CROP -> model.viewer.on(ViewEvent.Tool(Tool.SLIDERS))
+            else -> model.stopAdjusting()
+        }
+    }
     val adjust = model.adjust
     var group by rememberSaveable { mutableStateOf(Group.TONE) }
     var drawerOpen by rememberSaveable { mutableStateOf(true) }

@@ -201,6 +201,8 @@ class AppModel(internal val context: Context) {
                 FrameFiles.install(context)
                 // The language of the engine's sentences: English (ADR-161).
                 val engine = Engine.start(AndroidFrameDecoder(), files.library.path, files.app.path, "en")
+                // Before the engine is ready, so no add takes a grant meanwhile.
+                releaseUnusedGrants(engine)
                 setEngineState(EngineState.Ready(engine, engine.words()))
                 adjust.start(engine)
                 // Lasting: a launch the app leaves at once still reads its list.

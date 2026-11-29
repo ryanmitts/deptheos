@@ -9,6 +9,7 @@ import com.deptheos.app.engine.ask
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import uniffi.deptheos_ffi.Engine
 import uniffi.deptheos_ffi.FolderMove
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Request
@@ -101,6 +102,28 @@ sealed interface Kept {
 
     /** `taken`: the grant is this keep's own, so given back when the folder is copied instead. */
     data class Failed(val why: Mirror.Why, val taken: Boolean) : Kept
+}
+
+/**
+ * At launch, before anything can be added: every grant no folder the
+ * Library keeps is, holds or is inside is given back. Not in an
+ * end-to-end run, whose Library isn't the phone's.
+ */
+internal suspend fun AppModel.releaseUnusedGrants(engine: Engine) {
+    if (E2E.run != null) return
+    val roots = try {
+        Request().ask { engine.bookmarkedRoots(it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.error { "the folders kept couldn't be told: ${e.message}" }
+        return
+    }
+    val kept = roots.mapNotNull { root -> root.bookmark?.let(TreeBookmark::uri) }
+    val unused = Blocking.run { Documents.grantedTrees(context) }.filter { tree -> kept.none { Documents.related(it, tree) } }
+    if (unused.isEmpty()) return
+    log.info { "grants no folder uses given back: ${unused.size}" }
+    for (tree in unused) releaseGrant(tree)
 }
 
 /** Alert text when a picked folder can't be kept readable. */

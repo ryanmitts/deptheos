@@ -213,6 +213,21 @@ object Documents {
         return id.substringAfterLast('/', id.substringAfter(':'))
     }
 
+    /**
+     * Whether two trees are one, or one holds the other: by id for the
+     * external storage provider, whose ids are paths; else only the same.
+     */
+    fun related(a: Uri, b: Uri): Boolean {
+        if (a == b) return true
+        if (a.authority != b.authority) return false
+        val x = id(a) ?: return false
+        val y = id(b) ?: return false
+        if (x == y) return true
+        if (a.authority != FileSource.EXTERNAL_STORAGE) return false
+        fun inside(id: String, top: String) = if (top.endsWith(':')) id.startsWith(top) else id.startsWith("$top/")
+        return inside(x, y) || inside(y, x)
+    }
+
     /** `primary:DCIM/Bee/IMG.CR2` → `primary:DCIM/Bee`; `primary:IMG.CR2` → `primary:`. */
     private fun parentId(id: String): String? {
         val slash = id.lastIndexOf('/')

@@ -3,7 +3,7 @@
 
 use deptheos_app::adjust::Slider;
 use deptheos_app::adjust::machine::Phase;
-use gpui::{MouseButton, VisualTestContext, px};
+use gpui::{MouseButton, Pixels, VisualTestContext, px};
 
 use super::*;
 use crate::adjust::AdjustTool;
@@ -92,6 +92,43 @@ fn a_slider_drag_commits_once(cx: &mut TestAppContext) {
     wait_until(cx, "the drag committed", |cx| steps(cx, &app) == [1, 0]);
     let exposure = value(cx, &app, Slider::Exposure).unwrap();
     assert!(exposure > 0.5, "dragged right: {exposure}");
+}
+
+/// A track fills from the slider's neutral position to the thumb, either
+/// way; untouched, it shows no fill.
+#[gpui::test]
+fn a_track_fills_from_neutral_to_the_thumb(cx: &mut TestAppContext) {
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let panel = app.read_with(cx, |app, cx| app.adjust.read(cx).panel()).unwrap();
+    let spec = Slider::Exposure.spec(&panel);
+    let neutral = spec.position(Slider::Exposure.neutral(&panel)) as f32;
+    assert!(neutral > 0.1 && neutral < 0.9, "Exposure's neutral is inside: {neutral}");
+    // The fill's ends, as fractions of the track.
+    let ends = |cx: &mut TestAppContext| {
+        let mut vcx = drawn(cx, window);
+        let track = vcx.debug_bounds("adjust-exposure-track").expect("the track");
+        let fill = vcx.debug_bounds("adjust-exposure-fill").expect("the fill");
+        let at = |x: Pixels| (x - track.left()) / track.size.width;
+        (at(fill.left()), at(fill.right()))
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.02;
+    let (l, r) = ends(cx);
+    assert!(near(l, neutral) && near(r, neutral), "no fill: {l}..{r}");
+
+    for (v, step) in [(1.5, 1), (-1.5, 2)] {
+        act(cx, window, &app, |app, _, cx| {
+            app.adjust.update(cx, |a, cx| {
+                a.set(Slider::Exposure, v, cx);
+                a.commit();
+            })
+        });
+        wait_until(cx, "the value set", |cx| steps(cx, &app)[0] == step);
+        let thumb = spec.position(v) as f32;
+        wait_until(cx, "the fill moved", |cx| {
+            let (l, r) = ends(cx);
+            near(l, thumb.min(neutral)) && near(r, thumb.max(neutral))
+        });
+    }
 }
 
 /// → nudges the slider picked by a step, ⇧→ by ten, each one change; a

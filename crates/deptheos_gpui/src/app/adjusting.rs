@@ -8,13 +8,13 @@ use deptheos_app::adjust::{Group, Slider};
 use deptheos_app::library::history::RenderId;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window, canvas, div,
-    fill, point, px, size,
+    App, Bounds, Context, Entity, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window,
+    canvas, div, fill, point, px, relative, size,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape as InputEscape, IndentInline, Input, OutdentInline};
-use gpui_kit::component::slider::Slider as Track;
+use gpui_kit::component::slider::{Slider as Track, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex,
@@ -309,6 +309,7 @@ impl AppView {
         let theme = cx.theme();
         let (accent, muted, fg) = (theme.primary, theme.muted_foreground, theme.foreground);
         let id = format!("adjust-{slider:?}").to_lowercase();
+        let track_id = id.clone();
         let value_el = match typing {
             Some(input) => div()
                 .w(px(64.0))
@@ -367,7 +368,10 @@ impl AppView {
                 }),
             )
             .child(h_flex().justify_between().text_xs().child(name).child(value_el))
-            .children(track.map(|t| Track::new(&t)))
+            .children(track.map(|t| {
+                let neutral = slider.spec(&panel).position(slider.neutral(&panel)) as f32;
+                centered_track(&track_id, &t, neutral, cx)
+            }))
     }
 
     /// The keys Adjust takes, under the sliders.
@@ -475,6 +479,67 @@ impl AppView {
                 ),
             )
     }
+}
+
+/// A slider's track, filled from its neutral position `neutral` (0 to 1)
+/// to the thumb, with a tick at neutral inside the track. The kit's slider,
+/// its own fill cleared, draws the thumb over it and takes the input.
+fn centered_track(
+    id: &str,
+    state: &Entity<SliderState>,
+    neutral: f32,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let (track_id, fill_id) = (format!("{id}-track"), format!("{id}-fill"));
+    let theme = cx.theme();
+    let (bar, tick, radius) =
+        (theme.tokens.slider_bar, theme.muted_foreground, theme.radius_full());
+    let at = state.read(cx).value().start().clamp(0.0, 1.0);
+    let (lo, hi) = (at.min(neutral), at.max(neutral));
+    let inside = neutral > 0.0 && neutral < 1.0;
+    let under = div().absolute().inset_0().flex().items_center().child(
+        div()
+            .relative()
+            .w_full()
+            .h_1p5()
+            .rounded(radius)
+            .bg(bar.opacity(0.2))
+            .debug_selector(move || track_id)
+            .child(
+                div()
+                    .debug_selector(move || fill_id)
+                    .absolute()
+                    .h_full()
+                    .left(relative(lo))
+                    .right(relative(1.0 - hi))
+                    .rounded(radius)
+                    .bg(bar),
+            )
+            .when(inside, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left(relative(neutral))
+                        .ml(px(-0.5))
+                        .top(px(-3.0))
+                        .w(px(1.0))
+                        .h(px(12.0))
+                        .bg(tick),
+                )
+            })
+            // The thumb's edge, which the kit draws in the fill's color.
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(at))
+                    .ml(px(-8.0))
+                    .top(px(-5.0))
+                    .size_4()
+                    .rounded_full()
+                    .bg(bar.opacity(0.5)),
+            ),
+    );
+    div().relative().w_full().child(under).child(Track::new(state).bg(gpui::transparent_black()))
 }
 
 /// The histogram of the picture shown: red, green and blue over the luma,

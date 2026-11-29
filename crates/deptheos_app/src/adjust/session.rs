@@ -412,8 +412,11 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) -> AdjustClosed {
 impl Inner {
     /// Leave Adjust if it is on one of `ids`, then wait for their writes.
     fn close(&self, ids: &[RenderId]) {
-        let adjusting = crate::lock(&self.core).machine.adjusting().cloned();
-        if adjusting.is_some_and(|key| ids.contains(&key)) {
+        let on = {
+            let core = crate::lock(&self.core);
+            ids.iter().any(|id| core.machine.is_on(id))
+        };
+        if on {
             self.on(Event::Leave);
         }
         let until = Instant::now() + CLOSE_WAIT;
@@ -558,6 +561,11 @@ impl Inner {
                     self.rewrite(key.clone(), stack);
                 }
                 updates.push(Update::Closed { key, redraw });
+                // An open dropped while waiting on this close leaves its own.
+                if core.machine.is_closed() {
+                    core.next = None;
+                    core.stacks.clear();
+                }
             }
         }
     }

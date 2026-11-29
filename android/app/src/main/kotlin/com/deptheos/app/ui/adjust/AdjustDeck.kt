@@ -35,6 +35,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -75,6 +78,7 @@ import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.ui.HudBackground
 import com.deptheos.app.ui.HudBorder
+import kotlin.math.abs
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustPhase
@@ -494,6 +498,8 @@ private fun SliderRow(
     val text = value.text(info.slider)
     // The thumb follows the finger while dragging, not the engine; else the value.
     val position = value.position(info.slider, current).toFloat()
+    // Where the fill starts: the default's position, the left edge for most.
+    val neutral = value.position(info.slider, info.defaultValue).toFloat()
     val track = remember(info.slider) { SliderState(position) }
     var dragging by remember(info.slider) { mutableStateOf(false) }
     SideEffect { if (!dragging) track.value = position }
@@ -553,9 +559,52 @@ private fun SliderRow(
             },
             enabled = enabled,
             modifier = Modifier.height(32.dp),
+            track = { if (neutral > 0.001f) NeutralTrack(it, neutral, enabled) else SliderDefaults.Track(it, enabled = enabled) },
         )
     }
 }
+
+/**
+ * A track filled from `neutral` (a 0..1 position) to the thumb, with a
+ * tick at neutral, so an untouched slider shows no fill and an edit shows
+ * its direction and size. Drawn as Material's track is: rounded ends, a
+ * gap either side of the thumb.
+ */
+@Composable
+private fun NeutralTrack(state: SliderState, neutral: Float, enabled: Boolean) {
+    val colors = SliderDefaults.colors()
+    val active = if (enabled) colors.activeTrackColor else colors.disabledActiveTrackColor
+    val inactive = if (enabled) colors.inactiveTrackColor else colors.disabledInactiveTrackColor
+    val tick = if (enabled) colors.activeTickColor else colors.disabledActiveTickColor
+    Canvas(Modifier.fillMaxWidth().height(TRACK_HEIGHT)) {
+        val w = size.width
+        val h = size.height
+        val outer = CornerRadius(h / 2)
+        val inner = CornerRadius(TRACK_INSIDE_CORNER.toPx())
+        val gap = THUMB_GAP.toPx()
+        val thumb = state.coercedValueAsFraction * w
+        val zero = neutral * w
+        fun segment(from: Float, to: Float, color: Color, left: CornerRadius, right: CornerRadius) {
+            if (to - from <= 0f) return
+            val path = Path().apply {
+                addRoundRect(RoundRect(from, 0f, to, h, topLeftCornerRadius = left, topRightCornerRadius = right, bottomRightCornerRadius = right, bottomLeftCornerRadius = left))
+            }
+            drawPath(path, color)
+        }
+        segment(0f, thumb - gap, inactive, outer, inner)
+        segment(thumb + gap, w, inactive, inner, outer)
+        if (thumb > zero) segment(zero, thumb - gap, active, inner, inner) else segment(thumb + gap, zero, active, inner, inner)
+        // The tick, where the fill starts, unless the thumb's gap covers it.
+        val dot = TICK_SIZE.toPx() / 2
+        if (abs(zero - thumb) > gap + dot) drawCircle(tick, dot, Offset(zero, h / 2))
+    }
+}
+
+private val TRACK_HEIGHT = 16.dp
+private val TRACK_INSIDE_CORNER = 2.dp
+/** Material's gap of 6 dp beside the thumb, plus half its 4 dp width. */
+private val THUMB_GAP = 8.dp
+private val TICK_SIZE = 4.dp
 
 /** The histogram of the picture under its crop: luminance filled, the channels over it, and a mark at each end that clips. */
 @Composable

@@ -92,7 +92,6 @@ import com.deptheos.app.model.paintSourceTitle
 import com.deptheos.app.model.retouchTitle
 import com.deptheos.app.model.strokesText
 import com.deptheos.app.ui.DeptheosDarkTheme
-import com.deptheos.app.ui.ExportButton
 import com.deptheos.app.ui.ViewerBackground
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
@@ -101,7 +100,7 @@ import kotlinx.coroutines.delay
 /**
  * Retouch over Stacking, as iOS's `RetouchSessionView` (ADR-163): the
  * canvas full bleed on dark with the source beside it as `PaintView`
- * says (`RetouchPanes`), the bar with Undo, Redo, Export, More and Done,
+ * says (`RetouchPanes`), the bar with Undo, Redo, More (Export… among it) and Done,
  * and under the photo the deck (`RetouchDeck`). Paint is saved as each
  * stroke ends, so there is nothing to cancel: Done and Back leave with
  * it, and Reset Retouching… takes the render back to as stacked.
@@ -149,7 +148,6 @@ fun RetouchScreen(model: AppModel, open: RetouchOpen) {
                     IconButton(onClick = { paint.redo() }, enabled = painting && paint.redoCount > 0) {
                         Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.retouch_redo))
                     }
-                    ExportButton(model)
                     MoreMenu(model, enabled = painting) { confirmReset = true }
                     if (painting) {
                         Button(onClick = { paint.done() }, Modifier.padding(start = 4.dp, end = 8.dp)) {
@@ -205,13 +203,13 @@ fun RetouchButton(model: AppModel) {
     }
 }
 
-/** Zoom to Fit and Reset Retouching…. */
+/** Zoom to Fit, Export… and Reset Retouching…. */
 @Composable
 private fun MoreMenu(model: AppModel, enabled: Boolean, askReset: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Box {
-        IconButton(onClick = { open = true }) {
+        IconButton(onClick = { open = true }, Modifier.testTag("retouch-more")) {
             Icon(painterResource(R.drawable.ic_more), stringResource(R.string.retouch_more))
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
@@ -222,6 +220,16 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, askReset: () -> Unit) {
                     model.viewerZoom.fitAnimated(scope)
                 },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_fit_screen), null) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_button)) },
+                onClick = {
+                    open = false
+                    model.exports.exportShown()
+                },
+                enabled = model.exports.canExport,
+                leadingIcon = { Icon(painterResource(R.drawable.ic_upload), null) },
+                modifier = Modifier.testTag("export"),
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.retouch_reset)) },

@@ -78,6 +78,8 @@ class EndToEndTest {
             }
             // One stroke: Undo comes on.
             waitFor(hasContentDescription(context.getString(R.string.retouch_undo)) and isEnabled(), "Undo after the stroke", 60_000)
+            // Retouch's Export… is in its More menu.
+            click(hasTestTag("retouch-more"), "Retouch's More", 30_000)
             exportAs(paintedAs, case)
         }
     }

@@ -323,7 +323,7 @@ private fun status(camera: CameraModel): String {
     val session = camera.controller.session
     val bracket = camera.choices.mode == CaptureMode.BRACKET
     return when (val phase = camera.phase) {
-        CameraPhase.Starting -> stringResource(R.string.camera_status_starting)
+        CameraPhase.Starting, CameraPhase.Opening, CameraPhase.Closed -> stringResource(R.string.camera_status_starting)
         CameraPhase.Ready, is CameraPhase.Declined -> when {
             session == SessionState.Failed -> stringResource(R.string.camera_status_stopped)
             session.hint != null -> stringResource(R.string.camera_status_paused)

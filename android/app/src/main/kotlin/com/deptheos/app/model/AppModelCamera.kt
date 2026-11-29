@@ -56,14 +56,15 @@ private val captureLog = AppLog("capture")
 /**
  * Where the camera screen is.
  *
- * Lifecycle: starting, denied (camera access off), ready, counting (a
- * bracket's delay), capturing, saving, canceling, partial (stack what
- * there is, or discard it), kept (saved while the app was busy: stack it
- * once it isn't, or discard it), declined (why) or failed. Changed only
- * by `CameraModel.setPhase`.
+ * Lifecycle: starting (the choices read, access asked), denied (camera
+ * access off), opening (the camera started), ready, counting (a bracket's
+ * delay), capturing, saving, canceling, partial (stack what there is, or
+ * discard it), kept (saved while the app was busy: stack it once it
+ * isn't, or discard it), declined (why), failed or closed. Changed only
+ * by `CameraModel.setPhase`; closed is the last.
  *
  *     starting ──access refused──▶ denied ──access given in the Settings app──▶ starting
- *     starting ──the session runs──▶ ready
+ *     starting ──access given──▶ opening ──the session runs──▶ ready
  *     ready ──shutter (a bracket with a delay)──▶ counting ──the delay ran out──▶ capturing
  *     ready ──shutter──▶ capturing ──let go, or it ended──▶ saving
  *     counting ──shutter again, or the camera paused──▶ ready
@@ -76,7 +77,8 @@ private val captureLog = AppLog("capture")
  *     kept ──Discard──▶ ready
  *     saving ──cut short with fewer than 2 frames, or not read──▶ declined ──OK──▶ ready
  *     ready ──no room for the bracket──▶ declined
- *     starting ──the camera couldn't start──▶ failed
+ *     opening ──the camera couldn't start──▶ failed
+ *     any ──the camera closed──▶ closed
  *
  * Declined is an alert over the camera, which stays open; only a camera
  * that can't start is `failed`.
@@ -84,9 +86,10 @@ private val captureLog = AppLog("capture")
 sealed interface CameraPhase {
     data object Starting : CameraPhase
     data object Denied : CameraPhase
+    data object Opening : CameraPhase
     data object Ready : CameraPhase
-    /** Seconds left before its first frame. */
-    data class Counting(val left: Int) : CameraPhase
+    /** Seconds left before its first frame, counted by `job`. */
+    data class Counting(val left: Int, val job: Job) : CameraPhase
     /** `frames` written so far. */
     data class Capturing(val frames: Int) : CameraPhase
     /** The last frames are written, then it is stacked. */
@@ -99,6 +102,7 @@ sealed interface CameraPhase {
     data class Kept(val folder: File, val frames: Int) : CameraPhase
     data class Declined(val message: ErrorMessage) : CameraPhase
     data class Failed(val message: String) : CameraPhase
+    data object Closed : CameraPhase
 
     val written: Int?
         get() = when (this) {
@@ -115,6 +119,7 @@ sealed interface CameraPhase {
         get() = when (this) {
             Starting -> "starting"
             Denied -> "denied"
+            Opening -> "opening"
             Ready -> "ready"
             is Counting -> "counting"
             is Capturing -> "capturing"
@@ -124,6 +129,7 @@ sealed interface CameraPhase {
             is Kept -> "kept"
             is Declined -> "declined"
             is Failed -> "failed"
+            Closed -> "closed"
         }
 }
 
@@ -170,9 +176,6 @@ class CameraModel internal constructor(private val model: AppModel) {
         get() = tilt ?: (360 - (model.context.getSystemService(DisplayManager::class.java)
             .getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: 0) * 90) % 360
 
-    private var countdown: Job? = null
-    private var started = false
-    private var closed = false
     private val orientation = object : OrientationEventListener(model.context) {
         override fun onOrientationChanged(degrees: Int) {
             if (degrees == ORIENTATION_UNKNOWN) return
@@ -184,7 +187,7 @@ class CameraModel internal constructor(private val model: AppModel) {
     }
     private val away = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
-            if (countdown != null) cancelCountdown()
+            cancelCountdown()
             controller.pause()
         }
 
@@ -211,9 +214,9 @@ class CameraModel internal constructor(private val model: AppModel) {
             // A new format configures the session again, the camera and its torch still on.
             val live = state is SessionState.Running || state is SessionState.Configuring
             if (!live) torchOn = false
-            if (!live && phase is CameraPhase.Counting) cancelCountdown()
-            if (state is SessionState.Running && phase == CameraPhase.Starting) setPhase(CameraPhase.Ready)
-            if (state == SessionState.Failed && phase == CameraPhase.Starting) {
+            if (!live) cancelCountdown()
+            if (state is SessionState.Running && phase == CameraPhase.Opening) setPhase(CameraPhase.Ready)
+            if (state == SessionState.Failed && phase == CameraPhase.Opening) {
                 setPhase(CameraPhase.Failed(model.string(R.string.camera_cannot_configure)))
             }
         }
@@ -222,9 +225,10 @@ class CameraModel internal constructor(private val model: AppModel) {
     val granted: Boolean
         get() = model.context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    /** The one place `phase` changes, logged. A failed camera's light goes out. */
+    /** The one place `phase` changes, logged; nothing after closed. A failed camera's light goes out. */
     private fun setPhase(to: CameraPhase) {
         val was = phase
+        if (was == CameraPhase.Closed) return
         phaseState.value = to
         if (was.name != to.name) stateLog.debug { "camera screen: ${was.name} → ${to.name}" }
         if (to is CameraPhase.Failed) controller.stop()
@@ -238,7 +242,7 @@ class CameraModel internal constructor(private val model: AppModel) {
         ProcessLifecycleOwner.get().lifecycle.addObserver(away)
         model.launch {
             choices = model.cameraPreferences.load()
-            if (closed) return@launch
+            if (phase == CameraPhase.Closed) return@launch
             refreshFree()
             if (granted) begin() else stateLog.debug { "camera screen: waiting for camera access" }
         }
@@ -246,13 +250,13 @@ class CameraModel internal constructor(private val model: AppModel) {
 
     /** The system's answer to the camera access asked for as the camera opened. */
     fun accessAnswered(given: Boolean) {
-        if (closed || phase != CameraPhase.Starting) return
+        if (phase != CameraPhase.Starting) return
         if (given) begin() else setPhase(CameraPhase.Denied)
     }
 
     private fun begin() {
-        if (started || closed) return
-        started = true
+        if (phase != CameraPhase.Starting) return
+        setPhase(CameraPhase.Opening)
         val c = choices
         controller.start(c.lens.ifEmpty { null }, c.format, c.resolution, c.restLens, zeroShutterLag = c.mode == CaptureMode.SWEEP)
         controller.picture?.peaking = c.peaking
@@ -261,9 +265,9 @@ class CameraModel internal constructor(private val model: AppModel) {
 
     /** The camera goes; a burst running ends canceled and its frames go with it. */
     internal fun close() {
-        if (closed) return
-        closed = true
-        countdown?.cancel()
+        if (phase == CameraPhase.Closed) return
+        (phase as? CameraPhase.Counting)?.job?.cancel()
+        setPhase(CameraPhase.Closed)
         orientation.disable()
         ProcessLifecycleOwner.get().lifecycle.removeObserver(away)
         controller.onSessionChange = null
@@ -289,20 +293,19 @@ class CameraModel internal constructor(private val model: AppModel) {
         if (!canShoot || (choices.mode == CaptureMode.BRACKET && !controller.canBracket)) return
         shortOfSpace()?.let { return setPhase(CameraPhase.Declined(it)) }
         if (choices.mode == CaptureMode.BRACKET && choices.bracketDelay > 0) {
-            setPhase(CameraPhase.Counting(choices.bracketDelay))
-            countdown = model.launch {
+            val job = model.launch {
                 while (true) {
                     delay(1000)
                     val now = phase as? CameraPhase.Counting ?: return@launch
                     if (now.left > 1) {
-                        setPhase(CameraPhase.Counting(now.left - 1))
+                        setPhase(now.copy(left = now.left - 1))
                     } else {
-                        countdown = null
                         shoot()
                         return@launch
                     }
                 }
             }
+            setPhase(CameraPhase.Counting(choices.bracketDelay, job))
         } else {
             shoot()
         }
@@ -317,9 +320,9 @@ class CameraModel internal constructor(private val model: AppModel) {
     }
 
     private fun cancelCountdown() {
-        countdown?.cancel()
-        countdown = null
-        if (phase is CameraPhase.Counting) setPhase(CameraPhase.Ready)
+        val now = phase as? CameraPhase.Counting ?: return
+        now.job.cancel()
+        setPhase(CameraPhase.Ready)
     }
 
     /** Into a new folder in Captures; none while the camera isn't running. */
@@ -335,7 +338,7 @@ class CameraModel internal constructor(private val model: AppModel) {
                 return@launch
             }
             // Let go or closed while the folder was made.
-            if (closed) {
+            if (phase == CameraPhase.Closed) {
                 discard(folder)
                 return@launch
             }
@@ -372,7 +375,7 @@ class CameraModel internal constructor(private val model: AppModel) {
 
     private suspend fun finished(result: Result<BurstOutcome>, folder: File, taken: CameraChoices) {
         refreshFree()
-        if (closed) return discard(folder)
+        if (phase == CameraPhase.Closed) return discard(folder)
         val canceled = phase == CameraPhase.Canceling
         val frames = phase.written ?: 0
         val outcome = result.getOrNull()

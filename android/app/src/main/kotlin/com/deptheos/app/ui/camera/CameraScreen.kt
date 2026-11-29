@@ -251,7 +251,7 @@ private fun Haptics(camera: CameraModel) {
 /** The picture and the bars, as `layout` places them; the bars are the same in every layout. */
 @Composable
 private fun Controls(model: AppModel, camera: CameraModel, layout: CameraLayout, aspect: Float, rotation: Int) {
-    val starting = camera.phase == CameraPhase.Starting
+    val starting = camera.phase == CameraPhase.Starting || camera.phase == CameraPhase.Opening
     val shutter: @Composable () -> Unit = { Shutter(camera) }
     when (layout) {
         is CameraLayout.Overlaid -> Box(Modifier.fillMaxSize()) {

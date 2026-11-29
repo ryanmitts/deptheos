@@ -276,3 +276,26 @@ fn an_export_reads_the_written_value_and_fails_on_a_damaged_file() {
     let failed = library.history.adjustments_to_export(&library.key).unwrap_err();
     assert!(matches!(failed, crate::Error::AdjustmentsUnread(Unread::Damaged)), "{failed:?}");
 }
+
+/// An upload that lands after its copies were freed (a critical shed while
+/// it was being made) isn't held.
+#[test]
+fn an_upload_freed_while_made_isnt_held() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([24000; 3]);
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    heard.wait_for(0, "status Ready");
+    let inner = &session.inner;
+    let (Some((id, epoch)), Some(open)) = ({
+        let core = crate::lock(&inner.core);
+        (core.upload, core.current.clone())
+    }) else {
+        panic!("no upload")
+    };
+    let copies = inner.make(&open).unwrap();
+    inner.free(epoch);
+    wait_until(|| crate::lock(&inner.copies).freed == epoch);
+    inner.install(id, Held { epoch, key: open.key, copies });
+    assert!(crate::lock(&inner.copies).held.is_none());
+}

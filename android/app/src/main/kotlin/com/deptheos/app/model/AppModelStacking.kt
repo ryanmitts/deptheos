@@ -24,15 +24,14 @@ fun AppModel.trySample(sample: SampleStack) {
     setSampleCopy(SampleCopy.Copying(sample))
     launch {
         val started = System.nanoTime()
-        val bundled = try {
-            files.unpacked(sampleFolder(sample.bridged))
+        val (bundled, free) = try {
+            files.unpacked(sampleFolder(sample.bridged)) to files.free().coerceAtLeast(0).toULong()
         } catch (e: Exception) {
-            appLog.error { "the sample ${sample.name} couldn't be unpacked: ${e.message}" }
+            appLog.error { "the sample ${sample.name} couldn't be unpacked or its room measured: ${e.message}" }
             setSampleCopy(SampleCopy.Idle)
             error = ErrorMessage(null, string(R.string.sample_not_copied))
             return@launch
         }
-        val free = files.free().coerceAtLeast(0).toULong()
         val copied = ask { engine, request ->
             engine.copySample(request, sample.bridged, bundled.path, files.imports.path, free)
         }

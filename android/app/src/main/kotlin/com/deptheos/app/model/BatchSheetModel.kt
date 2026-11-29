@@ -345,7 +345,11 @@ class BatchSheetModel internal constructor(private val model: AppModel) {
         cancel: FetchCancel,
     ): String? {
         val bytes = folders.sumOf { (_, images) -> images.sumOf { it.bytes } }
-        val free = model.files.free()
+        val free = try {
+            model.files.free()
+        } catch (e: IOException) {
+            return say(model.message(e))
+        }
         if (bytes > free) return say(model.string(R.string.add_not_enough_space, model.sizeText(bytes), model.sizeText(free)))
         val into = try {
             Blocking.run { model.files.newImport(name) }

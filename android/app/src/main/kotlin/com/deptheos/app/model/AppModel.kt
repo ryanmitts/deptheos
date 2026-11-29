@@ -17,11 +17,13 @@ import com.deptheos.app.engine.ask
 import com.deptheos.app.settings.AppPreferences
 import com.deptheos.app.ui.viewer.ViewerZoom
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import uniffi.deptheos_ffi.AlignMode
 import uniffi.deptheos_ffi.Algorithm
@@ -80,7 +82,11 @@ data class ErrorMessage(val title: String?, val text: String)
  */
 @MainThread
 class AppModel(internal val context: Context) {
-    internal val scope: CoroutineScope = MainScope()
+    /** An exception no coroutine caught is logged and shown, never the end of the process. */
+    internal val scope: CoroutineScope = MainScope() + CoroutineExceptionHandler { _, e ->
+        appLog.error { "uncaught: ${e.javaClass.simpleName}: ${e.message}" }
+        report(e)
+    }
     val files = AppFiles(context)
     /** Read at launch, before the engine starts. */
     val preferences = AppPreferences(files.preferences)

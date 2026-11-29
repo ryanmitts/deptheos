@@ -1,10 +1,15 @@
 package com.deptheos.app.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 /** Material 3 in the system's light or dark and its colors. */
@@ -16,3 +21,15 @@ fun DeptheosTheme(content: @Composable () -> Unit) {
     val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     MaterialTheme(colorScheme = scheme, content = content)
 }
+
+/** A screen's content clear of the system bars, the cutout and the keyboard. */
+internal val ScreenInsets: WindowInsets
+    @Composable get() = WindowInsets.safeDrawing
+
+/** A top bar clear of the status bar and, in landscape, the cutout. */
+internal val TopBarInsets: WindowInsets
+    @Composable get() = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+
+/** Excluded, missing or unreadable: orange, at 4.5:1 or more on the theme's surfaces. */
+internal val WarningColor: Color
+    @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFF9F0A) else Color(0xFF9A4F00)

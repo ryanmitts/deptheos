@@ -7,16 +7,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +48,8 @@ import com.deptheos.app.R
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.showLibrary
+import com.deptheos.app.ui.ScreenInsets
+import com.deptheos.app.ui.TopBarInsets
 
 /** Each lifecycle transition, one line. */
 internal val stateLog = AppLog("state")
@@ -112,8 +114,11 @@ fun SettingsScreen(model: AppModel) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        // Clear of the keyboard too, so Export's file name stays in view as it is typed.
+        contentWindowInsets = ScreenInsets,
         topBar = {
             TopAppBar(
+                windowInsets = TopBarInsets,
                 title = { Text(stringResource(navigation.page.title)) },
                 navigationIcon = {
                     IconButton(onClick = { navigation.pop() }) {
@@ -138,7 +143,7 @@ fun SettingsScreen(model: AppModel) {
                 SettingsPage.FOLDERS -> FoldersPage(model)
                 SettingsPage.BENCHMARK -> BenchmarkPage(model)
                 SettingsPage.DIAGNOSTICS -> DiagnosticsPage(model)
-                SettingsPage.ABOUT -> AboutPage(navigation)
+                SettingsPage.ABOUT -> AboutPage(model, navigation)
                 SettingsPage.LICENSE -> BundledText(LICENSE_FILE)
                 SettingsPage.NOTICES -> BundledText(NOTICES_FILE)
             }

@@ -35,6 +35,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -52,6 +53,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +73,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -83,20 +86,20 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.model.canTakeBurst
-import com.deptheos.app.model.openCamera
 import com.deptheos.app.model.DeleteUndo
-import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.LibraryDaySection
 import com.deptheos.app.model.LibrarySelecting
 import com.deptheos.app.model.LibraryShown
 import com.deptheos.app.model.LibraryStack
+import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.SampleCopy
 import com.deptheos.app.model.SampleStack
 import com.deptheos.app.model.Screen
+import com.deptheos.app.model.canTakeBurst
 import com.deptheos.app.model.deleteStacks
 import com.deptheos.app.model.dismissUndo
 import com.deptheos.app.model.newStack
+import com.deptheos.app.model.openCamera
 import com.deptheos.app.model.openNewBatch
 import com.deptheos.app.model.trySample
 import com.deptheos.app.model.undoDelete
@@ -130,6 +133,7 @@ fun LibraryScreen(model: AppModel) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = ScreenInsets,
         topBar = {
             when {
                 selecting is LibrarySelecting.On -> SelectionBar(model, selecting)
@@ -137,17 +141,24 @@ fun LibraryScreen(model: AppModel) {
                 else -> LargeTopAppBar(
                     title = { Text(stringResource(R.string.library)) },
                     actions = { LibraryActions(model) },
+                    windowInsets = TopBarInsets,
                     scrollBehavior = scroll,
                 )
             }
         },
         floatingActionButton = {
             if (selecting is LibrarySelecting.Off && !library.isEmpty) {
+                // A FAB has no disabled state: grayed as a disabled button while busy (`AppModel.newStack`).
+                val enabled = model.engine != null && !model.busy
+                val off = MaterialTheme.colorScheme.onSurface
                 ExtendedFloatingActionButton(
-                    onClick = { model.newStack() },
+                    onClick = { if (enabled) model.newStack() },
                     icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
                     text = { Text(stringResource(R.string.library_new_stack)) },
                     expanded = scroll.state.collapsedFraction < 0.5f,
+                    modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
+                    containerColor = if (enabled) FloatingActionButtonDefaults.containerColor else off.copy(alpha = 0.12f),
+                    contentColor = if (enabled) contentColorFor(FloatingActionButtonDefaults.containerColor) else off.copy(alpha = 0.38f),
                 )
             }
         },
@@ -236,6 +247,7 @@ private fun LibraryActions(model: AppModel) {
 private fun SelectionBar(model: AppModel, selecting: LibrarySelecting.On) {
     val count = selecting.stacks.size
     TopAppBar(
+        windowInsets = TopBarInsets,
         title = { Text(pluralStringResource(R.plurals.library_selected, count, count)) },
         navigationIcon = {
             IconButton(onClick = { model.library.setSelecting(LibrarySelecting.Off) }) {
@@ -260,6 +272,7 @@ private fun SearchBar(model: AppModel, query: String) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     TopAppBar(
+        windowInsets = TopBarInsets,
         title = {
             TextField(
                 value = query,

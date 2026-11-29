@@ -2,6 +2,7 @@ package com.deptheos.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,9 +75,6 @@ import com.deptheos.app.model.toggleIncluded
 import java.io.File
 import uniffi.deptheos_ffi.ListRow
 import uniffi.deptheos_ffi.Source
-
-/** Excluded and missing frames: the warning color of the iOS list. */
-private val Warning = Color(0xFFFF9F0A)
 
 /**
  * The working version's frames, in stacking order, under a head with how
@@ -143,18 +140,26 @@ private fun StorageBadge(model: AppModel) {
     val away = model.frames.offlinePlace?.takeIf { model.frames.unavailable.isNotEmpty() }
     val place = away ?: model.frames.framesPlace ?: return
     val label = if (away != null) notConnected(away) else onPlace(place)
-    AssistChip(
-        onClick = {},
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
+    // A label, not a button: it does nothing when tapped.
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = Color.Transparent,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(
                 painterResource(if (away != null) R.drawable.ic_warning else R.drawable.ic_sd_card),
                 contentDescription = null,
                 Modifier.size(18.dp),
-                tint = if (away != null) Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (away != null) WarningColor else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },
-    )
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 @Composable
@@ -326,7 +331,7 @@ private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
 
 @Composable
 private fun StateLine(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = Warning)
+    Text(text, style = MaterialTheme.typography.bodySmall, color = WarningColor)
 }
 
 /** The frame's thumbnail, or a placeholder until it loads. */
@@ -388,7 +393,7 @@ private fun ReadingRow() {
 private fun MissingBanner(model: AppModel, count: Int, locate: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = Warning)
+            Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = WarningColor)
             Text(pluralStringResource(R.plurals.frames_missing, count, count), Modifier.padding(start = 8.dp))
         }
         model.frames.firstMissingFolder?.let { folder ->

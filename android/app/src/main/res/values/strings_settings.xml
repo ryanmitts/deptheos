@@ -98,6 +98,8 @@
     <string name="about_source">Source Code</string>
     <!-- About Deptheos: the link to the privacy policy on the website. -->
     <string name="about_privacy">Privacy Policy</string>
+    <!-- An alert's text when About's Source Code or Privacy Policy is tapped and no app on the phone can open a web page. -->
+    <string name="about_no_browser">No app on this phone can open web pages. Install a browser to follow this link.</string>
     <!-- Shown in place of the license or the notices when the app's copy of the file is missing. %1$s: the file's name, such as LICENSE.md. -->
     <string name="about_missing">This copy of Deptheos is missing \"%1$s\". Reinstall Deptheos to read it.</string>
 

@@ -100,8 +100,10 @@ fun RecentlyDeletedScreen(model: AppModel) {
         library.setDeletedList(if (ids.isEmpty()) DeletedList.Browsing else DeletedList.Selecting(now.ids intersect ids))
     }
     Scaffold(
+        contentWindowInsets = ScreenInsets,
         topBar = {
             TopAppBar(
+                windowInsets = TopBarInsets,
                 title = { Text(stringResource(R.string.recently_deleted)) },
                 navigationIcon = {
                     IconButton(onClick = leave) {

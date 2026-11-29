@@ -1,5 +1,6 @@
 package com.deptheos.app.settings
 
+import android.content.ActivityNotFoundException
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import com.deptheos.app.BuildConfig
 import com.deptheos.app.R
 import com.deptheos.app.engine.Blocking
+import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.ErrorMessage
 
 /** The repository's files, bundled as assets by the app's build (`licenses` in android/app/build.gradle.kts). */
 internal const val LICENSE_FILE = "LICENSE.md"
@@ -33,8 +36,19 @@ internal const val NOTICES_FILE = "THIRD_PARTY_NOTICES.txt"
 
 /** About Deptheos: version, license, third-party notices and source. */
 @Composable
-internal fun AboutPage(navigation: SettingsNavigation) {
+internal fun AboutPage(model: AppModel, navigation: SettingsNavigation) {
     val links = LocalUriHandler.current
+    val noBrowser = stringResource(R.string.about_no_browser)
+    // With no browser to open it, the link says so instead of ending the app.
+    fun open(uri: String) {
+        try {
+            links.openUri(uri)
+        } catch (e: ActivityNotFoundException) {
+            model.error = ErrorMessage(null, noBrowser)
+        } catch (e: IllegalArgumentException) {
+            model.error = ErrorMessage(null, noBrowser)
+        }
+    }
     SettingsColumn {
         ValueRow(
             stringResource(R.string.about_version),
@@ -52,11 +66,11 @@ internal fun AboutPage(navigation: SettingsNavigation) {
         )
         ListItem(
             headlineContent = { Text(stringResource(R.string.about_source)) },
-            modifier = Modifier.clickable { links.openUri("https://github.com/ryanmitts/deptheos") },
+            modifier = Modifier.clickable { open("https://github.com/ryanmitts/deptheos") },
         )
         ListItem(
             headlineContent = { Text(stringResource(R.string.about_privacy)) },
-            modifier = Modifier.clickable { links.openUri("https://deptheos.com/privacy/") },
+            modifier = Modifier.clickable { open("https://deptheos.com/privacy/") },
         )
     }
 }

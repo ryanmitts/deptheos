@@ -42,6 +42,7 @@ import com.deptheos.app.model.TreeBookmark
 import com.deptheos.app.model.lease
 import com.deptheos.app.model.releaseGrant
 import com.deptheos.app.model.sizeText
+import com.deptheos.app.ui.WarningColor
 import java.io.File
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.Reach
@@ -227,7 +228,7 @@ private fun FolderRow(model: AppModel, folder: KeptFolder, forget: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val away = folder.reach != Reach.THERE
     ListItem(
-        supportingContent = { Text(line(model, folder), color = if (away) Color(0xFFFF9F0A) else Color.Unspecified) },
+        supportingContent = { Text(line(model, folder), color = if (away) WarningColor else Color.Unspecified) },
         leadingContent = {
             Icon(
                 painterResource(if (folder.place != null) R.drawable.ic_sd_card else R.drawable.ic_folder),

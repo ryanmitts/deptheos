@@ -71,7 +71,7 @@ graph TD
 
 The UI thread never blocks (ADR-143). A run gets its own `stack` thread
 (`work::thread("stack")` in `crates/deptheos_gpui/src/stacking.rs`; the phones'
-`on_thread` in `crates/deptheos_ffi/src/engine.rs`), which calls
+`on_thread` in `crates/deptheos_ffi/src/request.rs`), which calls
 `Engine::stack`. Frames load ahead of the GPU on prefetch threads
 (`FramePrefetcher`, `crates/deptheos_core/src/io/prefetch.rs`), so reading
 and decoding overlap alignment and accumulation. The finished stack is

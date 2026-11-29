@@ -8,7 +8,7 @@ import Dispatch
 /// for Adjust's copies to be made again (ADR-153).
 ///
 /// The one global queue besides the bookmark resolver's
-/// (`ios/build-xcframework.sh` allows exactly these): it only asks the
+/// (`script/check-phone-rules.sh` allows exactly these): it only asks the
 /// engine's holders to let go, waiting on nothing.
 nonisolated final class MemoryPressure: Sendable {
     private let source: any DispatchSourceMemoryPressure

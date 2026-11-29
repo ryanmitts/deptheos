@@ -68,10 +68,12 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (choice in cropAspects()) {
+                // A ratio shows the way it is turned now.
+                val turned = aspect == cropAspectTurned(choice)
                 FilterChip(
-                    selected = aspect == choice || aspect == cropAspectTurned(choice),
+                    selected = aspect == choice || turned,
                     onClick = { pick(choice) },
-                    label = { Text(name(choice)) },
+                    label = { Text(name(if (turned) aspect else choice)) },
                     enabled = enabled,
                 )
             }

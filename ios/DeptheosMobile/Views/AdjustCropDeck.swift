@@ -16,9 +16,11 @@ struct AdjustCropDeck: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(cropAspects(), id: \.self) { choice in
-                        Button(Self.name(choice)) { pick(choice, reframe: reframe) }
+                        // A ratio shows the way it is turned now.
+                        let turned = aspect == cropAspectTurned(aspect: choice)
+                        Button(Self.name(turned ? aspect : choice)) { pick(choice, reframe: reframe) }
                             .buttonStyle(.bordered)
-                            .tint(aspect == choice || aspect == cropAspectTurned(aspect: choice) ? .accentFill : .secondary)
+                            .tint(aspect == choice || turned ? .accentFill : .secondary)
                             .controlSize(.small)
                     }
                     if cropAspectSwaps(aspect: aspect) {

@@ -19,6 +19,8 @@ android {
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
+    // The NDK the engine is built with (android/build-engine.sh).
+    ndkVersion = providers.gradleProperty("deptheos.ndk").get()
 
     defaultConfig {
         applicationId = "com.deptheos.app"

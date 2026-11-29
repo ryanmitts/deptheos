@@ -8,8 +8,8 @@
 #   PROFILE=dev android/build-engine.sh       # faster to build, no LTO
 #   ABIS="arm64-v8a x86_64" android/build-engine.sh  # and the emulator's
 #
-# Needs the NDK (Android Studio's SDK Manager), cargo-ndk and the Rust
-# targets:
+# Needs the NDK android/gradle.properties names (Android Studio's SDK
+# Manager), cargo-ndk and the Rust targets:
 #   rustup target add aarch64-linux-android x86_64-linux-android
 #   cargo install cargo-ndk
 set -euo pipefail
@@ -22,17 +22,18 @@ ABIS="${ABIS:-arm64-v8a}"
 # The app's minSdk: the native libraries are compiled for it too.
 API_LEVEL=33
 
-# The NDK: ANDROID_NDK_HOME, else the newest under the SDK.
+# The NDK, pinned by deptheos.ndk in android/gradle.properties, which the
+# app's build uses too: the 16 KB page alignment Play requires is its
+# linker's. ANDROID_NDK_HOME may name it elsewhere.
+NDK_VERSION=$(sed -n 's/^deptheos\.ndk=//p' "$ROOT/android/gradle.properties")
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-if [ -z "${ANDROID_NDK_HOME:-}" ]; then
-    ndk=$(ls -d "$SDK"/ndk/*/ 2>/dev/null | sort -V | tail -1)
-    if [ -z "$ndk" ]; then
-        echo "error: no NDK under $SDK/ndk; install one with Android Studio's SDK Manager" >&2
-        exit 1
-    fi
-    export ANDROID_NDK_HOME="${ndk%/}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$SDK/ndk/$NDK_VERSION}"
+found=$(sed -n 's/^Pkg\.Revision *= *//p' "$ANDROID_NDK_HOME/source.properties" 2>/dev/null || true)
+if [ "$found" != "$NDK_VERSION" ]; then
+    echo "error: the NDK at $ANDROID_NDK_HOME is ${found:-missing}, not $NDK_VERSION; install it with Android Studio's SDK Manager (Show Package Details)" >&2
+    exit 1
 fi
-echo "==> NDK $ANDROID_NDK_HOME"
+echo "==> NDK $NDK_VERSION"
 
 cd "$ROOT"
 
@@ -45,8 +46,18 @@ cargo ndk "${args[@]}" -P "$API_LEVEL" -o "$APP/jniLibs" \
     build --profile "$PROFILE" -p deptheos_ffi --lib
 # The copies lose their debug info (a dev build's is most of its size); the
 # target folder keeps it, for symbolizing a crash.
-strip="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1)/llvm-strip"
-find "$APP/jniLibs" -name '*.so' -exec "$strip" --strip-debug {} +
+bin="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1)"
+find "$APP/jniLibs" -name '*.so' -exec "$bin/llvm-strip" --strip-debug {} +
+
+# Play refuses a library whose LOAD segments aren't aligned to 16 KB pages.
+for so in "$APP"/jniLibs/*/*.so; do
+    for align in $("$bin/llvm-readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }'); do
+        if (( align < 16384 )); then
+            echo "error: $so has a LOAD segment aligned to $align, under 16 KB" >&2
+            exit 1
+        fi
+    done
+done
 
 # The bindings come from the unstripped library's metadata. They replace the
 # folder only when they changed, so Gradle doesn't recompile the same

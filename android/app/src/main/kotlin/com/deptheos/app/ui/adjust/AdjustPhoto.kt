@@ -4,16 +4,24 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.model.AdjustModel
 import com.deptheos.app.model.AdjustOverlay
@@ -24,6 +32,7 @@ import com.deptheos.app.ui.viewer.PanePicture
 import com.deptheos.app.ui.viewer.PictureDrag
 import com.deptheos.app.ui.viewer.Placement
 import com.deptheos.app.ui.viewer.TiledPicture
+import kotlin.math.roundToInt
 import uniffi.deptheos_ffi.CropArea
 import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.CropHandle
@@ -56,20 +65,44 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
     val marks = remember { CropMarks() }
     val density = LocalDensity.current.density
     val title = model.adjustTitle
-    TiledPicture(
-        picture,
-        model.viewerZoom,
-        modifier.semantics { contentDescription = title },
-        fitsNewPicture = false,
-        onImageTap = if (adjust.eyedropping && !holding) ({ at -> adjust.eyedrop(at.x, at.y, picture.size) }) else null,
-        window = window,
-        drawOver = { canvas, placement ->
-            overlay?.let { drawOverlay(canvas, it, placement) }
-            crop?.let { marks.draw(canvas, it.area, placement, picture, density) }
-        },
-        drag = drag.takeIf { crop != null },
-        onView = { placement, size -> adjust.viewChanged(placement, size.width, size.height, window, picture.size) },
-    )
+    var placed by remember { mutableStateOf<Placement?>(null) }
+    Box(modifier) {
+        TiledPicture(
+            picture,
+            model.viewerZoom,
+            Modifier.fillMaxSize().semantics { contentDescription = title },
+            fitsNewPicture = false,
+            onImageTap = if (adjust.eyedropping && !holding) ({ at -> adjust.eyedrop(at.x, at.y, picture.size) }) else null,
+            window = window,
+            drawOver = { canvas, placement ->
+                overlay?.let { drawOverlay(canvas, it, placement) }
+                crop?.let { marks.draw(canvas, it.area, placement, picture, density) }
+            },
+            drag = drag.takeIf { crop != null },
+            onView = { placement, size ->
+                placed = placement
+                adjust.viewChanged(placement, size.width, size.height, window, picture.size)
+            },
+        )
+        val at = placed
+        if (crop != null && at != null) CropEdgeHandles(crop.area, at)
+    }
+}
+
+/** The handles on the crop's left and right sides, kept from the system's back gesture where they meet the screen's edge. */
+@Composable
+private fun CropEdgeHandles(area: CropArea, at: Placement) {
+    val reach = with(LocalDensity.current) { HANDLE_REACH.roundToPx() }
+    for (x in listOf(area.left, area.right)) {
+        for (y in listOf(area.top, (area.top + area.bottom) / 2, area.bottom)) {
+            Box(
+                Modifier
+                    .offset { IntOffset((at.left + x.toFloat() * at.scale).roundToInt() - reach, (at.top + y.toFloat() * at.scale).roundToInt() - reach) }
+                    .size(HANDLE_REACH * 2)
+                    .systemGestureExclusion(),
+            )
+        }
+    }
 }
 
 /** What the crop tool on `picture` is worked out from, if the picture is the uncropped one for it. */

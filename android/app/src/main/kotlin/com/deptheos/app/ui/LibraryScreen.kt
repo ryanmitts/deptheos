@@ -673,15 +673,16 @@ private fun EmptyLibrary(model: AppModel) = BoxWithConstraints(Modifier.fillMaxS
     }
 }
 
-/** After a delete: the engine's "Bee #2 moved to Recently Deleted." with Undo, here and in Renders. */
+/** After a delete: the engine's "Bee #2 moved to Recently Deleted." with Undo, here and in Renders; it slides in from `edge`. */
 @Composable
-internal fun DeletedNotice(model: AppModel, modifier: Modifier = Modifier) {
+internal fun DeletedNotice(model: AppModel, modifier: Modifier = Modifier, edge: Alignment.Vertical = Alignment.Bottom) {
     val offer = model.deleteUndo.offer
+    val from = if (edge == Alignment.Top) -1 else 1
     AnimatedVisibility(
         visible = offer != null,
         modifier = modifier,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        enter = slideInVertically { it * from } + fadeIn(),
+        exit = slideOutVertically { it * from } + fadeOut(),
     ) {
         // Kept through its exit.
         var last by remember { mutableStateOf(offer) }

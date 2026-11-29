@@ -68,7 +68,8 @@ import uniffi.deptheos_ffi.Words
  * changes"). A tap shows that render, nothing else, the sheet dropping
  * low; the one shown has the ring, and one on its way shows progress. A
  * long press or the row's button opens its menu. The notice after a
- * delete, with Undo, is at the foot (ADR-140, ADR-142).
+ * delete, with Undo, is at the head, since the sheet's foot is off screen
+ * at its low height (ADR-140, ADR-142).
  */
 @Composable
 fun RendersList(model: AppModel) {
@@ -98,7 +99,7 @@ fun RendersList(model: AppModel) {
                 }
             }
         }
-        DeletedNotice(model, Modifier.align(Alignment.BottomCenter))
+        DeletedNotice(model, Modifier.align(Alignment.TopCenter), edge = Alignment.Top)
     }
 }
 

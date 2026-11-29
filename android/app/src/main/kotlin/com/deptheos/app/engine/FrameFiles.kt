@@ -76,9 +76,10 @@ object FrameFiles {
 
     /** The engine's opener: a mirror's link through its document, every other path left to it. */
     private object Opener : FrameOpener {
+        // Nothing may throw out of here: the bridge's method returns no error.
         override fun openToRead(path: String): FrameOpening {
-            if (document(path) == null) return FrameOpening.NotMine
             return try {
+                if (document(path) == null) return FrameOpening.NotMine
                 FrameOpening.Opened(open(path).detachFd())
             } catch (e: FileNotFoundException) {
                 FrameOpening.Missing

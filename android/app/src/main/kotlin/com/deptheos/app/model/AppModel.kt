@@ -7,6 +7,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.deptheos.app.R
 import com.deptheos.app.camera.CameraPreferences
 import com.deptheos.app.engine.AndroidFrameDecoder
@@ -211,6 +214,9 @@ class AppModel(internal val context: Context) {
                 releaseUnusedGrants(engine)
                 setEngineState(EngineState.Ready(engine, engine.words()))
                 adjust.start(engine)
+                ProcessLifecycleOwner.get().lifecycle.addObserver(
+                    LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) leftForeground(engine) },
+                )
                 // Lasting: a launch the app leaves at once still reads its list.
                 val saved = Request.lasting().ask { engine.readWorking(it) }
                 setWorking(saved)
@@ -224,6 +230,25 @@ class AppModel(internal val context: Context) {
             } catch (e: Exception) {
                 appLog.error { "the engine didn't start: ${e.message}" }
                 setEngineState(EngineState.Failed(message(e)))
+            }
+        }
+    }
+
+    /**
+     * To the background, where the process may be ended: the paint saved,
+     * then every Library write sent is awaited on disk, never canceled.
+     */
+    private fun leftForeground(engine: Engine) {
+        launch {
+            withContext(NonCancellable) {
+                paint.saveLeaving()
+                val written = try {
+                    engine.written(WRITTEN_TIMEOUT_MS)
+                } catch (e: Exception) {
+                    appLog.error { "leaving: the Library's writes couldn't be awaited: ${e.message}" }
+                    true
+                }
+                if (!written) appLog.error { "leaving: the Library's writes didn't finish in time" }
             }
         }
     }
@@ -447,6 +472,8 @@ class AppModel(internal val context: Context) {
     companion object {
         /** Longest side of the live map. */
         const val LIVE_SIDE: UInt = 1024u
+        /** How long going to the background waits for the Library's writes. */
+        private const val WRITTEN_TIMEOUT_MS: UInt = 20_000u
 
         /** The engine's defaults, Pyramid chosen; LibRaw for camera RAW (ADR-131). */
         fun defaultSettings(): StackSettings {

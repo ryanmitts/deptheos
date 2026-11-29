@@ -6,17 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.ProcessLifecycleOwner
 import com.deptheos.app.ui.viewer.PanePicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import uniffi.deptheos_ffi.Brush
 import uniffi.deptheos_ffi.BrushRanges
 import uniffi.deptheos_ffi.DisplayImage
@@ -209,10 +204,6 @@ class PaintModel(private val app: AppModel) {
         val made = engine.paintSession(Observer(reports), app.displaySide)
         session = made
         app.launch { for (report in reports) take(report) }
-        // Going to the background writes the paint and closes its files (ADR-148).
-        ProcessLifecycleOwner.get().lifecycle.addObserver(
-            LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) saveInBackground() },
-        )
         paintLog.debug { "paint session started" }
         return made
     }
@@ -649,22 +640,18 @@ class PaintModel(private val app: AppModel) {
         return session.export(request, result, renderId, directory, name, format, preferences)
     }
 
-    /** To the background: unsaved paint written and its files closed, never canceled. */
-    private fun saveInBackground() {
+    /** To the background (`AppModel.leftForeground`): unsaved paint written and its files closed (ADR-148). */
+    internal suspend fun saveLeaving() {
         val session = session ?: return
-        app.launch {
-            withContext(NonCancellable) {
-                val saved = try {
-                    session.save(SAVE_TIMEOUT_MS)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    paintLog.error { "the paint wasn't saved: ${e.message}" }
-                    false
-                }
-                if (!saved) paintLog.error { "leaving: the retouching isn't all saved" }
-            }
+        val saved = try {
+            session.save(SAVE_TIMEOUT_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            paintLog.error { "the paint wasn't saved: ${e.message}" }
+            false
         }
+        if (!saved) paintLog.error { "leaving: the retouching isn't all saved" }
     }
 
     private companion object {

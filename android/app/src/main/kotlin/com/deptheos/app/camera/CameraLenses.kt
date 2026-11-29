@@ -160,6 +160,9 @@ class CameraUnit(
 
 /** The back cameras, in order of magnification, and the one to use. */
 object CameraLenses {
+    /** How many numeric ids are tried past the system's list. */
+    private const val UNLISTED_IDS = 16
+
     /** Every back camera that can be bound alone; the main first among those of equal field. */
     fun discover(manager: CameraManager): List<CameraUnit> {
         val ids = try {
@@ -168,7 +171,17 @@ object CameraLenses {
             log.error { "cameras not listed: ${e.message}" }
             return emptyList()
         }
-        val back = ids.mapNotNull { id ->
+        // Some phones list only the main camera yet open the others by id; numeric ids past the list are tried too.
+        val unlisted = (0 until UNLISTED_IDS).map { "$it" }.filter { it !in ids }.filter { id ->
+            try {
+                manager.getCameraCharacteristics(id)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+        if (unlisted.isNotEmpty()) log.info { "cameras opened past the list: ${unlisted.joinToString()}" }
+        val back = (ids + unlisted).mapNotNull { id ->
             val c = characteristics(manager, id) ?: return@mapNotNull null
             if (c[CameraCharacteristics.LENS_FACING] != CameraMetadata.LENS_FACING_BACK) null else id to c
         }

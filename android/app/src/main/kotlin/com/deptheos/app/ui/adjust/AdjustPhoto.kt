@@ -128,13 +128,14 @@ private fun drawOverlay(canvas: Canvas, overlay: AdjustOverlay, placement: Place
 
 private val overlayPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-/** The crop drawn on the picture, as iOS's `CropMarkView`: dimmed outside, its edge, an L at each corner and a bar at each side. */
+/** The crop drawn on the picture, as iOS's `CropMarkView`: dimmed outside, its edge, its thirds, an L at each corner and a bar at each side. */
 private class CropMarks {
     private val dim = Paint().apply { color = android.graphics.Color.argb(140, 0, 0, 0) }
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = android.graphics.Color.argb(230, 255, 255, 255)
     }
+    private val thirds = Paint().apply { color = android.graphics.Color.argb(89, 255, 255, 255) }
     private val handles = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = android.graphics.Color.WHITE
@@ -152,6 +153,12 @@ private class CropMarks {
         path.addRect(whole, Path.Direction.CW)
         path.addRect(rect, Path.Direction.CW)
         canvas.drawPath(path, dim)
+        for (k in listOf(1f / 3, 2f / 3)) {
+            val gx = rect.left + rect.width() * k
+            val gy = rect.top + rect.height() * k
+            canvas.drawRect(gx, rect.top, gx + density, rect.bottom, thirds)
+            canvas.drawRect(rect.left, gy, rect.right, gy + density, thirds)
+        }
         border.strokeWidth = density
         canvas.drawRect(rect, border)
         // 18 dp, at most a third of a side.

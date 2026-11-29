@@ -40,11 +40,13 @@ struct CameraView: View {
     @AppStorage("BurstFramesPerSecond") var framesPerSecond = 10
     static let rates = [5, 10, 15, 0]
     /// The most frames a second a sweep takes while it is stacked as it is
-    /// shot: a RAW frame takes about 170 ms to stack, a HEIC about 80.
-    static func liveRate(_ format: PhotoFormat) -> Int {
-        switch format {
-        case .raw: 5
-        case .heic: 10
+    /// shot: at 12 MP a RAW frame takes about 170 ms to stack and a HEIC
+    /// about 80, and a 48 MP HEIC has four times the pixels.
+    static func liveRate(_ format: PhotoFormat, _ resolution: PhotoResolution) -> Int {
+        switch (format, resolution) {
+        case (.raw, _): 5
+        case (.heic, .twelve): 10
+        case (.heic, .fortyEight): 2
         }
     }
     @AppStorage("CameraMode") var mode = CaptureMode.sweep

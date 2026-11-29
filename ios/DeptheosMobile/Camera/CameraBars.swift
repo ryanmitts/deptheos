@@ -462,7 +462,7 @@ extension CameraView {
                     selection: Binding(get: { sweepRate ?? 0 }, set: { framesPerSecond = $0 })
                 ) {
                     // Only the rates a sweep can take as it is set now.
-                    ForEach(Self.rates.filter { rate in liveSweepRate.map { rate > 0 && rate <= $0 } ?? true }, id: \.self) { rate in
+                    ForEach(offeredRates, id: \.self) { rate in
                         Text(Self.rateLabel(rate)).tag(rate)
                     }
                 }
@@ -518,7 +518,15 @@ extension CameraView {
     /// The most frames a second a sweep takes as it is set now, while it
     /// would be stacked as it is shot (`liveRate`); `nil` otherwise.
     var liveSweepRate: Int? {
-        liveStackOn && liveStackOffered ? Self.liveRate(shownFormat) : nil
+        liveStackOn && liveStackOffered ? Self.liveRate(shownFormat, shownResolution) : nil
+    }
+
+    /// The Burst Rate menu's rates: those a sweep can take as it is set
+    /// now, or the one it is held to when that is under them all.
+    private var offeredRates: [Int] {
+        guard let most = liveSweepRate else { return Self.rates }
+        let within = Self.rates.filter { $0 > 0 && $0 <= most }
+        return within.isEmpty ? [most] : within
     }
 
     /// Frames a second a sweep takes as it is set now: the rate chosen,
@@ -529,9 +537,9 @@ extension CameraView {
         return min(chosen ?? most, most)
     }
 
-    /// A burst can be stacked as it is shot: 12 MP frames, with Pyramid.
+    /// A burst can be stacked as it is shot: with Pyramid.
     var liveStackOffered: Bool {
-        algorithm == .pyramid && shownResolution == .twelve
+        algorithm == .pyramid
     }
 
     /// "Pyramid", or "Pyramid, live" while a burst is stacked as it is shot.

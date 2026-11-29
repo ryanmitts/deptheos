@@ -16,7 +16,8 @@ A stack run reads its whole list first: it plans memory and read-ahead from it, 
 
 ### The live stack
 
-- **Pyramid only, behind a camera switch.** Live Stack is offered for 12 MP frames with Pyramid chosen, and is off by default.
+- **Pyramid only, behind a camera switch.** Live Stack is offered with Pyramid chosen, and is off by default.
+- **A sweep is held to the rate its frames stack at.** With Live Stack on, a sweep takes at most 5 frames a second in RAW, 10 in 12 MP HEIC and 2 in 48 MP HEIC, and the Burst Rate menu offers only those. A bracket's steps come slower than its frames stack.
 - **The live result is the render.** When the burst ends, the stack is saved as the new stack's first render and the viewer opens on it. No second stack runs.
 - **Frames go to disk first.** The camera writes each frame as before and pushes its path to a `LiveFeed`; the stack reads the file. A sweep that outruns the stack queues paths, not pixels, and the stack catches up after the shutter is let go.
 - **The order shot, never reversed.** The first frame is the reference. A burst whose magnification grows has its later frames scaled down to the first.
@@ -50,7 +51,8 @@ The frames would decode twice (once for the stack, once from disk for anything l
 ## Consequences
 
 - A live stack holds Pyramid's GPU memory beside the running camera, and is refused before its first frame if that doesn't fit (ADR-111).
-- A sweep's stack lags its shutter; the camera shows how many frames are stacked of those shot.
+- A sweep stacked as it is shot is slower than one stacked after; on a slower phone its stack still lags, and the camera shows how many frames are stacked of those shot.
+- A 48 MP stack holds four times a 12 MP one's memory; where that doesn't fit, the burst is stacked after.
 - Depth Map and Wavelet bursts are stacked after the burst, as before.
 
 ## Code

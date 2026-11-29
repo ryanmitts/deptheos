@@ -571,21 +571,26 @@ private fun CameraController.landed(burst: Burst, id: Long, image: Image, result
                 Blocking.run {
                     val part = File(file.parentFile, ".${file.name}.part")
                     try {
-                        part.outputStream().use { out ->
-                            if (bytes != null) {
-                                out.write(bytes)
-                            } else {
-                                val characteristics = chosen?.characteristics ?: throw IOException("no camera")
-                                DngCreator(characteristics, dngResult ?: throw IOException("no result")).use {
-                                    it.setOrientation(orientation)
-                                    it.writeImage(out, image)
+                        try {
+                            part.outputStream().use { out ->
+                                if (bytes != null) {
+                                    out.write(bytes)
+                                } else {
+                                    val characteristics = chosen?.characteristics ?: throw IOException("no camera")
+                                    DngCreator(characteristics, dngResult ?: throw IOException("no result")).use {
+                                        it.setOrientation(orientation)
+                                        it.writeImage(out, image)
+                                    }
                                 }
                             }
+                        } finally {
+                            if (raw) image.close()
                         }
-                    } finally {
-                        if (raw) image.close()
+                        if (!part.renameTo(file)) throw IOException("the frame couldn't be named")
+                    } catch (e: Exception) {
+                        part.delete()
+                        throw e
                     }
-                    if (!part.renameTo(file)) throw IOException("the frame couldn't be named")
                     try {
                         storage.getAllocatableBytes(storage.getUuidForPath(filesDir))
                     } catch (e: IOException) {

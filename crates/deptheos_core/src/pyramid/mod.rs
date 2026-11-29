@@ -188,6 +188,10 @@ struct AccumResources {
     accumulate_sum_bg: wgpu::BindGroup,
     normalize_coarsest_bg: wgpu::BindGroup,
     laplacian_add_bgs: Vec<wgpu::BindGroup>,
+    /// Each level's soft-WTA sums and the finish step, for a collapse into
+    /// a texture of its own ([`PyramidStacker::collapse_small`]).
+    sums: Vec<wgpu::Buffer>,
+    finish: FinishBuffers,
 }
 
 impl AccumResources {
@@ -445,6 +449,85 @@ impl PyramidStacker {
 
         self.ctx.submit(encoder);
         Ok(&accum.scratch_gaussian[0])
+    }
+
+    /// The stack so far, small: the pyramid collapsed only down to its
+    /// finest level no longer than `max_side` (the one above the coarsest
+    /// at least), finished as the result is, in a texture of its own
+    /// (rgba32float). It costs what that level's pixels do, so it can
+    /// follow every frame; the stacker stays accumulating.
+    pub fn collapse_small(&self, max_side: u32) -> Result<Texture> {
+        if self.intake.frames.stacked_count() == 0 {
+            return Err(CoreError::NoFrames);
+        }
+        let State::Accumulating(accum) = &self.state else {
+            return Err(CoreError::InvalidState(
+                "collapse_small() requires Accumulating state".into(),
+            ));
+        };
+        let last = accum.levels() - 1;
+        let fits = |level: &usize| {
+            let size = accum.scratch_gaussian[*level].size();
+            size.width.max(size.height) <= max_side
+        };
+        let level = (0..last).find(fits).unwrap_or(last - 1);
+        let size = accum.scratch_gaussian[level].size();
+        let small = self.ctx.create_texture(
+            size.width,
+            size.height,
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            "pyramid_small",
+        );
+        let coarse = accum.scratch_gaussian[level + 1].create_view(&Default::default());
+        let out = small.create_view(&Default::default());
+        let finishing = create_bind_group(
+            &self.ctx.device,
+            &self.pipelines.laplacian_add,
+            0,
+            "laplacian_add_small",
+            &[
+                accum.sums[level].as_entire_binding(),
+                tex(&coarse),
+                tex(&out),
+                accum.finish.for_level(0).as_entire_binding(),
+            ],
+        );
+
+        let mut encoder = self.ctx.encoder("pyramid_collapse_small");
+        let coarse_size = accum.scratch_gaussian[last].size();
+        dispatch_compute(
+            &mut encoder,
+            &self.pipelines.normalize,
+            &accum.normalize_coarsest_bg,
+            "normalize_coarsest",
+            coarse_size.width,
+            coarse_size.height,
+        );
+        // The levels between pass through, as in `collapse`.
+        for between in (level + 1..last).rev() {
+            let fine_size = accum.scratch_gaussian[between].size();
+            dispatch_compute(
+                &mut encoder,
+                &self.pipelines.laplacian_add,
+                &accum.laplacian_add_bgs[between],
+                "laplacian_add",
+                fine_size.width,
+                fine_size.height,
+            );
+        }
+        dispatch_compute(
+            &mut encoder,
+            &self.pipelines.laplacian_add,
+            &finishing,
+            "laplacian_add_small",
+            size.width,
+            size.height,
+        );
+        self.ctx.submit(encoder);
+        Ok(small)
     }
 
     /// [`Self::collapse`], then Finalized, keeping only the result and the
@@ -744,6 +827,8 @@ impl PyramidStacker {
             accumulate_sum_bg,
             normalize_coarsest_bg,
             laplacian_add_bgs,
+            sums: best_rgb_pyramid,
+            finish,
         }
     }
 

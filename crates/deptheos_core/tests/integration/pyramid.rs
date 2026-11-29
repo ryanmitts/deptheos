@@ -539,6 +539,60 @@ fn a_stack_ended_early_is_the_stack_of_the_frames_taken() {
     }
 }
 
+/// The small collapse at full size is the collapse; smaller, it is that
+/// pyramid level of it, close to the collapse averaged down, and the stack
+/// goes on after.
+#[test]
+fn the_small_collapse_is_the_stack_so_far_at_a_coarser_level() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let (frames, transforms) = banded_frames(3);
+    let read = |t: &wgpu::Texture| -> Vec<f32> {
+        bytemuck::cast_slice(&download_texture(&ctx, t).unwrap()).to_vec()
+    };
+    let mut stacker = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), srgb(3));
+    assert!(stacker.collapse_small(64).is_err(), "nothing before a frame");
+    for i in 0..2 {
+        stacker.accumulate(&frames[i], Some(&transforms[i])).unwrap();
+    }
+    let full = read(stacker.collapse().unwrap());
+    let (width, height) = (frames[0].width() as usize, frames[0].height() as usize);
+    let whole = stacker.collapse_small(u32::MAX).unwrap();
+    assert_eq!((whole.width() as usize, whole.height() as usize), (width, height));
+    assert!(read(&whole) == full, "at full size it is the collapse");
+
+    let small = stacker.collapse_small(width.max(height) as u32 / 4).unwrap();
+    let (w, h) = (small.width() as usize, small.height() as usize);
+    assert_eq!((w, h), (width.div_ceil(4), height.div_ceil(4)));
+    let small = read(&small);
+    // Block means, where the levels' Gaussian and a plain average agree.
+    let block_mean = |pixels: &[f32], width: usize, side: usize, bx: usize, by: usize| {
+        let mut sum = 0.0f64;
+        for y in by * side..(by + 1) * side {
+            for x in bx * side..(bx + 1) * side {
+                sum +=
+                    pixels[(y * width + x) * 4..][..3].iter().map(|&v| f64::from(v)).sum::<f64>();
+            }
+        }
+        sum / (side * side * 3) as f64
+    };
+    for by in 0..height / 64 {
+        for bx in 0..width / 64 {
+            let (coarse, fine) =
+                (block_mean(&small, w, 16, bx, by), block_mean(&full, width, 64, bx, by));
+            assert!((coarse - fine).abs() < 0.02, "block {bx}, {by}: {coarse} against {fine}");
+        }
+    }
+
+    stacker.accumulate(&frames[2], Some(&transforms[2])).unwrap();
+    stacker.finalize().unwrap();
+    let mut plain = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), srgb(3));
+    for i in 0..3 {
+        plain.accumulate(&frames[i], Some(&transforms[i])).unwrap();
+    }
+    plain.finalize().unwrap();
+    assert!(read(stacker.result_texture().unwrap()) == read(plain.result_texture().unwrap()));
+}
+
 /// A left-out frame drops out of the stack completely: two frames with an
 /// empty slot between them give a plain two-frame stack's result.
 #[test]

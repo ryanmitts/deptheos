@@ -26,6 +26,7 @@ pub use deptheos_core::dcp::DcpPreference;
 
 mod alignment;
 mod contributions;
+mod live;
 mod progress;
 pub(crate) mod readback;
 mod reading;
@@ -33,6 +34,7 @@ mod stack;
 
 pub use alignment::{AlignSettings, Alignment};
 pub(crate) use contributions::Contributions;
+pub use live::{LiveFeed, LiveStep};
 pub use progress::{Progress, Step};
 
 use readback::{crop_texture, download_planes};

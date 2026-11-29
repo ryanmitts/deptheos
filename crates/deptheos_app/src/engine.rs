@@ -36,8 +36,8 @@ use crate::library::adjustments::RenderAdjustments;
 use crate::library::history::THUMBNAIL_SIDE;
 use crate::lock;
 use crate::runs::session::{
-    CompletedStack, DcpPreference, SaveOptions, SessionEvent, SessionOptions, StackingSession,
-    download_gray, download_rgb, mixed_kinds, render_params_or_identity,
+    CompletedStack, DcpPreference, LiveFeed, LiveStep, SaveOptions, SessionEvent, SessionOptions,
+    StackingSession, download_gray, download_rgb, mixed_kinds, render_params_or_identity,
 };
 use crate::runs::stacker::StackerConfig;
 use crate::words::Words;
@@ -496,6 +496,95 @@ impl Engine {
         Ok(self.presented(output.stack, &saved, display))
     }
 
+    /// Stacks the frames `feed` brings as they are shot, on the calling
+    /// thread, until the feed ends: a pyramid stack of at most `most`
+    /// frames, never reversed (`StackingSession::run_live`). `on_preview`
+    /// gets the stack so far after each frame, `preview_side` on its long
+    /// side, read back on its own thread as [`Self::stack`]'s live map is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn live_stack(
+        &self,
+        feed: &Arc<LiveFeed>,
+        most: u32,
+        config: StackerConfig,
+        options: SessionOptions,
+        adjustments: &Adjustments,
+        preview_side: u32,
+        cancel: &deptheos_core::Cancel,
+        mut on_step: impl FnMut(LiveStep),
+        on_preview: impl Fn(PresentedImage) + Sync,
+    ) -> Result<PresentedStack> {
+        let _stacking = crate::engine::work::stacking();
+        tracing::debug!("live stack: waiting");
+        on_step(LiveStep::Waiting);
+        let first = feed.first(cancel)?;
+        if options.raw_backend.converts(&first) {
+            return Err(Error::InvalidState("a live stack reads its frames as shot".into()));
+        }
+        let session = StackingSession::new(
+            self.gpu.clone(),
+            self.common.clone(),
+            vec![first],
+            config,
+            options,
+            self.words.clone(),
+        )?;
+        self.common.uploader().release_resources();
+        let mailbox = LiveMapMailbox::<LiveShot>::default();
+        let output = std::thread::scope(|scope| {
+            let _close = CloseOnDrop(&mailbox);
+            crate::engine::work::thread("live-preview")
+                .spawn_scoped(scope, || {
+                    while let Some(shot) = mailbox.take() {
+                        let _t = cpu_scope("live preview readback (worker)");
+                        let texture: &wgpu::Texture = match &shot.texture {
+                            LiveTexture::Drawn(texture) => texture,
+                            LiveTexture::Stored(texture) => texture,
+                        };
+                        match self.present(texture, &shot.to) {
+                            Ok(image) => on_preview(image),
+                            Err(e) => tracing::warn!("live preview readback failed: {e}"),
+                        }
+                    }
+                })
+                .map_err(|e| Error::Core(e.into()))?;
+            session.run_live(
+                most,
+                preview_side,
+                feed,
+                &mut on_step,
+                &mut |small, color| {
+                    let _t = cpu_scope("live preview render");
+                    mailbox.offer(match resolve(color, None, display_space()) {
+                        Draw::Rendered(constants) => LiveShot {
+                            texture: LiveTexture::Drawn(
+                                self.color.render(&self.gpu, &small, &constants),
+                            ),
+                            to: ToDisplay::drawn(constants.output()),
+                        },
+                        Draw::Stored { profile, output } => LiveShot {
+                            texture: LiveTexture::Stored(small),
+                            to: conversion(profile, output),
+                        },
+                    });
+                },
+                cancel,
+            )
+        })?;
+        let display = match (output.display, Look::shown(&output.stack, adjustments).resolve()) {
+            (Some(display), Draw::Rendered(constants)) => Some(Colored {
+                texture: display.render(&self.color, &constants),
+                to: ToDisplay::drawn(constants.output()),
+            }),
+            _ => None,
+        };
+        let saved = RenderAdjustments { adjustments: adjustments.clone(), reframe: Reframe::NONE };
+        let presented = self.presented(output.stack, &saved, display);
+        tracing::debug!("live stack: finishing → completed");
+        on_step(LiveStep::Completed);
+        Ok(presented)
+    }
+
     /// A session over `paths`, ready to run; every stack starts here. With
     /// the Adobe backend, frames convert into this engine's cache as the
     /// session reads them, started only after [`StackingSession::new`] has
@@ -758,12 +847,30 @@ fn present_image(image: &DynamicImage, to: &ToDisplay) -> PresentedImage {
     }
 }
 
-/// A single-slot mailbox carrying the newest live map to the readback
-/// thread.
-#[derive(Default)]
-struct LiveMapMailbox {
-    slot: Mutex<Slot>,
+/// A single-slot mailbox carrying the newest live map (or a live stack's
+/// picture so far, a [`LiveShot`]) to the readback thread.
+struct LiveMapMailbox<T = wgpu::Texture> {
+    slot: Mutex<Slot<T>>,
     changed: Condvar,
+}
+
+impl<T> Default for LiveMapMailbox<T> {
+    fn default() -> Self {
+        Self { slot: Mutex::default(), changed: Condvar::new() }
+    }
+}
+
+/// A live stack's picture so far, as far as the GPU takes it.
+struct LiveShot {
+    texture: LiveTexture,
+    to: ToDisplay,
+}
+
+enum LiveTexture {
+    /// A linear stack's, drawn in its reference's color.
+    Drawn(PooledTexture),
+    /// A standard stack's stored values.
+    Stored(wgpu::Texture),
 }
 
 /// What the mailbox holds. Transitions:
@@ -777,17 +884,17 @@ struct LiveMapMailbox {
 ///
 /// Offer and take log at trace, as they run every frame.
 #[derive(Default)]
-enum Slot {
+enum Slot<T> {
     #[default]
     Open,
-    Waiting(wgpu::Texture),
-    Draining(wgpu::Texture),
+    Waiting(T),
+    Draining(T),
     Closed,
 }
 
-impl LiveMapMailbox {
+impl<T> LiveMapMailbox<T> {
     /// Replace whatever is waiting with `map`.
-    fn offer(&self, map: wgpu::Texture) {
+    fn offer(&self, map: T) {
         let mut slot = lock(&self.slot);
         *slot = match std::mem::take(&mut *slot) {
             Slot::Open | Slot::Waiting(_) => Slot::Waiting(map),
@@ -815,7 +922,7 @@ impl LiveMapMailbox {
     }
 
     /// Block for the next map; `None` after `close` with nothing pending.
-    fn take(&self) -> Option<wgpu::Texture> {
+    fn take(&self) -> Option<T> {
         let mut slot = lock(&self.slot);
         loop {
             match std::mem::take(&mut *slot) {
@@ -838,9 +945,9 @@ impl LiveMapMailbox {
     }
 }
 
-struct CloseOnDrop<'a>(&'a LiveMapMailbox);
+struct CloseOnDrop<'a, T = wgpu::Texture>(&'a LiveMapMailbox<T>);
 
-impl Drop for CloseOnDrop<'_> {
+impl<T> Drop for CloseOnDrop<'_, T> {
     fn drop(&mut self) {
         self.0.close();
     }

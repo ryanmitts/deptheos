@@ -71,6 +71,13 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         Self::with_loader(paths, ahead, loader, &run)
     }
 
+    /// One more frame at the end, for a stack fed as its frames are shot;
+    /// its load starts now if the window has room.
+    pub fn push(&mut self, path: PathBuf) {
+        self.paths.push(path);
+        self.top_up();
+    }
+
     fn top_up(&mut self) {
         while self.pending.len() < self.ahead && self.next_spawn < self.paths.len() {
             let path = self.paths[self.next_spawn].clone();

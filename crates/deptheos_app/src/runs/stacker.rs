@@ -292,6 +292,28 @@ impl Stacker {
         }
     }
 
+    /// The stack so far, small (pyramid only,
+    /// `PyramidStacker::collapse_small`), in a texture of its own.
+    pub(crate) fn collapse_small(&self, max_side: u32) -> Result<wgpu::Texture> {
+        match self {
+            Self::Pyramid(s) => s.collapse_small(max_side),
+            _ => Err(deptheos_core::CoreError::InvalidState(
+                "only a pyramid stack has a picture partway through".into(),
+            )),
+        }
+    }
+
+    /// End a stack at the frames it took, fewer than it was made for
+    /// (pyramid only, `PyramidStacker::finalize_taken`).
+    pub(crate) fn finalize_taken(&mut self) -> Result<()> {
+        match self {
+            Self::Pyramid(s) => s.finalize_taken(),
+            _ => Err(deptheos_core::CoreError::InvalidState(
+                "only a pyramid stack ends at the frames it took".into(),
+            )),
+        }
+    }
+
     /// The finalized result texture (rgba32float), if finalization has run.
     pub(crate) fn result_texture(&self) -> Option<&wgpu::Texture> {
         match self {

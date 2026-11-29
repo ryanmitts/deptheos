@@ -44,8 +44,8 @@ pub use fsutil::{check_space, set_aside, write_json_atomic};
 pub use library::history::{Frames, Moves, RenderId, StoreError};
 pub use runs::session::{
     AlignSettings, Alignment, CompletedStack, DcpPreference, ExportSpace, Gray16Image, LeftOut,
-    LiveMap, SaveOptions, SessionEvent, SessionOptions, SessionOutput, StackColor, StackGeometry,
-    StackingSession, left_out_line, left_out_message,
+    LiveFeed, LiveMap, LiveStep, SaveOptions, SessionEvent, SessionOptions, SessionOutput,
+    StackColor, StackGeometry, StackingSession, left_out_line, left_out_message,
 };
 pub use runs::stacker::{SettingHelp, StackerConfig, StackerKind, align_label};
 pub use words::Words;

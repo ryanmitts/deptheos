@@ -1,10 +1,10 @@
 # Terms and usage
 
-This document defines the vocabulary, capitalization, punctuation, error structure, and plural rules for every user-facing string in Deptheos (see ADR-142, ADR-161, ADR-149 and ADR-163).
+This document defines the vocabulary, capitalization, punctuation, error structure, and plural rules for every user-facing string in Deptheos (see ADR-142, ADR-161, ADR-149, ADR-163 and ADR-173).
 
 ## 1. How to use this
 
-This covers every string a person can read in the desktop app, the iPhone and iPad app, the `deptheos` command line and `stackrig`: labels, menus, tooltips, VoiceOver labels, notices, errors and help text. The website uses the same terms. Before you add or change a string, look the word up in section 2 and the form in sections 3 to 5. Spelling is American throughout, in the apps and on the website.
+This covers every string a person can read in the desktop app, the iPhone and iPad app, the Android app, the `deptheos` command line and `stackrig`: labels, menus, tooltips, VoiceOver and TalkBack labels, notices, errors and help text. The website uses the same terms. Before you add or change a string, look the word up in section 2 and the form in sections 3 to 5. Spelling is American throughout, in the apps and on the website.
 
 ## 2. Terms
 
@@ -147,14 +147,14 @@ This covers every string a person can read in the desktop app, the iPhone and iP
 | grow sequence | Numbered frames where frame k stacks k frames | grow movie, build-up | "Export Grow Sequence…". |
 | turntable sequence | One stack per angle, turned into frames | rotation, spin | Modes "Full", "Grow across stacks", "Both". |
 
-### Camera (iOS)
+### Camera (the phones)
 
 | Use | Meaning | Don't use | Notes |
 |---|---|---|---|
 | burst | What the camera takes for one stack | capture, shoot | "Take Burst"; "The burst is saved in Captures". |
 | Sweep / Bracket | The two camera modes | Focus sweep, Auto | Capitalized as names. |
 | Captures / Imports | The app's folders for bursts and copied photos | Camera Roll, Inbox | Folder names, capitalized. |
-| Photos / Files / Share… | The system apps and sheet | photo library (except the permission prompt), Files app | System words: keep Apple's. |
+| Photos / Files / Share… | The system apps and sheet | photo library (except the permission prompt), Files app | System words: keep Apple's. Android uses the same words for the Photo Picker, the system's file picker and its share sheet. |
 
 ### Command line
 
@@ -233,9 +233,9 @@ A label names the control in sentence case with no full stop and without its kin
 
 Each layer adds a sentence or nothing. It never prefixes "X failed:" to the error below it, so "alignment failed: ECC alignment failed: …" can't appear. Each sentence carries its own full stop, and they are joined through one message (`sentences` in `deptheos_app.ftl`, by `deptheos_app::words::sentences`), so the joining code adds no punctuation of its own. Splitting the lead from its reason ("Stack #5 didn't finish. {reason}") only reads right once the reasons below are sentences, so the two changes go in together.
 
-A reason that is also shown inside a notice, such as why a frame was left out ("Left out IMG_0412.CR3 (…)"), is written as a lower-case clause about the frame with no full stop: "doesn't look enough like the frame before it to line up; try Grid search". Numbers a photographer can't use (a correlation, a matrix condition) go to the log. Don't open with "Could not …", "Failed to …", "Error:" or "… failed:". A fault the user can't fix (a panic, a lost thread, a state the code didn't expect) gets one fixed message, "Deptheos ran into an unexpected problem and stopped.", never "fault", "crash" or "error", with the raw text in Copy Details where the message has that button. Otherwise the message says how to reach the details: on the desktop its notice offers Save Diagnostics… and Show Log Folder, and the sentence names Help ▸ Save Diagnostics… and the support address to email it to (diagnostics never go on a public issue), so it reads right where it has no buttons. "Help ▸ Report a Problem…" exists only on the desktop; iOS says "Send Diagnostics… in the Library's Settings". Never shown: type, state or function names, `{:?}` output, `..=` ranges, GPU format names, "panicked", byte counts, hex codes, and the names of the Library folder's own files ("Part of the Library folder can't be found", not `"render.json" can't be found`). A file or folder the system won't let the app open "isn't allowed"; it is never called missing, and the desktop says where to allow it (on macOS, System Settings ▸ Privacy & Security ▸ Files & Folders).
+A reason that is also shown inside a notice, such as why a frame was left out ("Left out IMG_0412.CR3 (…)"), is written as a lower-case clause about the frame with no full stop: "doesn't look enough like the frame before it to line up; try Grid search". Numbers a photographer can't use (a correlation, a matrix condition) go to the log. Don't open with "Could not …", "Failed to …", "Error:" or "… failed:". A fault the user can't fix (a panic, a lost thread, a state the code didn't expect) gets one fixed message, "Deptheos ran into an unexpected problem and stopped.", never "fault", "crash" or "error", with the raw text in Copy Details where the message has that button. Otherwise the message says how to reach the details: on the desktop its notice offers Save Diagnostics… and Show Log Folder, and the sentence names Help ▸ Save Diagnostics… and the support address to email it to (diagnostics never go on a public issue), so it reads right where it has no buttons. "Help ▸ Report a Problem…" exists only on the desktop; the phones say "Send Diagnostics… in the Library's Settings". Never shown: type, state or function names, `{:?}` output, `..=` ranges, GPU format names, "panicked", byte counts, hex codes, and the names of the Library folder's own files ("Part of the Library folder can't be found", not `"render.json" can't be found`). A file or folder the system won't let the app open "isn't allowed"; it is never called missing, and the desktop says where to allow it (on macOS, System Settings ▸ Privacy & Security ▸ Files & Folders).
 
-**Where the text lives.** An engine error is a typed value with the facts in its fields (which frame, which sizes, which limit), and its own text is technical, for the log. One function in `deptheos_app` turns each error into the user's sentences for the desktop, iOS and the command line. An error it has no sentence for is an internal fault and gets the fixed message, so a new engine error can't reach the screen unworded. The engine crates hold no text written for users, and when the strings move to catalogs each sentence is already a key with values.
+**Where the text lives.** An engine error is a typed value with the facts in its fields (which frame, which sizes, which limit), and its own text is technical, for the log. One function in `deptheos_app` turns each error into the user's sentences for the desktop, both phones and the command line. An error it has no sentence for is an internal fault and gets the fixed message, so a new engine error can't reach the screen unworded. The engine crates hold no text written for users, and when the strings move to catalogs each sentence is already a key with values.
 
 The command line keeps its own form for the lines it writes itself, because clap prints part of each: `error: ` then a lower-case message with no closing full stop, the option in its literal form (`--smoothness`), and the same terms as the apps. An engine error is the exception: its sentences follow `error: ` as the apps show them, capitals and full stops included, so one wording serves all three. An engine message never names an option; the command line layer adds it.
 
@@ -262,22 +262,27 @@ Every count has a singular and a plural form, chosen by the count. Never "frame(
 - How the working version stands against a render is the engine's words (`deptheos_app::library::stacks`; `changes…`, `differences-from…` and `same-as-render` in `deptheos_app.ftl`), the same on both apps. Against its base it has *changes*: tiles and list rows give the total ("3 changes since #4"), the base's own tile, whose number already names it, gives "3 changes", and the change line beside Revert says what changed: "2 changes to the frames since #4", "1 change to the settings since #4", "1 change to the settings and 2 to the frames since #4". Against any other render shown it has *differences*, since nothing was changed from that render: "1 difference from #3 in the settings", "2 differences from #3 in the frames", "1 difference from #3 in the settings and 2 in the frames", and "Same frames and settings as #3" when there are none. A change or difference in the frames may be the RAW or JPEG choice or the frame order, so no form counts frames ("2 frames changed", "2 frames differ"). Against the base, nothing shows when nothing changed.
 - Alert titles name the count: "Delete 3 renders?". One render is named, with its stack: "Delete bee #4?". Where the menu item knows the count it carries it on both apps ("Delete 3 Other Renders…").
 
+On Android the strings live in the `strings*.xml` files in `android/app/src/main/res/values/`, each with a comment that says where it shows and what each placeholder holds; a count is a `<plurals>` entry. Text the engine words is shown as it comes, as on iOS.
+
 On iOS the strings live in `ios/DeptheosMobile/Localizable.xcstrings` (and the permission prompts in `InfoPlist.xcstrings`), each with a comment that says where it shows and what each placeholder holds. A count is one entry that varies by plural, with a `zero` variant where the app shows words for zero; a sentence with two counts, or a count and a name, varies through a substitution. Text the engine or the system words (errors, the method's description, batch summaries) is not in the catalog: it is shown as it comes. `xcodebuild -exportLocalizations -project ios/DeptheosMobile.xcodeproj -localizationPath <folder> -exportLanguage en` brings the catalog up to date with the code: a build alone does not.
 
-## 6. Desktop and iOS: what must match and what may differ
+## 6. Desktop and the phones: what must match and what may differ
 
-**Must match**: every term in section 2; method, slider and setting names; commands both apps have ("Revert to #3" without a `…`, "Render Info", "Compare with Result", "Delete Failed Stack…" with its `…`, "Unstar"); spelling; apostrophes; the middle dot; units; the error pattern; plurals; exported file names. One behavior gets one sentence where the screen allows it.
+**Must match**: every term in section 2; method, slider and setting names; commands the apps share ("Revert to #3" without a `…`, "Render Info", "Compare with Result", "Delete Failed Stack…" with its `…`, "Unstar"); spelling; apostrophes; the middle dot; units; the error pattern; plurals; exported file names. One behavior gets one sentence where the screen allows it.
+
+Android follows iOS's words wherever the two phones have the same control (ADR-173); the iOS lines below hold for Android too unless one names it.
 
 **May differ**, because the platform does:
 
 - iOS navigation titles, section headers and empty-state titles in Title Case.
 - iOS system words: Share…, Save to Files…, Photos, Files, iCloud Drive, the Settings app (the system's), Split View, Slide Over.
-- "tap" and "touch and hold" on iOS; "click" and "right-click" on the desktop.
-- "Settings…" in the macOS app menu and in ≡ on Windows and Linux; on iOS, Settings is a sheet opened from the Library.
+- "tap" and "touch and hold" on the phones; "click" and "right-click" on the desktop.
+- Android's system Back and its Back button in Settings, where iOS has its navigation bar's back button.
+- "Settings…" in the macOS app menu and in ≡ on Windows and Linux; on iOS, Settings is a sheet opened from the Library, and on Android a screen opened from the Library.
 - Finder, Explorer or file manager by desktop platform; "Ctrl" for "⌘" in Windows and Linux strings.
 - iOS "can't be reached" and "Not Connected" for frames on a drive or server that isn't attached; the desktop has only "can't be found".
-- iOS "Send Diagnostics…" (in Settings, it opens the share sheet, `AboutView.swift`) against the desktop's "Save Diagnostics…" (saves a file).
-- VoiceOver may read "Render 4" where the screen shows "#4".
+- The phones' "Send Diagnostics…" (in Settings, it opens the share sheet: iOS's `AboutView.swift`, Android's `android/app/src/main/kotlin/com/deptheos/app/settings/DiagnosticsPage.kt`) against the desktop's "Save Diagnostics…" (saves a file).
+- VoiceOver and TalkBack may read "Render 4" where the screen shows "#4".
 - Shorter labels on iPhone where the desktop's won't fit.
 
 **Must not differ**: what a string says the app does.

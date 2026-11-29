@@ -14,6 +14,8 @@ The crates:
 - `deptheos_gpu`: the one wgpu device, `GpuContext`, headless (ADR-100).
 - `deptheos_core`: the three stackers, their GPU pipelines, image loading
   and saving (`io`).
+- `deptheos_adjust`: a render's adjustments as plain data (slider values,
+  process version, reframe), with no GPU and no other Deptheos crate.
 - `deptheos_render`: the color render, from stored pixels to the colors
   shown and exported (`dng_render`, ADR-130), kept out of the stackers'
   reach.
@@ -93,12 +95,12 @@ names its states and what changes it, followed by its transitions.
 - The stackers: `State` in `crates/deptheos_core/src/pyramid/mod.rs`,
   `crates/deptheos_core/src/depth/mod.rs` and
   `crates/deptheos_core/src/wavelet/mod.rs`.
-- Paint, both apps: `Machine` in `crates/deptheos_app/src/paint/machine.rs`,
+- Paint, every app: `Machine` in `crates/deptheos_app/src/paint/machine.rs`,
   driven by `PaintSession` (`paint/session.rs`).
-- Adjust, both apps: `Machine` in `crates/deptheos_app/src/adjust/machine.rs`,
+- Adjust, every app: `Machine` in `crates/deptheos_app/src/adjust/machine.rs`,
   events in, actions out, no I/O, driven by `AdjustSession`
   (`adjust/session.rs`) (ADR-153).
-- The viewer's view, both apps: `View` in `crates/deptheos_app/src/view.rs`,
+- The viewer's view, every app: `View` in `crates/deptheos_app/src/view.rs`,
   a pure reducer whose table tests are the behavior (ADR-149).
 - Desktop: `Screen` and `Running` in `crates/deptheos_gpui/src/app.rs`,
   changed only by `set_screen` (`app/navigate.rs`) and `set_running`
@@ -172,8 +174,8 @@ file, write a label or sentence whole as one message with a comment naming
 its arguments; a count that picks a plural is a number argument,
 everything else finished text. `just test-words` checks the ids and
 renders every message against each crate's `src/words/english.snap`. The
-Android app's own strings are in `android/app/src/main/res/values/strings.xml`,
-each with a comment. The CLI's and stackrig's own strings stay in code. The words to use are in
+Android app's own strings are in the `strings*.xml` files in
+`android/app/src/main/res/values/`, each with a comment. The CLI's and stackrig's own strings stay in code. The words to use are in
 `docs/terms-and-usage.md`.
 
 ## Quick checks
@@ -183,11 +185,11 @@ them, `just -n <recipe>` prints a recipe's command without running it. Add
 a recipe there for a new command rather than writing it out here.
 
 ```sh
-just check          # the batch machine, stackers, native codecs, iOS bridge, desktop, CLI, e2e checker, website
+just check          # the batch machine, stackers, native codecs, phones' bridge, desktop, CLI, e2e checker, website
 just test-app       # the shared app layer, all of it (paint, view, Library, …)
 just test retouch   # one test or group by name
 just lint           # the files docs and comments name, clippy with the tests, and the formatting
-just test-words     # the user-facing sentences, both apps
+just test-words     # the engine's and the desktop's sentences
 just test-examples  # the benches, probes and iOS smoke run still build
 just phones         # both phone apps compiled against the bridge (after any bridge change)
 just web-smoke      # the pages in a real browser, with `just web` running

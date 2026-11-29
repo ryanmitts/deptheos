@@ -8,8 +8,11 @@ records it cites (`docs/decisions/`).
 
 The front ends depend on `deptheos_app` and nothing below it but what they
 must: the desktop on `deptheos_app` alone, the phones' bridge on `deptheos_core`
-too for its decoder (`set_host_decoder`) and errors, the CLI on
-`deptheos_gpu` for `bench`'s GPU profile. The stackers in `deptheos_core`
+too for its decoder (`set_host_decoder`) and errors, on `deptheos_render`
+for Adjust's and the screen's types and on `deptheos_open` for Android's
+opener, the CLI on `deptheos_gpu` for `bench`'s GPU profile. A render's
+adjustments are plain data in `deptheos_adjust`, which the color render
+turns into shader constants. The stackers in `deptheos_core`
 use the aligner only in their tests, and can't reach the color render,
 which is `deptheos_render`'s, over them; `StackingSession` in `deptheos_app`
 joins the two (`crates/deptheos_app/src/runs/session.rs`). `deptheos_dng` reads a mosaic DNG's
@@ -27,13 +30,16 @@ graph TD
   ffi["deptheos_ffi (phones' bridge)"] --> app
   ffi --> core
   ffi --> open
+  ffi --> render
   cli[deptheos_cli] --> app
   cli --> gpu
   e2e[deptheos_e2e] --> app
   e2e --> core
   e2e --> dng
+  e2e --> adjust
   webexport[deptheos_webexport] --> core
   webexport --> aligner
+  webexport --> adjust
   app[deptheos_app] --> core
   app --> aligner[deptheos_aligner]
   app --> dng
@@ -44,6 +50,7 @@ graph TD
   render --> core
   render --> dng
   render --> gpu
+  render --> adjust[deptheos_adjust]
   core[deptheos_core] --> gpu[deptheos_gpu]
   core --> dng[deptheos_dng]
   core --> raw[deptheos_raw]
@@ -60,7 +67,7 @@ graph TD
 ## A stack across its threads
 
 The UI thread never blocks (ADR-143). A run gets its own `stack` thread
-(`work::thread("stack")` in `crates/deptheos_gpui/src/stacking.rs`; iOS's
+(`work::thread("stack")` in `crates/deptheos_gpui/src/stacking.rs`; the phones'
 `on_thread` in `crates/deptheos_ffi/src/engine.rs`), which calls
 `Engine::stack`. Frames load ahead of the GPU on prefetch threads
 (`FramePrefetcher`, `crates/deptheos_core/src/io/prefetch.rs`), so reading
@@ -91,7 +98,7 @@ sequenceDiagram
 - Stack: `Engine::stack` → `StackingSession::run` → `pass_one`
   (`FramePrefetcher` → `io::load_frame` → `Aligner::align_prepared` →
   `Stacker::accumulate`) → `end_pass_one` → `blend_frame` (depth and
-  wavelet) → `finalize` → `CompletedStack` → `History::save`, both apps'
+  wavelet) → `finalize` → `CompletedStack` → `History::save`, every app's
   one save: `History::encode_render` on the pool → `History::save_encoded`
   on the store thread.
 - RAW: `io::load_frame` → `decode_linear` → `DngImage::read_with_pixels`
@@ -106,16 +113,17 @@ sequenceDiagram
   `AndroidFrameDecoder` (`android/app/src/main/kotlin/com/deptheos/app/engine/AndroidFrameDecoder.kt`) → `input_frame` (ADR-132).
   DNG and camera RAW stay with the engine's decoders unless a stack asks
   for `CameraRaw::Host`.
-- View: desktop `AppView::view` → `Viewer::on`, iOS `AppModel.view(_:)` →
-  `ViewControl::on`; both → `View::on` (ADR-149) → the actions, loaded by
-  the desktop's `Loads` or iOS's `LatestLoad`.
+- View: desktop `AppView::view` → `Viewer::on`, iOS `AppModel.view(_:)`
+  and Android `ViewerModel.on` → `ViewControl::on`; each → `View::on`
+  (ADR-149) → the actions, loaded by the desktop's `Loads` or the phones'
+  `LatestLoad`.
 - Paint: `PaintSession::begin_stroke`, `dabs`, `end_stroke` →
   `Machine::on` → the `paint` worker (`Command::EndStroke`) →
   `StoreJob::Commit` → `Writers::commit` on the store thread →
   `paint.sqlite` (ADR-148); tiles go back to the app through the session's
   `Observer`.
 - Adjust: a slider (desktop `Adjust::set` and `commit` in
-  `crates/deptheos_gpui/src/adjust.rs`, iOS through the bridge's
+  `crates/deptheos_gpui/src/adjust.rs`, the phones through the bridge's
   `AdjustSession`) → `AdjustSession::set_slider`, `commit` →
   `adjust::Machine::on` → a preview on the pool, a settle, and the write
   on the store thread (`adjustments.json`, ADR-152, ADR-153); each flat

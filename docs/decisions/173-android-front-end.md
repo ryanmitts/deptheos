@@ -15,7 +15,7 @@ Android differs from iOS where those rules touch the platform. An activity is to
 ### The toolkit and the build
 
 - **Kotlin and Jetpack Compose**, one Gradle module in `android/app`, minSdk 33 (Android 13), arm64-v8a only. API 33 gives the system Photo Picker, HEIC decoding, per-app media access and `SystemCleaner` for the bindings.
-- **The bridge is UniFFI's Kotlin generator over JNA**, from the same proc-macros as Swift (`crates/deptheos_ffi/uniffi.toml`). `libdeptheos_ffi.so` links the NDK's static libc++, so it is the only native library the app ships.
+- **The bridge is UniFFI's Kotlin generator over JNA**, from the same proc-macros as Swift (`crates/deptheos_ffi/uniffi.toml`). `libdeptheos_ffi.so` links the NDK's static libc++, so it ships no shared C++ runtime. The APK carries four native libraries: the engine's from `jniLibs`, JNA's `libjnidispatch.so`, and two that AndroidX brings, `libandroidx.graphics.path.so` (Compose's graphics) and `libdatastore_shared_counter.so` (DataStore).
 - **Gradle builds the engine first**: the app's `preBuild` runs `just android-engine` (`android/build-engine.sh`), which writes the library into `jniLibs` and the bindings into `kotlin/uniffi`, replacing them only when they changed. `-Pdeptheos.engine=skip` builds the app alone.
 - **Material 3 in the system's colors** for the chrome; Stacking is dark in its own views, as on iOS (ADR-163).
 

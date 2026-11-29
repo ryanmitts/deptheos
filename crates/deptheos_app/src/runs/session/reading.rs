@@ -172,6 +172,21 @@ impl StackingSession {
         Ok(())
     }
 
+    /// Read `window` frames ahead where `reading` chose fewer, if the stack
+    /// fits beside them: a live stack's, whose frames come as fast as the
+    /// camera shoots and decode slower. Nothing before a frame's size is
+    /// known.
+    pub(super) fn read_ahead_at_least(&self, reading: &mut Reading, window: usize) {
+        let ReadAhead::Sized { window: chosen, frame } = reading.ahead else { return };
+        if chosen >= window || self.fit(reading.budget, window..=window, frame).is_err() {
+            return;
+        }
+        let next = ReadAhead::Sized { window, frame };
+        tracing::debug!("read-ahead: {:?} → {next:?}", reading.ahead);
+        reading.ahead = next;
+        reading.staging = StagingPool::new(window + 2);
+    }
+
     /// The most frames ahead in `windows` that fit `budget`
     /// ([`window_that_fits`], [`Self::memory_need`]), logged; refused when
     /// none fits.

@@ -18,17 +18,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -630,9 +633,10 @@ private fun Unavailable(title: String, text: String?) {
 
 /** The empty Library: what the app is for, and the ways in. */
 @Composable
-private fun EmptyLibrary(model: AppModel) {
+private fun EmptyLibrary(model: AppModel) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Centered when it fits, scrolled when it doesn't (landscape, large text).
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -690,7 +694,7 @@ internal fun DeletedNotice(model: AppModel, modifier: Modifier = Modifier) {
                 .semantics { liveRegion = LiveRegionMode.Polite },
             action = {
                 if (model.deleteUndo is DeleteUndo.Restoring) {
-                    CircularProgressIndicator(Modifier.padding(8.dp).height(20.dp))
+                    CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)
                 } else {
                     TextButton(onClick = { model.undoDelete() }, enabled = !model.busy) {
                         Text(stringResource(R.string.undo))

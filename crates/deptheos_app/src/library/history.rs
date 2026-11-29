@@ -616,6 +616,7 @@ impl History {
             )
             .inspect_err(|e| tracing::warn!("the inherited look's thumbnail wasn't drawn: {e}"))
             .ok()
+            .flatten()
         });
         let mut pictures = self.encode_render(stack, drawn.as_ref().unwrap_or(thumbnail))?;
         pictures.inherited = inherited;

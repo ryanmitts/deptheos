@@ -136,6 +136,8 @@ struct Controls {
 struct Typing {
     slider: Slider,
     input: Entity<InputState>,
+    /// The value's text as shown: left as it is, it sets nothing.
+    shown: String,
     _events: Subscription,
 }
 
@@ -444,33 +446,39 @@ impl Adjust {
         self.session.eyedrop(shown);
     }
 
-    /// Start typing `slider`'s value.
+    /// Start typing `slider`'s value, keeping any value being typed.
     pub fn start_typing(&mut self, slider: Slider, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing(true, window, cx);
         let (Some(panel), Some(value)) = (self.panel(), self.value(slider)) else { return };
         let text = slider.value_text(value, &panel, crate::words::of(cx));
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |input, cx| {
-            input.set_value(text, window, cx);
+            input.set_value(text.clone(), window, cx);
             input.select_all(window, cx);
         });
         let _events =
             cx.subscribe_in(&input, window, move |this, _, event, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.finish_typing(true, window, cx),
-                InputEvent::Blur => this.finish_typing(false, window, cx),
+                // Esc drops the text (`app/adjusting.rs`); leaving keeps it.
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    this.finish_typing(true, window, cx)
+                }
                 _ => {}
             });
         window.focus(&input.read(cx).focus_handle(cx), cx);
         self.selected = Some(slider);
-        self.typing = Some(Typing { slider, input, _events });
+        self.typing = Some(Typing { slider, input, shown: text, _events });
         cx.notify();
     }
 
     /// Done typing: the value read and set (`keep`), or dropped.
     pub fn finish_typing(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Typing { slider, input, .. }) = self.typing.take() else { return };
+        let Some(Typing { slider, input, shown, .. }) = self.typing.take() else { return };
         cx.notify();
         let text = input.read(cx).value().to_string();
-        if keep && let (Some(v), Some(panel)) = (slider.parse(&text), self.panel()) {
+        if keep
+            && text != shown
+            && let (Some(v), Some(panel)) = (slider.parse(&text), self.panel())
+        {
             self.set(slider, slider.spec(&panel).snap(v), cx);
             self.commit();
         }

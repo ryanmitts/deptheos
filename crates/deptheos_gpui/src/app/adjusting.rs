@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Escape as InputEscape, Input};
+use gpui_kit::component::input::{Escape as InputEscape, IndentInline, Input, OutdentInline};
 use gpui_kit::component::slider::Slider as Track;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -314,6 +314,13 @@ impl AppView {
                 .w(px(64.0))
                 .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
                     this.adjust.update(cx, |a, cx| a.finish_typing(false, window, cx))
+                }))
+                // Tab and ⇧Tab keep the value, as Enter does.
+                .on_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                    this.adjust.update(cx, |a, cx| a.finish_typing(true, window, cx))
+                }))
+                .on_action(cx.listener(|this, _: &OutdentInline, window, cx| {
+                    this.adjust.update(cx, |a, cx| a.finish_typing(true, window, cx))
                 }))
                 .child(Input::new(&input).xsmall())
                 .into_any_element(),

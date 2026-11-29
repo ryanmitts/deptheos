@@ -128,10 +128,47 @@ fn arrow_keys_and_a_typed_value_commit(cx: &mut TestAppContext) {
 
     // Esc drops a value being typed, and Adjust stays open.
     click(cx, window, "adjust-exposure-value");
+    type_into(cx, window, &app, Slider::Exposure, "0.4");
     cx.simulate_keystrokes(window, "escape");
     cx.run_until_parked();
     assert_eq!(steps(cx, &app)[0], 3, "nothing set");
+    assert_eq!(value(cx, &app, Slider::Exposure), Some(1.5));
     assert!(app.read_with(cx, |app, _| app.adjusting().is_some()));
+
+    // Tab keeps a typed value, as Enter does.
+    click(cx, window, "adjust-exposure-value");
+    type_into(cx, window, &app, Slider::Exposure, "0.5");
+    cx.simulate_keystrokes(window, "tab");
+    wait_until(cx, "the value kept by Tab", |cx| steps(cx, &app)[0] == 4);
+    assert_eq!(value(cx, &app, Slider::Exposure), Some(0.5));
+
+    // Clicking away keeps it too: here, into Contrast's value.
+    click(cx, window, "adjust-exposure-value");
+    type_into(cx, window, &app, Slider::Exposure, "0.7");
+    click(cx, window, "adjust-contrast-value");
+    wait_until(cx, "the value kept on leaving", |cx| steps(cx, &app)[0] == 5);
+    assert_eq!(value(cx, &app, Slider::Exposure), Some(0.7));
+    let typing =
+        app.read_with(cx, |app, cx| app.adjust.read(cx).typing(Slider::Contrast).is_some());
+    assert!(typing, "typing Contrast");
+
+    // Left as shown, a value sets nothing.
+    cx.simulate_keystrokes(window, "enter");
+    cx.run_until_parked();
+    assert_eq!(steps(cx, &app)[0], 5, "nothing set");
+}
+
+/// Replaces the text being typed into `slider`'s value.
+fn type_into(
+    cx: &mut TestAppContext,
+    window: gpui::AnyWindowHandle,
+    app: &Entity<AppView>,
+    slider: Slider,
+    text: &str,
+) {
+    let input = app.read_with(cx, |app, cx| app.adjust.read(cx).typing(slider).cloned());
+    let input = input.expect("typing");
+    act(cx, window, app, |_, window, cx| input.update(cx, |i, cx| i.set_value(text, window, cx)));
 }
 
 /// A double-click on a slider's name resets it; Reset All resets every one;

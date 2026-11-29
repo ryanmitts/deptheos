@@ -36,8 +36,10 @@ class MainActivity : ComponentActivity() {
         val model = (application as DeptheosApp).model
         setContent {
             // Stacking and the camera are black in either theme; the theme is read again as the configuration changes (`uiMode`).
-            val darkBars = isSystemInDarkTheme() || model.screen == Screen.Stacking || model.presented is Presented.Camera
-            LaunchedEffect(darkBars) { barIcons(darkBars) }
+            val systemDark = isSystemInDarkTheme()
+            val darkBars = systemDark || model.screen == Screen.Stacking || model.presented is Presented.Camera
+            // Set again as the system's theme changes, which resets the icons to its own.
+            LaunchedEffect(darkBars, systemDark) { barIcons(darkBars) }
             DeptheosTheme {
                 AppRoot(model)
             }

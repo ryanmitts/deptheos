@@ -152,10 +152,6 @@ pub enum LiveStep {
     Completed,
 }
 
-/// The fewest frames a live stack decodes at once, memory allowing: a
-/// sweep shoots RAW faster than one decode at a time takes them in.
-const LIVE_AHEAD: usize = 2;
-
 impl StackingSession {
     /// Stack the session's first frame and those `feed` brings, in the
     /// order shot, until the feed ends: a pyramid stack of at most `most`
@@ -183,7 +179,6 @@ impl StackingSession {
         let first = self.paths[0].clone();
         let kind = FrameKind::of(&first, backend);
         let mut reading = self.reading(&first)?;
-        self.read_ahead_at_least(&mut reading, LIVE_AHEAD);
         let mut aligner = self.new_aligner();
         let preparer = aligner.as_ref().map(Aligner::preparer);
         let mut frames = self.prefetcher(&reading, &self.paths, preparer, false, cancel);

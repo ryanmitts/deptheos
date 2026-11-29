@@ -39,6 +39,9 @@ struct CameraView: View {
     /// Frames a second; 0 is as fast as the camera can.
     @AppStorage("BurstFramesPerSecond") var framesPerSecond = 10
     static let rates = [5, 10, 15, 0]
+    /// The most frames a second a RAW sweep takes while it is stacked as
+    /// it is shot: a frame takes about 170 ms to stack.
+    static let liveRawRate = 5.0
     @AppStorage("CameraMode") var mode = CaptureMode.sweep
     @AppStorage("BracketFrames") var bracketFrames = 10
     static let bracketCounts = [5, 10, 15, 20]
@@ -736,11 +739,14 @@ struct CameraView: View {
             return
         }
         setPhase(.capturing(frames: 0))
-        camera.framesPerSecond = framesPerSecond > 0 ? Double(framesPerSecond) : nil
         let bracket = mode == .bracket ? bracketPositions : nil
         // Stacked as it is shot: each frame goes to the stack once written.
         let live = liveStackOn && liveStackOffered
             ? model.beginLiveStack(most: bracket?.count ?? CameraController.maxFrames) : nil
+        // A RAW frame takes longer to stack than a fast sweep to shoot.
+        let chosen = framesPerSecond > 0 ? Double(framesPerSecond) : nil
+        camera.framesPerSecond = live != nil && shownFormat == .raw
+            ? min(chosen ?? Self.liveRawRate, Self.liveRawRate) : chosen
         var onFrame: (@Sendable (URL) -> Void)?
         if let live {
             onFrame = { live.push($0) }

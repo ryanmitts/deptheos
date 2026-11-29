@@ -83,8 +83,13 @@ pub enum Source {
     Render { stack: Arc<CompletedStack>, other: OtherStack },
 }
 
-/// Reads the stack a [`Source::Render`] compares against; runs with the load.
-pub type OtherStack = Arc<dyn Fn() -> Result<CompletedStack, deptheos_app::Error> + Send + Sync>;
+/// Reads the stack a [`Source::Render`] compares against and its saved
+/// sliders; runs with the load.
+pub type OtherStack = Arc<
+    dyn Fn() -> Result<(CompletedStack, deptheos_app::Adjustments), deptheos_app::Error>
+        + Send
+        + Sync,
+>;
 
 /// What the two compare panes show: the compare source, then the result.
 pub type CompareLabels = (SharedString, SharedString);

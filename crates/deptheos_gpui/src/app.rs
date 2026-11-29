@@ -1022,8 +1022,9 @@ fn engine_loader(engine: Arc<Engine>) -> Loader {
             engine.load_compare(path, *frame_index, deptheos_app::Look::stored(stack), *overlay)
         }
         Source::Render { stack, other } => {
-            let other = other()?;
-            let look = deptheos_app::Look::shown(&other, &deptheos_app::Adjustments::NEUTRAL);
+            // Under its saved sliders, without its reframe (ADR-152).
+            let (other, saved) = other()?;
+            let look = deptheos_app::Look::shown(&other, &saved);
             engine.load_render_compare(stack, look)
         }
     })

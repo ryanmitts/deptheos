@@ -94,7 +94,7 @@ A long dispatch on a large picture risks the operating system's GPU watchdog, an
 ## Consequences
 
 - Unadjusted standard stacks keep the CPU display and the export pass-through.
-- A render compared on the phones is drawn under its saved sliders, without its reframe (ADR-152); the desktop's compare passes neutral ones.
+- A compared render is drawn under its saved sliders, without its reframe (ADR-152), in every app.
 - A stage that reads neighbors must keep its reach within its margin. A rectangle source's margin must lie inside the rectangle; so must the local tone's around a region.
 - `just handoff-check` compares every draw site's pixels with a capture written before the change, bit for bit.
 

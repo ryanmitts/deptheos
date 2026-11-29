@@ -630,6 +630,48 @@ fn a_new_render_inherits_its_base_renders_adjustments() {
     assert_eq!(history.adjustments(&after_damage), Ok(RenderAdjustments::NONE));
 }
 
+/// A save reads what it inherits after the base's writes queued before it,
+/// so a restack right after a slider change takes the new sliders.
+#[test]
+fn a_save_inherits_the_bases_adjustments_queued_before_it() {
+    use deptheos_app::library::adjustments::RenderAdjustments;
+    use deptheos_app::{Adjustments, Reframe};
+    let Some(ctx) = deptheos_gpu::GpuContext::new_or_skip() else { return };
+    let words = deptheos_app::Words::english(deptheos_app::Platform::Desktop);
+    let engine = deptheos_app::Engine::with_gpu(ctx, words);
+    let dir = tempfile::tempdir().unwrap();
+    let history = std::sync::Arc::new(History::open(dir.path().join("store")).unwrap());
+    let listed = paths(dir.path(), &["a.png", "b.png"]);
+    let stack = std::sync::Arc::new(srgb_stack(listed.clone()));
+    let bee = StackId::new();
+    let base = history
+        .save_render(&listed, &stack, &thumbnail(), &bee, &Made::Stacked { base: None })
+        .unwrap();
+    let sliders = |exposure| RenderAdjustments {
+        adjustments: Adjustments { exposure, ..Adjustments::NEUTRAL },
+        reframe: Reframe::NONE,
+    };
+    history.adjustment_writes(&base.id).send(sliders(0.5)).save().unwrap();
+    // The store thread held while the newer sliders queue behind it.
+    let (open, gate) = std::sync::mpsc::channel::<()>();
+    let store = deptheos_app::engine::store::store();
+    let _held = store.write(move || gate.recv().ok());
+    let write = history.adjustment_writes(&base.id).send(sliders(1.5));
+    let _queued = store.write(move || write.save());
+    let saved = history.save(
+        listed,
+        stack,
+        thumbnail(),
+        bee,
+        Made::Stacked { base: Some(base.id.clone()) },
+        engine,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    open.send(()).unwrap();
+    let render = futures::executor::block_on(saved).unwrap();
+    assert_eq!(history.adjustments(&render), Ok(sliders(1.5)));
+}
+
 /// A render's thumbnail drawn again under its adjustments and reframe: a
 /// rewrite sent later overtakes one not yet written, and the file is the
 /// window, turned, at the thumbnail's side.

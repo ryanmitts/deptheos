@@ -206,7 +206,7 @@ final class AdjustModel {
     func paste(_ copied: AdjustValue) { session?.paste(copied: copied) }
     func retry() { session?.retry() }
 
-    /// White balance from the stored pixel under `point`.
+    /// White balance from stored pixel `pixel`, at its center.
     func eyedrop(at pixel: PicturePixel) {
         session?.eyedrop(x: Double(pixel.x) + 0.5, y: Double(pixel.y) + 0.5)
     }

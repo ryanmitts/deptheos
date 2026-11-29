@@ -177,6 +177,14 @@ fn a_render_adjusted_through_the_bindings() {
     session.commit();
     let at = heard.wait_for(at, "settled");
 
+    // The eyedropper takes a stored point under the crop and turn.
+    session.reset(Slider::Temperature);
+    let at = heard.wait_for(at, "settled");
+    assert_eq!(session.status().unwrap().value.get(Slider::Temperature), 0.0);
+    session.eyedrop(70.5, 20.5);
+    let at = heard.wait_for(at, "settled");
+    assert!(session.status().unwrap().value.get(Slider::Temperature) < 0.0);
+
     session.leave();
     let at = heard.wait_for(at, "closed");
     heard.wait_for(at, "rewritten");

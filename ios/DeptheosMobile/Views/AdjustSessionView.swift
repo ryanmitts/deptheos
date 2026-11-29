@@ -99,11 +99,14 @@ struct AdjustSessionView: View {
         }
     }
 
-    /// The stored pixel under `point` (fractions of the shown picture).
+    /// The stored pixel under `point` (fractions of the uncropped picture
+    /// shown), on a picture drawn under the reframe it is mapped by.
     private func pickWhite(at point: CGPoint, in size: CGSize) -> Bool {
         guard let result = model.result?.stack, let value = adjust.value else { return false }
         let stored = result.storedSize
         let framing = PaneFraming(width: stored.width, height: stored.height, reframe: value.reframe(), pane: .uncropped)
+        let drawn = framing.size()
+        guard CGFloat(drawn.x) == size.width, CGFloat(drawn.y) == size.height else { return false }
         let shown = PicturePoint(x: Double(point.x * size.width), y: Double(point.y * size.height))
         guard let pixel = framing.storedPixel(p: shown) else { return false }
         adjust.eyedrop(at: pixel)

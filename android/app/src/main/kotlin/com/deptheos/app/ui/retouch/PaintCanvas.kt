@@ -167,14 +167,14 @@ fun PaintCanvas(
                 fun samplesOf(change: PointerInputChange): List<PaintSample> =
                     change.historical.map { sampleOf(it.position, change) } + sampleOf(change.position, change)
 
-                /** One stroke of `id`, begun with `held`, to its lift; ended however the gesture ends. */
-                suspend fun AwaitPointerEventScope.stroke(id: PointerId, held: List<PaintSample>) {
+                /** One stroke of `id`, begun with `held`, to its lift (at once if `lifted`); ended however the gesture ends. */
+                suspend fun AwaitPointerEventScope.stroke(id: PointerId, held: List<PaintSample>, lifted: Boolean = false) {
                     if (!paint.beginStroke(held.first())) return touchLog.debug { "stroke refused" }
                     touchLog.debug { "stroke begun" }
                     try {
                         paint.addSamples(held.drop(1))
                         ring = held.last().let { Offset(it.x, it.y) }
-                        while (true) {
+                        while (!lifted) {
                             val event = awaitPointerEvent()
                             // Fingers landing meanwhile are ignored: the stroke goes on.
                             event.changes.forEach { it.consume() }
@@ -226,8 +226,9 @@ fun PaintCanvas(
                             }
                             held += samplesOf(change)
                             if (!change.pressed) {
-                                // A tap: one dab.
-                                return@awaitEachGesture stroke(down.id, held)
+                                // A tap: one dab, its lift already seen.
+                                change.consume()
+                                return@awaitEachGesture stroke(down.id, held, lifted = true)
                             }
                             change.consume()
                             if ((change.position - down.position).getDistance() > slop) committed = true

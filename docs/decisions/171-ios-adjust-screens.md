@@ -2,46 +2,44 @@
 
 ## Status
 
-Accepted. The session, its machine and its budgets are ADR-153's and ADR-138's; the preview read in place is ADR-139's; the viewer's view and panes are ADR-149's; Stacking's screens, its sheets and Retouch are ADR-163's; the crop tool's geometry is ADR-136's.
+Accepted.
 
 ## Context
 
-Adjust on iOS shows the engine's session (ADR-153): sliders, a crop with its turn and flip, a drag's preview over the settled picture, Before held, the histogram and the eyedropper. It runs on an iPhone, where the height under the photo is the scarcest room, and on an iPad, where a window can change width while Adjust is open. Retouch already takes over Stacking the same way, and the two must never be open together.
+Adjust on iOS drives the engine's adjust session (ADR-153, ADR-138, ADR-139): sliders, a crop with turn and flip (ADR-136), a drag preview over the settled picture, Before held, the histogram and the eyedropper. It runs on an iPhone, where height under the photo is the scarcest room, and on an iPad or foldable whose window aspect can change while Adjust is open. Retouch already takes over Stacking the same way (ADR-163), and the two must never be open together.
 
-The engine hands every picture over turned and flipped; the crop is left to the app (ADR-149). Before this, iOS drew no crop at all.
+The engine hands every picture over turned and flipped, leaving the crop to the app (ADR-149).
 
 ## Decision
 
-- **One mode for what is done to the render shown** (`RenderMode` in `ios/DeptheosMobile/Model/AppModel+Mode.swift`): viewing, retouching or adjusting, each case holding its own data. It is changed only by `AppModel.setMode`, and inside a case only through `whileRetouching` and `whileAdjusting`, called by `PaintModel` and `AdjustModel`. `Panel` stays as it is: the mode is not a sheet.
-- **Adjust is a screen over Stacking**, as Retouch is (`AdjustSessionView`): the photo full bleed, Undo and Redo, a More menu (Zoom to Fit, Export, Copy and Paste Adjustments, Reset All) and Done in the system's bars.
-- **The deck follows the window's shape, not its size class.** In a window taller than wide (an iPhone or a foldable's inner screen in portrait, an iPad in portrait) it is a strip under the photo with one slider at a time: the heading as a menu, its sliders by name, the chosen one's track, so the photo keeps most of the screen. The histogram is then a toggle in the More menu, drawn over the photo's corner. In a wider window it is a column beside the photo with the histogram and every heading, 340 points wide from 1,000 points of window and 300 below. A size class can't choose: a foldable's inner screen in portrait is regular width, and a column there leaves the photo a narrow strip. The heading, slider and tool live above both layouts (the tool in the engine's view), so a change of shape keeps them.
-- **The model only shows and sends.** `AdjustModel` holds what the session last said and sends each change; the sliders' positions, values and words, the crop's handles and drags (`CropFrame`, `crates/deptheos_ffi/src/crop.rs`) and the turns and flips (`reframe_turned`, `reframe_flipped`) are the engine's. No slider or crop rule is in Swift.
-- **A slider commits when let go.** Its thumb follows the finger while dragging, not the session's status; a double tap on its name resets it. VoiceOver reads its value as the engine words it and steps it one step at a time, each step a change.
-- **The crop is a window of the picture.** The zoom view zooms a clipping container (`TiledZoomView.windowView`) holding the picture, offset so only the window shows. The window is the crop where the view's pane is the result, so the viewer and Adjust both show a cropped render cropped; in the crop tool and Before the whole picture shows. Every conversion stays in the picture's pixels, and a pointer maps to stored pixels through `PaneFraming`.
-- **The crop tool is drawn on the photo** (`CropMarkView`): dimmed outside, in thirds, with corner and side handles. A press on a handle drags it, anywhere else pans the photo; a pointer shows a cursor over a handle. Turn and flip are buttons, with ⌘[ and ⌘] as on the desktop.
-- **Before is the render as stored with its paint**, drawn by the engine (`AdjustSession.before`) as Adjust opens and on each turn or flip, through a `LatestLoad`.
-- **The keys are the desktop's**: A opens and closes Adjust, ⇧⌘C and ⇧⌘V copy and paste adjustments, ⌘Z and ⇧⌘Z undo and redo, W the eyedropper, Esc leaves the eyedropper or Crop, then Adjust.
-- **Leaving Adjust re-reads the render** when its reframe changed or the screen isn't showing its saved value (the session's `redraw`), so its display and map come under the reframe kept.
+- **One mode for what is done to the render shown** (`RenderMode` in `ios/DeptheosMobile/Model/AppModel+Mode.swift`): viewing, retouching or adjusting, each case holding its own state. Only `AppModel` transitions between modes, while `PaintModel` and `AdjustModel` mutate only their active variant. `Panel` stays separate: editing modes are not sheets.
+- **Adjust is a screen over Stacking**, like Retouch (`AdjustSessionView`): the photo runs full bleed with Undo, Redo, a More menu (Zoom to Fit, Export, Copy and Paste Adjustments, Reset All) and Done in the system bars.
+- **The deck follows the window's shape, not its size class.** In a window taller than wide (an iPhone, an iPad in portrait or a foldable's inner screen in portrait) the deck sits under the photo showing one slider at a time — group menu, slider strip and active track — so the photo keeps most of the screen, with the histogram toggled over a corner of the photo. In a wider window it becomes a trailing column beside the photo showing the histogram and every group together. Size class alone cannot decide this because a foldable's inner portrait screen reports regular width, where a side column would squeeze the photo into a narrow strip. The selected group, slider and tool live above the layout switch so resizing preserves them.
+- **The model only displays and forwards.** `AdjustModel` mirrors the session's status and sends user edits; slider ranges, formatted values, crop handle geometry and turn/flip transforms live in the engine (`crates/deptheos_ffi/src/crop.rs`). No slider or crop rule is duplicated in Swift.
+- **Sliders commit on release.** While dragging, the thumb follows the finger rather than waiting on the session's status; double-tapping a slider's label resets it, and VoiceOver reads engine-formatted values and steps one increment per change.
+- **The crop is a clipping window over the picture.** `TiledZoomView` zooms a clipping container offset to the crop rectangle whenever the pane displays the result, so both the viewer and Adjust show a cropped render cropped without redrawing pixels; the crop tool and Before show the full picture. Coordinate conversions stay in picture pixels and map to stored pixels through `PaneFraming`.
+- **The crop tool draws directly over the photo** (`CropMarkView`), dimming outside the frame with rule-of-thirds guides and corner/side handles; dragging a handle edits the crop while dragging elsewhere pans the photo. Keyboard shortcuts mirror the desktop's for entering/leaving Adjust, undo/redo, copy/paste adjustments, eyedropper, and turn/flip.
+- **Before and exit.** Before loads the stored render with its paint from the engine as Adjust opens and after each turn or flip, through `LatestLoad`. Leaving Adjust reloads the render when its reframe changed or the screen is not showing its saved state so the display and depth map reflect the saved reframe.
 
 ## Alternatives considered
 
 ### Adjust as a sheet
 
-A sheet of sliders over the viewer would reuse `Panel`. It covers the photo the sliders change, and on an iPad it would be a second sheet beside the sources; a mode keeps the photo whole and Adjust from ever being open with Retouch.
+A sheet of sliders over the viewer would reuse `Panel`, but it covers the photo the sliders modify, creates a second sheet beside sources on iPad, and does not enforce mutual exclusion with Retouch.
 
-### The crop drawn by the engine
+### Cropping in the engine
 
-The engine could hand over the cropped picture. Every crop drag would then draw the whole picture again, and the crop tool would need the uncropped one anyway; a window costs nothing to move.
+Having the engine deliver cropped pixels would force a full redraw on every crop drag and still require the uncropped picture whenever the crop tool is active; a clipping window moves at zero cost.
 
 ## Consequences
 
-- A turned render's display and map are laid out at their turned size.
-- Retouch still paints in stored pixels over a picture shown turned: on a turned render its canvas is the stored picture.
-- The compare panes show the result uncropped.
+- A turned render's display and depth map are laid out at their turned dimensions.
+- Retouch continues to paint in stored pixels on a turned render.
+- Compare panes show the result uncropped.
 
 ## Code
 
-- `ios/DeptheosMobile/Model/AppModel+Mode.swift`, `Model/AppModel.swift` (`setMode`).
-- `ios/DeptheosMobile/Model/AdjustModel.swift`, `Model/AppModel+Adjust.swift`.
-- `ios/DeptheosMobile/Views/AdjustSessionView.swift`, `Views/AdjustCropDeck.swift`, `Views/CropOverlay.swift`, `Views/TiledZoomView.swift`.
-- `crates/deptheos_ffi/src/crop.rs`, `crates/deptheos_ffi/src/adjust.rs` (`before`), `crates/deptheos_app/src/adjust/session.rs` (`before`).
+- `ios/DeptheosMobile/Model/AppModel+Mode.swift`, `ios/DeptheosMobile/Model/AppModel.swift`.
+- `ios/DeptheosMobile/Model/AdjustModel.swift`, `ios/DeptheosMobile/Model/AppModel+Adjust.swift`.
+- `ios/DeptheosMobile/Views/AdjustSessionView.swift`, `ios/DeptheosMobile/Views/AdjustCropDeck.swift`, `ios/DeptheosMobile/Views/CropOverlay.swift`, `ios/DeptheosMobile/Views/TiledZoomView.swift`.
+- `crates/deptheos_ffi/src/crop.rs`, `crates/deptheos_ffi/src/adjust.rs`, `crates/deptheos_app/src/adjust/session.rs`.

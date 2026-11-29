@@ -63,6 +63,8 @@ graph TD
   raw -. build .-> nb
   gpui -. dev .-> e2e
   core -. dev .-> aligner
+  render -. dev .-> raw
+  render -. dev .-> dng
 ```
 
 ## A stack across its threads

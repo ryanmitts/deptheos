@@ -212,7 +212,9 @@ test) and no unit tests. After a Rust change, `just ios-engine`, then
 `just ios-build`, which builds by scheme: building by target doesn't
 resolve the local engine package.
 
-Android's Gradle build runs `just android-engine` before it builds the app.
+Android's Gradle build runs `android/build-engine.sh` directly in
+`preDebugBuild`, `preReleaseBuild`, and `preCheckBuild` before it builds
+the app.
 `just android-app` builds, installs and opens it on the connected phone;
 `just android-test` runs its instrumented tests there. The end-to-end test
 (`EndToEndTest`) runs only under `script/e2e-android.sh`, in a Library of

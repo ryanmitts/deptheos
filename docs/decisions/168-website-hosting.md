@@ -2,15 +2,15 @@
 
 ## Status
 
-Accepted
+Accepted.
 
 ## Context
 
-`web/` builds to static HTML, CSS, JS, and WASM assets (ADR-160), accompanied by large media sets: full-resolution gallery stills and deep-zoom tile pyramids (~50 files and ~7 MB per gallery item), AV1/H.264 loop videos, documentation figure crops, and downloadable sample stacks. Cloudflare Workers static assets return `200 OK` with the entire file on HTTP `Range` requests, whereas Safari requires `206 Partial Content` responses to play video. In addition, gallery items and figure crops are updated in sets (`make-gallery.sh`, `make-lab-assets.ts`), and runtime scripts construct tile URLs dynamically (`tiles/<row>-<col>.jpg`).
+`web/` builds to static HTML, CSS, and JS assets (ADR-160), accompanied by large media sets: full-resolution gallery stills and deep-zoom tile pyramids (~50 files and ~7 MB per gallery item), AV1/H.264 loop videos, documentation figure crops, and downloadable sample stacks. Cloudflare Workers static assets return `200 OK` with the entire file on HTTP `Range` requests, whereas Safari requires `206 Partial Content` responses to play video. In addition, gallery items and figure crops are updated in sets (`make-gallery.sh`, `make-lab-assets.ts`), and runtime scripts construct tile URLs dynamically (`tiles/<row>-<col>.jpg`).
 
 ## Decision
 
-- **HTML/CSS/JS/WASM pages are served as a Cloudflare Worker's static assets** (`web/wrangler.jsonc`, `web/public/_headers`), with 1-year immutable caching on the Astro build's content-hashed `/assets/` files and `X-Robots-Tag: noindex` on the preview `workers.dev` subdomain.
+- **HTML, CSS, and JS pages are served as a Cloudflare Worker's static assets** (`web/wrangler.jsonc`, `web/public/_headers`), with 1-year immutable caching on the Astro build's content-hashed `/assets/` files and `X-Robots-Tag: noindex` on the preview `workers.dev` subdomain.
 - **Media is served from the Cloudflare R2 bucket `deptheos` at `images.deptheos.com` under per-set content hashes:**
   - Local development references files under `web/public/media/`.
   - Production builds rewrite media URLs to `https://images.deptheos.com/site/<set>/<hash>/<file>`, where `<set>` is a gallery item, a figure set, the screenshots, the turntable video or the home page's media, and `<hash>` is the content hash of that set (`web/src/media.ts`, `web/scripts/media-sets.ts`).
@@ -31,10 +31,10 @@ Because the deep-zoom tile viewer and interactive figures construct paths like `
 ## Consequences
 
 - Media sits on a separate origin (`images.deptheos.com`) with CORS enabled (`web/r2-cors.json`); any client script that reads image pixels into a canvas must load with `crossOrigin` and resolve URLs through `mediaUrl()`.
-- Deploying requires `npx wrangler login` and an `rclone` remote configured for the R2 bucket (`web/README.md`).
+- Deploying requires `npx wrangler login` and an `rclone` remote configured for the R2 bucket.
 
 ## Code
 
 - `web/wrangler.jsonc`, `web/r2-cors.json`, `web/public/_headers`.
 - `web/scripts/deploy.sh`, `web/scripts/sync-media.ts`, `web/scripts/media-sets.ts`, `web/scripts/deploy-manifest.ts`.
-- `web/src/media.ts`, `web/src/integrations/deptheos.ts`, `web/README.md`.
+- `web/src/media.ts`, `web/src/integrations/deptheos.ts`.

@@ -61,24 +61,24 @@ of a record, cites only records in this folder.
 - [141](141-one-persistence-layer.md) One persistence layer: the Library's format checked as it opens, atomic writes, damaged files set aside
 - [142](142-stacks-renders-and-the-working-version.md) Stacks of renders, each with one working version; a past render is shown, never opened; the workflow rules
 - [143](143-lifecycles-current-requests-and-the-engines-threads.md) One enum per lifecycle, results applied only while current, and the engine's threads
-- [144](144-rules-both-apps-share-are-pure-functions-in-the-engine.md) The rules both apps share are pure functions in the engine: the batch run, the Library's tiles, thumbnails, adding frames
-- [145](145-frames-are-a-root-and-a-path.md) A frame is a root and a relative path; iOS reads folders in place and copies only where a reference would break
+- [144](144-rules-both-apps-share-are-pure-functions-in-the-engine.md) The rules the apps share are pure functions in the engine: the batch run, the Library's tiles, thumbnails, adding frames
+- [145](145-frames-are-a-root-and-a-path.md) A frame is a root and a relative path; phones read folders in place and copy only where a reference would break
 - [146](146-a-folder-is-read-as-shots-in-name-order.md) A folder is read as shots in name order; capture time only splits it; list thumbnails from embedded previews
 - [147](147-renders-line-up-and-sequences-replay-through-recorded-geometry.md) Renders line up through recorded transforms; grow and turntable sequences replay pyramid snapshots
 - [148](148-paint-is-a-cpu-tile-canvas-saved-as-one-sqlite-file.md) Paint is a CPU tile canvas with session undo, saved as one SQLite file per render
 - [149](149-the-viewer.md) The viewer: one view reducer, a focus rail through the render's frames, the depth map as the frame map, Contribution as one light
-- [150](150-shared-preference-definitions.md) Preferences both apps offer are defined in `deptheos_app`; each front end keeps its own storage
-- [151](151-the-apps-carry-a-sample-stack.md) Both apps carry two sample stacks, each copied into the user's storage and opened as a new stack that waits for Stack
+- [150](150-shared-preference-definitions.md) Preferences all apps offer are defined in `deptheos_app`; each front end keeps its own storage
+- [151](151-the-apps-carry-a-sample-stack.md) All apps carry two sample stacks, each copied into the user's storage and opened as a new stack that waits for Stack
 - [152](152-a-renders-adjustments-are-a-file-of-their-own.md) A render's adjustments are a file of their own beside it, naming their process version; Library format 3
-- [153](153-the-adjust-session.md) Adjust is one pure state machine both apps share: a change is a set then a commit, one preview in flight, undo of whole values for the launch
+- [153](153-the-adjust-session.md) Adjust is one pure state machine shared by all apps: a change is a set then a commit, one preview in flight, undo of whole values for the launch
 
 ## Website, iOS, Android, logs, localization and tools
 
-- [160](160-website-and-design-tokens.md) The website is static Astro pages with the engine's numbers and the app's renders; one tokens file for both apps
-- [161](161-the-apps-words.md) One page of terms governs every string; English only, in Fluent files, a String Catalog and the CLI's code
+- [160](160-website-and-design-tokens.md) The website is static Astro pages with the engine's numbers and the app's renders; one tokens file for the apps
+- [161](161-the-apps-words.md) One page of terms governs every string; English only, in Fluent files, a String Catalog, Android string resources and the CLI's code
 - [162](162-ios-camera.md) The iOS camera shoots stacks itself: focus-locked bursts, a layout from the screen's shape, its own focus peaking
 - [163](163-ios-stacking-and-retouch-screens.md) iOS Stacking and Retouch: the photo full bleed, one Frames | Renders switch, one sheet at a time, one Retouch deck
-- [164](164-ios-pictures-memory-and-device-floor.md) iOS shows the full image through one tiled view, holds only what is on screen, and installs only on the performance tier
+- [164](164-ios-pictures-memory-and-device-floor.md) iOS shows the full image through one tiled view, holds only what is on screen, and requires A12 or newer with live memory sizing
 - [165](165-ios-background-gpu-work.md) iOS stacks go on in the background under BGContinuedProcessingTask
 - [166](166-diagnostic-log-file.md) Every front end logs through tracing; the apps keep a file users send with bug reports
 - [167](167-stackrig-raw-ptp-and-ble.md) stackrig talks raw PTP and BLE, with no dependencies
@@ -86,7 +86,7 @@ of a record, cites only records in this folder.
 - [169](169-ios-layout-reads-flow-one-way.md) On iOS, a measured value never sizes or moves the view it was measured from
 - [170](170-ios-backup-keeps-the-library-but-recently-deleted.md) iOS backs up the Library, all but Recently Deleted
 - [171](171-ios-adjust-screens.md) iOS Adjust is a mode beside Retouch, over Stacking, with the sliders under the photo or in a column, and the crop drawn as a window
-- [172](172-photos-show-in-the-screens-colors.md) Photos show in the screen's colors: iOS tags each picture with its space, and the desktop window follows its screen
+- [172](172-photos-show-in-the-screens-colors.md) Photos show in the screen's colors: iOS and Android tag each picture with its space, and the desktop window follows its screen
 - [173](173-android-front-end.md) Android is Kotlin and Compose over the UniFFI bridge: one model on the main thread, the engine's calls as suspend functions, frames through the Storage Access Framework
 - [174](174-frames-open-through-one-route.md) Every read of a frame opens it through one route, which Android takes over with a descriptor of the frame's document
 - [175](175-android-release-build.md) An Android release is shrunk by R8, carries the engine's release build, and is signed with an upload key kept outside the repository for Play App Signing

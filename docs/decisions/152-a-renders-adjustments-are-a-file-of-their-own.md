@@ -6,45 +6,49 @@ Accepted.
 
 ## Context
 
-A render's adjustment sliders and its reframe (ADR-136, ADR-137) change while the user works, many times a minute, long after the render was saved. Everything else in a render's folder is written once, as the stack ends (ADR-140): `render.json` is read by every listing and its type, `CompletedStack`, is used across the engine, so it can't change with each slider. Paint, the other thing that changes a render after it is made, already keeps its own file (`paint.sqlite`, ADR-148).
+A render's adjustment sliders and reframe (ADR-136, ADR-137) change repeatedly long after the render is saved. Everything else in a render's folder is written once when stacking finishes (ADR-140): `render.json` is read by every Library listing and maps to `CompletedStack` across the engine, so rewriting it on every slider commit would couple Library listings to interactive editing. Paint, the other mutable layer on a render, already uses its own file (`paint.sqlite`, ADR-148).
 
-The values only mean something under the math that draws them. A slider's law can change between releases (a better tone curve, a sign fixed), and a saved value drawn under another law than it was set under changes a user's picture without their asking.
+Slider values only have meaning under the math that interprets them. If a future release changes a tone curve or fixes a slider's sign, rendering older saved values under the new math would silently alter existing photos without the user asking.
 
 ## Decision
 
-- **Each render's adjustments and reframe are `adjustments.json` in its folder** (`crates/deptheos_app/src/library/adjustments.rs`). It holds every slider from the start, as numbers on each slider's own scale (`deptheos_adjust::slider`): exposure, white balance (as shot, kelvins and tint, or the relative scale), contrast, highlights, shadows, whites, blacks, clarity, texture, sharpening with its radius, detail and masking, vibrance, saturation, the vignette's amount and midpoint, and the reframe (a rectangle in stored pixels, a flip and a quarter-turn). It is written through mirror types, as `render.json` is (ADR-141), so the engine's types can change without changing the file.
-- **No file is neutral with no reframe.** Every render made before format 3 has none, so an upgrade moves no render.
-- **Every saved value names its process version** (`process`), the version of the math it is drawn under (`deptheos_adjust::ProcessVersion`). A missing or unknown version is damage. These rules follow lightcraft's `docs/process-versions.md` (lightcraft, MIT OR Apache-2.0):
-  - Version 1 never changes once it ships. A change of look is a new version; a bug fix (NaN, black output, a crash) lands in place, but a fix that changes how a saved value looks, such as a slider's sign, is a new version.
-  - A new version changes what saved values mean, so it bumps `SOURCES_SCHEMA` and an older build refuses the Library whole (ADR-141). A release adds at most one version.
-  - A new render that inherits its base render's sliders takes that render's version with them, so it looks the same; a render that starts neutral takes the latest. Copy and Paste never carry the version: the target keeps its own. Reset of everything moves to the latest; reset of one slider leaves the version alone.
-- **A damaged or unreadable file is not read as neutral.** The reader answers the adjustments, or `Unread::Damaged` (not this schema, a field missing, an unknown version, a crop outside the picture) or `Unread::Unreachable` (an I/O error), as paint's reader does (ADR-148). An export of such a render fails rather than come out unadjusted. A damaged file stays until the next write, which sets a file not of this schema aside (`fsutil::set_aside`) and replaces one that is.
-- **Written on the store thread, one write per finished change** (ADR-143): a drag ended, a typed value, a crop, a reset, a paste, an undo; never per tick. Each write is numbered by the render's `Writes`; one that a later write overtook while queued is skipped (`Write::save`), as paint's snapshots are. Writes are atomic (ADR-141). Values that aren't finite numbers are written as their sliders' defaults.
-- **The file moves with its folder**, to Recently Deleted and back (ADR-140).
-- **Library format 3 is the file's format**, the only bump the adjustments make: every slider is in the file from version 1, so a slider added later (noise reduction) is another bump with its own upgrade. Formats 1 and 2 move to 3 on open by writing the number.
+- **Each render's adjustments and reframe live in `adjustments.json` inside its folder.** The file holds every slider on its own scale (exposure, white balance, contrast, highlights, shadows, whites, blacks, clarity, texture, sharpening with radius, detail, and masking, vibrance, saturation, vignette amount and midpoint) plus the reframe (stored-pixel crop rectangle, flip, and quarter-turn). Serialization goes through dedicated mirror types (ADR-141) so internal engine types can evolve without changing the on-disk format.
+- **No file means neutral with no reframe.** Renders created before Library format 3 have no `adjustments.json`, so upgrading a Library requires moving or rewriting no existing renders.
+- **Every saved file records its `process` version**, naming the adjustment math under which it renders. A missing or unknown version is treated as damage. Process version rules follow lightcraft's `docs/process-versions.md` (MIT OR Apache-2.0):
+  - Version 1 never changes once shipped. Any change in look — including a bug fix that alters how saved values appear, such as a slider's sign — requires a new process version; only non-visual fixes (such as preventing NaNs or crashes) land in place.
+  - Adding a process version bumps the Library schema version so older builds refuse the Library rather than misrender it (ADR-141). A release adds at most one version.
+  - A new render inheriting a base render's adjustments inherits its process version so its look stays identical; a neutral render takes the latest version. Copy and Paste never overwrite the target's version. Resetting all adjustments moves to the latest version; resetting a single slider keeps the current version.
+- **Damaged or unreadable files are never silently treated as neutral.** Reading distinguishes `Damaged` (wrong schema, missing field, unknown version, out-of-bounds crop) from `Unreachable` (I/O error), matching paint's reader (ADR-148). Exporting a render with unreadable adjustments fails rather than producing an unadjusted image. A damaged file remains until the next write, which sets non-schema files aside (ADR-141) and overwrites matching ones.
+- **Writes run atomically on the store thread** (ADR-141, ADR-143), once per finished change (drag end, typed value, crop, reset, paste, undo) and never per drag tick. Per-render write sequence numbers skip queued writes overtaken by newer ones. Non-finite numbers are written as slider defaults.
+- **The file moves with its render folder**, including to and from Recently Deleted (ADR-140).
+- **Library format 3 introduces this file.** Because all version-1 sliders are present from the start, only future slider additions or new process versions require another format bump. Formats 1 and 2 upgrade to 3 on open by updating the version number.
 
 ## Alternatives considered
 
 ### Fields in `render.json`
 
-`render.json` is read by every listing and written once; an edit per finished drag would rewrite the manifest that a render is listed by, and a damaged write would lose the render, not its adjustments.
+`render.json` is read by every listing and written once; rewriting it on every finished drag would risk losing the render manifest on a failed write.
 
 ### A table in `paint.sqlite`
 
-The adjustments would share paint's file and its lifecycle (open, roll back, spill), which knows nothing of them, and a render with no paint would gain a database to hold a few numbers.
+Couples a few numeric fields to paint's database lifecycle (hot-journal rollback, undo spill, WAL management) and forces unretouched renders to create a SQLite database.
 
-### Unversioned values, drawn under the current math
+### Unversioned values rendered under the latest math
 
-Simplest, but a release that changes a law changes every saved picture, which a photographer can't undo.
+Simpler, but any curve or formula change silently alters every existing render with no way for the photographer to recover the original look.
 
 ## Consequences
 
-- The iOS app's Library moves to format 3 with the first build that has this file, before iOS has Adjust, since the format number is shared code.
-- An older build refuses a Library once this build has opened it.
-- A process version is a Library format: changing a law is expensive by design.
+- An older build refuses a Library once a format-3 build has opened it (ADR-141).
+- Changing adjustment math requires a new process version and Library format bump, making visual breaks expensive by design.
 
 ## Code
 
-- `crates/deptheos_app/src/library/adjustments.rs`, `crates/deptheos_app/src/library/adjustments/rules.rs` (inherit, paste and reset, ADR-142 and ADR-144), `crates/deptheos_app/src/library/history.rs`, `crates/deptheos_app/src/frames/sources/mod.rs`, `crates/deptheos_app/src/fsutil.rs`.
-- `crates/deptheos_adjust/src/lib.rs`, `crates/deptheos_adjust/src/slider.rs`.
-- `crates/deptheos_app/tests/integration/formats.rs`, `crates/deptheos_app/tests/fixtures/adjustments-v1`.
+- `crates/deptheos_app/src/library/adjustments.rs`
+- `crates/deptheos_app/src/library/adjustments/rules.rs`
+- `crates/deptheos_app/src/library/history.rs`
+- `crates/deptheos_app/src/frames/sources/mod.rs`
+- `crates/deptheos_app/src/fsutil.rs`
+- `crates/deptheos_adjust/src/lib.rs`
+- `crates/deptheos_adjust/src/slider.rs`
+- `crates/deptheos_app/tests/integration/formats.rs`

@@ -2,30 +2,39 @@
 
 ## Status
 
-Accepted. Extends ADR-173. The application id, `com.deptheos.app`, is not yet settled: it is fixed for good by the first upload to Play.
+Accepted.
 
 ## Context
 
-A Play release is an app bundle signed by its developer. With Play App Signing, Google holds the key that signs what phones install, and the developer signs uploads with an upload key, which Google can replace if it is lost. Without it, a lost key ends the app's updates.
+A Google Play release is an Android App Bundle signed by its developer (ADR-173). With Play App Signing, Google holds the app signing key that signs what phones install, and the developer signs uploads with an upload key that Google can replace if lost. Without Play App Signing, losing the signing key permanently ends updates for existing installs.
 
-The engine is most of the app's code and all of its speed. The debug build compiles it in Cargo's dev profile, quick to build and several times slower to stack. The Kotlin side calls it through JNA, which finds the bindings' classes by reflection.
+The Rust engine is most of the app's code and all of its stacking speed. Debug builds compile it in Cargo's `dev` profile, which builds quickly but stacks several times slower. Kotlin calls the engine through JNA, which locates generated binding classes by reflection and breaks if a shrinker strips them.
 
 ## Decision
 
-- **Play App Signing, with an upload key** made for the purpose: RSA 4096, alias `upload`, in `~/DeptheosKeys/android-upload.jks`, its passwords in `android-upload.properties` beside it, neither in the repository. `-Pdeptheos.signing=FILE` names another properties file. Without one, `bundleRelease` refuses to run, and a release APK builds unsigned with a warning.
-- **The release build carries the engine's release profile**: `android/app/build.gradle.kts` runs `android/build-engine.sh` with `PROFILE=release` before a release and `dev` before a debug build.
-- **R8 shrinks the release**, code and resources, with JNA and the generated bindings kept whole (`android/app/proguard-rules.pro`).
-- **The release ships only libraries the notices list** (`licenses/android-libraries.txt`, ADR-134).
-- **One ABI, arm64-v8a**, as ADR-173 builds.
-- `just android-release` builds the bundle Play takes and an APK to install by hand.
-- **A `check` build type is the release as built, beside the app**: its own id (`com.deptheos.app.check`) and the debug key, so trying a release on a phone never replaces the installed app, which would delete its Library.
+- **Play App Signing with an external upload key.** Uploads are signed with an RSA 4096 upload key (alias `upload`) stored outside the repository at `~/DeptheosKeys/android-upload.jks`, with credentials in `android-upload.properties` beside it (or a path passed via `-Pdeptheos.signing=FILE`). Without a signing properties file, `bundleRelease` fails rather than producing an unsigned bundle, while a release APK builds unsigned with a warning.
+- **Release engine verified before packaging.** `android/app/build.gradle.kts` runs `android/build-engine.sh` with `PROFILE=release` before `preReleaseBuild` and `preCheckBuild` (and `dev` before `preDebugBuild`), and checks the `engine-profile` marker so a release or check build never packages a `dev` engine even with `-Pdeptheos.engine=skip`.
+- **R8 code and resource shrinking.** Release builds enable R8 minification and resource shrinking, with keep rules in `android/app/proguard-rules.pro` preserving JNA and the generated UniFFI bindings.
+- **Verified notices and single ABI.** `preReleaseBuild` checks that `licenses/android-libraries.txt` lists every shipped runtime library (ADR-134), and the release targets `arm64-v8a` only (ADR-173). `just android-release` (`script/android-release.sh`) builds both the Play `.aab` bundle and a sideloadable `.apk`.
+- **Side-by-side `check` build type.** The `check` build type mirrors `release` (R8 shrinking and the release engine) with application ID suffix `.check` and debug signing, so testing a release build on a device never overwrites the installed app or deletes its Library.
 
 ## Alternatives considered
 
-### Keep the app signing key ourselves
+### Keeping the app signing key ourselves
 
-One key for every store, but a lost or leaked key can't be replaced, and Play requires its own signing for new apps' bundles.
+One key works across every distribution channel, but a lost or compromised key cannot be replaced, and Google Play requires Play App Signing for new app bundles.
 
-### No shrinking
+### Shipping without R8 shrinking
 
-A larger download, and the rules for JNA have to be right sooner or later. The end-to-end test runs on the debug build, so a release is checked by hand in the `check` build before it goes out.
+Avoids maintaining ProGuard rules for JNA, at the cost of a larger download and unverified reflection rules. Keeping R8 on from the start and exercising it through the `check` build catches missing keep rules before release.
+
+## Consequences
+
+- Release builds require the external upload keystore to produce a Play bundle; CI or local builds without the key can still verify compilation and `check` builds.
+- Any new reflection-loaded native or JNA binding must be covered by `android/app/proguard-rules.pro` and verified in the `check` build.
+- Adding or updating an Android runtime dependency requires refreshing `licenses/android-libraries.txt` and third-party notices before a release build succeeds.
+
+## Code
+
+- `android/app/build.gradle.kts`, `android/app/proguard-rules.pro`, `android/build-engine.sh`.
+- `script/android-release.sh`, `licenses/android-libraries.txt`.

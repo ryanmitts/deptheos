@@ -2,13 +2,13 @@
 
 ## Status
 
-Accepted. The preview's tiers and budgets are ADR-138's; the session's bridge is ADR-153's.
+Accepted.
 
 ## Context
 
-A drag tick hands the app one flat picture (ADR-138): 11 MB of 8-bit BGRA at fit on an iPhone, 12.6 MB at 100%. Its budget is 16 ms from the set to the screen at fit and at 100% (33 ms with Texture or Sharpening set), on the slowest supported iPhone as on the desktop.
+A drag tick hands the app one flat picture (ADR-138, with the session bridge in ADR-153): 11 MB of 8-bit BGRA at fit on an iPhone, 12.6 MB at 100%. Its budget is 16 ms from the set to the screen at fit and at 100% (33 ms with Texture or Sharpening set), on the slowest supported iPhone as on the desktop.
 
-Crossing the bridge as bytes copies a picture about five times: the engine's clone, the bridge's own buffer, two in the generated Swift code, then `Data`. Timed in the Simulator with the debug build's probe (`DEPTHEOS_PROBE_ADJUST_TICK`, `crates/deptheos_app/src/runs/probe.rs`), at 44.7 MP, median and 95th percentile:
+Crossing the bridge as bytes copies a picture about five times: the engine's clone, the bridge's own buffer, two in the generated Swift code, then `Data`. Timed in the Simulator with the debug build's probe (`DEPTHEOS_PROBE_ADJUST_TICK`), at 44.7 MP, median and 95th percentile:
 
 | Tick | Draw | Copy into Swift | Image drawn | Total |
 |---|---|---|---|---|
@@ -20,16 +20,16 @@ The copy alone is past the budget, and it grows with the screen.
 
 ## Decision
 
-- **The app reads a preview's pixels where the engine holds them.** `AdjustPreview` (`crates/deptheos_ffi/src/adjust.rs`) gives their address and length (`bgra_address`, `byte_count`) and no copy of them. The buffer is the `FlatPicture`'s, moved into the preview as the session hands it over. Nothing writes it while the preview lives: it goes back to the session's `FlatSlot` only in the preview's drop.
-- **The image holds the preview.** `AdjustPreview.makeCGImage` (`ios/DeptheosMobile/Engine/EngineBridge.swift`) makes a `CGDataProvider` over the pixels whose info is the preview, retained, and whose release lets go of it. CoreGraphics and Core Animation call the release only once nothing reads the pixels, so the buffer is never reused under an image on screen, and is given back as soon as the next tick's picture replaces it.
+- **The app reads a preview's pixels where the engine holds them.** `AdjustPreview` gives their address and length (`pixels_address`, `byte_count`) and no copy of them. The buffer is the `FlatPicture`'s, moved into the preview as the session hands it over. Nothing writes it while the preview lives: it goes back to the session's `FlatSlot` only in the preview's drop.
+- **The image holds the preview.** `AdjustPreview.makeCGImage` makes a `CGDataProvider` over the pixels whose info is the preview, retained, and whose release lets go of it. CoreGraphics and Core Animation call the release only once nothing reads the pixels, so the buffer is never reused under an image on screen, and is given back as soon as the next tick's picture replaces it.
 - **A preview names its colors** (`ScreenSpace`: sRGB or Display P3), and its image is tagged from it.
 - **Everything else still crosses as bytes.** A settled picture is one per drag, and the viewer's base and tiles are made off the main thread (ADR-164), so their copies are off the drag's path.
 
 ### On Android, one copy into a reused bitmap
 
-- **A preview's pixels are copied once, from where the engine holds them, into a bitmap the app keeps** (`PreviewBitmaps`, `android/app/src/main/kotlin/com/deptheos/app/engine/PreviewBitmaps.kt`). The engine's RGBA is a bitmap's own order, so `copyPixelsFromBuffer` reads a direct buffer over `pixels_address` (JNA's `Pointer.getByteBuffer`) with no reordering, on `Blocking`, and the preview is let go of as soon as the copy ends: its buffer is back in the session's slot before the next tick, whatever the screen still shows.
+- **A preview's pixels are copied once, from where the engine holds them, into a bitmap the app keeps.** The engine's RGBA is a bitmap's own order, so `copyPixelsFromBuffer` reads a direct buffer over `pixels_address` (JNA's `Pointer.getByteBuffer`) with no reordering, on `Blocking`, and the preview is let go of as soon as the copy ends: its buffer is back in the session's slot before the next tick, whatever the screen still shows.
 - **The bitmaps are a pool of two per size**, the one on screen and the one written. A bitmap replaced on screen comes back to the pool two frames later, once the render thread no longer draws it, so no copy writes under a frame in flight. A size no longer drawn is dropped.
-- **Reports queue in order, a preview waiting behind another replacing it** (`AdjustReports`, `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`), so a slow screen lets go of a tick it would never show.
+- **Reports queue in order, a preview waiting behind another replacing it**, so a slow screen lets go of a tick it would never show.
 
 A `Bitmap` owns its pixels: Android has no image over memory the app doesn't allocate short of a `HardwareBuffer`, which wgpu can't read back into (the same reason as the IOSurface below). One copy of 11 MB is a few milliseconds, off the main thread; the drag's other copies (the bridge's buffer, a `ByteArray`) are avoided as on iOS.
 
@@ -55,8 +55,12 @@ The app hands the engine a buffer to read back into. The same copies are avoided
 
 ## Code
 
-- `crates/deptheos_ffi/src/adjust.rs`, `crates/deptheos_ffi/src/adjust_tests.rs`.
-- `ios/DeptheosMobile/Engine/EngineBridge.swift`.
-- Android: `android/app/src/main/kotlin/com/deptheos/app/engine/PreviewBitmaps.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`.
-- `crates/deptheos_app/src/adjust/preview.rs` (`FlatSlot`).
-- The probe: `crates/deptheos_app/src/runs/probe.rs`, `crates/deptheos_ffi/src/bench.rs`, `ios/DeptheosMobile/Model/E2E.swift`.
+- `crates/deptheos_ffi/src/adjust.rs`
+- `crates/deptheos_ffi/src/adjust_tests.rs`
+- `ios/DeptheosMobile/Engine/EngineBridge.swift`
+- `android/app/src/main/kotlin/com/deptheos/app/engine/PreviewBitmaps.kt`
+- `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`
+- `crates/deptheos_app/src/adjust/preview.rs`
+- `crates/deptheos_app/src/runs/probe.rs`
+- `crates/deptheos_ffi/src/bench.rs`
+- `ios/DeptheosMobile/Model/E2E.swift`

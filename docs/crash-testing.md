@@ -99,3 +99,33 @@ Then check:
    build's crashes also reach App Store Connect (TestFlight ▸ Crashes)
    and Xcode's Organizer ▸ Crashes, symbolicated with the archive's dSYM,
    a day or so later when the tester shares them.
+
+## Android
+
+The crash comes from Settings ▸ Diagnostics ▸ Crash on Purpose
+(`CrashOnPurpose()` in
+`android/app/src/main/kotlin/com/deptheos/app/settings/DiagnosticsPage.kt`),
+a menu of the four kinds, shown when `BuildConfig.DEBUG` is true and never
+in a Release or Play build.
+
+Under the bridge a `panic` ends the app too: the panic hook writes the
+`PANIC` block to the log, then the bridge throws an unhandled error on
+the UI thread and ends the process. `thread-panic` leaves the app open
+with a `PANIC thread 'crash-on-purpose'` block in the log; `abort` and
+`fault` end the process with `SIGABRT` and `SIGSEGV`.
+
+Then check:
+
+1. **The log.** After the next launch (which shows nothing about the
+   crash), Settings ▸ Diagnostics ▸ Send Diagnostics… writes a zip with
+   the `deptheos-*.log` files; the log before the crash ends with
+   `crashing on purpose:` and, for `panic` or `thread-panic`, the
+   `PANIC` block with its backtrace and frame addresses.
+2. **Logcat and tombstones.** `adb logcat -d` shows the Kotlin exception
+   for `panic` and the native crash backtrace (`DEBUG` / `libc`) for
+   `abort` and `fault`. Native crashes also write a tombstone (included
+   in `adb bugreport`). For a release build, symbolize native frames with
+   `ndk-stack` or `llvm-symbolizer` against `native-debug-symbols.zip` in
+   `~/DeptheosSymbols/android/<version>-<build>/`, and deobfuscate Kotlin
+   frames with R8's `retrace` and `mapping.txt` (Reading a crash in
+   `docs/releasing.md`).

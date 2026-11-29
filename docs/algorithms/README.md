@@ -35,6 +35,11 @@ color whole from one frame.
 - [Grid search](grid-search.md): a similarity transform found by scoring a
   shrinking grid of candidates, coarse to fine.
 
+## Adjustments
+
+- [Adjustments](adjust.md): the seven-stage linear ProPhoto adjustment
+  pipeline, per-slider laws, local tone planes, and constants.
+
 ## Keeping a page current
 
 Change the page in the same commit as the code it describes. A constant's

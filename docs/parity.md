@@ -8,6 +8,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Stack with Depth Map | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/depth-map/` |
 | Stack with Wavelet | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/wavelet/` |
 | Batch | `gpui/src/batch_dialog.rs` | `Views/BatchSheet.swift` | `ui/BatchSheet.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
+| Align frames without stacking | none | none | none | `cli/src/align.rs` | `web/src/pages/docs/alignment/` |
 | Grow and turntable sequences | `gpui/src/app/sequence.rs` | none | none | `cli/src/sequence/` | — |
 | Library and a stack's renders | `gpui/src/renders/library.rs` | `Views/LibraryView.swift` | `ui/LibraryScreen.kt` | ADR-103 | `web/src/pages/docs/library/` |
 | Render Info | `gpui/src/renders/info.rs` | `Views/RenderInfoView.swift` | `ui/Inspector.kt` | ADR-103 | — |

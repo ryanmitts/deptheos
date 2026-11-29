@@ -244,6 +244,33 @@ iOS, on a device (the iPhone 15 Pro row for the memory and timing checks):
 - [ ] An Xcode archive's dSYM symbolizes an engine frame: `dwarfdump
       --uuid` lists it and `atos` names a `deptheos_ffi` function.
 
+Android, on a device:
+
+- [ ] `BUILD_NUMBER=<n> just android-release` builds the signed `.aab`
+      and `.apk`, verifies the unstripped and shipped `libdeptheos_ffi.so`
+      build ids match, and writes `native-debug-symbols.zip` and
+      `mapping.txt` to `~/DeptheosSymbols/android/<version>-<build>/`.
+- [ ] The `check` build (`com.deptheos.app.check`, release engine with R8
+      minification) installs beside the app without replacing it or its
+      Library.
+- [ ] Try a Sample Stack twice: Hornet, then Circuit Board, each stacks.
+- [ ] Add from Photos… (Photo Picker), Add from Files… and Add Folder…
+      (in-place folder grant surviving relaunch) each add frames, and
+      images shared to or opened with Deptheos start a new stack.
+- [ ] Retouch, Adjust (including Crop, turn and flip), Compare,
+      Contribution, Depth Map, and Recently Deleted (Restore, Undo and
+      Delete Library) work.
+- [ ] Backgrounding mid-stack, mid-batch or mid-export keeps the work
+      running under the foreground service notification with progress and
+      Cancel, and shows the result on return.
+- [ ] Camera: Take Burst (Sweep and Bracket) captures and stacks, and an
+      interrupted burst handles its frames cleanly.
+- [ ] Settings ▸ Diagnostics ▸ Send Diagnostics… writes a zip with the
+      logs and opens the share sheet.
+- [ ] `native-debug-symbols.zip` symbolizes an engine frame with
+      `ndk-stack` or `llvm-symbolizer`, and `mapping.txt` deobfuscates
+      Kotlin frames with `retrace`.
+
 Tools:
 
 - [ ] `cd web && npm run lab-assets -- radius depthmap wavelet` makes the

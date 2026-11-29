@@ -6,65 +6,72 @@ Accepted.
 
 ## Context
 
-A folder from a memory card or a field shoot often holds many brackets, often with both a camera RAW and a JPEG of each shot, and adding one can add hundreds of 45 MP files at once.
+A memory card or field folder often contains multiple brackets, frequently with both RAW and JPEG files per shot, and adding one can load hundreds of 45 MP files at once.
 
-Plain lexicographic sorting puts `frame-100` before `frame-95`. Sorting by EXIF capture time by default fails on cameras that record only whole seconds (OM System bodies among them) and on the occasional mis-ordered burst timestamp. And splitting a folder of several subjects into stacks by a fixed gap (2 seconds, say) breaks rail, microscope and flash-recycled brackets, whose frames are 2 to 10 seconds apart.
+Plain lexicographic sorting places `frame-100` before `frame-95`. Defaulting to EXIF capture-time order fails on cameras with whole-second timestamps or occasional mis-ordered burst times. Splitting multi-subject folders with a fixed time gap (such as 2 seconds) breaks rail, microscope and flash-recycled brackets whose frames sit 2 to 10 seconds apart.
 
-The Frames list shows a thumbnail beside every frame. Decoding a RAW file's sensor data takes 250 ms to 2 s even at half size, and a 45 MP JPEG about 130 ms, which would leave a card's thumbnails blank for minutes.
+The Frames list also displays a thumbnail beside every frame. Decoding full RAW sensor data takes 250 ms to 2 s even at half size, and a 45 MP JPEG takes ~130 ms, leaving large brackets blank for minutes.
 
 ## Decision
 
-### Shots and their order
+### Shots and ordering
 
-- **A shot pairs the same-stem RAW and JPEG files of one folder** (`crates/deptheos_app/src/frames/folder.rs`): the two appear as one row in the Frames list. Which file is stacked is a setting of the list and of a batch, `Source::Raw` by default. Pairing is by extension, so it works the same on iOS without LibRaw. Hidden dotfiles, macOS's `._` AppleDouble files on exFAT and SMB volumes among them, are ignored.
-- **Frames are in natural name order by default** (`names.rs`, `order.rs`): by folder, then by file name with numbers compared as numbers (`95` before `100`), so a bracket across `100CANON` and `101CANON` stays in shooting order. The app never leaves name order by itself.
-- **Capture-time order is chosen, never assumed** (`FrameOrder::CaptureTime`): in the Sort menu, the Batch dialog and `--order time`, and recorded in `render.json`. It is for capture tools whose file names wrap (a camera's buffer handles, say). A frame's time is `DateTimeOriginal` with `SubSecTimeOriginal`; a file with no original time (or a blank one) gives `DateTimeDigitized` with `SubSecTimeDigitized` from the same IFD. `DateTime` is never used: it is the time the file was last changed, rewritten on edit or export.
-- **A stack falls back to name order, with a notice, when its times can't order it unambiguously:** a missing time, mixed camera models, whole-second times with more than one frame in some second, or, when other frames record sub-seconds, a frame without them sharing its second with another (a frame without sub-seconds alone in its second is placed by the second).
-- **Ties are a total order.** Frames of the same time form a group, ordered by the camera's burst shot number when every frame of the group has one, otherwise by file name alone. Mixing the two in one group (shot number where both frames have one, name otherwise) can contradict itself across three frames, so it is never done.
-- **Name order warns only when it is wrong for the stacker.** In name order, a stack whose capture order differs from its names gets the "shot in a different order than their names" notice with a Sort by Capture Time button. A capture order that is the name order exactly reversed (a bracket shot far to near, any two-frame stack shot backwards among them) isn't warned about, since the stacker's reverse check (ADR-112) aligns from the most magnified frame either way; Sort by Capture Time still reverses such a list when picked.
+- **RAW + JPEG pairing.** Same-stem RAW and JPEG files in one folder pair into one shot row. Whether RAW or JPEG stacks is a list and batch setting, defaulting to RAW. Extension-based pairing works identically on mobile without LibRaw. Hidden dotfiles (including macOS `._` AppleDouble files) are ignored.
+- **Natural name order by default.** Frames sort by folder, then filename with numeric runs compared as numbers (`95` before `100`), keeping brackets spanning `100CANON` and `101CANON` in shooting order. The app never leaves name order automatically.
+- **Capture-time order is opt-in.** Available via Sort, Batch and `--order time`, and recorded in `render.json`, for tools whose filenames wrap. Reads `DateTimeOriginal` + `SubSecTimeOriginal`, falling back to `DateTimeDigitized` + `SubSecTimeDigitized` from the same IFD; `DateTime` is never used because edits overwrite it.
+- **Unambiguous fallback and total tie-breaking.** Capture-time order falls back to name order with a notice if any timestamp is missing, camera models mix, or multiple frames share a second without sub-second precision. Exact timestamp ties order by camera burst shot number only when every frame in the tie group has one; otherwise by filename alone, guaranteeing a strict total order.
+- **Order warnings.** Name order warns and offers Sort by Capture Time only when capture order differs non-trivially from name order. Exact reversals (far-to-near brackets) do not warn because the aligner's reverse check handles either direction (ADR-112).
 
-### Splitting a folder into stacks
+### Splitting folders into stacks
 
-- **Auto sort splits by the local pace of capture** (`autosort.rs`, `SplitRule`): shots in capture-time order are cut where the gap between two exceeds **both** 2 seconds and 4× the median of up to 5 gaps on each side, or where the camera model changes. Runs of fewer than 5 shots are left out (a batch counts them as skipped). Each shot's time is read from the file of the pair that will be stacked (`Shot::file(source)`), the file the frame order reads. A file with no EXIF capture time falls back to its modification time.
-- **A small header reader of our own** (`capture.rs`) reads only the 4 KB blocks the container headers and TIFF and EXIF IFDs point to, at most 512 KB a file, across TIFF, DNG, ORF, RW2, CR3, JPEG, RAF and HEIC: about 16 KB read per file. Its results are checked against ExifTool's.
+- **Local-pace auto-splitting.** Auto sort orders shots by capture time and splits where a gap exceeds **both** 2 seconds and 4× the median of up to 5 neighboring gaps on each side, or where the camera model changes. Runs shorter than 5 shots are skipped. Times read from each shot's stacked file, falling back to modification time if EXIF capture time is absent.
+- **In-house header reader.** `capture.rs` reads only the 4 KB blocks pointed to by container headers and TIFF/EXIF IFDs (capped at 512 KB, averaging ~16 KB per file) across TIFF, DNG, ORF, RW2, CR3, JPEG, RAF and HEIC, verified against ExifTool.
 
-### The frame list's thumbnails
+### Frame list thumbnails
 
-- **The smallest embedded preview that fits**, full pixels decoded only as a fallback (`crates/deptheos_app/src/frames/source_thumbnail.rs`):
-  - **RAW and DNG:** LibRaw lists every embedded preview (DNG preview IFDs included), and only the smallest at least the target size with the frame's aspect ratio is read (a letterboxed 4:3 thumbnail inside a 3:2 CR3 comes last). On folders of 60 files that is about 1 ms a DNG, 2 ms a CR3 and 28 ms an ORF. With no embedded preview, a half-size decode by LibRaw, or by the DNG SDK's CPU renderer (`sdk_render`, ADR-130) for lossy JPEG XL DNGs LibRaw can't read. Adobe DNG Converter is never run for a thumbnail.
-  - **JPEG** (`source_thumbnail/exif.rs`): the EXIF IFD1 thumbnail, read from the first 1 MB with `kamadak-exif`, and the main image's size from its header, without decoding the main scan (a 45 MP JPEG's thumbnail goes from about 130 ms to under 1 ms). With no thumbnail of the right aspect, the JPEG is decoded reduced through the vendored libjpeg, at the smallest eighth of its size that still fits (`deptheos_dng::jpeg::decode_scaled`; at 45 MP, 140 MB and 77 ms become 6 MB and 27 ms). PNG and TIFF, and a JPEG libjpeg can't read, are decoded whole.
-- **Orientation and color go through the frame's own input stage** (ADR-132): the EXIF thumbnail is read with its image's header (color tag and orientation), so it is turned once, by the frame's rule, and shown converted to sRGB from the frame's own space.
-- **In memory only.** The desktop reads them on the pool's background lane (`crates/deptheos_gpui/src/thumbs.rs`, ADR-143) and keeps them while their files are in the list; no thumbnail cache is written to disk.
-- **iOS** reads them with ImageIO (`ImagePreview` in `ios/DeptheosMobile/Engine/EngineBridge.swift`: a RAW's stored preview when it is large enough and shows the whole image, else ImageIO's decode) through `Blocking`'s interactive queue, three at a time, and never of a frame in iCloud not downloaded, so listing a folder never starts a download (`loadThumbnails` in `Model/AppModel+Files.swift`).
-- **Android** reads them with the platform's `ThumbnailUtils` (an EXIF or RAW embedded preview, else a reduced decode) on `Blocking`'s background lane, as the engine's reader isn't on the bridge (`loadThumbnails` in `android/app/src/main/kotlin/com/deptheos/app/model/FramesModel.kt`).
-- The Library's tiles use the render's own `thumb.jpg` (ADR-140), not these.
+- **Smallest fitting embedded preview first, decode as fallback:**
+  - **Desktop RAW/DNG:** LibRaw enumerates embedded previews (including DNG preview IFDs) and reads the smallest preview meeting target size and aspect ratio (~1 ms per DNG, ~2 ms per CR3), falling back to a LibRaw half-size decode or DNG SDK CPU render for lossy JPEG XL DNGs (ADR-130). Adobe DNG Converter never runs for thumbnails.
+  - **Desktop JPEG/standard:** reads the EXIF IFD1 thumbnail from the first 1 MB (<1 ms at 45 MP), falling back to scaled libjpeg decoding at the smallest fitting eighth, or full decode for PNG/TIFF. Orientation and color use the standard frame input stage (ADR-132).
+- **In memory only.** Desktop loads thumbnails on the pool's background lane (ADR-143) and retains them while in the list; no disk cache is written.
+- **iOS** reads thumbnails with ImageIO (embedded preview when large enough and uncropped, else decode) on `Blocking`'s interactive queue, three at a time, skipping undownloaded iCloud files so listing never triggers downloads.
+- **Android** decodes thumbnails with `ImageDecoder.decodeBitmap` and `setTargetSampleSize` on `Blocking`'s background lane, opening each frame through `FrameFiles.open` (ADR-174).
+- Library tiles use each render's saved `thumb.jpg` (ADR-140), not frame list thumbnails.
 
 ## Alternatives considered
 
 ### Capture-time order by default
 
-Cameras without sub-second times, or with clock jitter, can mis-order neighboring frames of a fast burst, which costs a stack detail. Natural name order is reliable for cameras' own numbering, with capture time there when asked for.
+Whole-second timestamps or clock jitter can mis-order adjacent burst frames, degrading stack detail. Natural name order is reliable by default.
 
-### A fixed gap to split stacks
+### Fixed time gap for auto-splitting
 
-A 2-second threshold cuts rail, microscope and flash brackets shot 2 to 10 seconds apart; a gap measured against the pace around it doesn't.
+A fixed 2-second threshold cuts rail, microscope and flash-recycled brackets; comparing against the local median gap adapts to both fast bursts and slow rails.
 
-### An existing Rust EXIF crate for capture times
+### Existing Rust EXIF crates
 
-On a 250 MB TIFF, `kamadak-exif` 0.6 read the whole file (814 ms) and didn't support CR3 or ORF containers; `nom-exif` 3.8 failed on DNG and TIFF and rejected ORF. The IFD reader reads about 16 KB a file.
+Existing crates read entire multi-hundred-megabyte TIFFs (800+ ms/file) or failed on CR3, ORF and DNG. Our IFD reader reads ~16 KB/file across all formats.
 
-### A disk cache for the list's thumbnails
+### Disk cache for frame list thumbnails
 
-Embedded previews take 1 to 2 ms a file, so reading them again takes well under a second for a typical bracket, with no cache to invalidate or clean up.
+Embedded previews read in 1–2 ms/file, making in-memory loading fast enough without cache invalidation.
 
 ## Consequences
 
-- A new RAW container needs its header and IFD rules in `capture.rs`, checked against ExifTool with the `capture_check` example.
-- An embedded preview is the camera's own JPEG rendering, so a frame's thumbnail can differ slightly in tone or color from the viewer's DNG rendering.
+- New RAW containers require header/IFD rules in `capture.rs`, verified against ExifTool.
+- Embedded previews use the camera's JPEG rendering, so list thumbnails can differ slightly in tone or color from the viewer's DNG render.
 
 ## Code
 
-- `crates/deptheos_app/src/frames/folder.rs`, `names.rs`, `order.rs`, `autosort.rs`, `capture.rs`.
-- `crates/deptheos_app/src/frames/source_thumbnail.rs`, `crates/deptheos_app/src/frames/source_thumbnail/exif.rs`.
-- `crates/deptheos_gpui/src/thumbs.rs`.
-- `ios/DeptheosMobile/Engine/EngineBridge.swift`, `ios/DeptheosMobile/Engine/Blocking.swift`, `ios/DeptheosMobile/Model/AppModel+Files.swift`.
+- `crates/deptheos_app/src/frames/folder.rs`
+- `crates/deptheos_app/src/frames/names.rs`
+- `crates/deptheos_app/src/frames/order.rs`
+- `crates/deptheos_app/src/frames/autosort.rs`
+- `crates/deptheos_app/src/frames/capture.rs`
+- `crates/deptheos_app/src/frames/source_thumbnail.rs`
+- `crates/deptheos_app/src/frames/source_thumbnail/exif.rs`
+- `crates/deptheos_gpui/src/thumbs.rs`
+- `ios/DeptheosMobile/Engine/EngineBridge.swift`
+- `ios/DeptheosMobile/Engine/Blocking.swift`
+- `ios/DeptheosMobile/Model/AppModel+Files.swift`
+- `android/app/src/main/kotlin/com/deptheos/app/model/FramesModel.kt`
+- `android/app/src/main/kotlin/com/deptheos/app/engine/FrameFiles.kt`

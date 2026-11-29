@@ -52,7 +52,7 @@ web-lan:
 
 # ---------------------------------------------------------------- test
 
-# The fast tests: the batch machine, stackers, native codecs, iOS bridge, desktop, command line, end-to-end checker, website
+# The fast tests: the batch machine, stackers, native codecs, phones' bridge, desktop, command line, end-to-end checker, website
 [group('test')]
 check: test-batch test-core test-native test-ffi test-desktop test-tools web-check
 

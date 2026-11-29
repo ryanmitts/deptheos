@@ -1,4 +1,4 @@
-//! The sentences only the iOS app shows, returned by the bridge
+//! The sentences only the phone apps show, returned by the bridge
 //! (`crates/deptheos_ffi`) and worded here in the app's language.
 
 use crate::words::{Words, say};

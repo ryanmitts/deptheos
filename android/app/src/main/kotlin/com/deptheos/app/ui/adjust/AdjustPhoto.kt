@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -26,6 +27,8 @@ import com.deptheos.app.ui.viewer.TiledPicture
 import uniffi.deptheos_ffi.CropArea
 import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.CropHandle
+import uniffi.deptheos_ffi.Reframe
+import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.Tool
 
 /**
@@ -41,7 +44,11 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
     val holding = view?.before == true
     val picture = (if (holding) adjust.before else null) ?: model.photo.shown?.picture ?: return
     val overlay = adjust.open?.overlay?.takeIf { !holding && view?.preview == true }
-    val crop = if (!holding && view?.tool == Tool.CROP) cropTool(model, picture) else null
+    val framed = if (!holding && view?.tool == Tool.CROP) cropFramed(model, picture) else null
+    // One frame while the result and reframe stay, closed once replaced or gone.
+    val frame = remember(framed) { framed?.let { (result, reframe) -> CropFrame(result.width(), result.height(), reframe) } }
+    DisposableEffect(frame) { onDispose { frame?.close() } }
+    val crop = frame?.let { CropTool(it, it.area()) }
     val cropNow by rememberUpdatedState(crop)
     val reach = with(LocalDensity.current) { HANDLE_REACH.toPx() }
     val drag = remember(adjust) { CropDrag(adjust, reach) { cropNow } }
@@ -65,14 +72,13 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
     )
 }
 
-/** The crop tool on `picture`: its frame and the crop drawn, if the picture is the uncropped one it was worked out for. */
-private fun cropTool(model: AppModel, picture: PanePicture): CropTool? {
+/** What the crop tool on `picture` is worked out from, if the picture is the uncropped one for it. */
+private fun cropFramed(model: AppModel, picture: PanePicture): Pair<StackResult, Reframe>? {
     val open = model.adjust.open ?: return null
     val reframe = open.status?.value?.reframe() ?: return null
     val shown = AdjustModel.framing(open.result, reframe).use { it.size() }
     if (shown.x.toInt() != picture.size.width || shown.y.toInt() != picture.size.height) return null
-    val frame = CropFrame(open.result.width(), open.result.height(), reframe)
-    return CropTool(frame, frame.area())
+    return open.result to reframe
 }
 
 /** The crop's frame (the picture under the reframe's turn and flip) and the crop over it, in its shown pixels. */

@@ -318,9 +318,10 @@ impl AdjustSession {
         self.inner.on(Event::Retry);
     }
 
-    /// Leave Adjust, a change in progress committed.
+    /// Leave Adjust, a change in progress committed, and drop an open
+    /// still being read.
     pub fn leave(&self) {
-        self.inner.on(Event::Leave);
+        self.inner.on_after(Event::Leave, |core| core.reading = None);
     }
 
     /// The app went to the background, or memory ran low: the GPU copies
@@ -418,15 +419,22 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) -> AdjustClosed {
 }
 
 impl Inner {
-    /// Leave Adjust if it is on one of `ids`, then wait for their writes.
+    /// Leave Adjust if it is on one of `ids`, or drop an open of one
+    /// being read, then wait for their writes.
     fn close(&self, ids: &[RenderId]) {
-        let on = {
-            let core = crate::lock(&self.core);
-            ids.iter().any(|id| core.machine.is_on(id))
-        };
-        if on {
-            self.on(Event::Leave);
+        let mut updates = Vec::new();
+        {
+            let mut core = crate::lock(&self.core);
+            if core.reading.as_ref().is_some_and(|r| ids.contains(&r.key)) {
+                core.reading = None;
+            }
+            if ids.iter().any(|id| core.machine.is_on(id)) {
+                self.feed(&mut core, Event::Leave, &mut updates);
+                crate::lock(&self.outbox).queue.extend(updates);
+            }
         }
+        self.changed.notify_all();
+        self.deliver();
         let until = Instant::now() + CLOSE_WAIT;
         let mut core = crate::lock(&self.core);
         while core.machine.closed(ids).is_none() {
@@ -449,9 +457,15 @@ impl Inner {
     }
 
     fn on(&self, event: Event) {
+        self.on_after(event, |_| {});
+    }
+
+    /// `event` to the machine after `before`, under the same lock.
+    fn on_after(&self, event: Event, before: impl FnOnce(&mut Core)) {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
+            before(&mut core);
             self.feed(&mut core, event, &mut updates);
             crate::lock(&self.outbox).queue.extend(updates);
         }

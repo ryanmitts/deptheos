@@ -103,6 +103,15 @@ struct AdjustSessionView: View {
             .barsNeverMinimize()
             .toolbar { toolbar }
             .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
+            .background {
+                if inTool {
+                    Button("", action: leaveTool)
+                        .keyboardShortcut(.escape, modifiers: [])
+                        .frame(width: 0, height: 0)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .environment(\.colorScheme, .dark)
         .onChange(of: model.adjustView?.tool, initial: true) { _, tool in
@@ -129,6 +138,17 @@ struct AdjustSessionView: View {
     }
 
     /// In the crop tool, on the uncropped picture it was drawn for.
+    /// The eyedropper or Crop is up: Esc leaves it before Adjust.
+    private var inTool: Bool { eyedropping || model.adjustView?.tool == .crop }
+
+    private func leaveTool() {
+        if eyedropping {
+            eyedropping = false
+        } else {
+            model.view(.tool(tool: .sliders))
+        }
+    }
+
     private func cropTool(for size: CGSize) -> CropTool? {
         guard model.adjustView?.tool == .crop, let result = model.result?.stack, let value = adjust.value else { return nil }
         let stored = result.storedSize
@@ -227,7 +247,7 @@ struct AdjustSessionView: View {
             }
             .buttonStyle(.glassProminent)
             .tint(.accentFill)
-            .keyboardShortcut(.escape, modifiers: [])
+            .keyboardShortcut(inTool ? nil : KeyboardShortcut(.escape, modifiers: []))
             .accessibilityIdentifier("adjust-done")
         }
         .keptVisible()

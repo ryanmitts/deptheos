@@ -1991,14 +1991,14 @@
     "Hardness" : {
       "comment" : "Brush slider, a name: how sharp the brush's edge is."
     },
-    "Heading" : {
-      "comment" : "VoiceOver label of Adjust's menu of slider headings, such as Tone or Color."
-    },
     "HEIC" : {
       "comment" : "A photo format in the camera's Format menu: Apple's processed photo. A file format's name."
     },
     "Hide Controls" : {
       "comment" : "Menu bar View item: hides every control over the photo. A tap on the photo also hides them and shows them again."
+    },
+    "Hide Sliders" : {
+      "comment" : "Adjust portrait drawer: collapses the sliders to show more of the photo."
     },
     "Hides this notice" : {
       "comment" : "VoiceOver hint of the notice over the photo: a tap hides it."

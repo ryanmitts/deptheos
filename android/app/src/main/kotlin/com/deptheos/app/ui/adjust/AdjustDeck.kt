@@ -1,7 +1,11 @@
 package com.deptheos.app.ui.adjust
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,8 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -18,12 +24,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -36,20 +40,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -59,6 +64,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -67,40 +73,35 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.ui.HudBackground
+import com.deptheos.app.ui.HudBorder
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
-import uniffi.deptheos_ffi.AdjustPanel
 import uniffi.deptheos_ffi.AdjustPhase
 import uniffi.deptheos_ffi.AdjustSliderInfo
 import uniffi.deptheos_ffi.AdjustValue
+import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.Group
 import uniffi.deptheos_ffi.Slider
 import uniffi.deptheos_ffi.Tool
+import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
 import uniffi.deptheos_ffi.cropAspectOpening
 
 /**
- * Adjust's controls: the tool, Before, the status, and the sliders or the
- * crop. `compact` (under the photo): one slider at a time, picked by
- * heading and name; else (a column) the histogram and every heading's
- * sliders. The heading and slider are kept across a change of shape.
+ * Adjust's controls in a column beside the photo: the tool, Before, status,
+ * histogram, and every heading's sliders.
  */
 @Composable
-internal fun AdjustDeck(model: AppModel, compact: Boolean) {
+internal fun AdjustDeck(model: AppModel) {
     val adjust = model.adjust
     val phase = adjust.status?.phase
     val ready = phase == AdjustPhase.Ready
-    var group by rememberSaveable { mutableStateOf(Group.TONE) }
-    var slider by rememberSaveable { mutableStateOf<Slider?>(null) }
     val panel = adjust.open?.panel
-    LaunchedEffect(panel?.groups?.map { it.group }) {
-        val groups = panel?.groups?.map { it.group } ?: return@LaunchedEffect
-        if (group !in groups) groups.firstOrNull()?.let { group = it }
-    }
     val scroll = rememberScrollState()
     Column(
         Modifier
-            .then(if (compact) Modifier.widthIn(max = 560.dp).fillMaxWidth() else Modifier.verticalScroll(scroll))
+            .verticalScroll(scroll)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -113,19 +114,264 @@ internal fun AdjustDeck(model: AppModel, compact: Boolean) {
         if (model.viewer.adjustView?.tool == Tool.CROP) {
             AdjustCropDeck(model, enabled = ready)
         } else if (panel != null && value != null) {
-            if (compact) {
+            adjust.open?.histogram?.let { AdjustHistogram(it, Modifier.fillMaxWidth().height(80.dp)) }
+            for (info in panel.groups) {
+                Text(info.label, style = MaterialTheme.typography.titleSmall)
+                for (each in info.sliders) SliderRow(model, each, value, ready)
+                if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, ready)
+            }
+        }
+    }
+}
+
+/**
+ * Portrait overlay drawer above the bottom group bar: shows all sliders of the
+ * selected group (or Crop's controls). While dragging any slider, the drawer's
+ * background, header, and other sliders fade out while the active slider stays
+ * put in a dark HUD pill over the photo.
+ */
+@Composable
+internal fun AdjustCompactDrawer(
+    model: AppModel,
+    group: Group,
+    draggingSlider: Slider?,
+    onDragging: (Slider?) -> Unit,
+    onCollapse: () -> Unit,
+) {
+    val adjust = model.adjust
+    val phase = adjust.status?.phase
+    val ready = phase == AdjustPhase.Ready
+    val panel = adjust.open?.panel
+    val value = adjust.value
+    val isDragging = draggingSlider != null
+    val holdingBefore = model.viewer.adjustView?.before == true
+    val chromeAlpha by animateFloatAsState(
+        targetValue = if (isDragging) 0f else 1f,
+        animationSpec = tween(durationMillis = if (isDragging) 140 else 180),
+        label = "adjustDrawerChromeAlpha",
+    )
+    val drawerAlpha by animateFloatAsState(
+        targetValue = if (holdingBefore) 0f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "adjustDrawerBeforeAlpha",
+    )
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .graphicsLayer { alpha = drawerAlpha },
+    ) {
+        // Translucent dark backdrop behind the whole drawer; dissolves while dragging.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = chromeAlpha }
+                .clip(shape)
+                .background(HudBackground)
+                .border(1.dp, HudBorder, shape),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (phase != null && !ready) {
+                Box(Modifier.padding(horizontal = 10.dp)) { PhaseLine(model, phase) }
+            }
+            if (model.viewer.adjustView?.tool == Tool.CROP) {
+                Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DrawerHeader(stringResource(R.string.adjust_tool_crop), showEyedropper = false, model, ready, onCollapse)
+                    AdjustCropDeck(model, enabled = ready)
+                }
+            } else if (panel != null && value != null) {
                 val info = panel.groups.firstOrNull { it.group == group } ?: panel.groups.firstOrNull()
-                val shown = info?.sliders?.firstOrNull { it.slider == slider } ?: info?.sliders?.firstOrNull()
-                SliderPicker(model, panel, info, shown?.slider, value, ready, pick = { group = it; slider = null }) { slider = it }
-                if (shown != null) SliderRow(model, shown, value, ready)
-            } else {
-                adjust.open?.histogram?.let { AdjustHistogram(it, Modifier.fillMaxWidth().height(80.dp)) }
-                for (info in panel.groups) {
-                    Text(info.label, style = MaterialTheme.typography.titleSmall)
-                    for (each in info.sliders) SliderRow(model, each, value, ready)
-                    if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, ready)
+                if (info != null) {
+                    Box(Modifier.padding(horizontal = 10.dp).graphicsLayer { alpha = chromeAlpha }) {
+                        DrawerHeader(
+                            title = info.label,
+                            showEyedropper = info.group == Group.WHITE_BALANCE,
+                            model = model,
+                            enabled = ready && !isDragging,
+                            onCollapse = onCollapse,
+                        )
+                    }
+                    GroupSliders(model, info, value, ready, draggingSlider, onDragging)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DrawerHeader(
+    title: String,
+    showEyedropper: Boolean,
+    model: AppModel,
+    enabled: Boolean,
+    onCollapse: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        if (showEyedropper) EyedropperButton(model, enabled)
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onCollapse, enabled = enabled, modifier = Modifier.size(36.dp)) {
+            Icon(painterResource(R.drawable.ic_expand_more), stringResource(R.string.adjust_hide_sliders))
+        }
+    }
+}
+
+@Composable
+private fun GroupSliders(
+    model: AppModel,
+    info: AdjustGroupInfo,
+    value: AdjustValue,
+    enabled: Boolean,
+    draggingSlider: Slider?,
+    onDragging: (Slider?) -> Unit,
+) {
+    val isDragging = draggingSlider != null
+    val scroll = rememberScrollState()
+    val containerModifier = if (info.sliders.size > 4) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 272.dp)
+            .verticalScroll(scroll, enabled = !isDragging)
+            .padding(vertical = 2.dp)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+    Column(containerModifier) {
+        for (each in info.sliders) {
+            val active = draggingSlider == each.slider
+            val rowAlpha by animateFloatAsState(
+                targetValue = if (isDragging && !active) 0f else 1f,
+                animationSpec = tween(durationMillis = if (isDragging) 140 else 180),
+                label = "adjustSliderRowAlpha",
+            )
+            val pillShape = RoundedCornerShape(14.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = rowAlpha }
+                    .then(
+                        if (active) {
+                            Modifier
+                                .clip(pillShape)
+                                .background(HudBackground)
+                                .border(1.dp, HudBorder, pillShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                SliderRow(
+                    model = model,
+                    info = each,
+                    value = value,
+                    enabled = enabled && (!isDragging || active),
+                    onDragging = { editing ->
+                        if (editing) {
+                            onDragging(each.slider)
+                        } else if (draggingSlider == each.slider) {
+                            onDragging(null)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Portrait bottom bar: flat tabs for each slider group plus Crop (with edited
+ * dots), and Before pinned on the trailing edge. Tapping the active tab
+ * collapses or re-opens the drawer.
+ */
+@Composable
+internal fun AdjustCompactDock(
+    model: AppModel,
+    group: Group,
+    drawerOpen: Boolean,
+    enabled: Boolean,
+    onPickGroup: (Group) -> Unit,
+    onToggleCrop: () -> Unit,
+) {
+    val adjust = model.adjust
+    val ready = enabled && adjust.status?.phase == AdjustPhase.Ready
+    val panel = adjust.open?.panel
+    val value = adjust.value
+    val tool = model.viewer.adjustView?.tool ?: Tool.SLIDERS
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = HudBackground,
+        border = BorderStroke(1.dp, HudBorder),
+        modifier = Modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (panel != null && value != null) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (info in panel.groups) {
+                        val selected = tool == Tool.SLIDERS && group == info.group
+                        val edited = info.sliders.any { !value.isDefault(it.slider) }
+                        FilterChip(
+                            selected = selected && drawerOpen,
+                            onClick = {
+                                if (tool != Tool.SLIDERS) model.viewer.on(ViewEvent.Tool(Tool.SLIDERS))
+                                onPickGroup(info.group)
+                            },
+                            enabled = ready,
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(info.label, maxLines = 1)
+                                    if (edited) {
+                                        Box(Modifier.padding(start = 4.dp).size(5.dp).background(LocalContentColor.current, CircleShape))
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    val reframe = value.reframe()
+                    val cropEdited = reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE
+                    val cropSelected = tool == Tool.CROP
+                    FilterChip(
+                        selected = cropSelected && drawerOpen,
+                        onClick = {
+                            if (!cropSelected) {
+                                adjust.eyedropping = false
+                                adjust.aspect = cropAspectOpening(reframe)
+                                model.viewer.on(ViewEvent.Tool(Tool.CROP))
+                            }
+                            onToggleCrop()
+                        },
+                        enabled = ready,
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.adjust_tool_crop), maxLines = 1)
+                                if (cropEdited) {
+                                    Box(Modifier.padding(start = 4.dp).size(5.dp).background(LocalContentColor.current, CircleShape))
+                                }
+                            }
+                        },
+                    )
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            BeforeButton(model, enabled = ready)
         }
     }
 }
@@ -157,7 +403,7 @@ private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = M
     }
 }
 
-/** Held: the render without its adjustments. */
+/** Held: the render without its adjustments. TalkBack toggles it on tap. */
 @Composable
 private fun BeforeButton(model: AppModel, enabled: Boolean) {
     val held = model.viewer.adjustView?.before == true
@@ -168,6 +414,7 @@ private fun BeforeButton(model: AppModel, enabled: Boolean) {
         color = if (held) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
         contentColor = if (held) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = if (enabled) 1f else 0.38f),
         modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(onPress = {
@@ -184,15 +431,23 @@ private fun BeforeButton(model: AppModel, enabled: Boolean) {
                 role = Role.Button
                 contentDescription = label
                 stateDescription = hint
+                if (enabled) {
+                    onClick {
+                        model.viewer.on(ViewEvent.HoldBefore(!held))
+                        true
+                    }
+                }
             },
     ) {
-        Text(
-            label,
-            Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -208,62 +463,6 @@ private fun PhaseLine(model: AppModel, phase: AdjustPhase) {
             TextButton(onClick = { model.adjust.retry() }) { Text(stringResource(R.string.adjust_try_again)) }
         }
         AdjustPhase.Ready -> Unit
-    }
-}
-
-/** The heading as a menu, its sliders by name (a dot on each moved from its start), and the eyedropper. */
-@Composable
-private fun SliderPicker(
-    model: AppModel,
-    panel: AdjustPanel,
-    info: AdjustGroupInfo?,
-    shown: Slider?,
-    value: AdjustValue,
-    enabled: Boolean,
-    pick: (Group) -> Unit,
-    choose: (Slider) -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
-    val heading = stringResource(R.string.adjust_heading)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box {
-            AssistChip(
-                onClick = { menu = true },
-                label = { Text(info?.label ?: "") },
-                trailingIcon = { Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.size(18.dp)) },
-                enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = heading; stateDescription = info?.label ?: "" },
-            )
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                for (each in panel.groups) {
-                    DropdownMenuItem(text = { Text(each.label) }, onClick = {
-                        menu = false
-                        pick(each.group)
-                    })
-                }
-            }
-        }
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (each in info?.sliders.orEmpty()) {
-                FilterChip(
-                    selected = each.slider == shown,
-                    onClick = { choose(each.slider) },
-                    enabled = enabled,
-                    label = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(each.label)
-                            if (!value.isDefault(each.slider)) {
-                                Box(Modifier.padding(start = 4.dp).size(5.dp).background(LocalContentColor.current, CircleShape))
-                            }
-                        }
-                    },
-                )
-            }
-        }
-        if (panel.groups.any { it.group == Group.WHITE_BALANCE }) EyedropperButton(model, enabled)
     }
 }
 
@@ -283,7 +482,13 @@ private fun EyedropperButton(model: AppModel, enabled: Boolean) {
  * change.
  */
 @Composable
-private fun SliderRow(model: AppModel, info: AdjustSliderInfo, value: AdjustValue, enabled: Boolean) {
+private fun SliderRow(
+    model: AppModel,
+    info: AdjustSliderInfo,
+    value: AdjustValue,
+    enabled: Boolean,
+    onDragging: (Boolean) -> Unit = {},
+) {
     val adjust = model.adjust
     val current = value.get(info.slider)
     val text = value.text(info.slider)
@@ -292,6 +497,9 @@ private fun SliderRow(model: AppModel, info: AdjustSliderInfo, value: AdjustValu
     val track = remember(info.slider) { SliderState(position) }
     var dragging by remember(info.slider) { mutableStateOf(false) }
     SideEffect { if (!dragging) track.value = position }
+    DisposableEffect(info.slider) {
+        onDispose { if (dragging) onDragging(false) }
+    }
     val reset = stringResource(R.string.adjust_reset)
     val steps = if (info.step > 0) ((info.max - info.min) / info.step).toInt() - 1 else 0
     Column(
@@ -331,12 +539,16 @@ private fun SliderRow(model: AppModel, info: AdjustSliderInfo, value: AdjustValu
         Slider(
             track,
             onValueChange = { p ->
-                dragging = true
+                if (!dragging) {
+                    dragging = true
+                    onDragging(true)
+                }
                 track.value = p
                 adjust.set(info.slider, value.valueAt(info.slider, p.toDouble()))
             },
             onValueChangeFinished = {
                 dragging = false
+                onDragging(false)
                 adjust.commit()
             },
             enabled = enabled,

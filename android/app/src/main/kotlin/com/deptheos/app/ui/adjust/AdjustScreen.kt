@@ -1,6 +1,13 @@
 package com.deptheos.app.ui.adjust
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,17 +39,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,20 +64,37 @@ import com.deptheos.app.model.copyAdjustments
 import com.deptheos.app.model.pasteAdjustments
 import com.deptheos.app.model.startAdjusting
 import com.deptheos.app.model.stopAdjusting
+import com.deptheos.app.ui.DeptheosDarkTheme
+import com.deptheos.app.ui.HudBackground
+import com.deptheos.app.ui.HudBorder
+import com.deptheos.app.ui.HudText
+import com.deptheos.app.ui.ViewerBackground
 import kotlinx.coroutines.delay
+import uniffi.deptheos_ffi.Group
+import uniffi.deptheos_ffi.Slider
+import uniffi.deptheos_ffi.Tool
 
 /**
  * Adjust over Stacking (ADR-171), as iOS's `Views/AdjustSessionView.swift`:
  * the photo with a drag's preview over it, the bar (Undo, Redo, More and
- * Done), and the deck. In a window taller than wide the deck is a strip
- * under the photo, one slider at a time; in a wider one a column beside
- * it, 340 dp wide from 1,000 dp of window and 300 below. Back is Done.
+ * Done), and the deck. In a window taller than wide the deck is a bottom
+ * group bar with an overlay slider drawer that fades out while dragging; in a
+ * wider one a column beside the photo, 340 dp wide from 1,000 dp of window and
+ * 300 below. Back is Done.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdjustScreen(model: AppModel) {
     BackHandler { model.stopAdjusting() }
     val adjust = model.adjust
+    var group by rememberSaveable { mutableStateOf(Group.TONE) }
+    var drawerOpen by rememberSaveable { mutableStateOf(true) }
+    var draggingSlider by remember { mutableStateOf<Slider?>(null) }
+    val panelGroups = adjust.open?.panel?.groups?.map { it.group }
+    LaunchedEffect(panelGroups) {
+        val groups = panelGroups ?: return@LaunchedEffect
+        if (group !in groups) groups.firstOrNull()?.let { group = it }
+    }
     // The end-to-end test's sliders, once Adjust is ready (`E2E.kt`).
     if (E2E.adjusts) {
         val phase = adjust.status?.phase
@@ -77,21 +102,59 @@ fun AdjustScreen(model: AppModel) {
         LaunchedEffect(phase, panel) { E2E.adjust(adjust) }
     }
     // Adjust is dark, as Stacking is.
-    MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    DeptheosDarkTheme {
+        BoxWithConstraints(Modifier.fillMaxSize().background(ViewerBackground)) {
             val column = maxWidth > maxHeight
             val deckWidth = if (maxWidth >= 1000.dp) 340.dp else 300.dp
+            val adjustView = model.viewer.adjustView
+            val holdingBefore = adjustView?.before == true
+            val dockAlpha by animateFloatAsState(
+                targetValue = if (draggingSlider == null) 1f else 0f,
+                animationSpec = tween(durationMillis = 150),
+                label = "adjustDockAlpha",
+            )
             Column(Modifier.fillMaxSize()) {
                 AdjustBar(model, column)
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         AdjustPhoto(model, Modifier.fillMaxSize())
-                        if (!column && adjust.histogramShown && model.viewer.adjustView?.before != true) {
+                        if (!column && adjust.histogramShown && adjustView?.tool != Tool.CROP && !holdingBefore) {
                             adjust.open?.histogram?.let {
                                 AdjustHistogram(it, Modifier.align(Alignment.TopEnd).padding(12.dp).size(132.dp, 48.dp))
                             }
                         }
-                        Notices(model, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+                        if (holdingBefore) {
+                            Surface(
+                                shape = CircleShape,
+                                color = HudBackground,
+                                contentColor = HudText,
+                                border = BorderStroke(1.dp, HudBorder),
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.adjust_before),
+                                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                        Notices(model, Modifier.align(Alignment.TopCenter).padding(12.dp))
+                        if (!column) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = drawerOpen,
+                                enter = slideInVertically { it } + fadeIn(tween(180)),
+                                exit = slideOutVertically { it } + fadeOut(tween(180)),
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                AdjustCompactDrawer(
+                                    model = model,
+                                    group = group,
+                                    draggingSlider = draggingSlider,
+                                    onDragging = { draggingSlider = it },
+                                    onCollapse = { drawerOpen = false },
+                                )
+                            }
+                        }
                     }
                     if (column) {
                         Surface(
@@ -99,17 +162,39 @@ fun AdjustScreen(model: AppModel) {
                                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
-                            AdjustDeck(model, compact = false)
+                            AdjustDeck(model)
                         }
                     }
                 }
                 if (!column) {
                     Box(
-                        Modifier.fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+                        Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .graphicsLayer { alpha = dockAlpha },
                         contentAlignment = Alignment.Center,
                     ) {
-                        AdjustDeck(model, compact = true)
+                        AdjustCompactDock(
+                            model = model,
+                            group = group,
+                            drawerOpen = drawerOpen,
+                            enabled = draggingSlider == null,
+                            onPickGroup = { picked ->
+                                if (adjustView?.tool == Tool.SLIDERS && group == picked) {
+                                    drawerOpen = !drawerOpen
+                                } else {
+                                    group = picked
+                                    drawerOpen = true
+                                }
+                            },
+                            onToggleCrop = {
+                                if (adjustView?.tool == Tool.CROP) {
+                                    drawerOpen = !drawerOpen
+                                } else {
+                                    drawerOpen = true
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -196,7 +281,7 @@ private fun AdjustBar(model: AppModel, column: Boolean) {
                 Text(stringResource(R.string.adjust_done))
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = ViewerBackground),
     )
 }
 

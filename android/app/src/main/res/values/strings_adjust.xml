@@ -42,8 +42,8 @@
     <string name="adjust_away">Adjust picks up where it was when you\'re back</string>
     <!-- Adjust: opens the render again after a failure. -->
     <string name="adjust_try_again">Try Again</string>
-    <!-- TalkBack label of Adjust's menu of slider headings, such as Tone or Presence. -->
-    <string name="adjust_heading">Heading</string>
+    <!-- Adjust portrait drawer: collapses the sliders to show more of the photo. -->
+    <string name="adjust_hide_sliders">Hide Sliders</string>
     <!-- Adjust: a tap on something neutral gray in the photo then sets the white balance. -->
     <string name="adjust_eyedropper">White Balance Eyedropper</string>
     <!-- Over the photo while the eyedropper is on. -->

@@ -2,16 +2,19 @@ import SwiftUI
 @preconcurrency import DeptheosEngine
 
 /// Adjust over Stacking (ADR-171): the photo with the preview over it, the
-/// toolbar, and the deck. In a window taller than wide the deck is a strip
-/// under the photo, one slider at a time; in a wider one it is a column
-/// beside it. A change of shape keeps the heading, slider and tool, which
-/// live here and in the engine's view.
+/// toolbar, and the deck. In a window taller than wide the deck is a bottom
+/// group bar with an overlay slider drawer that fades out while dragging; in a
+/// wider one it is a column beside the photo. A change of shape keeps the
+/// heading and tool, which live here and in the engine's view.
 struct AdjustSessionView: View {
     @Environment(AppModel.self) private var model
-    /// The heading whose sliders the strip shows.
+    /// The heading whose sliders the drawer shows.
     @State private var group: DeptheosEngine.Group = .tone
-    /// The slider the strip shows; nil is its heading's first.
-    @State private var slider: DeptheosEngine.Slider?
+    /// Whether the portrait overlay drawer is expanded above the group bar.
+    @State private var drawerOpen = true
+    /// The slider currently being dragged in portrait, so the rest of the
+    /// drawer can fade out to leave the photo unobstructed.
+    @State private var draggingSlider: DeptheosEngine.Slider?
     /// Where the deck sits, from the window's shape.
     @State private var place = DeckPlace.under
     /// The strip's histogram, over the photo's corner.
@@ -28,27 +31,65 @@ struct AdjustSessionView: View {
         NavigationStack {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    // The photo fits what the deck leaves; it runs under the
-                    // bars above.
-                    ZStack(alignment: .topTrailing) {
-                        Color.viewer.ignoresSafeArea()
-                        photo
-                            .scrollEdgeEffectHidden(true, for: .all)
-                            .ignoresSafeArea(.container, edges: column ? .all : [.top, .horizontal])
-                        if !column, histogramShown, model.adjustView?.tool != .crop, let histogram = adjust.histogram {
-                            AdjustHistogramView(histogram: histogram)
-                                .frame(width: 132, height: 48)
-                                .padding(12)
-                                .allowsHitTesting(false)
+                    // The photo fits above the slim bottom group bar; the
+                    // portrait drawer floats over its lower edge and dissolves
+                    // while dragging a slider so the photo never jumps.
+                    ZStack(alignment: .bottom) {
+                        ZStack(alignment: .topTrailing) {
+                            Color.viewer.ignoresSafeArea()
+                            photo
+                                .scrollEdgeEffectHidden(true, for: .all)
+                                .ignoresSafeArea(.container, edges: column ? .all : [.top, .horizontal])
+                            if !column, histogramShown,
+                               model.adjustView?.tool != .crop,
+                               model.adjustView?.before != true,
+                               let histogram = adjust.histogram {
+                                AdjustHistogramView(histogram: histogram)
+                                    .frame(width: 132, height: 48)
+                                    .padding(12)
+                                    .allowsHitTesting(false)
+                            }
+                            if model.adjustView?.before == true {
+                                Text(LocalizedStringResource("Before", comment: "Adjust: held, the photo shows without its adjustments."))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.hudText)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(Color.hud))
+                                    .overlay(Capsule().strokeBorder(Color.hudBorder, lineWidth: 1))
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                                    .padding(.top, 12)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        if !column, drawerOpen {
+                            AdjustCompactDrawer(
+                                group: $group,
+                                drawerOpen: $drawerOpen,
+                                draggingSlider: $draggingSlider,
+                                eyedropping: $eyedropping,
+                                aspect: $aspect
+                            )
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
                     if !column {
-                        AdjustDeck(group: $group, slider: $slider, eyedropping: $eyedropping, aspect: $aspect, compact: true)
-                            .background(Color.viewer.ignoresSafeArea())
+                        AdjustCompactDock(
+                            group: $group,
+                            drawerOpen: $drawerOpen,
+                            eyedropping: $eyedropping,
+                            aspect: $aspect
+                        )
+                        .opacity(draggingSlider == nil ? 1 : 0)
+                        .allowsHitTesting(draggingSlider == nil)
+                        .animation(.easeInOut(duration: 0.15), value: draggingSlider != nil)
+                        .background(Color.viewer.ignoresSafeArea())
                     }
                 }
                 if case .beside(let width) = place {
-                    AdjustDeck(group: $group, slider: $slider, eyedropping: $eyedropping, aspect: $aspect, compact: false)
+                    AdjustDeck(group: $group, eyedropping: $eyedropping, aspect: $aspect)
                         .frame(width: width)
                         .background(.background.secondary)
                 }
@@ -212,16 +253,13 @@ enum AdjustCommands {
         "Paste Adjustments", comment: "Menu item: sets the copied sliders on the render shown, its crop kept.")
 }
 
-/// Adjust's controls: the status, the tool, and the sliders. Under the
-/// photo, one slider at a time, picked by heading and name; in a column,
-/// the histogram and every heading's sliders.
+/// Adjust's controls in a column beside the photo: the tool, Before, status,
+/// histogram, and every heading's sliders.
 struct AdjustDeck: View {
     @Environment(AppModel.self) private var model
     @Binding var group: DeptheosEngine.Group
-    @Binding var slider: DeptheosEngine.Slider?
     @Binding var eyedropping: Bool
     @Binding var aspect: CropAspect
-    let compact: Bool
 
     private var adjust: AdjustModel { model.adjust }
 
@@ -230,22 +268,20 @@ struct AdjustDeck: View {
             HStack(alignment: .center, spacing: 12) {
                 toolPicker
                 Spacer(minLength: 0)
-                beforeButton
+                AdjustBeforeButton()
             }
             .disabled(!ready)
             // Outside the disabled controls, so Try Again can be tapped.
             if let phase = adjust.status?.phase, phase != .ready {
-                phaseLine(phase)
+                AdjustPhaseLine(phase: phase)
             }
             Group { controls }
                 .disabled(!ready)
-            if !compact { Spacer(minLength: 0) }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(maxWidth: compact ? 560 : .infinity)
-        .modifier(DeckBackground(compact: compact))
-        .padding(.horizontal, compact ? 8 : 0)
+        .frame(maxWidth: .infinity)
         .onChange(of: adjust.panel?.groups.map(\.group)) { _, groups in
             if let groups, !groups.contains(group), let first = groups.first { group = first }
         }
@@ -259,29 +295,28 @@ struct AdjustDeck: View {
         if model.adjustView?.tool == .crop {
             AdjustCropDeck(aspect: $aspect)
         } else if let panel = adjust.panel, let value = adjust.value {
-            if compact {
-                let info = panel.groups.first { $0.group == group } ?? panel.groups.first
-                sliderPicker(panel, info: info, value: value)
-                if let shown = info?.sliders.first(where: { $0.slider == slider }) ?? info?.sliders.first {
-                    AdjustSliderRow(info: shown, value: value)
-                }
-            } else {
-                if let histogram = adjust.histogram {
-                    AdjustHistogramView(histogram: histogram).frame(height: 80)
-                }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        ForEach(panel.groups, id: \.group) { info in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(info.label).font(.headline)
-                                sliders(of: info, value: value)
+            if let histogram = adjust.histogram {
+                AdjustHistogramView(histogram: histogram).frame(height: 80)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(panel.groups, id: \.group) { info in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(info.label).font(.headline)
+                            VStack(spacing: 6) {
+                                ForEach(info.sliders, id: \.slider) { slider in
+                                    AdjustSliderRow(info: slider, value: value)
+                                }
+                            }
+                            if info.group == .whiteBalance {
+                                HStack { AdjustEyedropperButton(eyedropping: $eyedropping); Spacer() }
                             }
                         }
                     }
-                    .padding(.bottom, 12)
                 }
-                .scrollIndicators(.automatic)
+                .padding(.bottom, 12)
             }
+            .scrollIndicators(.automatic)
         }
     }
 
@@ -299,9 +334,222 @@ struct AdjustDeck: View {
         .fixedSize()
         .accessibilityIdentifier("adjust-tool")
     }
+}
 
-    /// Held: the render without its adjustments.
-    private var beforeButton: some View {
+/// Portrait overlay drawer above the bottom group bar: shows all sliders of the
+/// selected group (or Crop's controls). While dragging any slider, the glass
+/// backdrop, header, and other sliders dissolve out so the photo stays
+/// unobstructed while the active slider stays put under the finger.
+private struct AdjustCompactDrawer: View {
+    @Environment(AppModel.self) private var model
+    @Binding var group: DeptheosEngine.Group
+    @Binding var drawerOpen: Bool
+    @Binding var draggingSlider: DeptheosEngine.Slider?
+    @Binding var eyedropping: Bool
+    @Binding var aspect: CropAspect
+
+    private var adjust: AdjustModel { model.adjust }
+    private var ready: Bool { adjust.status?.phase == .ready }
+    private var isDragging: Bool { draggingSlider != nil }
+    private var holdingBefore: Bool { model.adjustView?.before == true }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let phase = adjust.status?.phase, phase != .ready {
+                AdjustPhaseLine(phase: phase)
+                    .padding(.horizontal, 8)
+            }
+            Group {
+                if model.adjustView?.tool == .crop {
+                    VStack(spacing: 8) {
+                        drawerHeader(
+                            title: Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")),
+                            showEyedropper: false
+                        )
+                        AdjustCropDeck(aspect: $aspect)
+                    }
+                    .padding(.horizontal, 8)
+                } else if let panel = adjust.panel, let value = adjust.value,
+                          let info = panel.groups.first(where: { $0.group == group }) ?? panel.groups.first {
+                    VStack(spacing: 2) {
+                        drawerHeader(title: Text(info.label), showEyedropper: info.group == .whiteBalance)
+                            .padding(.horizontal, 10)
+                            .opacity(isDragging ? 0 : 1)
+                            .allowsHitTesting(!isDragging)
+                        groupSliders(info, value: value)
+                    }
+                }
+            }
+            .disabled(!ready)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 560)
+        .background {
+            RoundedRectangle(cornerRadius: 22)
+                .fill(.clear)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
+                .opacity(isDragging ? 0 : 1)
+        }
+        .opacity(holdingBefore ? 0 : 1)
+        .allowsHitTesting(!holdingBefore)
+        .animation(.easeInOut(duration: 0.15), value: isDragging)
+        .animation(.easeInOut(duration: 0.12), value: holdingBefore)
+        .onChange(of: adjust.panel?.groups.map(\.group)) { _, groups in
+            if let groups, !groups.contains(group), let first = groups.first { group = first }
+        }
+    }
+
+    private func drawerHeader(title: Text, showEyedropper: Bool) -> some View {
+        HStack(spacing: 8) {
+            title.font(.subheadline.weight(.semibold))
+            if showEyedropper {
+                AdjustEyedropperButton(eyedropping: $eyedropping)
+            }
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = false }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(LocalizedStringResource("Hide Sliders", comment: "Adjust portrait drawer: collapses the sliders to show more of the photo."))
+        }
+    }
+
+    @ViewBuilder
+    private func groupSliders(_ info: AdjustGroupInfo, value: AdjustValue) -> some View {
+        let rows = VStack(spacing: 0) {
+            ForEach(info.sliders, id: \.slider) { each in
+                let active = draggingSlider == each.slider
+                AdjustSliderRow(info: each, value: value) { editing in
+                    withAnimation(.easeInOut(duration: editing ? 0.14 : 0.18)) {
+                        if editing {
+                            draggingSlider = each.slider
+                        } else if draggingSlider == each.slider {
+                            draggingSlider = nil
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.hud)
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.hudBorder, lineWidth: 1))
+                    }
+                }
+                .opacity(isDragging && !active ? 0 : 1)
+                .allowsHitTesting(!isDragging || active)
+            }
+        }
+        if info.sliders.count > 4 {
+            ScrollView {
+                rows
+                    .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 272)
+            .scrollIndicators(.visible)
+            .scrollDisabled(isDragging)
+        } else {
+            rows
+        }
+    }
+}
+
+/// Portrait bottom bar: flat tabs for each slider group plus Crop (with edited
+/// dots), and Before pinned on the trailing edge. Tapping the active tab
+/// collapses or re-opens the drawer.
+private struct AdjustCompactDock: View {
+    @Environment(AppModel.self) private var model
+    @Binding var group: DeptheosEngine.Group
+    @Binding var drawerOpen: Bool
+    @Binding var eyedropping: Bool
+    @Binding var aspect: CropAspect
+
+    private var adjust: AdjustModel { model.adjust }
+    private var ready: Bool { adjust.status?.phase == .ready }
+    private var tool: Tool { model.adjustView?.tool ?? .sliders }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let panel = adjust.panel, let value = adjust.value {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(panel.groups, id: \.group) { info in
+                            let selected = tool == .sliders && group == info.group
+                            let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
+                            tabButton(label: Text(info.label), selected: selected, open: selected && drawerOpen, edited: edited) {
+                                if selected {
+                                    withAnimation(.easeInOut(duration: 0.2)) { drawerOpen.toggle() }
+                                } else {
+                                    group = info.group
+                                    if tool != .sliders { model.view(.tool(tool: .sliders)) }
+                                    withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true }
+                                }
+                            }
+                        }
+                        let reframe = value.reframe()
+                        let cropEdited = reframe.crop != nil || reframe.flip != .none || reframe.turn != .none
+                        let cropSelected = tool == .crop
+                        tabButton(
+                            label: Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")),
+                            selected: cropSelected,
+                            open: cropSelected && drawerOpen,
+                            edited: cropEdited
+                        ) {
+                            if cropSelected {
+                                withAnimation(.easeInOut(duration: 0.2)) { drawerOpen.toggle() }
+                            } else {
+                                eyedropping = false
+                                aspect = cropAspectOpening(reframe: reframe)
+                                model.view(.tool(tool: .crop))
+                                withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true }
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            } else {
+                Spacer(minLength: 0)
+            }
+            AdjustBeforeButton()
+        }
+        .disabled(!ready)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 560)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
+        .padding(.horizontal, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func tabButton(label: Text, selected: Bool, open: Bool, edited: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                label.lineLimit(1)
+                if edited {
+                    Circle().frame(width: 5, height: 5).accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(open ? .accentFill : (selected ? .primary : .secondary))
+        .controlSize(.small)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Held: the render without its adjustments.
+private struct AdjustBeforeButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         Text(LocalizedStringResource("Before", comment: "Adjust: held, the photo shows without its adjustments."))
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 12)
@@ -318,9 +566,13 @@ struct AdjustDeck: View {
             .help(LocalizedStringResource(
                 "Hold to see the render without its adjustments", comment: "Pointer tooltip of Adjust's Before button."))
     }
+}
 
-    @ViewBuilder
-    private func phaseLine(_ phase: AdjustPhase) -> some View {
+private struct AdjustPhaseLine: View {
+    @Environment(AppModel.self) private var model
+    let phase: AdjustPhase
+
+    var body: some View {
         switch phase {
         case .opening:
             Label(
@@ -339,63 +591,19 @@ struct AdjustDeck: View {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 Button(LocalizedStringResource("Try Again", comment: "Adjust: opens the render again after a failure.")) {
-                    adjust.retry()
+                    model.adjust.retry()
                 }
             }
         case .ready:
             EmptyView()
         }
     }
+}
 
-    /// The heading as a menu, its sliders by name (a dot on each moved from
-    /// its start), and the eyedropper.
-    private func sliderPicker(_ panel: AdjustPanel, info: AdjustGroupInfo?, value: AdjustValue) -> some View {
-        let shown = info?.sliders.first { $0.slider == slider }?.slider ?? info?.sliders.first?.slider
-        return HStack(spacing: 6) {
-            Menu {
-                Picker(selection: Binding(get: { info?.group ?? group }, set: { group = $0; slider = nil })) {
-                    ForEach(panel.groups, id: \.group) { Text($0.label).tag($0.group) }
-                } label: {
-                    EmptyView()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(info?.label ?? "")
-                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-                }
-            }
-            .buttonStyle(.bordered)
-            .tint(.accentFill)
-            .controlSize(.small)
-            .accessibilityLabel(Text(LocalizedStringResource("Heading", comment: "VoiceOver label of Adjust's menu of slider headings, such as Tone or Color.")))
-            .accessibilityValue(Text(info?.label ?? ""))
-            .accessibilityIdentifier("adjust-heading")
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(info?.sliders ?? [], id: \.slider) { each in
-                        Button { slider = each.slider } label: {
-                            HStack(spacing: 4) {
-                                Text(each.label)
-                                if !value.isDefault(slider: each.slider) {
-                                    Circle().frame(width: 5, height: 5).accessibilityHidden(true)
-                                }
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(each.slider == shown ? .accentFill : .secondary)
-                        .controlSize(.small)
-                        .accessibilityAddTraits(each.slider == shown ? .isSelected : [])
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            if panel.groups.contains(where: { $0.group == .whiteBalance }) {
-                eyedropperButton
-            }
-        }
-    }
+private struct AdjustEyedropperButton: View {
+    @Binding var eyedropping: Bool
 
-    private var eyedropperButton: some View {
+    var body: some View {
         Button {
             eyedropping.toggle()
         } label: {
@@ -413,33 +621,6 @@ struct AdjustDeck: View {
             "White balance eyedropper: tap something neutral gray in the photo",
             comment: "Pointer tooltip of Adjust's eyedropper."))
     }
-
-    @ViewBuilder
-    private func sliders(of info: AdjustGroupInfo?, value: AdjustValue) -> some View {
-        if let info {
-            VStack(spacing: 6) {
-                ForEach(info.sliders, id: \.slider) { slider in
-                    AdjustSliderRow(info: slider, value: value)
-                }
-            }
-            if info.group == .whiteBalance, !compact {
-                HStack { eyedropperButton; Spacer() }
-            }
-        }
-    }
-}
-
-/// Glass under the compact deck; the column is plain.
-private struct DeckBackground: ViewModifier {
-    let compact: Bool
-
-    func body(content: Content) -> some View {
-        if compact {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
-        } else {
-            content
-        }
-    }
 }
 
 /// One slider: its label, its value as the engine words it, and the track
@@ -450,6 +631,7 @@ struct AdjustSliderRow: View {
     @Environment(AppModel.self) private var model
     let info: AdjustSliderInfo
     let value: AdjustValue
+    var onEditingChanged: ((Bool) -> Void)? = nil
     /// The finger's place while dragging, so the thumb doesn't wait on the
     /// engine's status.
     @State private var dragging: Double?
@@ -477,6 +659,7 @@ struct AdjustSliderRow: View {
                     }),
                 in: 0...1
             ) { editing in
+                onEditingChanged?(editing)
                 if !editing {
                     dragging = nil
                     adjust.commit()

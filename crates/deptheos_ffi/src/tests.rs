@@ -1711,6 +1711,60 @@ fn a_stack_is_awaited_and_its_final_progress_is_heard() {
     assert_eq!(phases.last(), Some(&StackPhase::Completed), "{phases:?}");
 }
 
+/// A live stack's steps and previews as its observer hears them.
+#[derive(Default)]
+struct LiveHeard {
+    steps: Mutex<Vec<LiveStep>>,
+    previews: std::sync::atomic::AtomicUsize,
+}
+
+impl LiveStackObserver for LiveHeard {
+    fn step(&self, step: LiveStep) {
+        self.steps.lock().unwrap().push(step);
+    }
+
+    fn preview(&self, _image: DisplayImage) {
+        self.previews.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// A live stack through the bridge takes the frames pushed to its feed and
+/// returns once the feed has finished; a canceled one ends its wait.
+#[test]
+fn a_live_stack_takes_its_feed_and_is_awaited() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path());
+    let paths = textured(dir.path(), 3);
+    let alignment = default_preferences().alignment;
+    let (feed, heard) = (LiveFeed::new(), Arc::new(LiveHeard::default()));
+    for path in &paths {
+        feed.push(path.clone());
+    }
+    feed.finish();
+    let stacking =
+        engine.live_stack(feed, 120, stack_settings(), alignment, 64, req(), heard.clone());
+    let result = now(stacking).unwrap();
+    assert_eq!(result.frames(), paths);
+    let steps = heard.steps.lock().unwrap().clone();
+    assert_eq!(steps.first(), Some(&LiveStep::Waiting));
+    assert_eq!(steps.last(), Some(&LiveStep::Completed), "{steps:?}");
+    assert!(steps.contains(&LiveStep::Taking { taken: 3, left_out: 0, waiting: 0 }));
+    assert!(heard.previews.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+
+    let request = req();
+    let waiting = engine.live_stack(
+        LiveFeed::new(),
+        120,
+        stack_settings(),
+        alignment,
+        64,
+        request.clone(),
+        Arc::new(LiveHeard::default()),
+    );
+    request.cancel();
+    assert!(matches!(now(waiting), Err(EngineError::Canceled)));
+}
+
 /// A Depth stack's progress fills once: its blend continues from where
 /// taking frames in left off, never back to 0, and every frame is taken in
 /// from finalizing on.

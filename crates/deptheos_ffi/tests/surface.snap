@@ -2,6 +2,7 @@ constructor BatchQueue::new(jobs: Vec<BatchJob>, words: Arc<Words>)
 constructor BatchSources::new()
 constructor CropFrame::new(width: u32, height: u32, reframe: Reframe)
 constructor Engine::start(decoder: Arc<FrameDecoder>, history_directory: PathBuf, app_directory: Option<PathBuf>, language: String) async throws EngineError
+constructor LiveFeed::new()
 constructor PaneFraming::new(width: u32, height: u32, reframe: Reframe, pane: Pane)
 constructor Request::lasting()
 constructor Request::new()
@@ -129,6 +130,11 @@ enum LibrarySpan::Yesterday
 enum LibraryTileKind
 enum LibraryTileKind::Failed { failure: String }
 enum LibraryTileKind::Renders { cover: String, shown: Vec<String>, total: u32 }
+enum LiveStep
+enum LiveStep::Completed
+enum LiveStep::Finishing { taken: u32, left_out: u32 }
+enum LiveStep::Taking { taken: u32, left_out: u32, waiting: u32 }
+enum LiveStep::Waiting
 enum LogLevel
 enum LogLevel::Debug
 enum LogLevel::Error
@@ -449,6 +455,7 @@ method Engine.keep_working(working: WorkingInfo) throws EngineError
 method Engine.list_failures(request: Arc<Request>) async -> Vec<FailureInfo> throws EngineError
 method Engine.list_renders(request: Arc<Request>) async -> Vec<RenderInfo> throws EngineError
 method Engine.list_unstacked(request: Arc<Request>) async -> Vec<UnstackedInfo> throws EngineError
+method Engine.live_stack(feed: Arc<LiveFeed>, most_frames: u32, settings: StackSettings, alignment: AlignmentPreferences, preview_side: u32, request: Arc<Request>, observer: Arc<LiveStackObserver>) async -> Arc<StackResult> throws EngineError
 method Engine.load_render(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
 method Engine.load_render_pixels(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
 method Engine.locate(old: PathBuf, new: PathBuf, bookmark: Option<Vec<u8>>) async -> LocatedInfo throws EngineError
@@ -483,6 +490,8 @@ method Engine.take_copy(folder: PathBuf, copy: PathBuf) async -> Vec<FolderMove>
 method Engine.words() -> Arc<Words>
 method Engine.working_of_render(request: Arc<Request>, id: String) async -> WorkingInfo throws EngineError
 method Engine.written(timeout_ms: u32) async -> bool throws EngineError
+method LiveFeed.finish()
+method LiveFeed.push(path: PathBuf)
 method PaintSession.add_samples(samples: Vec<PaintSample>)
 method PaintSession.begin_stroke(brush: Brush, sample: PaintSample)
 method PaintSession.canvas_image() -> Option<DisplayImage>
@@ -589,6 +598,8 @@ object CropFrame
 object Engine
 object FrameDecoder
 object FrameOpener
+object LiveFeed
+object LiveStackObserver
 object OpenedFrame
 object PaintObserver
 object PaintSession
@@ -1057,6 +1068,8 @@ trait method AdjustObserver.state_changed()
 trait method BenchObserver.progress(update: BenchUpdate)
 trait method FrameDecoder.open_frame(path: PathBuf) -> Arc<OpenedFrame> throws EngineError
 trait method FrameOpener.open_to_read(path: PathBuf) -> FrameOpening
+trait method LiveStackObserver.preview(image: DisplayImage)
+trait method LiveStackObserver.step(step: LiveStep)
 trait method OpenedFrame.decode_into(destination: u64, length: u64) throws EngineError
 trait method OpenedFrame.header() -> FrameHeader
 trait method PaintObserver.closed(render_id: String)

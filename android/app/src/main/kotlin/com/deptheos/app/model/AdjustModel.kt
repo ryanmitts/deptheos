@@ -364,16 +364,10 @@ class AdjustModel(private val app: AppModel) {
     /** In front again: the copies are made again, and thumbnails the background refused are drawn again. */
     fun back() {
         session?.back()
-        val engine = app.engine ?: return
         for (id in unrewritten.toList()) {
             app.launch {
-                val written = try {
-                    engine.rewriteThumbnail(id)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: EngineException) {
-                    false
-                }
+                // A Library write, never canceled (ADR-143).
+                val written = app.write { it.rewriteThumbnail(id) } ?: false
                 if (!written) return@launch
                 unrewritten.remove(id)
                 app.history.thumbnailRewritten(id)

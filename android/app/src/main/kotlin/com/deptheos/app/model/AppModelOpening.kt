@@ -191,7 +191,8 @@ internal suspend fun AppModel.switchStack(
     val request = beginOpening(target)
     try {
         val outgoing = working
-        val switched = ask { engine, _ -> engine.switchStack(outgoing, stack, fallback) }
+        // A Library write, never canceled (ADR-143).
+        val switched = write { engine -> engine.switchStack(outgoing, stack, fallback) }
         val incoming = switched ?: fallback?.takeIf { target.makesStack } ?: return false
         // The engine has switched, and nothing else could while opening.
         setPhoto(Latest.None)

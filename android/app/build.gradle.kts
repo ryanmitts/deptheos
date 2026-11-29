@@ -6,8 +6,9 @@ plugins {
 }
 
 // The version every platform has (script/version.sh) and the build number
-// (script/build-number.sh): the release workflow's run number, which only
-// goes up, as Play requires; 1 elsewhere, as Play takes no 0.
+// (script/build-number.sh): the release run's number, which only goes up,
+// as Play requires, and which script/android-release.sh insists on; 1
+// elsewhere, as Play takes no 0.
 fun script(name: String) = providers.exec {
     commandLine("bash", rootDir.parentFile.resolve("script/$name").path)
 }.standardOutput.asText.get().trim()

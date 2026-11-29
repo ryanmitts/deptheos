@@ -24,9 +24,10 @@ ones that ship. Tick each line as it passes.
 ### 1. Before the tag
 
 - [ ] `just check`, `just lint`, `just test-words`, `just test-examples`.
-- [ ] `just e2e` (every desktop case) and `just e2e-ios <case>` for each
-      iOS case. A case without references yet is judged only by its other
-      checks: look at its pictures, then `just bless <case>`.
+- [ ] `just e2e` (every desktop case), `just e2e-ios <case>` for each
+      iOS case and `just e2e-android <case>` for each Android case (`on`
+      in `e2e.toml`). A case without references yet is judged only by its
+      other checks: look at its pictures, then `just bless <case>`.
 - [ ] Performance: `just baselines` on the Mac the baselines below were
       made on; each stack's time and peak memory within about 10% of its
       row, or the reason known.
@@ -50,11 +51,17 @@ ones that ship. Tick each line as it passes.
       run (Versions and build numbers, below).
 - [ ] Keep the run's `symbols-macos`, `symbols-windows` and `symbols-ios`
       artifacts with the tag: GitHub deletes them after 90 days.
+- [ ] Android, on the tagged commit with the upload key in place:
+      `BUILD_NUMBER=<the run's number> just android-release`. The workflow
+      has no Android job; the run's number, the iOS build's in
+      TestFlight, is past every earlier upload, which Play requires of a
+      `versionCode`. Upload its `.aab` to Play's internal testing track.
 
 ### 3. The device matrix
 
-Each row installs the draft's file (TestFlight for iOS), then runs the
-checks under it. The oldest systems are the floors ADR-102 sets.
+Each row installs the draft's file (TestFlight for iOS, Play's internal
+testing track for Android), then runs the checks under it. The oldest
+systems are the floors ADR-102 and ADR-173 set.
 
 | Device | System | Why |
 |---|---|---|
@@ -62,6 +69,8 @@ checks under it. The oldest systems are the floors ADR-102 sets.
 | Mac with 8 GB | macOS 27 | the memory check refuses, never a kill |
 | iPhone of the smallest the App Store tier admits (iPhone 15 Pro, 8 GB) | iOS 26 (the oldest supported) | memory, camera (ADR-164) |
 | iPad with an M-series chip | iPadOS 26 or later | the regular-width layout, Pencil |
+| Android phone, arm64 | Android 13 (the oldest supported) | memory, camera, the Photo Picker |
+| Android phone with 16 KB pages | Android 15 or later | the engine's page alignment |
 | PC with NVIDIA | Windows 11 | DirectX 12 |
 | PC with AMD | Windows 10 (the oldest supported) | DirectX 12, another driver |
 | PC with Intel graphics | Windows 11 | integrated graphics, low memory |
@@ -73,7 +82,8 @@ On every row:
       (`spctl -a -vv -t install` on the DMG, `spctl -a -vv` on the app),
       and it opens with no warning. Windows: the installer and exe are
       signed, or, unsigned, show SmartScreen's warning as Installing on
-      the website says. iOS: TestFlight installs it.
+      the website says. iOS: TestFlight installs it. Android: Play's
+      testing track installs it.
 - [ ] **First launch offline.** With the network off: it starts, the
       update check fails quietly, and Try a Sample Stack stacks.
 - [ ] **Upgrade over the last release.** With it installed and a full
@@ -246,6 +256,8 @@ Tools:
       the update check asks for `/releases/latest`, which skips
       pre-releases. Running copies offer the update on their next start.
 - [ ] Open the TestFlight build to the public link's group.
+- [ ] Promote the Android bundle from Play's internal testing track to
+      the next track, its notes from `CHANGELOG.md`'s section.
 - [ ] Deploy the website if its pages changed (`just web-deploy`).
 
 ## Performance baselines
@@ -289,10 +301,12 @@ own).
 The build number only goes up: it is the release workflow's run number
 (`BUILD_NUMBER`, read by `script/build-number.sh`), the Mac's
 `CFBundleVersion`, the iOS app's `CURRENT_PROJECT_VERSION` and the Android
-app's `versionCode` alike (Android's is 1 where it would be 0, which Play
-refuses). A
+app's `versionCode` alike. A
 build made anywhere else is 0, so App Store Connect never takes a local
-archive over a workflow's. The workflow's `ios` job archives the app; on a
+archive over a workflow's. The workflow builds no Android app, so
+`just android-release` refuses to run without a `BUILD_NUMBER`: the tag's
+run number, as the checklist says. Elsewhere Android's is 1, as Play takes
+no 0. The workflow's `ios` job archives the app; on a
 tag, with the `ASC_API_KEY` secrets (below), it uploads it to TestFlight.
 To upload by hand instead, `BUILD_NUMBER=<a number past the last upload>
 ios/build-xcframework.sh`, then Archive in Xcode.

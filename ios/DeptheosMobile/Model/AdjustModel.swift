@@ -44,7 +44,7 @@ final class AdjustModel {
     /// tells; Before is a `Latest`:
     ///
     ///     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
-    ///     overlay: none ──a tick, or the view on screen──▶ shown ──settled──▶ none
+    ///     overlay: none ──a tick, or the view on screen──▶ shown ──settled, away or a critical shed──▶ none
     struct Open {
         let renderID: String
         let result: StackResult
@@ -273,8 +273,11 @@ final class AdjustModel {
     // MARK: Leaving and coming back
 
     /// To the background: a drag ends and keeps its write; the GPU copies
-    /// go until `back`.
-    func away() { session?.away() }
+    /// and the preview over the photo go until `back`.
+    func away() {
+        session?.away()
+        dropOverlay()
+    }
 
     /// In front again: the copies are made again, and thumbnails the
     /// background refused are drawn again.
@@ -290,7 +293,18 @@ final class AdjustModel {
         }
     }
 
-    func shed(_ level: MemoryShed) { session?.shed(level: level) }
+    /// A critical shed drops the preview over the photo too.
+    func shed(_ level: MemoryShed) {
+        session?.shed(level: level)
+        if level == .critical { dropOverlay() }
+    }
+
+    /// The preview's pixels freed; the settled picture shows under it.
+    private func dropOverlay() {
+        guard adjusting?.overlay != nil else { return }
+        stateLog.debug("adjust: overlay shown -> none")
+        whileOpen { $0.overlay = nil }
+    }
 
     /// The render's stored pixels changed (its paint): drawn again.
     func storedChanged() { session?.storedChanged() }

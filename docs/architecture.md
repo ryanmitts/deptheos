@@ -104,6 +104,11 @@ sequenceDiagram
   wavelet) → `finalize` → `CompletedStack` → `History::save`, every app's
   one save: `History::encode_render` on the pool → `History::save_encoded`
   on the store thread.
+- Live stack (the iOS camera, ADR-176): `LiveFeed::push` per frame written
+  → `Engine::live_stack` → `StackingSession::run_live`
+  (`FramePrefetcher::push` → `Aligner::align_prepared` →
+  `Stacker::accumulate` → `Stacker::collapse_small`, the stack so far) →
+  `Stacker::finalize_taken` → `CompletedStack`, saved as any stack.
 - RAW: `io::load_frame` → `decode_linear` → `DngImage::read_with_pixels`
   (the DNG SDK; a mosaic DNG's pixels from LibRaw, ADR-131) or
   `deptheos_raw::read` (LibRaw) → 16-bit linear camera RGB with its

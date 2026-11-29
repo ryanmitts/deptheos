@@ -80,6 +80,11 @@ fun AppModel.stack() {
     launch {
         val problem = try {
             stackProblem(request, considered.size.toUInt(), stacked, 0u, settings.rawDecoder, words)
+        } catch (e: EngineException.Canceled) {
+            // Cancel during the check: nothing to say.
+            stateLog.debug { "stack: canceled before it started" }
+            setRunning(Running.Idle)
+            return@launch
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             message(e)

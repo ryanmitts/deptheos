@@ -74,7 +74,9 @@ class FocusPeaking(private var feed: Size) {
 
     /** Set from the main thread, read on the GL thread. */
     @Volatile var peaking = true
+    /** The turn from the sensor's picture to the screen's, whatever the camera's buffers already carry. */
     @Volatile var rotation = 0
+    private var loggedTurn = -1
 
     /** Make the context and the camera's surface; `ready` runs on the main thread with it, or `null` if GL can't start. */
     fun prepare(ready: (Surface?) -> Unit) {
@@ -239,11 +241,16 @@ class FocusPeaking(private var feed: Size) {
         camera.getTransformMatrix(transform)
         if (window == EGL14.EGL_NO_SURFACE || showProgram == 0) return
         val started = System.nanoTime()
+        val built = builtTurn(transform)
+        if (built != loggedTurn) {
+            loggedTurn = built
+            log.debug { "the camera's buffers come turned $built°" }
+        }
         val pipeline = pipeline
-        val marks = if (peaking && pipeline != null) pipeline.measure(oes, transform) else 0
+        val marks = if (peaking && pipeline != null) pipeline.measure(oes, transform, built) else 0
         GLES31.glBindFramebuffer(GLES31.GL_FRAMEBUFFER, 0)
         GLES31.glViewport(0, 0, windowSize.width, windowSize.height)
-        show(oes, marks)
+        show(oes, marks, built)
         EGL14.eglSwapBuffers(display, window)
         frames += 1
         if (marks != 0 && frames % 300 == 0) {
@@ -255,8 +262,8 @@ class FocusPeaking(private var feed: Size) {
         }
     }
 
-    /** The camera's picture on the current surface, `marks` over it when not 0. */
-    private fun show(oes: Int, marks: Int) {
+    /** The camera's picture on the current surface, `marks` over it when not 0; `built` is the turn `transform` already gives. */
+    private fun show(oes: Int, marks: Int, built: Int) {
         GLES31.glUseProgram(showProgram)
         GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
         GLES31.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oes)
@@ -266,7 +273,8 @@ class FocusPeaking(private var feed: Size) {
         GLES31.glUniform1i(uniform(showProgram, "marks"), 1)
         GLES31.glUniformMatrix4fv(uniform(showProgram, "transform"), 1, false, transform, 0)
         GLES31.glUniform1i(uniform(showProgram, "peaking"), if (marks != 0) 1 else 0)
-        GLES31.glUniform1i(uniform(showProgram, "rotation"), rotation)
+        GLES31.glUniform1i(uniform(showProgram, "rotation"), (rotation - built + 360) % 360)
+        GLES31.glUniform1i(uniform(showProgram, "marksTurn"), built)
         GLES31.glDrawArrays(GLES31.GL_TRIANGLE_STRIP, 0, 4)
         GLES31.glActiveTexture(GLES31.GL_TEXTURE0)
     }
@@ -330,8 +338,8 @@ class FocusPeaking(private var feed: Size) {
             checkGl("pipeline")
         }
 
-        /** The marks for the frame in `oes`: a texture, opaque color where marked. */
-        fun measure(oes: Int, transform: FloatArray): Int {
+        /** The marks for the frame in `oes`, unturned (`built` undone): a texture, opaque color where marked. */
+        fun measure(oes: Int, transform: FloatArray, built: Int): Int {
             // 1. Into the grid.
             GLES31.glBindFramebuffer(GLES31.GL_FRAMEBUFFER, framebuffer)
             GLES31.glViewport(0, 0, width, height)
@@ -342,7 +350,7 @@ class FocusPeaking(private var feed: Size) {
             GLES31.glUniformMatrix4fv(uniform(frameProgram, "transform"), 1, false, transform, 0)
             GLES31.glUniform2f(uniform(frameProgram, "tap"), 1f / width, 1f / height)
             GLES31.glUniform1i(uniform(frameProgram, "multiTap"), if (multiTap) 1 else 0)
-            GLES31.glUniform1i(uniform(frameProgram, "rotation"), 0)
+            GLES31.glUniform1i(uniform(frameProgram, "rotation"), (360 - built) % 360)
             GLES31.glDrawArrays(GLES31.GL_TRIANGLE_STRIP, 0, 4)
             GLES31.glBindFramebuffer(GLES31.GL_FRAMEBUFFER, 0)
             step(luma, lumaPair, GLES31.GL_RGBA32F, "src" to frame)
@@ -535,4 +543,15 @@ class FocusPeaking(private var feed: Size) {
             check(e == GLES31.GL_NO_ERROR) { "GL error $e in $what" }
         }
     }
+}
+
+/**
+ * The quarter turn a `SurfaceTexture` transform gives besides its usual
+ * flip of y, in the quad's terms (0, 90, 180 or 270): some phones turn the
+ * camera's buffers by the sensor's orientation themselves.
+ */
+internal fun builtTurn(m: FloatArray): Int = when {
+    kotlin.math.abs(m[4]) <= kotlin.math.abs(m[0]) -> if (m[0] >= 0) 0 else 180
+    m[4] < 0 -> 90
+    else -> 270
 }

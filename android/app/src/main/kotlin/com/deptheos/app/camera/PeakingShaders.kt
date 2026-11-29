@@ -44,7 +44,7 @@ internal object PeakingShaders {
         }
     """
 
-    /** The picture on screen, turned upright, the peaking's marks over it. */
+    /** The picture on screen, turned upright, the peaking's marks over it; the marks are unturned, so `marksTurn` turns them as `transform` turns the frame. */
     const val SHOW_FRAGMENT = """#version 300 es
         #extension GL_OES_EGL_image_external_essl3 : require
         precision highp float;
@@ -52,12 +52,19 @@ internal object PeakingShaders {
         uniform sampler2D marks;
         uniform mat4 transform;
         uniform int peaking;
+        uniform int marksTurn;
         in vec2 uv;
         out vec4 color;
+        vec2 turn(vec2 s, int r) {
+            if (r == 90) return vec2(1.0 - s.y, s.x);
+            if (r == 180) return vec2(1.0 - s.x, 1.0 - s.y);
+            if (r == 270) return vec2(s.y, 1.0 - s.x);
+            return s;
+        }
         void main() {
             vec3 c = texture(camera, (transform * vec4(uv, 0.0, 1.0)).xy).rgb;
             if (peaking != 0) {
-                vec4 m = texture(marks, uv);
+                vec4 m = texture(marks, turn(uv, marksTurn));
                 c = mix(c, m.rgb, m.a);
             }
             color = vec4(c, 1.0);

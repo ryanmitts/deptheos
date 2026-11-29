@@ -38,25 +38,38 @@ internal val cameraLog = AppLog("camera")
 /**
  * Where the camera session is.
  *
- * Lifecycle: stopped, opening, running, interrupted (why, as said on
+ * Lifecycle: stopped, opening, configuring (the camera open, its capture
+ * session being made for `reader`), running, interrupted (why, as said on
  * screen) or failed. Changed only by `CameraController.become`. `start`
- * opens it and the session's configuration runs it; `stop` stops it;
- * another app taking the camera or the app sent away interrupts it, and
- * the camera free again or the app back reopens it; an error the camera
- * doesn't recover from, or `MAX_RESTARTS` within `RESTART_WINDOW_MS`,
- * fails it.
+ * opens it, the camera opened configures it and the session's
+ * configuration runs it; a new format configures it again; `stop` stops
+ * it; another app taking the camera or the app sent away interrupts it,
+ * and the camera free again or the app back reopens it; an error the
+ * camera doesn't recover from, or `MAX_RESTARTS` within
+ * `RESTART_WINDOW_MS`, fails it.
  */
 sealed interface SessionState {
     data object Stopped : SessionState
     data object Opening : SessionState
-    data object Running : SessionState
+    data class Configuring(override val device: CameraDevice, override val reader: ImageReader) : SessionState
+    /** Shoots into `reader` through `capture`. */
+    data class Running(
+        override val device: CameraDevice,
+        val capture: CameraCaptureSession,
+        override val reader: ImageReader,
+    ) : SessionState
     data class Interrupted(@StringRes val message: Int) : SessionState
     data object Failed : SessionState
+
+    /** The camera open, while configuring or running. */
+    val device: CameraDevice? get() = null
+    /** The photos' reader, while configuring or running. */
+    val reader: ImageReader? get() = null
 
     /** Why the camera can't shoot; `null` while it can or is starting or stopped on purpose. */
     @get:StringRes val hint: Int?
         get() = when (this) {
-            Stopped, Opening, Running -> null
+            Stopped, Opening, is Configuring, is Running -> null
             is Interrupted -> message
             Failed -> R.string.camera_stopped_hint
         }
@@ -65,7 +78,8 @@ sealed interface SessionState {
         get() = when (this) {
             Stopped -> "stopped"
             Opening -> "opening"
-            Running -> "running"
+            is Configuring -> "configuring"
+            is Running -> "running"
             is Interrupted -> "interrupted"
             Failed -> "failed"
         }
@@ -118,9 +132,6 @@ class CameraController(internal val context: Context, internal val scope: Corout
     /** With each session state change; the camera shoots only while running. */
     var onSessionChange: ((SessionState) -> Unit)? = null
 
-    internal var device: CameraDevice? = null
-    internal var capture: CameraCaptureSession? = null
-    internal var reader: ImageReader? = null
     private var previewSurface: Surface? = null
 
     /** The format and size the reader is for. */
@@ -271,20 +282,21 @@ class CameraController(internal val context: Context, internal val scope: Corout
                 camera.close()
                 return
             }
-            device = camera
-            configure()
+            configure(camera)
         }
 
         override fun onDisconnected(camera: CameraDevice) {
             cameraLog.info { "camera disconnected: another app or the system took it" }
-            if (camera === device || device == null) taken(R.string.camera_in_use)
+            val current = session.device
+            if (camera === current || current == null) taken(R.string.camera_in_use)
             camera.close()
         }
 
         override fun onError(camera: CameraDevice, error: Int) {
             cameraLog.error { "camera error $error" }
             camera.close()
-            if (camera !== device && device != null) return
+            val current = session.device
+            if (camera !== current && current != null) return
             when (error) {
                 ERROR_CAMERA_IN_USE, ERROR_MAX_CAMERAS_IN_USE -> taken(R.string.camera_in_use)
                 ERROR_CAMERA_DISABLED -> taken(R.string.camera_disabled)
@@ -296,7 +308,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
     /** Another app or the system has the camera: interrupted until it is free. */
     private fun taken(@StringRes why: Int) {
         end(Ending.CutShort(BurstError.Interrupted()))
-        dropSession()
+        closeDevice()
         if (session == SessionState.Stopped) return
         become(SessionState.Interrupted(why))
     }
@@ -304,7 +316,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
     /** A camera or service error: opened again a few times close together, then failed. */
     private fun failed() {
         end(Ending.CutShort(BurstError.Interrupted()))
-        dropSession()
+        closeDevice()
         if (session == SessionState.Stopped) return
         val now = System.currentTimeMillis()
         restarts.removeAll { now - it > RESTART_WINDOW_MS }
@@ -319,25 +331,28 @@ class CameraController(internal val context: Context, internal val scope: Corout
         }
     }
 
-    /** A capture session for the preview and the still reader, every stream bound to the physical camera if any. */
-    private fun configure() {
-        val camera = device ?: return
+    /**
+     * A capture session for the preview and a new still reader, every
+     * stream bound to the physical camera if any; it shoots once configured.
+     */
+    private fun configure(camera: CameraDevice) {
         val chosen = unit ?: return
         val preview = previewSurface ?: return
-        reader?.close()
+        session.reader?.let { retire(it) }
         val format = chosen.imageFormat(stillFormat)
         if (stillSize.width == 0) {
             cameraLog.error { "no size for ${stillFormat.stored}" }
+            camera.close()
             become(SessionState.Failed)
             return
         }
         val made = ImageReader.newInstance(stillSize.width, stillSize.height, format, if (format == ImageFormat.RAW_SENSOR) 5 else 6)
         made.setOnImageAvailableListener({ r -> imageArrived(r) }, main)
-        reader = made
+        become(SessionState.Configuring(camera, made))
         val outputs = listOf(OutputConfiguration(preview), OutputConfiguration(made.surface)).onEach { output ->
             chosen.physical?.let { output.setPhysicalCameraId(it) }
         }
-        val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, context.mainExecutor, sessionCallback)
+        val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, context.mainExecutor, sessionCallback(made))
         try {
             camera.createCaptureSession(config)
         } catch (e: Exception) {
@@ -347,42 +362,37 @@ class CameraController(internal val context: Context, internal val scope: Corout
         cameraLog.info { "photos ${stillFormat.stored} ${stillSize.width}×${stillSize.height}, picture ${feed.width}×${feed.height}" }
     }
 
-    private val sessionCallback = object : CameraCaptureSession.StateCallback() {
+    /** Runs the session made for `reader` while it is still the one configuring. */
+    private fun sessionCallback(reader: ImageReader) = object : CameraCaptureSession.StateCallback() {
         override fun onConfigured(made: CameraCaptureSession) {
-            if (made.device !== device) {
+            val now = session as? SessionState.Configuring
+            if (now == null || now.reader !== reader || made.device !== now.device) {
                 made.close()
                 return
             }
-            capture = made
+            become(SessionState.Running(now.device, made, reader))
             applyRepeating()
-            become(SessionState.Running)
         }
 
         override fun onConfigureFailed(made: CameraCaptureSession) {
             cameraLog.error { "capture session not configured" }
-            if (made.device === device) failed()
+            if ((session as? SessionState.Configuring)?.reader === reader) failed()
         }
     }
 
-    private fun dropSession() {
-        orphans.values.forEach { it.close() }
-        orphans.clear()
-        capture = null
-        device = null
-        reader?.let { retire(it) }
-        reader = null
-        lastResult = null
-    }
-
+    /** The camera, its capture session and its reader go; the caller says what the session becomes. */
     private fun closeDevice() {
-        val camera = device
+        val now = session
         try {
-            capture?.close()
+            (now as? SessionState.Running)?.capture?.close()
         } catch (e: Exception) {
             cameraLog.debug { "session close: ${e.message}" }
         }
-        dropSession()
-        camera?.close()
+        orphans.values.forEach { it.close() }
+        orphans.clear()
+        now.reader?.let { retire(it) }
+        lastResult = null
+        now.device?.close()
     }
 
     /** The one place `session` changes. */
@@ -390,7 +400,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
         if (state == session) return
         cameraLog.debug { "session: ${session.label} → ${state.label}" }
         session = state
-        if (state != SessionState.Running) exposure = null
+        if (state !is SessionState.Running) exposure = null
         onSessionChange?.invoke(state)
     }
 
@@ -471,8 +481,9 @@ class CameraController(internal val context: Context, internal val scope: Corout
 
     /** The picture's repeating request, again with whatever changed. */
     internal fun applyRepeating() {
-        val camera = device ?: return
-        val made = capture ?: return
+        val running = session as? SessionState.Running ?: return
+        val camera = running.device
+        val made = running.capture
         val chosen = unit ?: return
         val preview = previewSurface ?: return
         try {
@@ -572,7 +583,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
         applyRepeating()
     }
 
-    /** Applied between bursts: the session is made again for the new reader. */
+    /** Applied between bursts: the session is made again for the new reader, and shoots once configured. */
     fun setFormat(format: PhotoFormat, resolution: PhotoResolution) {
         wantedFormat = format
         wantedResolution = resolution
@@ -584,7 +595,7 @@ class CameraController(internal val context: Context, internal val scope: Corout
         if (offered == stillFormat && size == stillSize) return
         stillFormat = offered
         stillSize = size
-        if (device != null) configure()
+        session.device?.let { configure(it) }
     }
 
     /** A frame may come from just before its request in a sweep, never in a bracket. */

@@ -202,9 +202,11 @@ class CameraModel internal constructor(private val model: AppModel) {
             }
         }
         controller.onSessionChange = { state ->
-            if (state != SessionState.Running) torchOn = false
-            if (state != SessionState.Running && phase is CameraPhase.Counting) cancelCountdown()
-            if (state == SessionState.Running && phase == CameraPhase.Starting) setPhase(CameraPhase.Ready)
+            // A new format configures the session again, the camera and its torch still on.
+            val live = state is SessionState.Running || state is SessionState.Configuring
+            if (!live) torchOn = false
+            if (!live && phase is CameraPhase.Counting) cancelCountdown()
+            if (state is SessionState.Running && phase == CameraPhase.Starting) setPhase(CameraPhase.Ready)
             if (state == SessionState.Failed && phase == CameraPhase.Starting) {
                 setPhase(CameraPhase.Failed(model.string(R.string.camera_cannot_configure)))
             }
@@ -265,7 +267,7 @@ class CameraModel internal constructor(private val model: AppModel) {
     // ------------------------------------------------------------ the shutter
 
     /** The camera is ready and not paused or stopped. */
-    val canShoot: Boolean get() = phase == CameraPhase.Ready && controller.session == SessionState.Running
+    val canShoot: Boolean get() = phase == CameraPhase.Ready && controller.session is SessionState.Running
 
     /** By a touch or a volume key: starts a burst, or cancels the bracket counting down or under way. */
     fun press() {
@@ -316,7 +318,7 @@ class CameraModel internal constructor(private val model: AppModel) {
 
     /** Into a new folder in Captures; none while the camera isn't running. */
     private fun shoot() {
-        if (controller.session != SessionState.Running) return setPhase(CameraPhase.Ready)
+        if (controller.session !is SessionState.Running) return setPhase(CameraPhase.Ready)
         setPhase(CameraPhase.Capturing(0))
         val c = choices
         model.launch {

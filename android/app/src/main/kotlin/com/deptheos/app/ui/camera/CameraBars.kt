@@ -174,7 +174,7 @@ internal fun StatusLines(camera: CameraModel, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         StatusPill(camera)
         val exposure = camera.controller.exposure
-        if (camera.phase == CameraPhase.Ready && camera.controller.session == SessionState.Running && exposure != null) {
+        if (camera.phase == CameraPhase.Ready && camera.controller.session is SessionState.Running && exposure != null) {
             ExposureReadout(camera, exposure)
         }
     }

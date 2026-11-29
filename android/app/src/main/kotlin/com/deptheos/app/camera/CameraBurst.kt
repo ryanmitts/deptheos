@@ -231,7 +231,7 @@ fun CameraController.beginBurst(
     completion: (Result<BurstOutcome>) -> Unit,
 ) {
     val chosen = unit
-    if (session != SessionState.Running || chosen == null) {
+    if (session !is SessionState.Running || chosen == null) {
         cameraLog.info { "burst not started: the session is ${session.label}" }
         main.post { completion(Result.failure(BurstError.Interrupted())) }
         return
@@ -412,14 +412,15 @@ private fun CameraController.captureNext() {
 
 /** Ask for one still of `burst`: its request id, or `null` when the session can't take it (the burst is cut short). */
 private fun CameraController.capture(burst: Burst): Long? {
-    val camera = device
-    val made = capture
+    val running = session as? SessionState.Running
     val chosen = unit
-    val target = reader?.surface
-    if (camera == null || made == null || chosen == null || target == null) {
+    if (running == null || chosen == null) {
         end(Ending.CutShort(BurstError.Interrupted()), burst.id)
         return null
     }
+    val camera = running.device
+    val made = running.capture
+    val target = running.reader.surface
     requestsMade += 1
     val id = requestsMade
     return try {
@@ -694,7 +695,7 @@ private fun CameraController.moveLens(burst: Burst, at: BracketAt) {
     val positions = (burst.kind as Burst.Kind.Bracket).positions
     val position = positions.getOrNull(at.step)
     val chosen = unit
-    if (position == null || chosen == null || device == null) {
+    if (position == null || chosen == null || session !is SessionState.Running) {
         end(Ending.CutShort(BurstError.LensStuck()), burst.id)
         return
     }

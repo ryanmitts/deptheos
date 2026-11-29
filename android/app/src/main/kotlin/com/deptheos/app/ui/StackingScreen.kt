@@ -38,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -98,7 +97,7 @@ fun StackingScreen(model: AppModel) {
     val stacking = model.running.stack
     val controls = model.panel != Panel.PhotoOnly
     // Stacking is dark in its own views, not the window's.
-    MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
+    DeptheosDarkTheme {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             // What the bars cover: the photo fits between them, and zoomed in drags clear of them.
             // Measured while they show, so hiding them doesn't refit the photo.

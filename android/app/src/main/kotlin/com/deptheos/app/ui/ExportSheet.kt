@@ -30,7 +30,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,9 +95,7 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
             }
         }
     }
-    // Over Stacking it is dark, as Stacking's own views are.
-    val scheme = if (model.screen == Screen.Stacking) darkColorScheme(primary = MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme
-    MaterialTheme(colorScheme = scheme) {
+    val content = @Composable {
         ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             ErrorAlert(model)
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -116,6 +113,8 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
             }
         }
     }
+    // Over Stacking it is dark, as Stacking's own views are.
+    if (model.screen == Screen.Stacking) DeptheosDarkTheme(content) else content()
 }
 
 /** Stacking's Export…: the sheet for the render shown, once nothing is stacking or opening. */

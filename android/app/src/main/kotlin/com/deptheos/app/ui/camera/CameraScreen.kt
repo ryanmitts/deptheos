@@ -47,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +100,7 @@ import com.deptheos.app.model.CameraPhase
 import com.deptheos.app.model.Metering
 import com.deptheos.app.model.closeCamera
 import com.deptheos.app.model.stateLog
+import com.deptheos.app.ui.DeptheosDarkTheme
 
 /**
  * Take Burst's camera over the whole window (ADR-162). Sweep: hold the
@@ -123,7 +123,7 @@ fun CameraScreen(model: AppModel, camera: CameraModel) {
     Haptics(camera)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
+    DeptheosDarkTheme {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()

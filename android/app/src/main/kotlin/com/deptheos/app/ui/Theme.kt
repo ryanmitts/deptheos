@@ -10,6 +10,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 
 /** Material 3 in the system's light or dark and its colors. */
@@ -45,6 +46,6 @@ internal val ScreenInsets: WindowInsets
 internal val TopBarInsets: WindowInsets
     @Composable get() = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
 
-/** Excluded, missing or unreadable: orange, at 4.5:1 or more on the theme's surfaces. */
+/** Excluded, missing or unreadable: orange, at 4.5:1 or more on the surfaces of the theme in effect. */
 internal val WarningColor: Color
-    @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFF9F0A) else Color(0xFF9A4F00)
+    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFFF9F0A) else Color(0xFF9A4F00)

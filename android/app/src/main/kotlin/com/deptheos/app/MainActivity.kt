@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.IntentCompat
+import com.deptheos.app.model.Presented
 import com.deptheos.app.model.Screen
 import com.deptheos.app.model.receiveShared
 import com.deptheos.app.ui.AppRoot
@@ -34,8 +35,8 @@ class MainActivity : ComponentActivity() {
         ScreenGamut.follow(this)
         val model = (application as DeptheosApp).model
         setContent {
-            // Stacking is black in either theme; the theme is read again as the configuration changes (`uiMode`).
-            val darkBars = isSystemInDarkTheme() || model.screen == Screen.Stacking
+            // Stacking and the camera are black in either theme; the theme is read again as the configuration changes (`uiMode`).
+            val darkBars = isSystemInDarkTheme() || model.screen == Screen.Stacking || model.presented is Presented.Camera
             LaunchedEffect(darkBars) { barIcons(darkBars) }
             DeptheosTheme {
                 AppRoot(model)

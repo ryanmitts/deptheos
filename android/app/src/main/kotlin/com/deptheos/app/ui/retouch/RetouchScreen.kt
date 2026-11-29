@@ -46,7 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +91,7 @@ import com.deptheos.app.model.canRetouch
 import com.deptheos.app.model.paintSourceTitle
 import com.deptheos.app.model.retouchTitle
 import com.deptheos.app.model.strokesText
+import com.deptheos.app.ui.DeptheosDarkTheme
 import com.deptheos.app.ui.ExportButton
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
@@ -111,7 +111,7 @@ fun RetouchScreen(model: AppModel, open: RetouchOpen) {
     val paint = model.paint
     BackHandler { paint.done() }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
-    MaterialTheme(colorScheme = darkColorScheme(primary = MaterialTheme.colorScheme.primary)) {
+    DeptheosDarkTheme {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             // What the bars cover: the canvas fits between them, and zoomed in drags clear of them.
             var topBar by remember { mutableIntStateOf(0) }

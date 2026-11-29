@@ -1,7 +1,7 @@
 //! The history's sentences: a render's name as both apps write and speak
 //! it, what Recently Deleted says, and Delete Library's question.
 
-use super::{DeletedItem, Deletion, Took};
+use super::{DeletedItem, Deletion, KEPT_DAYS, Took};
 use crate::words::{Words, say};
 
 /// A render's name in both apps: "#4", "#4 ★", "#4 ★ · sharper". A stack's
@@ -60,10 +60,16 @@ pub fn render_spoken(
     }
 }
 
-/// A Recently Deleted record's title: "Bee", "Bee #2", "3 renders of Bee".
-/// `untitled` names a stack with no name.
-pub fn deleted_title(words: &Words, item: &DeletedItem, untitled: &str) -> String {
-    let stack = item.name.as_deref().unwrap_or(untitled);
+/// "Untitled stack": a stack with no name and no folder to be named after.
+pub fn untitled_stack(words: &Words) -> String {
+    say!(words, "untitled-stack")
+}
+
+/// A Recently Deleted record's title: "Bee", "Bee #2", "3 renders of Bee";
+/// a stack with no name is [`untitled_stack`].
+pub fn deleted_title(words: &Words, item: &DeletedItem) -> String {
+    let stack = item.name.clone().unwrap_or_else(|| untitled_stack(words));
+    let stack = stack.as_str();
     match &item.took {
         Took::Stack { .. } => say!(words, "deleted-stack", stack = stack),
         Took::Renders { numbers, failed: 0 } => match numbers.as_slice() {
@@ -84,11 +90,10 @@ pub fn deleted_title(words: &Words, item: &DeletedItem, untitled: &str) -> Strin
 }
 
 /// The notice after a delete: "Bee #2 moved to Recently Deleted.".
-/// `untitled` as for [`deleted_title`].
-pub fn deleted_notice(words: &Words, deletion: &Deletion, untitled: &str) -> String {
+pub fn deleted_notice(words: &Words, deletion: &Deletion) -> String {
     match deletion.0.as_slice() {
         [item] => {
-            let what = deleted_title(words, item, untitled);
+            let what = deleted_title(words, item);
             say!(words, "deleted-notice-one", what = what)
         }
         items if items.iter().all(|i| matches!(i.took, Took::Stack { .. })) => {
@@ -116,9 +121,14 @@ pub fn deleted_days_left(words: &Words, item: &DeletedItem, now: std::time::Syst
 /// `size` is formatted.
 pub fn deleted_summary(words: &Words, items: usize, size: &str) -> String {
     match items {
-        0 => say!(words, "deleted-none"),
+        0 => say!(words, "deleted-none", days = (KEPT_DAYS as usize)),
         n => say!(words, "deleted-summary", items = n, size = size),
     }
+}
+
+/// Under Recently Deleted on the phones: how long it keeps what is deleted.
+pub fn deleted_footer(words: &Words) -> String {
+    say!(words, "deleted-footer", days = (KEPT_DAYS as usize))
 }
 
 /// Empty Recently Deleted's question: title, text and button. `frees` is

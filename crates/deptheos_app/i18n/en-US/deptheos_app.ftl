@@ -868,8 +868,20 @@ deleted-days-left = { $days ->
     [one] 1 day left
    *[other] { $days } days left
 }
-# The list with nothing in it.
-deleted-none = Nothing was deleted in the last 30 days.
+# The list with nothing in it. $days: how long the list keeps what is
+# deleted.
+deleted-none = { $days ->
+    [one] Nothing was deleted in the last day.
+   *[other] Nothing was deleted in the last { $days } days.
+}
+# Under the list on the phones: how long it keeps what is deleted. $days:
+# how many days.
+deleted-footer = { $days ->
+    [one] Stacks and renders stay here for 1 day, then are deleted for good. Restore puts one back with its renders and retouching.
+   *[other] Stacks and renders stay here for { $days } days, then are deleted for good. Restore puts one back with its renders and retouching.
+}
+# The name of a stack with no name and no folder to be named after.
+untitled-stack = Untitled stack
 # What the list holds, under its title. $items: how many rows; $size: what
 # they take, formatted ("1.2 GB").
 deleted-summary = { $items ->

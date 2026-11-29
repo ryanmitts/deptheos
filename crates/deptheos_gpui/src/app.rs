@@ -596,12 +596,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let untitled = say!(cx, "app-untitled-stack");
-        let text = deptheos_app::library::history::deleted_notice(
-            crate::words::of(cx),
-            deletion,
-            &untitled,
-        );
+        let text = deptheos_app::library::history::deleted_notice(crate::words::of(cx), deletion);
         let ids = deletion.ids();
         let undo = self.action(
             say!(cx, "renders-deleted-undo"),
@@ -755,7 +750,9 @@ impl AppView {
         let stacked = self.renders.read(cx).has_renders(&self.stack);
         let unstacked = (!stacked && !working.list.is_empty()).then(|| UnstackedNow {
             named: parts.name.is_some(),
-            name: parts.name.clone().unwrap_or_else(|| say!(cx, "app-untitled-stack")),
+            name: parts.name.clone().unwrap_or_else(|| {
+                deptheos_app::library::history::untitled_stack(crate::words::of(cx))
+            }),
             frames: working.list.shots().len(),
             first: working.list.files.first().cloned(),
         });

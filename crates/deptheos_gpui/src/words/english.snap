@@ -130,8 +130,6 @@ app-drop-folders-batch-detail (n=2)
     2 stacks, set up in New Batch
 app-drop-folders-batch-detail (n=1000)
     1000 stacks, set up in New Batch
-app-untitled-stack
-    Untitled stack
 viewer-zoom-fit
     Fit
 viewer-result

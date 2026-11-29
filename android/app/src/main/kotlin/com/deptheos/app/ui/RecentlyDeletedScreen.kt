@@ -177,7 +177,8 @@ fun RecentlyDeletedScreen(model: AppModel) {
             items(items, key = { it.id }) { item -> DeletedRow(model, item, state) }
             item(key = "footer") {
                 Text(
-                    stringResource(R.string.deleted_footer),
+                    // The engine's words, with how long it keeps what is deleted.
+                    words.deletedFooter(),
                     Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -282,7 +283,7 @@ private fun DeletedRow(model: AppModel, item: DeletedInfo, state: DeletedList) {
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             // The engine's words: "Bee #2", "3 renders of Bee".
-            Text(words.deletedTitle(item, model.named(null)), style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+            Text(words.deletedTitle(item), style = MaterialTheme.typography.bodyLarge, maxLines = 2)
             // The engine's "29 days left", then the size.
             Text(
                 listOf(words.deletedDaysLeft(item), Formatter.formatShortFileSize(context, item.size.toLong())).joinToString(SEPARATOR),

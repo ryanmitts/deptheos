@@ -133,7 +133,7 @@ class LibraryModel(private val app: AppModel) {
             failures = failures.map { LibraryFailure(it.id, it.stack, it.label, it.createdMs, it.batch) },
             unstacked = unstacked,
         )
-        val tiles = libraryTiles(library, filter, search.orEmpty(), app.string(R.string.untitled_stack), size, words)
+        val tiles = libraryTiles(library, filter, search.orEmpty(), size, words)
         val byId = renders.associateBy { it.id }
         val failuresById = failures.associateBy { it.id }
         return LibraryShown(

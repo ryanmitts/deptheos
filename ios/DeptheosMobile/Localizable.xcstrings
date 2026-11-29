@@ -2725,9 +2725,6 @@
     "Stacking %@" : {
       "comment" : "Title of the system's progress for a stack running in the background. The placeholder is the stack's name."
     },
-    "Stacks and renders stay here for 30 days, then are deleted for good. Restore puts one back with its renders and retouching." : {
-      "comment" : "Recently Deleted: the footer under its list, on how long things stay and what Restore does."
-    },
     "Star" : {
       "comment" : "Library tile menu item: stars the stack's one render.\nRender menu item: marks the render to keep."
     },
@@ -3012,9 +3009,6 @@
     },
     "Unstar #%u" : {
       "comment" : "Library tile menu item: takes the star off the render the tile shows. The placeholder is its number."
-    },
-    "Untitled stack" : {
-      "comment" : "The name of a stack that has no name and no folder to be named after."
     },
     "Unused copies" : {
       "comment" : "Settings ▸ Storage: the row showing how many copied folders no stack or render uses, and their size."

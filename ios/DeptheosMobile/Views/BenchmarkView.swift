@@ -38,7 +38,7 @@ struct BenchmarkView: View {
         for render in model.history.renders.reversed() {
             if seen.insert(render.stack).inserted {
                 let includedCount = zip(render.frames, render.included).filter(\.1).count
-                let name = render.stackName ?? "Untitled Stack"
+                let name = AppModel.named(render.stackName)
                 result.append(LibraryBenchStack(
                     stackID: render.stack,
                     renderID: render.id,

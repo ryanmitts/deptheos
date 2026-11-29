@@ -84,9 +84,8 @@ struct RecentlyDeletedView: View {
                     // The engine's words: "4 items · 1.2 GB".
                     Text(verbatim: summary)
                 } footer: {
-                    Text(
-                        "Stacks and renders stay here for 30 days, then are deleted for good. Restore puts one back with its renders and retouching.",
-                        comment: "Recently Deleted: the footer under its list, on how long things stay and what Restore does.")
+                    // The engine's words, with how long it keeps what is deleted.
+                    Text(verbatim: AppWords.words.deletedFooter())
                 }
                 Section {
                     Button(role: .destructive) {
@@ -314,7 +313,7 @@ private struct DeletedRow: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 // The engine's words: "Bee #2", "3 renders of Bee".
-                Text(verbatim: AppWords.words.deletedTitle(item: item, untitled: String(localized: AppModel.untitledStack)))
+                Text(verbatim: AppWords.words.deletedTitle(item: item))
                     .font(.callout.weight(.medium))
                     .lineLimit(2)
                 // The engine's "29 days left", then the size.

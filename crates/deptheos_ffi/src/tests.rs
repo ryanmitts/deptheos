@@ -205,14 +205,7 @@ fn library_tiles_are_stacks() {
             failures: Vec::new(),
             unstacked: unstacked.clone(),
         };
-        library_tiles(
-            history,
-            filter,
-            query.into(),
-            "Untitled stack".into(),
-            Some("1 GB".into()),
-            words.clone(),
-        )
+        library_tiles(history, filter, query.into(), Some("1 GB".into()), words.clone())
     };
     let all = tiles(LibraryFilter::All, "");
     let tile = |stack: u64, ids: &[u64]| LibraryTile {
@@ -613,11 +606,8 @@ fn recently_deleted_through_the_bindings() {
     assert_eq!((record.numbers.as_slice(), &record.renders), (&[2][..], &vec![second.id.clone()]));
     assert!(record.size > 0, "sized");
     let words = Words::new("en".into());
-    assert_eq!(
-        words.deleted_notice(records.clone(), "Untitled stack".into()),
-        "Bee #2 moved to Recently Deleted."
-    );
-    assert_eq!(words.deleted_title(record.clone(), "Untitled stack".into()), "Bee #2");
+    assert_eq!(words.deleted_notice(records.clone()), "Bee #2 moved to Recently Deleted.");
+    assert_eq!(words.deleted_title(record.clone()), "Bee #2");
     assert_eq!(words.deleted_days_left(record.clone()), "30 days left");
 
     let ids = |engine: &Arc<Engine>| -> Vec<String> {
@@ -635,10 +625,7 @@ fn recently_deleted_through_the_bindings() {
     let stack_records =
         now(engine.clone().delete_stack(stack.clone(), ids(&engine), Vec::new())).unwrap();
     assert!(stack_records[0].whole, "the whole stack is one record");
-    assert_eq!(
-        words.deleted_notice(stack_records, "Untitled stack".into()),
-        "Bee moved to Recently Deleted."
-    );
+    assert_eq!(words.deleted_notice(stack_records), "Bee moved to Recently Deleted.");
     now(engine.clone().empty_deleted()).unwrap();
     assert!(now(engine.clone().deleted(req())).unwrap().is_empty(), "emptied");
     assert!(ids(&engine).is_empty());

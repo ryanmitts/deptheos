@@ -62,13 +62,10 @@ struct LibraryJump: Identifiable {
 }
 
 extension AppModel {
-    /// A stack with neither a name nor a folder.
-    nonisolated static let untitledStack = LocalizedStringResource(
-        "Untitled stack", comment: "The name of a stack that has no name and no folder to be named after.")
-
-    /// `name`, or "Untitled stack" when the engine found none.
+    /// `name`, or "Untitled stack" in the engine's words when the engine
+    /// found none.
     nonisolated static func named(_ name: String?) -> String {
-        name ?? String(localized: untitledStack)
+        name ?? AppWords.words.untitledStack()
     }
 
     /// What `filter` and `query` let through, worked out again only when
@@ -95,7 +92,7 @@ extension AppModel {
             },
             unstacked: key.unstacked)
         let tiles = libraryTiles(
-            history: library, filter: filter, query: query, untitled: String(localized: Self.untitledStack),
+            history: library, filter: filter, query: query,
             size: key.size, words: AppWords.words)
         let renders = Dictionary(history.renders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let failures = Dictionary(history.failures.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

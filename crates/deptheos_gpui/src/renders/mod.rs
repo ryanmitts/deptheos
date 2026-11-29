@@ -59,7 +59,7 @@ use thumbnails::Thumbnails;
 
 /// A stack's or render's name, or "Untitled stack" when it has none.
 pub(crate) fn untitled(name: Option<String>, w: &DesktopWords) -> String {
-    name.unwrap_or_else(|| say!(w, "app-untitled-stack"))
+    name.unwrap_or_else(|| deptheos_app::library::history::untitled_stack(w.shared()))
 }
 
 /// Recently Deleted's record count and bytes; none if unreadable. Runs on a worker.

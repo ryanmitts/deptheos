@@ -58,7 +58,7 @@ pub struct RenderInfo {
     /// The name the user gave it.
     pub name: Option<String>,
     /// Its name, else its frames' folder; `None` with neither, which the
-    /// app words ("Untitled stack").
+    /// app words ([`Words::untitled_stack`]).
     pub title: Option<String>,
     /// The stack it is part of.
     pub stack: String,
@@ -349,19 +349,19 @@ pub struct LibraryHistory {
 }
 
 /// The Library under `filter` and `query`, today, as on the desktop
-/// (`deptheos_app::library::tiles`). `untitled` names a stack with no name;
-/// `size` is every render's size on disk, once measured.
+/// (`deptheos_app::library::tiles`), a stack with no name "Untitled
+/// stack"; `size` is every render's size on disk, once measured.
 #[uniffi::export]
 pub fn library_tiles(
     history: LibraryHistory,
     filter: LibraryFilter,
     query: String,
-    untitled: String,
     size: Option<String>,
     words: Arc<Words>,
 ) -> LibraryTiles {
     let LibraryHistory { renders, failures, unstacked } = history;
     let words = &words.words;
+    let untitled = history::untitled_stack(words);
     let time = |ms: i64| UNIX_EPOCH + std::time::Duration::from_millis(ms.max(0) as u64);
     let ids = |id: &str, stack: &str| Some((RenderId::parse(id)?, StackId::parse(stack)?));
     let rendered: Vec<_> =

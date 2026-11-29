@@ -62,7 +62,7 @@ impl TryFrom<WorkingInfo> for Working {
 pub struct UnstackedInfo {
     pub stack: String,
     /// Its given name, else its frames' folder; `None` with neither, which
-    /// the app words ("Untitled stack").
+    /// the app words ([`crate::Words::untitled_stack`]).
     pub name: Option<String>,
     /// A RAW and JPEG pair is one.
     pub frames: u32,

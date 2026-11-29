@@ -100,7 +100,7 @@ internal fun AppModel.offerUndo(records: List<DeletedInfo>) {
     val words = words ?: return
     if (records.isEmpty()) return
     val token = (deleteUndo.offer?.token ?: 0) + 1
-    val offer = DeletedOffer(token, words.deletedNotice(records, named(null)), records.map { it.id })
+    val offer = DeletedOffer(token, words.deletedNotice(records), records.map { it.id })
     setDeleteUndo(DeleteUndo.Offered(offer))
     val shown = undoShownMs()
     launch {

@@ -6,8 +6,6 @@
 
     <!-- Title of the Library, the home screen with every stack. -->
     <string name="library">Library</string>
-    <!-- The name of a stack that has no name and no folder to be named after. -->
-    <string name="untitled_stack">Untitled stack</string>
     <!-- Library empty-state title: there are no stacks yet. A focus bracket is the photos of one subject at stepped focus. -->
     <string name="add_focus_bracket">Add a Focus Bracket</string>
     <!-- Library empty-state text under Add a Focus Bracket: what a focus bracket is, and what the app makes of it. -->

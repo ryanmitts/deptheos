@@ -150,8 +150,6 @@
         <item quantity="one">Restore %1$d Item</item>
         <item quantity="other">Restore %1$d Items</item>
     </plurals>
-    <!-- Recently Deleted: the note under its list, on how long things stay and what Restore does. -->
-    <string name="deleted_footer">Stacks and renders stay here for 30 days, then are deleted for good. Restore puts one back with its renders and retouching.</string>
     <!-- Recently Deleted: the button that asks before deleting everything in the list for good. -->
     <string name="deleted_empty">Empty Recently Deleted…</string>
 </resources>

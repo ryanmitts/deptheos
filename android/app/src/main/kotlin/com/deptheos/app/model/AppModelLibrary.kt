@@ -16,8 +16,8 @@ val AppModel.stackName: String?
         return working.list.files.firstOrNull()?.let { File(it).parentFile?.name }
     }
 
-/** `name`, or "Untitled stack". */
-fun AppModel.named(name: String?): String = name ?: string(R.string.untitled_stack)
+/** `name`, or "Untitled stack" in the engine's words. */
+fun AppModel.named(name: String?): String = name ?: words?.untitledStack().orEmpty()
 
 /**
  * Delete whole stacks, everything of each into Recently Deleted, the

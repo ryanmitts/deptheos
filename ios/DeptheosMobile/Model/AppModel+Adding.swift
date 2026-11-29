@@ -308,7 +308,7 @@ extension AppModel {
         let addedRows = rows.filter { !before.contains($0.file) }
         guard let first = addedRows.first else { return }
         if offer {
-            let name = existingStackName ?? stackName ?? String(localized: Self.untitledStack)
+            let name = Self.named(existingStackName ?? stackName)
             addedToExisting = AddedToExisting(
                 text: AppWords.words.addedFramesText(frames: UInt32(addedRows.count), stack: name),
                 files: addedRows.flatMap(\.files))

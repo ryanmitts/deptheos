@@ -940,8 +940,24 @@ deleted-days-left (days=2)
     2 days left
 deleted-days-left (days=1000)
     1000 days left
-deleted-none
-    Nothing was deleted in the last 30 days.
+deleted-none (days=0)
+    Nothing was deleted in the last 0 days.
+deleted-none (days=1)
+    Nothing was deleted in the last day.
+deleted-none (days=2)
+    Nothing was deleted in the last 2 days.
+deleted-none (days=1000)
+    Nothing was deleted in the last 1000 days.
+deleted-footer (days=0)
+    Stacks and renders stay here for 0 days, then are deleted for good. Restore puts one back with its renders and retouching.
+deleted-footer (days=1)
+    Stacks and renders stay here for 1 day, then are deleted for good. Restore puts one back with its renders and retouching.
+deleted-footer (days=2)
+    Stacks and renders stay here for 2 days, then are deleted for good. Restore puts one back with its renders and retouching.
+deleted-footer (days=1000)
+    Stacks and renders stay here for 1000 days, then are deleted for good. Restore puts one back with its renders and retouching.
+untitled-stack
+    Untitled stack
 deleted-summary (items=0)
     0 items · <size>
 deleted-summary (items=1)

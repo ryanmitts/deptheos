@@ -167,20 +167,26 @@ impl Words {
         history::render_spoken(&self.words, number, name.as_deref(), method.as_deref(), picked)
     }
 
+    /// "Untitled stack": a stack with no name and no folder to be named
+    /// after (`history::untitled_stack`).
+    pub fn untitled_stack(&self) -> String {
+        history::untitled_stack(&self.words)
+    }
+
     /// A Recently Deleted row's name: "Bee", "Bee #2", "3 renders of Bee"
-    /// (`history::deleted_title`); `untitled` names a stack with no name.
-    pub fn deleted_title(&self, item: DeletedInfo, untitled: String) -> String {
+    /// (`history::deleted_title`).
+    pub fn deleted_title(&self, item: DeletedInfo) -> String {
         match item.item() {
-            Some(item) => history::deleted_title(&self.words, &item, &untitled),
-            None => untitled,
+            Some(item) => history::deleted_title(&self.words, &item),
+            None => self.untitled_stack(),
         }
     }
 
     /// "Bee #2 moved to Recently Deleted.", beside Undo, of the records made
     /// (`history::deleted_notice`).
-    pub fn deleted_notice(&self, items: Vec<DeletedInfo>, untitled: String) -> String {
+    pub fn deleted_notice(&self, items: Vec<DeletedInfo>) -> String {
         let deletion = history::Deletion(items.iter().filter_map(DeletedInfo::item).collect());
-        history::deleted_notice(&self.words, &deletion, &untitled)
+        history::deleted_notice(&self.words, &deletion)
     }
 
     /// "29 days left" (`history::deleted_days_left`).
@@ -193,6 +199,12 @@ impl Words {
     /// (`history::deleted_summary`); `size` is formatted.
     pub fn deleted_summary(&self, items: u32, size: String) -> String {
         history::deleted_summary(&self.words, items as usize, &size)
+    }
+
+    /// Under Recently Deleted: how long it keeps what is deleted
+    /// (`history::deleted_footer`).
+    pub fn deleted_footer(&self) -> String {
+        history::deleted_footer(&self.words)
     }
 
     /// Empty Recently Deleted's question, of `items` rows freeing `frees`,

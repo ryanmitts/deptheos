@@ -318,9 +318,8 @@ impl Library {
             Page::Deleted(RecentlyDeleted::Listed { list, .. }) => list,
             _ => return None,
         };
-        let untitled = say!(cx, "app-untitled-stack");
         let w = crate::words::of(cx);
-        Some(list.items.iter().map(|i| history::deleted_title(w, i, &untitled)).collect())
+        Some(list.items.iter().map(|i| history::deleted_title(w, i)).collect())
     }
 
     /// Its row at the end of the left bar, with how many records it holds.
@@ -440,8 +439,7 @@ impl Library {
         let theme = cx.theme();
         let selected = list.selected.contains(&item.id);
         let (ring, muted) = (theme.ring, theme.muted_foreground);
-        let untitled = say!(cx, "app-untitled-stack");
-        let title = history::deleted_title(crate::words::of(cx), item, &untitled);
+        let title = history::deleted_title(crate::words::of(cx), item);
         let days = history::deleted_days_left(crate::words::of(cx), item, now);
         let size = size_text(item.size, cx.wording().shared());
         let detail = say!(cx, "library-deleted-detail", days = days, size = size);

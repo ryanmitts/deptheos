@@ -61,7 +61,7 @@ extension AppModel {
     func offerUndo(_ records: [DeletedInfo]) {
         guard !records.isEmpty else { return }
         let token = (deleteUndo.offer?.token ?? 0) &+ 1
-        let text = AppWords.words.deletedNotice(items: records, untitled: String(localized: Self.untitledStack))
+        let text = AppWords.words.deletedNotice(items: records)
         let offer = DeletedOffer(token: token, text: text, ids: records.map(\.id))
         setDeleteUndo(.offered(offer))
         let shown = undoShown

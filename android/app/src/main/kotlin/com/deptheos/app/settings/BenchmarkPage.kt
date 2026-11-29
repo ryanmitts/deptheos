@@ -36,6 +36,7 @@ import com.deptheos.app.engine.Blocking
 import com.deptheos.app.engine.ask
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.SampleCopy
+import com.deptheos.app.model.named
 import com.deptheos.app.model.SampleStack
 import java.io.File
 import java.util.Locale
@@ -112,7 +113,7 @@ class BenchmarkModel(private val context: Context, private val model: AppModel) 
                 if (!seen.add(render.stack)) continue
                 val frames = render.included.count { it }
                 if (frames >= 2) {
-                    add(BenchSource.Library(render.stack, render.id, render.stackName ?: context.getString(R.string.untitled_stack), frames))
+                    add(BenchSource.Library(render.stack, render.id, model.named(render.stackName), frames))
                 }
             }
             SampleStack.offered.forEach { add(BenchSource.Sample(it)) }

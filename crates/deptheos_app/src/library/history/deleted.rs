@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(history.stacks().unwrap()[&stack_id(10)].name.as_deref(), Some("Bee"));
         let words = crate::words::Words::english(crate::Platform::Desktop);
         assert_eq!(
-            crate::library::history::deleted_notice(&words, &deletion, "Untitled stack"),
+            crate::library::history::deleted_notice(&words, &deletion),
             "Bee #2 moved to Recently Deleted."
         );
 
@@ -706,7 +706,7 @@ mod tests {
         assert_eq!(stacks, [&stack_id(10), &stack_id(20)]);
         let words = crate::words::Words::english(crate::Platform::Desktop);
         assert_eq!(
-            crate::library::history::deleted_notice(&words, &deletion, "Untitled stack"),
+            crate::library::history::deleted_notice(&words, &deletion),
             "2 renders moved to Recently Deleted."
         );
         history.restore(&deletion.ids()).unwrap();
@@ -811,8 +811,7 @@ mod tests {
             size: 4,
             renders: Vec::new(),
         };
-        let title =
-            |took| crate::library::history::deleted_title(&words, &item(took), "Untitled stack");
+        let title = |took| crate::library::history::deleted_title(&words, &item(took));
         assert_eq!(title(Took::Stack { renders: 3 }), "Bee");
         assert_eq!(title(Took::Renders { numbers: vec![4], failed: 0 }), "Bee #4");
         assert_eq!(title(Took::Renders { numbers: vec![1, 4], failed: 0 }), "2 renders of Bee");
@@ -823,12 +822,12 @@ mod tests {
         );
         let mut untitled = item(Took::Stack { renders: 1 });
         untitled.name = None;
-        let untitled = crate::library::history::deleted_title(&words, &untitled, "Untitled stack");
+        let untitled = crate::library::history::deleted_title(&words, &untitled);
         assert_eq!(untitled, "Untitled stack");
         let stacks =
             Deletion(vec![item(Took::Stack { renders: 1 }), item(Took::Stack { renders: 2 })]);
         assert_eq!(
-            crate::library::history::deleted_notice(&words, &stacks, "Untitled stack"),
+            crate::library::history::deleted_notice(&words, &stacks),
             "2 stacks moved to Recently Deleted."
         );
         let now = SystemTime::now();

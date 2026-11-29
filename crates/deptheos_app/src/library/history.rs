@@ -88,9 +88,9 @@ pub use strip::{StackTile, StripEntry, StripRun, strip};
 pub use synced::{SyncService, sync_service};
 pub use words::{
     delete_library_button, delete_library_message, delete_library_title, deleted_days_left,
-    deleted_notice, deleted_summary, deleted_title, empty_deleted_failed, empty_deleted_question,
-    library_delete_failed, library_deleted, render_name, render_spoken, render_with_summary,
-    restore_failed,
+    deleted_footer, deleted_notice, deleted_summary, deleted_title, empty_deleted_failed,
+    empty_deleted_question, library_delete_failed, library_deleted, render_name, render_spoken,
+    render_with_summary, restore_failed, untitled_stack,
 };
 
 const RENDERS_DIR: &str = "Renders";

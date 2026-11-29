@@ -295,7 +295,7 @@ extension AppModel {
     /// screen's next, `listed` as its list. A batch keeps its own
     /// (`driveBatch`).
     func stack(paths: [String], listed: [String], settings: StackSettings) async -> StackOutcome {
-        let name = stackName ?? String(localized: Self.untitledStack)
+        let name = Self.named(stackName)
         let continued = continuedWork(
             title: String(localized: LocalizedStringResource(
                 "Stacking \(name)",

@@ -158,8 +158,6 @@ app-drop-folders-batch-detail = { $n ->
     [one] 1 stack, set up in New Batch
    *[other] { $n } stacks, set up in New Batch
 }
-# The name of a stack with frames but no name yet.
-app-untitled-stack = Untitled stack
 
 ## The viewer (app/view.rs, viewer/): the zoom field, the compare pane's
 ## label and loading.

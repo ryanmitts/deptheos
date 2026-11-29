@@ -70,7 +70,7 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  * Before is a `Latest`:
  *
  *     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
- *     overlay: none ──a tick, or the view on screen──▶ shown ──settled──▶ none
+ *     overlay: none ──a tick, or the view on screen──▶ shown ──settled, away or a critical shed──▶ none
  */
 data class AdjustOpen(
     val render: String,
@@ -350,9 +350,10 @@ class AdjustModel(private val app: AppModel) {
 
     // ------------------------------------------------------------ away and back
 
-    /** To the background: a drag ends and keeps its write; the GPU copies go until `back`. */
+    /** To the background: a drag ends and keeps its write; the GPU copies and the preview go until `back`. */
     fun away() {
         session?.away()
+        whileOpen { it.copy(overlay = null) }
     }
 
     /** In front again: the copies are made again, and thumbnails the background refused are drawn again. */
@@ -378,6 +379,7 @@ class AdjustModel(private val app: AppModel) {
     /** Memory is short (ADR-153): moderate frees the preview's copies, critical goes away until `back`. */
     fun shed(level: MemoryShed) {
         session?.shed(level)
+        if (level == MemoryShed.CRITICAL) whileOpen { it.copy(overlay = null) }
     }
 
     /** The render's stored pixels changed (its paint): drawn again. */

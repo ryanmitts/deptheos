@@ -77,6 +77,7 @@ import uniffi.deptheos_ffi.Group
 import uniffi.deptheos_ffi.Slider
 import uniffi.deptheos_ffi.Tool
 import uniffi.deptheos_ffi.ViewEvent
+import uniffi.deptheos_ffi.cropAspectOpening
 
 /**
  * Adjust's controls: the tool, Before, the status, and the sliders or the
@@ -140,7 +141,11 @@ private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = M
             SegmentedButton(
                 selected = tool == each,
                 onClick = {
-                    if (each == Tool.CROP) model.adjust.eyedropping = false
+                    if (each == Tool.CROP && tool != Tool.CROP) {
+                        model.adjust.eyedropping = false
+                        // Free over a crop already made, so its first drag keeps its shape.
+                        model.adjust.value?.reframe()?.let { model.adjust.aspect = cropAspectOpening(it) }
+                    }
                     model.viewer.on(ViewEvent.Tool(each))
                 },
                 shape = SegmentedButtonDefaults.itemShape(i, tools.size),

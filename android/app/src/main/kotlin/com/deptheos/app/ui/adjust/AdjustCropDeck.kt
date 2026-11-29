@@ -27,6 +27,7 @@ import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.Turn
+import uniffi.deptheos_ffi.cropAspectSwaps
 import uniffi.deptheos_ffi.cropAspectTurned
 import uniffi.deptheos_ffi.cropAspects
 import uniffi.deptheos_ffi.reframeFlipped
@@ -74,7 +75,7 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
                     enabled = enabled,
                 )
             }
-            if (aspect is CropAspect.Ratio) {
+            if (cropAspectSwaps(aspect)) {
                 ToolButton(R.drawable.ic_swap_horiz, R.string.adjust_crop_swap, enabled) { pick(cropAspectTurned(aspect)) }
             }
         }

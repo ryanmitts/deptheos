@@ -16,7 +16,7 @@ struct CameraView: View {
     /// Offered in the Library, the frames list, the sources' bar and the
     /// menu bar.
     static let takeBurst = LocalizedStringResource("Take Burst", comment: "Opens the camera to take a burst.")
-    @Environment(AppModel.self) private var model
+    @Environment(AppModel.self) var model
     @Environment(\.dismiss) var dismiss
     @Environment(\.openURL) private var openURL
     @State var camera = CameraController()
@@ -74,6 +74,8 @@ struct CameraView: View {
     @AppStorage("PhotoFormat") var format = PhotoFormat.raw
     @AppStorage("CaptureAlgorithm") var algorithm = AlgorithmKind.pyramid
     @AppStorage("CameraPeaking") var peakingOn = true
+    /// Stack a burst as it is shot, where `liveStackOffered`.
+    @AppStorage("CameraLiveStack") var liveStackOn = false
 
     /// Where the camera screen is.
     ///
@@ -201,6 +203,12 @@ struct CameraView: View {
     /// Width over height as the preview shows it, once said: the picture
     /// can run across a screen (the Duo's inner display) as well as along.
     @State private var pictureAspect: CGFloat?
+    /// The top bar's place, in screen coordinates.
+    @State var topBarFrame = CGRect.zero
+    /// The stack so far has the viewfinder's place and the camera's
+    /// picture the inset's, while a burst is stacked as it is shot.
+    @State private var stackLarge = false
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private var layout: ScreenLayout {
         .of(
@@ -211,18 +219,34 @@ struct CameraView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            // The stack so far in the viewfinder's place, under the camera's
+            // picture in the inset.
+            if let stack = liveStackPicture, stackIsLarge {
+                LiveStackPicture(image: stack)
+                    .frame(width: viewfinderFrame.width, height: viewfinderFrame.height)
+                    .position(x: viewfinderFrame.midX, y: viewfinderFrame.midY)
+            }
             if phase != .starting, !isFailed {
                 // A bracket blinks at each frame; a sweep would flash many
-                // times a second, so its count says it instead.
+                // times a second, so its count says it instead. The one
+                // preview is moved to the inset, not remade.
+                let place = stackIsLarge ? liveInsetFrame : viewfinderFrame
                 CameraPreview(
                     camera: camera, peaking: peakingOn, blinks: mode == .bracket, lens: lens?.id,
                     metered: meteredPoint
                 ) {
                     pictureAspect = $0
                 }
-                    .frame(width: viewfinderFrame.width, height: viewfinderFrame.height)
-                    .position(x: viewfinderFrame.midX, y: viewfinderFrame.midY)
+                    .frame(width: place.width, height: place.height)
+                    .clipShape(.rect(cornerRadius: stackIsLarge ? LiveStackPicture.cornerRadius : 0))
+                    .position(x: place.midX, y: place.midY)
                     .transition(.opacity)
+            }
+            if let stack = liveStackPicture, !stackIsLarge {
+                LiveStackPicture(image: stack)
+                    .clipShape(.rect(cornerRadius: LiveStackPicture.cornerRadius))
+                    .frame(width: liveInsetFrame.width, height: liveInsetFrame.height)
+                    .position(x: liveInsetFrame.midX, y: liveInsetFrame.midY)
             }
             if case .failed(let message) = phase {
                 VStack {
@@ -241,6 +265,13 @@ struct CameraView: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             }
+            // Over the controls, whose viewfinder takes the picture's taps.
+            if liveStackPicture != nil {
+                liveInset
+            }
+        }
+        .onChange(of: liveStackPicture == nil) { _, gone in
+            if gone { stackLarge = false }
         }
         .coordinateSpace(.named(Self.screen))
         .background {
@@ -291,6 +322,7 @@ struct CameraView: View {
         .onAppear { model.keepAwake(.camera, true) }
         .onDisappear {
             model.keepAwake(.camera, false)
+            model.cancelLiveStack()
             camera.onFrameCount = nil
             camera.onSessionChange = nil
             camera.onExposure = nil
@@ -334,6 +366,7 @@ struct CameraView: View {
                 role: .destructive
             ) {
                 if case .partial(let folder, _, _, _) = phase {
+                    model.cancelLiveStack()
                     model.discardCapture(folder)
                     setPhase(.ready)
                 }
@@ -347,6 +380,70 @@ struct CameraView: View {
 
     var isFailed: Bool {
         if case .failed = phase { true } else { false }
+    }
+
+    /// The stack so far, once a burst stacked as it is shot has one.
+    private var liveStackPicture: CGImage? { model.liveStack?.preview }
+
+    private var stackIsLarge: Bool { stackLarge && liveStackPicture != nil }
+
+    /// The inset's place, in screen coordinates: a corner of the picture,
+    /// below the top bar where that lies over it.
+    private var liveInsetFrame: CGRect {
+        let picture = pictureRect.offsetBy(dx: viewfinderFrame.minX, dy: viewfinderFrame.minY)
+        let aspect = pictureAspect.flatMap { $0 > 0 ? $0 : nil } ?? 0.75
+        let long = max(96, min(picture.width, picture.height) * 0.3)
+        let size = aspect >= 1
+            ? CGSize(width: long, height: long / aspect) : CGSize(width: long * aspect, height: long)
+        let margin: CGFloat = 10
+        let x = layoutDirection == .rightToLeft ? picture.maxX - margin - size.width : picture.minX + margin
+        var frame = CGRect(origin: CGPoint(x: x, y: picture.minY + margin), size: size)
+        if frame.intersects(topBarFrame) { frame.origin.y = topBarFrame.maxY + margin }
+        return frame.integral
+    }
+
+    /// The inset's border, count and tap, which swaps the stack so far
+    /// with the camera's picture.
+    private var liveInset: some View {
+        Button {
+            stackLarge.toggle()
+            lightTaps += 1
+        } label: {
+            RoundedRectangle(cornerRadius: LiveStackPicture.cornerRadius)
+                .strokeBorder(.white.opacity(0.7), lineWidth: 1)
+                .contentShape(.rect)
+                .overlay(alignment: .bottom) {
+                    if let count = liveStackCount {
+                        Text(count)
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.55), in: .capsule)
+                            .padding(4)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .frame(width: liveInsetFrame.width, height: liveInsetFrame.height)
+        .position(x: liveInsetFrame.midX, y: liveInsetFrame.midY)
+        .accessibilityLabel(
+            stackIsLarge
+                ? Text("Viewfinder", comment: "VoiceOver label of the camera screen's small picture while the stack so far fills the screen: the camera's live picture.")
+                : Text("Stack So Far", comment: "VoiceOver label of the camera screen's small picture of a burst being stacked as it is shot."))
+        .accessibilityValue(liveStackCount.map { Text($0) } ?? Text(verbatim: ""))
+        .accessibilityHint(
+            Text("Swaps it with the large picture.", comment: "VoiceOver hint of the camera screen's small picture while a burst is stacked as it is shot."))
+    }
+
+    /// "Stacked 12 of 18": the frames in the stack so far, of those shot.
+    private var liveStackCount: LocalizedStringResource? {
+        guard case .stacking(let taken, let waiting)? = model.liveStack?.state else { return nil }
+        let shot = max(phase.frames ?? 0, taken + waiting)
+        return LocalizedStringResource(
+            "Stacked \(taken) of \(shot)",
+            comment: "Under the camera screen's small picture of a burst being stacked as it is shot. The placeholders are the frames stacked so far and the frames shot so far.")
     }
 
     /// A bracket's or a sweep's.
@@ -372,7 +469,7 @@ struct CameraView: View {
         return [why, taken].compactMap(\.self).joined(separator: " ")
     }
 
-    private nonisolated static let screen = "camera screen"
+    nonisolated static let screen = "camera screen"
 
     /// The fold dividing the screen, in the proxy's coordinates; none
     /// before iOS 27.1.
@@ -436,7 +533,7 @@ struct CameraView: View {
             // A tap on the picture meters exposure there.
             .contentShape(.rect)
             .onTapGesture { point in
-                guard phase == .ready, pictureRect.contains(point) else { return }
+                guard phase == .ready, !stackIsLarge, pictureRect.contains(point) else { return }
                 let tap = if case .point(_, let last) = metering { last + 1 } else { 1 }
                 metering = .point(point, tap: tap)
                 lightTaps += 1
@@ -641,7 +738,14 @@ struct CameraView: View {
         setPhase(.capturing(frames: 0))
         camera.framesPerSecond = framesPerSecond > 0 ? Double(framesPerSecond) : nil
         let bracket = mode == .bracket ? bracketPositions : nil
-        camera.beginBurst(into: folder, bracket: bracket) { result in
+        // Stacked as it is shot: each frame goes to the stack once written.
+        let live = liveStackOn && liveStackOffered
+            ? model.beginLiveStack(most: bracket?.count ?? CameraController.maxFrames) : nil
+        var onFrame: (@Sendable (URL) -> Void)?
+        if let live {
+            onFrame = { live.push($0) }
+        }
+        camera.beginBurst(into: folder, bracket: bracket, onFrame: onFrame) { result in
             Task { await finished(result, folder: folder) }
         }
     }
@@ -690,6 +794,7 @@ struct CameraView: View {
         switch result {
         case .success where canceled:
             // It ended as it was canceled.
+            model.cancelLiveStack()
             model.discardCapture(folder)
             setPhase(.ready)
         case .success(.partial(let taken, let planned, let why)):
@@ -698,6 +803,7 @@ struct CameraView: View {
         case .success(.complete) where mode == .sweep && Self.files(in: folder) < 2:
             // A tap where a hold was meant: nothing to stack; the hint says
             // how.
+            model.cancelLiveStack()
             model.discardCapture(folder)
             setPhase(.ready)
         case .success(.complete):
@@ -710,10 +816,12 @@ struct CameraView: View {
             || error is CameraController.BurstCanceled:
             // Not taken (paused, busy) or canceled; it shoots again once it
             // can.
+            model.cancelLiveStack()
             model.discardCapture(folder)
             setPhase(.ready)
         case .failure(let error):
             // Too few frames to stack: say why, and shoot again.
+            model.cancelLiveStack()
             model.discardCapture(folder)
             errorTaps += 1
             setPhase(.declined(Self.notSaved(error)))
@@ -724,10 +832,17 @@ struct CameraView: View {
         (try? FileManager.default.contentsOfDirectory(atPath: folder.path).count) ?? 0
     }
 
-    /// The screen closes on the new stack.
+    /// The screen closes on the new stack: on its render if the burst was
+    /// stacked as it was shot, once its last frames are in.
     private func open(_ folder: URL) async {
+        let made = await model.finishLiveStack()
         switch await model.openCapture(folder) {
         case .opened:
+            if let made {
+                _ = await model.keepLiveStack(made)
+                dismiss()
+                return
+            }
             // The model outlives this screen: the stack runs in the viewer,
             // keeping the screen awake itself; the camera lets go as it
             // closes.

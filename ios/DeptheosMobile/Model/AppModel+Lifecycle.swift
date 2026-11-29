@@ -93,6 +93,8 @@ extension AppModel {
     @discardableResult
     private func stopBackgroundGPUWork(_ why: StackingState.Stop) -> Bool {
         stopExports(why)
+        // Its burst is cut short with the camera, and stacked after.
+        liveStack?.cancel()
         switch running {
         case .idle:
             return false

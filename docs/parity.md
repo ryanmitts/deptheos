@@ -19,6 +19,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Export: format, quality, bit depth, color space | `gpui/src/export_dialog.rs` | `Views/ExportSheet.swift` | `ui/ExportSheet.kt` | `cli/src/args.rs` | `web/src/pages/docs/export/` |
 | Compare: split, side by side, flicker | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/compare/` |
 | Contribution and the depth map | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/depth-map/` |
+| Camera: Live Stack (ADR-176) | none | `Camera/CameraView.swift` | none | none | — |
 | Camera: Take Burst | none (`tools/stackrig/` drives a camera from a Mac, ADR-167) | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Add frames and folders | `gpui/src/app/list.rs` | `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
 | Folders read in place | `gpui/src/app/list.rs` | `Views/FoldersView.swift` | `settings/FoldersPage.kt` | `cli/src/args.rs` | — |

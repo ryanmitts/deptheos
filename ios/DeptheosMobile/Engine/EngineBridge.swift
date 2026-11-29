@@ -44,6 +44,42 @@ nonisolated final class StackObserverBridge: StackObserver, @unchecked Sendable 
     }
 }
 
+/// A live stack's steps and its picture so far as one stream, as
+/// `StackObserverBridge`.
+nonisolated final class LiveStackObserverBridge: LiveStackObserver, @unchecked Sendable {
+    struct News: Sendable {
+        var step: LiveStep?
+        var preview: CGImage?
+    }
+
+    let news: AsyncStream<News>
+    private let continuation: AsyncStream<News>.Continuation
+    private let newest = OSAllocatedUnfairLock(initialState: News())
+
+    init(request: Request) {
+        (news, continuation) = AsyncStream.makeStream(of: News.self, bufferingPolicy: .bufferingNewest(1))
+        continuation.onTermination = { ended in
+            if case .cancelled = ended { request.cancel() }
+        }
+    }
+
+    func step(step: LiveStep) {
+        send { $0.step = step }
+    }
+
+    func preview(image: DisplayImage) {
+        guard let cgImage = image.makeCGImage() else { return }
+        send { $0.preview = cgImage }
+    }
+
+    /// The run returned: nothing more comes.
+    func finish() { continuation.finish() }
+
+    private func send(_ change: @Sendable (inout News) -> Void) {
+        continuation.yield(newest.withLock { change(&$0); return $0 })
+    }
+}
+
 extension ScreenSpace {
     /// The space an image in these colors is tagged with.
     nonisolated var cgColorSpace: CGColorSpace? {

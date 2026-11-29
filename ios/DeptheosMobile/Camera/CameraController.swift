@@ -652,6 +652,8 @@ nonisolated final class CameraController: NSObject, @unchecked Sendable {
         /// A sweep's last request, for its rate cap, and whether one waits.
         var lastRequest: Date?
         var waiting = false
+        /// Given each frame's file once written, on `queue`.
+        let onFrame: (@Sendable (URL) -> Void)?
         let completion: @MainActor (Result<BurstOutcome, Error>) -> Void
         var requested = 0
         /// In flight, by request id. A photo not in it (past a drain's
@@ -676,9 +678,10 @@ nonisolated final class CameraController: NSObject, @unchecked Sendable {
 
         init(
             id: Int, kind: Kind, folder: URL, angle: CGFloat, rawPixelFormat: OSType?, codec: AVVideoCodecType,
-            dimensions: CMVideoDimensions,
+            dimensions: CMVideoDimensions, onFrame: (@Sendable (URL) -> Void)?,
             completion: @escaping @MainActor (Result<BurstOutcome, Error>) -> Void
         ) {
+            self.onFrame = onFrame
             self.id = id
             self.kind = kind
             self.folder = folder

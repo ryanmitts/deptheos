@@ -213,6 +213,10 @@ final class AppModel {
     ///     any ──another stack, frames removed before a first Stack, its stack deleted──▶ none
     private(set) var result: ShownResult?
 
+    /// The burst being stacked as it is shot, if one is. Changed only by
+    /// `setLiveStack`, from `beginLiveStack`, `keepLiveStack` and
+    /// `cancelLiveStack` (AppModel+Capture).
+    private(set) var liveStack: LiveStack?
     /// Changed only by `setRunning` and its kin.
     private(set) var running = Running.idle
     var stacking: StackingState? { running.stack }
@@ -447,6 +451,12 @@ final class AppModel {
         running = new
         if old != new.name { stateLog.debug("running: \(old, privacy: .public) → \(new.name, privacy: .public)") }
         keepAwake(.batch, new.batch != nil)
+    }
+
+    func setLiveStack(_ next: LiveStack?) {
+        guard (liveStack == nil) != (next == nil) else { return }
+        stateLog.debug("live stack: \(next == nil ? "let go" : "begun", privacy: .public)")
+        liveStack = next
     }
 
     /// Only with none running.

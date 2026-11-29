@@ -10,10 +10,13 @@ nonisolated extension CameraController {
     /// Start a burst into `folder`, running until `endBurst()` (or
     /// `maxFrames`); `completion` runs once every frame is on disk. With
     /// `bracket` (lens positions, near to far) it takes one photo per
-    /// position and ends itself. Fails with `BurstBusy` during another, and
+    /// position and ends itself. `onFrame` gets each frame's file once it
+    /// is written, in the order shot, on `queue`: it must not block. Fails
+    /// with `BurstBusy` during another, and
     /// `BurstInterrupted` while not running. `cancelBurst()` discards it.
     func beginBurst(
         into folder: URL, bracket: [Float]? = nil,
+        onFrame: (@Sendable (URL) -> Void)? = nil,
         completion: @escaping @MainActor (Result<BurstOutcome, Error>) -> Void
     ) {
         let current = rotation?.videoRotationAngleForHorizonLevelCapture
@@ -36,7 +39,7 @@ nonisolated extension CameraController {
             self.burstsBegun += 1
             let burst = Burst(
                 id: self.burstsBegun, kind: kind, folder: folder, angle: angle, rawPixelFormat: raw,
-                codec: codec, dimensions: dimensions, completion: completion)
+                codec: codec, dimensions: dimensions, onFrame: onFrame, completion: completion)
             let began = self.withBurst { state -> Bool in
                 guard case .idle = state else { return false }
                 state = .metering(burst, letGo: false)
@@ -502,7 +505,7 @@ nonisolated extension CameraController {
         case .frame(let burst, let data, let url):
             writes.async {
                 let written = Result { try data.write(to: url, options: .atomic) }
-                self.queue.async { self.frameWritten(id, of: burst, written) }
+                self.queue.async { self.frameWritten(id, of: burst, url, written) }
             }
         }
     }
@@ -510,19 +513,20 @@ nonisolated extension CameraController {
     /// Photo `id` is on disk, or couldn't be written, which cuts the burst
     /// short, as free space below `spaceReserve` does. A bracket step goes
     /// on once its photo has both finished and been written. On `queue`.
-    private func frameWritten(_ id: Int64, of burst: Int, _ written: Result<Void, Error>) {
-        let (count, captured) = withBurst { state -> (Int?, Bool) in
-            state.change(burst) { burst -> (Int?, Bool) in
+    private func frameWritten(_ id: Int64, of burst: Int, _ url: URL, _ written: Result<Void, Error>) {
+        let (count, captured, onFrame) = withBurst { state -> (Int?, Bool, (@Sendable (URL) -> Void)?) in
+            state.change(burst) { burst -> (Int?, Bool, (@Sendable (URL) -> Void)?) in
                 burst.writing.remove(id)
                 let captured = !burst.pending.contains(id)
-                guard case .success = written else { return (nil, captured) }
+                guard case .success = written else { return (nil, captured, nil) }
                 // Counted once on disk, so a cut-short burst keeps only frames
                 // it has.
                 burst.written += 1
                 if case .bracket = burst.kind { burst.saved.insert(id) }
-                return (burst.written, captured)
-            } ?? (nil, false)
+                return (burst.written, captured, burst.onFrame)
+            } ?? (nil, false, nil)
         }
+        if count != nil { onFrame?(url) }
         if case .failure(let error) = written {
             log.error("frame not saved: \(String(describing: error), privacy: .public)")
             end(.cutShort(FrameNotSaved(underlying: error)), of: burst)

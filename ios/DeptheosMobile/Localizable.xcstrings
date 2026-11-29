@@ -4,6 +4,27 @@
     " · " : {
       "comment" : "The separator between the items of a line of compact metadata, such as 'Pyramid · 24 of 30 frames'. Spaces included."
     },
+    "%@, live" : {
+      "comment" : "The camera screen's stack menu label while Live Stack is on. The placeholder is the stacking method (Pyramid)."
+    },
+    "Live Stack" : {
+      "comment" : "A switch in the camera screen's menu: the burst is stacked while it is shot. A name, capitalized."
+    },
+    "Stack So Far" : {
+      "comment" : "VoiceOver label of the camera screen's small picture of a burst being stacked as it is shot."
+    },
+    "Stacked %lld of %lld" : {
+      "comment" : "Under the camera screen's small picture of a burst being stacked as it is shot. The placeholders are the frames stacked so far and the frames shot so far."
+    },
+    "Stacking %lld of %lld" : {
+      "comment" : "Camera status pill after a burst that is stacked as it is shot, while its last frames are stacked. The placeholders are the frames stacked so far and how many the burst has."
+    },
+    "Swaps it with the large picture." : {
+      "comment" : "VoiceOver hint of the camera screen's small picture while a burst is stacked as it is shot."
+    },
+    "Viewfinder" : {
+      "comment" : "VoiceOver label of the camera screen's small picture while the stack so far fills the screen: the camera's live picture."
+    },
     "–/%lld" : {
       "comment" : "Beside the focus rail while no frame is shown (the result is). The placeholder is how many frames the stack has."
     },

@@ -92,6 +92,10 @@ extension CameraView {
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: phase == .ready && session == .running && exposure != nil)
+        // The live stack's inset keeps clear of it.
+        .measure("camera top bar", for: CGRect.self) { $0.frame(in: .named(Self.screen)).integral } action: {
+            topBarFrame = $0
+        }
     }
 
     /// Ready, on a camera with more than one lens, it is the lens menu.
@@ -307,9 +311,19 @@ extension CameraView {
                     "No frames", comment: "Camera status pill as a sweep starts, before its first frame is saved."))
                 : .app(framesCount(frames))
         case .saving(let frames):
-            .app(LocalizedStringResource(
-                "Saving \(frames) frames",
-                comment: "Camera status pill while a sweep's frames are saved. The placeholder is how many."))
+            switch model.liveStack?.state {
+            case .stacking(let taken, _):
+                .app(LocalizedStringResource(
+                    "Stacking \(taken) of \(frames)",
+                    comment: "Camera status pill after a burst that is stacked as it is shot, while its last frames are stacked. The placeholders are the frames stacked so far and how many the burst has."))
+            case .finishing, .ended:
+                .app(LocalizedStringResource(
+                    "Finishing", comment: "Stack progress: the stack is almost done."))
+            case nil:
+                .app(LocalizedStringResource(
+                    "Saving \(frames) frames",
+                    comment: "Camera status pill while a sweep's frames are saved. The placeholder is how many."))
+            }
         case .failed:
             .app(LocalizedStringResource(
                 "Camera unavailable", comment: "Camera status pill when the camera couldn't start or a burst failed."))
@@ -483,8 +497,13 @@ extension CameraView {
                     Text(kind.label).tag(kind)
                 }
             }
+            if liveStackOffered {
+                Toggle(isOn: $liveStackOn) {
+                    Text("Live Stack", comment: "A switch in the camera screen's menu: the burst is stacked while it is shot. A name, capitalized.")
+                }
+            }
         } label: {
-            Text(UserText.line([.app(shownSize), .app(algorithm.label)]))
+            Text(UserText.line([.app(shownSize), .app(stackLabel)]))
                 .font(.callout.monospacedDigit())
                 .lineLimit(1)
                 .fixedSize()
@@ -493,6 +512,20 @@ extension CameraView {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
+    }
+
+    /// A burst can be stacked as it is shot: 12 MP frames, with Pyramid.
+    var liveStackOffered: Bool {
+        algorithm == .pyramid && shownResolution == .twelve
+    }
+
+    /// "Pyramid", or "Pyramid, live" while a burst is stacked as it is shot.
+    private var stackLabel: LocalizedStringResource {
+        liveStackOn && liveStackOffered
+            ? LocalizedStringResource(
+                "\(String(localized: algorithm.label)), live",
+                comment: "The camera screen's stack menu label while Live Stack is on. The placeholder is the stacking method (Pyramid).")
+            : algorithm.label
     }
 
     /// The chosen one if this camera offers it.

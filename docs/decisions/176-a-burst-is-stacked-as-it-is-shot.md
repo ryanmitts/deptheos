@@ -1,0 +1,61 @@
+# ADR-176: A burst can be stacked as it is shot, with Pyramid, in the order shot, and its frames stay on disk
+
+## Status
+
+Accepted. iOS has it; Android does not yet.
+
+## Context
+
+A burst from the camera (ADR-162) is saved frame by frame and stacked once its last frame is on disk, so the photographer waits for the whole stack after the shutter and sees no result while shooting.
+
+Pyramid takes each frame once and keeps only running sums, and its collapse after any frame is the stack of the frames so far (ADR-111). Alignment chains each frame to the one before (ADR-112), so it needs no later frame. Depth Map and Wavelet read every frame twice.
+
+A stack run reads its whole list first: it plans memory and read-ahead from it, spreads the frame map's planes over its count, and restarts last to first when the second frame is magnified against the first (ADR-112).
+
+## Decision
+
+### The live stack
+
+- **Pyramid only, behind a camera switch.** Live Stack is offered for 12 MP frames with Pyramid chosen, and is off by default.
+- **The live result is the render.** When the burst ends, the stack is saved as the new stack's first render and the viewer opens on it. No second stack runs.
+- **Frames go to disk first.** The camera writes each frame as before and pushes its path to a `LiveFeed`; the stack reads the file. A sweep that outruns the stack queues paths, not pixels, and the stack catches up after the shutter is let go.
+- **The order shot, never reversed.** The first frame is the reference. A burst whose magnification grows has its later frames scaled down to the first.
+- **The count is settled at the end.** The stacker is made for the most frames the burst can bring (a bracket's steps, a sweep's cap) and finalized at those that came (`PyramidStacker::finalize_taken`), which moves the frame map's planes to those of a stack of that many. The picture and the map then equal a run over the same frames that did not reverse.
+- **Left-out frames are judged at the end.** A frame that can't be read or aligned is left out (ADR-121); the limit is checked against the frames that came.
+- **Any failure falls back.** A live stack that fails, is refused for memory, or is canceled (the app left the foreground, where iOS stops GPU work) leaves the burst to be stacked as any other, since every frame is on disk.
+
+### The stack so far
+
+- **From the pyramid's coarse levels.** After each frame the stacker collapses only down to the finest level no longer than the preview's side (`PyramidStacker::collapse_small`), finished and drawn in the reference's color, and read back on its own thread, the newest replacing one not yet read.
+- **An inset on the viewfinder.** The camera shows the stack so far in a corner of the picture with a count of the frames stacked; a tap swaps it with the camera's picture. It is a photo, so it is never mirrored.
+
+### The bridge
+
+- `LiveFeed` (`push`, `finish`) and `Engine::live_stack`, one `async` call awaited until the feed has finished and canceled through its `Request` (ADR-143), with an observer for its steps (`LiveStep`) and previews.
+
+## Alternatives considered
+
+### Stacking the viewfinder's video frames
+
+They are smaller and processed differently from the photos, so the picture shown would not be the render, and a second stack would follow.
+
+### Stacking again after the burst when the reverse check would have tripped
+
+It brings back the wait that stacking live removes.
+
+### Handing the stack each photo's pixels, not its file
+
+The frames would decode twice (once for the stack, once from disk for anything later) or never reach disk; with files, a live stack's frames are an ordinary stack's, and a failure loses nothing.
+
+## Consequences
+
+- A live stack holds Pyramid's GPU memory beside the running camera, and is refused before its first frame if that doesn't fit (ADR-111).
+- A sweep's stack lags its shutter; the camera shows how many frames are stacked of those shot.
+- Depth Map and Wavelet bursts are stacked after the burst, as before.
+
+## Code
+
+- `crates/deptheos_core/src/pyramid/mod.rs`, `crates/deptheos_core/src/io/prefetch.rs`.
+- `crates/deptheos_app/src/runs/session/live.rs`, `crates/deptheos_app/src/engine.rs`.
+- `crates/deptheos_ffi/src/live.rs`.
+- `ios/DeptheosMobile/Model/LiveStack.swift`, `ios/DeptheosMobile/Model/AppModel+Capture.swift`, `ios/DeptheosMobile/Camera/CameraView.swift`, `ios/DeptheosMobile/Camera/LiveStackPicture.swift`.

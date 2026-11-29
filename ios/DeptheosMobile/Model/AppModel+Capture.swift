@@ -1,5 +1,8 @@
 import Foundation
+import UIKit
 @preconcurrency import DeptheosEngine
+
+private let captureLog = AppLog(category: "capture")
 
 /// A burst from the camera, made a stack.
 extension AppModel {
@@ -51,6 +54,69 @@ extension AppModel {
             await loadSourcePreview()
         }
         return switched ? .opened : .failed
+    }
+
+    /// Start stacking the burst about to be shot, of at most `most`
+    /// frames, as it is shot. None while the engine is down or the app is
+    /// busy: the burst is then stacked after, as any other.
+    func beginLiveStack(most: Int) -> LiveStack? {
+        guard let engine, !busy, running.isIdle, liveStack == nil else { return nil }
+        var settings = settings
+        settings.algorithm = .pyramid(smoothness: stackSettings.smoothness)
+        captureLog.info("live stack: begun for at most \(most) frames; \(memoryReading(), privacy: .public)")
+        let live = LiveStack(
+            engine: engine, most: most, settings: settings, alignment: preferences.alignment,
+            side: Self.liveSide)
+        setLiveStack(live)
+        return live
+    }
+
+    /// Stop the live stack and let it go: its burst was discarded, or is
+    /// stacked after.
+    func cancelLiveStack() {
+        liveStack?.cancel()
+        setLiveStack(nil)
+    }
+
+    /// The burst has ended: its live stack, once its last frame is in.
+    /// `nil` when there was none or it wasn't made, and the burst is still
+    /// to be stacked.
+    func finishLiveStack() async -> StackResult? {
+        guard let live = liveStack else { return nil }
+        let made = await live.finish()
+        setLiveStack(nil)
+        let took = Date.now.timeIntervalSince(live.started)
+        switch made {
+        case .success(let stack):
+            captureLog.info("live stack: made of \(stack.frames().count) frames, \(took, format: .fixed(precision: 1)) s after it began; \(memoryReading(), privacy: .public)")
+            return stack
+        case .failure(let error):
+            captureLog.info("live stack: not made (\(Self.message(error).string, privacy: .public)); the burst is stacked after")
+            return nil
+        }
+    }
+
+    /// Keep a burst's live stack as the first render of the stack
+    /// `openCapture` just opened on it; `false` if it couldn't be kept,
+    /// which is said.
+    func keepLiveStack(_ made: StackResult) async -> Bool {
+        stackSettings.algorithm = .pyramid
+        setPanel(.closed)
+        saveList()
+        viewGeneration += 1
+        let listed = rows.flatMap(\.files)
+        if let error = await keep(
+            made, listed: listed, into: stackID, made: .stacked(base: base), generation: viewGeneration)
+        {
+            errorMessage = ErrorMessage(
+                title: LocalizedStringResource(
+                    "The stack didn't finish", comment: "Alert title when a stack fails; the text says why."),
+                text: error)
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return false
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        return true
     }
 
     func discardCapture(_ folder: URL) {

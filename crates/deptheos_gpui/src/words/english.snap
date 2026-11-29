@@ -420,6 +420,34 @@ shortcut-key-drag
     <key>-drag
 shortcut-pan
     Pan without painting
+shortcuts-adjust
+    Adjust
+shortcut-adjust
+    Adjust / Done Adjusting
+shortcut-adjust-slider
+    Previous or next slider
+shortcut-adjust-nudge
+    Move the slider a step
+shortcut-adjust-nudge-ten
+    Move the slider ten steps
+shortcut-adjust-reset
+    On a slider's name: reset the slider
+shortcut-adjust-before
+    See Before
+shortcut-adjust-eyedropper
+    White balance eyedropper
+shortcut-adjust-crop
+    Crop, turn and flip / Keep the crop
+shortcut-adjust-crop-done
+    Keep the crop
+shortcut-adjust-aspect-swap
+    Swap the crop's width and height
+shortcut-adjust-turn
+    Turn left / Turn right
+shortcut-adjust-copy-paste
+    Copy Adjustments / Paste Adjustments
+shortcut-adjust-done
+    Put the crop back, turn off the eyedropper, or Done Adjusting
 shortcuts-library
     Library
 shortcut-library-open

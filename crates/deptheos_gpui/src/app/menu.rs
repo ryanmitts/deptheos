@@ -70,6 +70,25 @@ fn shortcuts(w: &DesktopWords) -> Vec<(String, Vec<(String, String)>)> {
             ],
         ),
         (
+            say!(w, "shortcuts-adjust"),
+            vec![
+                (keys("A"), say!(w, "shortcut-adjust")),
+                (keys("↑ / ↓"), say!(w, "shortcut-adjust-slider")),
+                (keys("← / →"), say!(w, "shortcut-adjust-nudge")),
+                (keys("⇧← / ⇧→"), say!(w, "shortcut-adjust-nudge-ten")),
+                (say!(w, "shortcut-double-click"), say!(w, "shortcut-adjust-reset")),
+                (say!(w, "shortcut-key-held", key = "\\"), say!(w, "shortcut-adjust-before")),
+                (keys("W"), say!(w, "shortcut-adjust-eyedropper")),
+                (keys("C"), say!(w, "shortcut-adjust-crop")),
+                (keys("↩"), say!(w, "shortcut-adjust-crop-done")),
+                (keys("X"), say!(w, "shortcut-adjust-aspect-swap")),
+                (keys("⌘[ / ⌘]"), say!(w, "shortcut-adjust-turn")),
+                (keys("⌘Z / ⇧⌘Z"), say!(w, "shortcut-undo")),
+                (keys("⇧⌘C / ⇧⌘V"), say!(w, "shortcut-adjust-copy-paste")),
+                (keys("Esc"), say!(w, "shortcut-adjust-done")),
+            ],
+        ),
+        (
             say!(w, "shortcuts-library"),
             vec![
                 (keys("↩"), say!(w, "shortcut-library-open")),

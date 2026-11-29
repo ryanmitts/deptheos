@@ -326,7 +326,7 @@ shortcut-zoom-to-fit = Zoom to Fit
 shortcut-actual-size = Actual Size
 shortcut-fit-or-actual-size = Switch between Zoom to Fit and Actual Size
 shortcut-zoom-in-out = Zoom In / Zoom Out, a step at a time
-# A double-click on the picture.
+# A double-click: on the picture, or on a slider's name in Adjust.
 shortcut-double-click = Double-click
 shortcut-double-click-zoom = Switch between Zoom to Fit and Actual Size at the pointer
 # Scrolling with a key held. $key: the modifier ("⌘").
@@ -353,6 +353,24 @@ shortcut-key-click = { $key }-click
 shortcut-key-drag = { $key }-drag
 # Space-drag while retouching: it moves the picture and paints nothing.
 shortcut-pan = Pan without painting
+shortcuts-adjust = Adjust
+shortcut-adjust = Adjust / Done Adjusting
+shortcut-adjust-slider = Previous or next slider
+shortcut-adjust-nudge = Move the slider a step
+shortcut-adjust-nudge-ten = Move the slider ten steps
+# Beside Double-click: on a slider's name.
+shortcut-adjust-reset = On a slider's name: reset the slider
+shortcut-adjust-before = See Before
+shortcut-adjust-eyedropper = White balance eyedropper
+shortcut-adjust-crop = Crop, turn and flip / Keep the crop
+# Return while cropping.
+shortcut-adjust-crop-done = Keep the crop
+shortcut-adjust-aspect-swap = Swap the crop's width and height
+shortcut-adjust-turn = Turn left / Turn right
+shortcut-adjust-copy-paste = Copy Adjustments / Paste Adjustments
+# Esc: while cropping it puts the crop back; with the eyedropper on, it
+# turns it off; else it leaves Adjust.
+shortcut-adjust-done = Put the crop back, turn off the eyedropper, or Done Adjusting
 shortcuts-library = Library
 shortcut-library-open = Open the selected stack
 shortcut-library-move = Select the stack beside, above or below

@@ -168,7 +168,8 @@ internal class Burst(
     /** Requests whose image the camera lost. */
     val lost = mutableSetOf<Long>()
 
-    val inFlight: Int get() = pending.size
+    /** Asked for and not landed, and DNGs being written, which hold the reader's images until on disk. */
+    val inFlight: Int get() = pending.size + if (format == PhotoFormat.RAW) writing.size else 0
 
     val planned: Int? get() = (kind as? Kind.Bracket)?.positions?.size
 
@@ -195,7 +196,7 @@ internal const val MAX_FRAMES = 120
 internal const val MAX_FAILED_IN_ROW = 5
 /** Once a written frame leaves less, the burst is cut short, with room to stack it. */
 internal const val SPACE_RESERVE = 500_000_000L
-/** Asking faster than the pipeline finishes backs it up. */
+/** Asking faster than the pipeline finishes backs it up; under the RAW reader's 5 images. */
 internal const val MAX_IN_FLIGHT = 3
 /** Retakes of a dropped bracket step before it goes on without it. */
 internal const val MAX_RETAKES = 2
@@ -626,6 +627,8 @@ private fun CameraController.frameWritten(burst: Burst, id: Long, written: Resul
     }
     // Its capture finished while it was written: its step goes on now.
     if (running && id !in burst.pending) stepFinished(id)
+    // A DNG written frees room under the in-flight cap.
+    if (running) captureNext()
     finishIfDone()
 }
 

@@ -18,7 +18,7 @@ struct AdjustSessionView: View {
     @AppStorage("adjustHistogramShown") private var histogramShown = false
     /// A tap on the photo picks the white balance.
     @State private var eyedropping = false
-    /// The crop's shape while dragging it.
+    /// The crop's shape while dragging it, set as Crop opens.
     @State private var aspect = CropAspect.original
 
     private var adjust: AdjustModel { model.adjust }
@@ -64,8 +64,10 @@ struct AdjustSessionView: View {
             .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
         }
         .environment(\.colorScheme, .dark)
-        .onChange(of: model.adjustView?.tool) { _, tool in
-            if tool == .crop { eyedropping = false }
+        .onChange(of: model.adjustView?.tool, initial: true) { _, tool in
+            guard tool == .crop else { return }
+            eyedropping = false
+            if let reframe = adjust.value?.reframe() { aspect = cropAspectOpening(reframe: reframe) }
         }
     }
 
@@ -99,11 +101,14 @@ struct AdjustSessionView: View {
         }
     }
 
-    /// The stored pixel under `point` (fractions of the shown picture).
+    /// The stored pixel under `point` (fractions of the uncropped picture
+    /// shown), on a picture drawn under the reframe it is mapped by.
     private func pickWhite(at point: CGPoint, in size: CGSize) -> Bool {
         guard let result = model.result?.stack, let value = adjust.value else { return false }
         let stored = result.storedSize
         let framing = PaneFraming(width: stored.width, height: stored.height, reframe: value.reframe(), pane: .uncropped)
+        let drawn = framing.size()
+        guard CGFloat(drawn.x) == size.width, CGFloat(drawn.y) == size.height else { return false }
         let shown = PicturePoint(x: Double(point.x * size.width), y: Double(point.y * size.height))
         guard let pixel = framing.storedPixel(p: shown) else { return false }
         adjust.eyedrop(at: pixel)
@@ -227,36 +232,13 @@ struct AdjustDeck: View {
                 Spacer(minLength: 0)
                 beforeButton
             }
+            .disabled(!ready)
+            // Outside the disabled controls, so Try Again can be tapped.
             if let phase = adjust.status?.phase, phase != .ready {
                 phaseLine(phase)
             }
-            if model.adjustView?.tool == .crop {
-                AdjustCropDeck(aspect: $aspect)
-            } else if let panel = adjust.panel, let value = adjust.value {
-                if compact {
-                    let info = panel.groups.first { $0.group == group } ?? panel.groups.first
-                    sliderPicker(panel, info: info, value: value)
-                    if let shown = info?.sliders.first(where: { $0.slider == slider }) ?? info?.sliders.first {
-                        AdjustSliderRow(info: shown, value: value)
-                    }
-                } else {
-                    if let histogram = adjust.histogram {
-                        AdjustHistogramView(histogram: histogram).frame(height: 80)
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            ForEach(panel.groups, id: \.group) { info in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(info.label).font(.headline)
-                                    sliders(of: info, value: value)
-                                }
-                            }
-                        }
-                        .padding(.bottom, 12)
-                    }
-                    .scrollIndicators(.automatic)
-                }
-            }
+            Group { controls }
+                .disabled(!ready)
             if !compact { Spacer(minLength: 0) }
         }
         .padding(.horizontal, 16)
@@ -264,9 +246,42 @@ struct AdjustDeck: View {
         .frame(maxWidth: compact ? 560 : .infinity)
         .modifier(DeckBackground(compact: compact))
         .padding(.horizontal, compact ? 8 : 0)
-        .disabled(adjust.status?.phase != .ready)
         .onChange(of: adjust.panel?.groups.map(\.group)) { _, groups in
             if let groups, !groups.contains(group), let first = groups.first { group = first }
+        }
+    }
+
+    private var ready: Bool { adjust.status?.phase == .ready }
+
+    /// The crop deck, or the sliders.
+    @ViewBuilder
+    private var controls: some View {
+        if model.adjustView?.tool == .crop {
+            AdjustCropDeck(aspect: $aspect)
+        } else if let panel = adjust.panel, let value = adjust.value {
+            if compact {
+                let info = panel.groups.first { $0.group == group } ?? panel.groups.first
+                sliderPicker(panel, info: info, value: value)
+                if let shown = info?.sliders.first(where: { $0.slider == slider }) ?? info?.sliders.first {
+                    AdjustSliderRow(info: shown, value: value)
+                }
+            } else {
+                if let histogram = adjust.histogram {
+                    AdjustHistogramView(histogram: histogram).frame(height: 80)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(panel.groups, id: \.group) { info in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(info.label).font(.headline)
+                                sliders(of: info, value: value)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 12)
+                }
+                .scrollIndicators(.automatic)
+            }
         }
     }
 
@@ -327,7 +342,6 @@ struct AdjustDeck: View {
                     adjust.retry()
                 }
             }
-            .disabled(false)
         case .ready:
             EmptyView()
         }

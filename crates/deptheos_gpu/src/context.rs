@@ -103,6 +103,16 @@ thread_local! {
     static FAULT: RefCell<Vec<(u64, GpuError)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Keep `fault` as this thread's on context `id`, unless one is waiting.
+fn keep_fault(id: u64, fault: GpuError) {
+    FAULT.with(|f| {
+        let mut faults = f.borrow_mut();
+        if !faults.iter().any(|(c, _)| *c == id) {
+            faults.push((id, fault));
+        }
+    });
+}
+
 /// Take the error this thread caused on context `id`, if any.
 fn take_fault(id: u64) -> Option<GpuError> {
     FAULT.with(|f| {
@@ -169,15 +179,7 @@ impl GpuContext {
         // wgpu's default handler panics. Record the first error for the
         // causing thread's next `check`; later ones are only logged.
         let id = NEXT_CONTEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        device.on_uncaptured_error(Arc::new(move |error| {
-            let fault = fault_from(error);
-            FAULT.with(|f| {
-                let mut faults = f.borrow_mut();
-                if !faults.iter().any(|(c, _)| *c == id) {
-                    faults.push((id, fault));
-                }
-            });
-        }));
+        device.on_uncaptured_error(Arc::new(move |error| keep_fault(id, fault_from(error))));
         let lost = Arc::new(Mutex::new(None));
         device.set_device_lost_callback({
             let lost = lost.clone();
@@ -249,6 +251,13 @@ impl GpuContext {
             Some(fault) => Err(fault),
             None => Ok(()),
         }
+    }
+
+    /// Keep `fault` for this thread's next [`Self::check`], unless an
+    /// earlier one is waiting: for a failure inside work whose caller
+    /// checks afterwards, such as a readback that returns no `Result`.
+    pub fn record(&self, fault: GpuError) {
+        keep_fault(self.id, fault);
     }
 
     /// Forget this thread's unchecked error on this context; call it where

@@ -474,6 +474,8 @@ impl deptheos_app::adjust::Observer for Forward {
 pub struct AdjustSession {
     engine: Arc<AppEngine>,
     session: Arc<deptheos_app::adjust::AdjustSession>,
+    /// The render opened last and its stored size, for the eyedropper.
+    opened: Mutex<Option<(RenderId, Size)>>,
 }
 
 #[uniffi::export]
@@ -496,7 +498,7 @@ impl Engine {
             forward.clone(),
         ));
         *crate::lock(&forward.session) = Arc::downgrade(&session);
-        Arc::new(AdjustSession { engine: self.engine.clone(), session })
+        Arc::new(AdjustSession { engine: self.engine.clone(), session, opened: Mutex::new(None) })
     }
 }
 
@@ -545,6 +547,8 @@ impl AdjustSession {
     /// then ready or failed.
     pub fn open(&self, result: Arc<StackResult>, render_id: String) -> Result<()> {
         let key = self.id(&render_id)?;
+        let size = Size { width: result.stack.width, height: result.stack.height };
+        *crate::lock(&self.opened) = Some((key.clone(), size));
         self.session.open(key, result.stack.clone());
         Ok(())
     }
@@ -598,11 +602,18 @@ impl AdjustSession {
         self.session.paste(copied.value.adjustments.clone());
     }
 
-    /// Set the white balance from the stored pixels under `x`, `y` on the
-    /// picture as shown under its reframe: one change, or a notice of why
-    /// not.
+    /// Set the white balance from the stored pixels around stored point
+    /// `x`, `y` (a pixel's center at its index plus a half): one change,
+    /// or a notice of why not.
     pub fn eyedrop(&self, x: f64, y: f64) {
-        self.session.eyedrop((x, y));
+        let Some(status) = self.session.status() else { return };
+        let Some((key, picture)) = crate::lock(&self.opened).clone() else { return };
+        if key != status.key {
+            return;
+        }
+        // The session takes the point as shown under the reframe.
+        let Ok(shown) = status.value.reframe.to_output(picture, (x, y)) else { return };
+        self.session.eyedrop(shown);
     }
 
     /// Before: render `render_id` of `result` as stored, with its paint

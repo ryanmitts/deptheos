@@ -80,6 +80,14 @@ pub struct TiledLevel {
 }
 
 impl TiledLevel {
+    /// Pixel `(x, y)`'s four bytes, from the tile whose core holds it.
+    pub(crate) fn pixel(&self, x: usize, y: usize) -> &[u8] {
+        let core = TILE_CORE as usize;
+        let tile = &self.tiles[(y / core) * self.cols as usize + x / core];
+        let at = ((y % core + 1) * tile.width as usize + x % core + 1) * 4;
+        &tile.pixels[at..at + 4]
+    }
+
     /// The level as one image again, gutters dropped.
     pub fn assemble(&self) -> CpuImage {
         let (w, h) = (self.width as usize, self.height as usize);
@@ -120,6 +128,7 @@ impl PresentedImage {
 
     /// `first` as level `first_level` of a `full`-sized picture in `space`,
     /// its smaller levels made from it, `count` levels in all.
+    #[cfg(test)]
     pub(crate) fn from_first(
         first: CpuImage,
         count: usize,
@@ -127,10 +136,29 @@ impl PresentedImage {
         full: Size,
         space: ScreenSpace,
     ) -> Self {
+        let size = Size { width: first.width, height: first.height };
+        let row = first.width as usize * 4;
+        Self::from_rows(size, count, first_level, full, space, |y0, rows| {
+            rows.copy_from_slice(&first.pixels[y0 * row..][..rows.len()]);
+        })
+    }
+
+    /// Level `first_level` of a `full`-sized picture in `space`, `first`
+    /// in size, its 4-channel rows made by `fill(first_row, rows)` a band
+    /// at a time, so it is never held whole; its smaller levels made from
+    /// it, `count` levels in all.
+    pub(crate) fn from_rows(
+        first: Size,
+        count: usize,
+        first_level: u32,
+        full: Size,
+        space: ScreenSpace,
+        mut fill: impl FnMut(usize, &mut [u8]),
+    ) -> Self {
         let (w, h) = (first.width as usize, first.height as usize);
         let mut levels = Levels::new(w, h, count.max(1));
-        for band in first.pixels.chunks(BAND_ROWS * w * 4) {
-            levels.fill(band.len() / (w * 4), |rows| rows.copy_from_slice(band));
+        for y0 in (0..h).step_by(BAND_ROWS) {
+            levels.fill(BAND_ROWS.min(h - y0), |rows| fill(y0, rows));
         }
         let made = levels.finish();
         let (width, height) = (full.width, full.height);

@@ -1169,7 +1169,7 @@ impl Worker {
         let orient = active.display.orient();
         let display = match orient.is_none() {
             true => source.display.clone(),
-            false => Arc::new(orient.presented((*source.display).clone())),
+            false => Arc::new(orient.presented_from(&source.display)),
         };
         (self.output)(Output::Source {
             key: active.key.clone(),

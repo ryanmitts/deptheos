@@ -14,7 +14,7 @@ use deptheos_render::reframe::{Rect, Size};
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 use image::RgbImage;
 
-use crate::adjust::GpuCopies;
+use crate::adjust::{GpuCopies, RenderMemory};
 use crate::engine::Engine;
 use crate::library::adjustments::RenderAdjustments;
 use crate::library::history::{History, RenderId};
@@ -27,7 +27,9 @@ use crate::{Error, Look, Result};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rewrote {
     Written,
-    /// A later rewrite was sent, which writes in its place.
+    /// Not written: a later rewrite was sent, which writes in its place,
+    /// or the picture's copies don't fit in memory, and the old thumbnail
+    /// stays.
     Overtaken,
 }
 
@@ -124,10 +126,16 @@ impl History {
                 };
                 let pixels = pixels.as_deref().unwrap_or(&stack.pixels);
                 let generation = engine.generations().of(&id);
-                let drawn = draw(&engine, &stack, pixels, &value, generation)
-                    .and_then(|image| encode_thumbnail(&image).map_err(Error::from));
+                let drawn = draw(&engine, &stack, pixels, &value, generation).and_then(|image| {
+                    image.map(|image| encode_thumbnail(&image).map_err(Error::from)).transpose()
+                });
                 let bytes = match drawn {
-                    Ok(bytes) => bytes,
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) => {
+                        tracing::info!("render {}: the thumbnail kept", id.as_str());
+                        done(Ok(Rewrote::Overtaken));
+                        return;
+                    }
                     Err(e) => {
                         done(Err(e));
                         return;
@@ -169,14 +177,15 @@ impl History {
 /// side. With every slider at neutral it is the unadjusted display's, as
 /// a save takes it; else drawn on the GPU from copies made at
 /// `generation` ([`GpuCopies::thumbnail`]), with the vignette centered on
-/// the window.
+/// the window, or `None` when the copies don't fit in what the app has
+/// left ([`crate::engine::memory::limit`]).
 pub fn draw(
     engine: &Engine,
     stack: &CompletedStack,
     pixels: &[u16],
     value: &RenderAdjustments,
     generation: crate::engine::generation::Generation,
-) -> Result<RgbImage> {
+) -> Result<Option<RgbImage>> {
     let RenderAdjustments { adjustments, reframe } = value;
     let picture = Size { width: stack.width, height: stack.height };
     let window = reframe
@@ -184,14 +193,35 @@ pub fn draw(
         .map_err(|o| Error::InvalidState(format!("crop {:?} outside the picture", o.crop)))?;
     if adjustments.is_neutral() {
         let shown = engine.present_pixels(Look::shown(stack, &Adjustments::NEUTRAL), pixels)?;
-        return Ok(unadjusted(&shown, picture, window, *reframe));
+        return Ok(Some(unadjusted(&shown, picture, window, *reframe)));
     }
     let look = Look::redrawn(stack, adjustments, *reframe, OutputSpace::Srgb);
     let Draw::Rendered(constants) = look.resolve() else {
         return Err(Error::InvalidState("a redrawn look draws on the GPU".into()));
     };
+    if !copies_fit(stack, crate::engine::memory::limit()) {
+        return Ok(None);
+    }
     let mut copies = GpuCopies::make(engine, stack, pixels, generation)?;
-    copies.thumbnail(engine, &constants, *reframe)
+    copies.thumbnail(engine, &constants, *reframe).map(Some)
+}
+
+/// Whether `stack`'s copies and a draw from them fit in `limit`, as
+/// Adjust's open checks.
+fn copies_fit(stack: &CompletedStack, limit: Option<u64>) -> bool {
+    let texel = if stack.is_linear() { 8 } else { 16 };
+    let need = RenderMemory::of(stack.width, stack.height, texel);
+    match limit {
+        Some(limit) if need.gpu() > limit => {
+            tracing::info!(
+                "thumbnail: GPU {} MB won't fit in {} MB",
+                need.gpu() >> 20,
+                limit >> 20
+            );
+            false
+        }
+        _ => true,
+    }
 }
 
 /// The unadjusted display `shown` reframed: `window` cut from its
@@ -230,4 +260,20 @@ fn unadjusted(
         .apply(cut.as_raw(), Size { width: tw, height: th }, 3)
         .expect("the whole picture is inside it");
     RgbImage::from_raw(out.width, out.height, pixels).expect("rows of its size")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rewrite's copies are made only where they fit what is left.
+    #[test]
+    fn the_copies_are_made_only_where_they_fit() {
+        let (w, h) = (400, 300);
+        let stack = CompletedStack::srgb(w, h, vec![0; (w * h * 3) as usize], Vec::new());
+        let need = RenderMemory::of(w, h, 16).gpu();
+        assert!(copies_fit(&stack, None));
+        assert!(copies_fit(&stack, Some(need)));
+        assert!(!copies_fit(&stack, Some(need - 1)));
+    }
 }

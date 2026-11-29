@@ -897,11 +897,22 @@ impl Renders {
         self.failures.iter().find(|f| f.id == *id)
     }
 
-    /// Reads a render's stack from the store, for a viewer load.
+    /// Reads a render's stack and saved sliders from the store, for a
+    /// viewer load; neutral sliders if they can't be read.
     pub fn reader(&self, id: &RenderId) -> OtherStack {
         let store = self.store.clone();
         let id = id.clone();
-        Arc::new(move || store.load_render(&id).map_err(deptheos_app::Error::from))
+        Arc::new(move || {
+            let stack = store.load_render(&id).map_err(deptheos_app::Error::from)?;
+            let saved = store.adjustments_to_export(&id).map_or_else(
+                |e| {
+                    tracing::warn!("a compared render shown without its adjustments: {e}");
+                    deptheos_app::Adjustments::NEUTRAL
+                },
+                |saved| saved.adjustments,
+            );
+            Ok((stack, saved))
+        })
     }
 
     pub fn take_opened(&mut self) -> Option<OpenedRender> {

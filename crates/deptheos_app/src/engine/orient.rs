@@ -7,6 +7,7 @@
 
 use deptheos_render::Reframe;
 use deptheos_render::reframe::{Flip, Size, Turn};
+use rayon::prelude::*;
 
 use crate::engine::present::{CpuImage, PixelRect, PresentedImage};
 
@@ -103,21 +104,41 @@ impl Orient {
     }
 
     /// `image` (of any size) turned and flipped, its levels made again
-    /// from its first.
-    pub fn presented(&self, image: PresentedImage) -> PresentedImage {
-        if self.is_none() {
+    /// from its first. Its smaller levels are let go first, and the turned
+    /// level is made a band at a time from the tiles, never whole.
+    pub fn presented(&self, mut image: PresentedImage) -> PresentedImage {
+        if self.is_none() || image.levels.is_empty() {
             return image;
         }
-        let Some(first) = image.levels.first() else { return image };
-        let first = self.image(&first.assemble());
+        let count = image.levels.len();
+        image.levels.truncate(1);
+        self.turned_from(&image, count)
+    }
+
+    /// [`Self::presented`] of a picture shared elsewhere, read in place.
+    pub fn presented_from(&self, image: &PresentedImage) -> PresentedImage {
+        if self.is_none() || image.levels.is_empty() {
+            return image.clone();
+        }
+        self.turned_from(image, image.levels.len())
+    }
+
+    /// `image`'s first level turned, `count` levels made from it.
+    fn turned_from(&self, image: &PresentedImage, count: usize) -> PresentedImage {
+        let level = &image.levels[0];
+        let size = Size { width: level.width, height: level.height };
+        let turned = self.turned(size);
         let whole = self.turned(Size { width: image.width(), height: image.height() });
-        PresentedImage::from_first(
-            first,
-            image.levels.len(),
-            image.first_level,
-            whole,
-            image.space(),
-        )
+        let w = turned.width as usize * 4;
+        let fill = |y0: usize, rows: &mut [u8]| {
+            rows.par_chunks_mut(w).enumerate().for_each(|(i, row)| {
+                for (ox, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (sx, sy) = self.stored_index(size, ox, y0 + i);
+                    out.copy_from_slice(level.pixel(sx, sy));
+                }
+            });
+        };
+        PresentedImage::from_rows(turned, count, image.first_level, whole, image.space(), fill)
     }
 }
 
@@ -159,6 +180,23 @@ mod tests {
                 PresentedImage::from_first(want, 3, 0, orient.size(), crate::ScreenSpace::Srgb);
             for (a, b) in turned.levels.iter().zip(&again.levels) {
                 assert!(a.assemble().pixels == b.assemble().pixels, "{reframe:?}: levels");
+            }
+        }
+    }
+
+    /// A shared picture turned in place is the one turned when owned.
+    #[test]
+    fn a_shared_picture_turns_as_an_owned_one() {
+        for reframe in every() {
+            let orient = Orient::of(reframe, PICTURE);
+            let whole =
+                PresentedImage::from_first(picture(), 4, 1, PICTURE, crate::ScreenSpace::Srgb);
+            let shared = orient.presented_from(&whole);
+            let owned = orient.presented(whole);
+            assert_eq!(shared.levels.len(), owned.levels.len(), "{reframe:?}");
+            assert_eq!(shared.first_level, owned.first_level, "{reframe:?}");
+            for (a, b) in shared.levels.iter().zip(&owned.levels) {
+                assert!(a.tiles.iter().zip(&b.tiles).all(|(a, b)| a.pixels == b.pixels));
             }
         }
     }

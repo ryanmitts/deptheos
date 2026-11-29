@@ -400,12 +400,7 @@ pub(crate) fn run(args: RedrawArgs, words: &Words) -> Result<()> {
         if folder.painted.is_some() { ", retouched" } else { "" },
         secs(started.elapsed())
     );
-    let output = match (args.space.map(|s| (s, s.wide())), folder.stack.is_linear()) {
-        (Some((_, Some((wide, _)))), true) => wide,
-        (Some((_, Some((_, name)))), false) => return Err(Refusal::WideOnStandard(name).into()),
-        (Some((Space::Srgb, _)), _) | (None, true) => OutputSpace::Srgb,
-        (Some(_), _) | (None, false) => OutputSpace::StackProfile,
-    };
+    let output = output_space(args.space, folder.stack.is_linear())?;
     let reframe = args.reframe();
     let picture = Size { width: folder.stack.width, height: folder.stack.height };
     if let Err(outside) = reframe.window(picture) {
@@ -430,6 +425,18 @@ pub(crate) fn run(args: RedrawArgs, words: &Words) -> Result<()> {
     progress!("drew and wrote it ({})", secs(drawn.elapsed()));
     ui::wrote(&args.output);
     Ok(())
+}
+
+/// The space `space` writes a render in, `linear` for camera RAW, which
+/// has no profile of its own.
+fn output_space(space: Option<Space>, linear: bool) -> std::result::Result<OutputSpace, Refusal> {
+    match (space, space.and_then(Space::wide), linear) {
+        (_, Some((wide, _)), true) => Ok(wide),
+        (_, Some((_, name)), false) => Err(Refusal::WideOnStandard(name)),
+        (Some(Space::Own), _, true) => Err(Refusal::OwnOnRaw),
+        (Some(Space::Srgb), _, _) | (None, _, true) => Ok(OutputSpace::Srgb),
+        (Some(_), _, _) | (None, _, false) => Ok(OutputSpace::StackProfile),
+    }
 }
 
 /// Refuses a `render` that isn't a render's folder, and an `output` that
@@ -602,6 +609,20 @@ mod tests {
         };
         assert!(passes("a.tif", &[]) && passes("a.png", &["--bit-depth", "16"]));
         assert!(!passes("a.jpg", &[]) && !passes("a.tif", &["--bit-depth", "8"]));
+    }
+
+    #[test]
+    fn the_space_fits_the_render() {
+        assert_eq!(output_space(None, true).ok(), Some(OutputSpace::Srgb));
+        assert_eq!(output_space(None, false).ok(), Some(OutputSpace::StackProfile));
+        assert_eq!(output_space(Some(Space::Own), false).ok(), Some(OutputSpace::StackProfile));
+        assert_eq!(output_space(Some(Space::Srgb), false).ok(), Some(OutputSpace::Srgb));
+        assert_eq!(output_space(Some(Space::DisplayP3), true).ok(), Some(OutputSpace::DisplayP3));
+        assert!(matches!(output_space(Some(Space::Own), true), Err(Refusal::OwnOnRaw)));
+        assert!(matches!(
+            output_space(Some(Space::Prophoto), false),
+            Err(Refusal::WideOnStandard("prophoto"))
+        ));
     }
 
     #[test]

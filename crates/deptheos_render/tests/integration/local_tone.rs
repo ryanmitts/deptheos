@@ -392,3 +392,23 @@ fn shadows_keep_the_gaps_in_dark_lettering() {
     assert!(strokes > open + 0.1, "strokes {strokes} panel {open}");
     assert!(gaps - open < 0.05, "gaps {gaps} panel {open}");
 }
+
+/// A failed readback of log brightness leaves its fault for the caller's
+/// check rather than panicking.
+#[test]
+fn a_failed_read_of_log_brightness_is_left_for_the_check() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let pipeline = DngRenderPipeline::new(&ctx);
+    let source = upload(&ctx, FRAME, frame());
+    let constants =
+        *resolve_adjusted(Color::Standard(None), &adjusted(-40.0, 50.0), OutputSpace::Srgb);
+    drop(bad_texture(&ctx));
+    let prepared = PreparedRender::new(&ctx, &constants);
+    drop(pipeline.with_planes(&ctx, prepared, Source::whole(&source), FRAME[1]));
+    assert!(ctx.check().is_err());
+}
+
+/// A texture wgpu refuses, which records a fault.
+pub(crate) fn bad_texture(ctx: &GpuContext) -> wgpu::Texture {
+    ctx.create_texture(0, 16, wgpu::TextureFormat::R32Float, wgpu::TextureUsages::COPY_SRC, "bad")
+}

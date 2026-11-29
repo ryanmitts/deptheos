@@ -18,7 +18,8 @@
 //!
 //! A picture shows in the window's space ([`crate::color::shown`], read by
 //! [`Atlas::begin_frame`]). A tile in another space is converted as it is
-//! painted, so a space change converts only what is seen; in the same
+//! painted, always from its pixels in the picture's own space, so a space
+//! change converts only what is seen and loses no color; in the same
 //! space nothing is converted.
 
 use std::sync::Arc;
@@ -82,23 +83,25 @@ struct Tile {
 /// Lifecycle: `Shared`, `Copied` or `Own`, changed only by [`Atlas`] and
 /// [`TiledImage::apply`]. `Shared` → `Copied` (painted or enlarged, in the
 /// space shown) → `Shared` (dropped from the atlas, or the space shown
-/// changed). Any → `Own` (paint's new pixels). `Own` → `Own` (painted in
-/// another space than its own: converted).
+/// changed). Any → `Own` (paint's new pixels). `Own` → `Own` (its
+/// converted copy made when painted in another space, dropped with its
+/// atlas copy or when the space shown changes).
 enum TileImage {
     /// Only in the image's shared pixels.
     Shared,
     /// Copied from the shared pixels, in the image's space shown; goes with
     /// its atlas copy.
     Copied(Arc<RenderImage>),
-    /// Held only here (handed over whole, or a paint patch), in the space
-    /// given: kept when its atlas copy goes.
-    Own(Arc<RenderImage>, ScreenSpace),
+    /// Held only here (handed over whole, or a paint patch): `pixels` in
+    /// the image's space, never converted, and while painted in another
+    /// space, `converted` from them into it.
+    Own { pixels: Arc<RenderImage>, converted: Option<Arc<RenderImage>> },
 }
 
 impl Tile {
-    fn own(image: CpuImage, space: ScreenSpace) -> Self {
+    fn own(image: CpuImage) -> Self {
         let bytes = image.pixels.len();
-        Self::new(TileImage::Own(render_image(image), space), bytes)
+        Self::new(TileImage::Own { pixels: render_image(image), converted: None }, bytes)
     }
 
     fn new(image: TileImage, bytes: usize) -> Self {
@@ -109,16 +112,26 @@ impl Tile {
     fn made(&self) -> Option<&Arc<RenderImage>> {
         match &self.image {
             TileImage::Shared => None,
-            TileImage::Copied(image) | TileImage::Own(image, _) => Some(image),
+            TileImage::Copied(image) | TileImage::Own { converted: Some(image), .. } => Some(image),
+            TileImage::Own { pixels, converted: None } => Some(pixels),
         }
     }
 
-    /// Its GPUI image, copied out of `shared` (in `spaces.0`) into
-    /// `spaces.1` if it has none.
+    /// Its GPUI image in `spaces.1`, copied out of `shared` (in `spaces.0`)
+    /// or converted from its own pixels if it has none.
     fn image(&mut self, shared: &CpuImage, spaces: (ScreenSpace, ScreenSpace)) -> Arc<RenderImage> {
-        if let TileImage::Shared = self.image {
-            tracing::debug!("display tile: shared -> copied");
-            self.image = TileImage::Copied(render_in(shared.clone(), spaces.0, spaces.1));
+        match &mut self.image {
+            TileImage::Shared => {
+                tracing::debug!("display tile: shared -> copied");
+                self.image = TileImage::Copied(render_in(shared.clone(), spaces.0, spaces.1));
+            }
+            TileImage::Own { pixels, converted: converted @ None } => {
+                if let Some(made) = reshown(pixels, spaces.0, spaces.1) {
+                    tracing::debug!("display tile: own -> own converted to {:?}", spaces.1);
+                    *converted = Some(made);
+                }
+            }
+            TileImage::Copied(_) | TileImage::Own { converted: Some(_), .. } => {}
         }
         self.made().expect("made above").clone()
     }
@@ -177,14 +190,15 @@ impl TiledImage {
         let (width, height, first_level) = (pixels.width(), pixels.height(), pixels.first_level);
         let source = pixels.space();
         let levels = match Arc::get_mut(&mut pixels) {
-            Some(whole) => whole.levels.iter_mut().map(|l| Level::own(l, source)).collect(),
+            Some(whole) => whole.levels.iter_mut().map(Level::own).collect(),
             None => pixels.levels.iter().map(Level::shared).collect(),
         };
         Self { width, height, first_level, pixels, levels, source, shown: source }
     }
 
-    /// Show in the atlas's space: copies and enlarged copies made in
-    /// another go (its own tiles convert as painted).
+    /// Show in the atlas's space: copies, converted copies and enlarged
+    /// copies made in another go, made again as painted from the pixels in
+    /// the image's own space, so no change of space loses color.
     fn follow(&mut self, atlas: &mut Atlas) {
         if self.shown == atlas.shown {
             return;
@@ -193,8 +207,7 @@ impl TiledImage {
         self.shown = atlas.shown;
         for tile in self.tiles_mut() {
             atlas.drop_crisp(tile);
-            if let TileImage::Copied(_) = tile.image {
-                tracing::debug!("display tile: copied -> shared");
+            if tile.made().is_some() {
                 atlas.unload(tile);
             }
         }
@@ -242,7 +255,7 @@ impl TiledImage {
         }
         let tile = &mut level.tiles[(patch.ty * level.cols + patch.tx) as usize];
         // Its enlarged copy goes with it, and one being made is not taken.
-        atlas.retire(std::mem::replace(tile, Tile::own(patch.tile, self.source)));
+        atlas.retire(std::mem::replace(tile, Tile::own(patch.tile)));
     }
 
     /// Take `job`'s enlarged copy if its tile still wants it; `true` if taken.
@@ -289,10 +302,10 @@ impl TiledImage {
 }
 
 impl Level {
-    /// `level`'s tiles, their pixels in `space` moved out of it.
-    fn own(level: &mut TiledLevel, space: ScreenSpace) -> Self {
+    /// `level`'s tiles, their pixels moved out of it.
+    fn own(level: &mut TiledLevel) -> Self {
         let moved = |t: &mut CpuImage| CpuImage { pixels: std::mem::take(&mut t.pixels), ..*t };
-        let tiles = level.tiles.iter_mut().map(|t| Tile::own(moved(t), space)).collect();
+        let tiles = level.tiles.iter_mut().map(|t| Tile::own(moved(t))).collect();
         Self::with(level, tiles)
     }
 
@@ -377,7 +390,6 @@ impl Level {
                 }
                 let i = (ty * self.cols + tx) as usize;
                 let (tile, shared) = (&mut self.tiles[i], &pixels.tiles[i]);
-                atlas.convert_own(tile, spaces.1);
                 let data = match atlas.crisp(tile, shared, spaces, factor) {
                     Some(crisp) => crisp,
                     None => {
@@ -499,19 +511,6 @@ impl Atlas {
         self.shown
     }
 
-    /// Convert `tile`'s own pixels to `shown` if they are in another space,
-    /// its old copies let go.
-    fn convert_own(&mut self, tile: &mut Tile, shown: ScreenSpace) {
-        let TileImage::Own(image, space) = &tile.image else { return };
-        let Some(converted) = reshown(image, *space, shown) else { return };
-        tracing::debug!("display tile: own in {space:?} -> own in {shown:?}");
-        self.drop_crisp(tile);
-        let old = std::mem::replace(&mut tile.image, TileImage::Own(converted, shown));
-        if let TileImage::Own(old, _) = old {
-            self.queue(old);
-        }
-    }
-
     /// `tile`'s `factor`× copy if made; else request it (within
     /// [`CRISP_BUDGET`]), dropping one at another factor. `None` for 1.
     fn crisp(
@@ -607,9 +606,10 @@ impl Atlas {
     }
 
     /// Take `tile` out of the atlas: a copy goes back to the shared pixels,
-    /// its own pixels are kept for upload again.
+    /// a converted copy goes, and its own pixels are kept for upload again.
     fn unload(&mut self, tile: &mut Tile) {
-        if tile.painted.take().is_some() {
+        let painted = tile.painted.take().is_some();
+        if painted {
             self.uploaded -= tile.bytes;
         }
         match std::mem::replace(&mut tile.image, TileImage::Shared) {
@@ -617,9 +617,16 @@ impl Atlas {
                 tracing::debug!("display tile: copied -> shared");
                 self.queue(image);
             }
-            TileImage::Own(image, space) => {
-                self.queue(image.clone());
-                tile.image = TileImage::Own(image, space);
+            TileImage::Own { pixels, converted } => {
+                match converted {
+                    Some(converted) => {
+                        tracing::debug!("display tile: own converted -> own");
+                        self.queue(converted);
+                    }
+                    None if painted => self.queue(pixels.clone()),
+                    None => {}
+                }
+                tile.image = TileImage::Own { pixels, converted: None };
             }
             TileImage::Shared => {}
         }
@@ -640,8 +647,15 @@ impl Atlas {
         if tile.painted.is_some() {
             self.uploaded -= tile.bytes;
         }
-        if let TileImage::Copied(image) | TileImage::Own(image, _) = tile.image {
-            self.queue(image);
+        match tile.image {
+            TileImage::Shared => {}
+            TileImage::Copied(image) => self.queue(image),
+            TileImage::Own { pixels, converted } => {
+                self.queue(pixels);
+                if let Some(converted) = converted {
+                    self.queue(converted);
+                }
+            }
         }
     }
 
@@ -828,7 +842,7 @@ mod tests {
             image(side, side),
         ];
         assert!(Arc::ptr_eq(&images[0].pixels, &shared), "the maker's pixels");
-        assert!(images[1].tiles().all(|t| matches!(t.image, TileImage::Own(..))));
+        assert!(images[1].tiles().all(|t| matches!(t.image, TileImage::Own { .. })));
         assert_eq!(copied(&images[0]), 0);
         let mut atlas = Atlas::default();
         let at = rect(0.0, 0.0, side as f32, side as f32);
@@ -848,7 +862,7 @@ mod tests {
         assert_eq!(copied(&images[0]), 81);
         atlas.evict(images.iter_mut());
         assert_eq!(copied(&images[0]), 81 - 68);
-        assert!(images[1].tiles().all(|t| matches!(t.image, TileImage::Own(..))), "kept");
+        assert!(images[1].tiles().all(|t| matches!(t.image, TileImage::Own { .. })), "kept");
         assert_eq!(Arc::strong_count(&shared), 2);
         for img in images {
             atlas.release(img);
@@ -1137,6 +1151,35 @@ mod tests {
             atlas.shown = Srgb;
             img.draws(&mut atlas, at, at, 3.0);
             assert!(near(&colors(&img), SRGB_RED), "{shared}: {:?}", colors(&img));
+            atlas.release(img);
+            assert_eq!((atlas.uploaded(), atlas.crisp), (0, 0));
+        }
+    }
+
+    /// A color sRGB can't show comes back whole when the window returns to
+    /// a Display P3 screen, for a picture handed over whole or shared, and
+    /// for a patch painted while on sRGB.
+    #[test]
+    fn a_space_change_and_back_keeps_every_color() {
+        use ScreenSpace::{DisplayP3, Srgb};
+        const PURE_P3_RED: [u8; 4] = [0, 0, 255, 255];
+        let at = rect(0.0, 0.0, 1100.0, 600.0);
+        for shared in [false, true] {
+            let mut img = plain(PURE_P3_RED, DisplayP3, shared);
+            let mut atlas = Atlas { shown: DisplayP3, ..Atlas::default() };
+            img.draws(&mut atlas, at, at, 1.0);
+            assert_eq!(colors(&img), [PURE_P3_RED]);
+            atlas.frame += 1;
+            atlas.shown = Srgb;
+            img.draws(&mut atlas, at, at, 1.0);
+            assert!(near(&colors(&img), SRGB_RED), "{shared}: {:?}", colors(&img));
+            let tile = CpuImage { width: 512, height: 512, pixels: PURE_P3_RED.repeat(512 * 512) };
+            img.apply(&mut atlas, DisplayPatch { level: 0, tx: 1, ty: 0, tile });
+            img.draws(&mut atlas, at, at, 1.0);
+            atlas.frame += 1;
+            atlas.shown = DisplayP3;
+            img.draws(&mut atlas, at, at, 1.0);
+            assert_eq!(colors(&img), [PURE_P3_RED], "{shared}");
             atlas.release(img);
             assert_eq!((atlas.uploaded(), atlas.crisp), (0, 0));
         }

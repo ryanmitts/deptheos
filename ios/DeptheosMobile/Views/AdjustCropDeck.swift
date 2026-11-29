@@ -21,7 +21,7 @@ struct AdjustCropDeck: View {
                             .tint(aspect == choice || aspect == cropAspectTurned(aspect: choice) ? .accentFill : .secondary)
                             .controlSize(.small)
                     }
-                    if case .ratio = aspect {
+                    if cropAspectSwaps(aspect: aspect) {
                         Button {
                             pick(cropAspectTurned(aspect: aspect), reframe: reframe)
                         } label: {

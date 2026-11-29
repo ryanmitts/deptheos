@@ -741,8 +741,9 @@ fn weights(src: usize, dst: usize, filter: Filter) -> Vec<(usize, Vec<f32>)> {
         .collect()
 }
 
-/// A box-filtered copy of a `frame`-sized plane at `size`, made a band of
-/// output rows at a time from the rows `rows` gives: across, then down.
+/// A box-filtered copy of a `frame`-sized plane at `size`, made from the
+/// rows `rows` gives: across, then down. Each call asks for about `band`
+/// rows of the frame, and at least the rows one output row needs.
 fn shrink(
     frame: [usize; 2],
     size: [usize; 2],
@@ -757,10 +758,14 @@ fn shrink(
     let down = weights(h, lh, Filter::Box);
     let mut out = Plane::new(lw, lh);
     let mut top = 0;
+    let reach = |y: usize| down[y].0 + down[y].1.len();
     while top < lh {
-        let end = (top + band).min(lh);
         let first = down[top].0;
-        let last = (top..end).map(|y| down[y].0 + down[y].1.len()).max().unwrap_or(first);
+        let mut end = top + 1;
+        while end < lh && reach(end) - first <= band {
+            end += 1;
+        }
+        let last = (top..end).map(reach).max().unwrap_or(first);
         let source = rows(first..last);
         if same {
             out.data[top * lw..end * lw]
@@ -1118,6 +1123,26 @@ mod tests {
                     assert_eq!(&part.data[i * rect.width..(i + 1) * rect.width], row, "{rect:?}");
                 }
             }
+        }
+    }
+
+    /// A shrink reads the frame a band at a time, not a band of its output.
+    #[test]
+    fn a_shrink_reads_a_band_of_the_frame() {
+        let (w, h) = (320, 2000);
+        let p = scene(w, h);
+        let (lw, lh) = (w / 16, h / 16);
+        let whole = shrink([w, h], [lw, lh], h, &mut |r| {
+            reader(&p)(Rect { x: 0, y: r.start, width: w, height: r.len() })
+        });
+        for band in [1, 40, 512] {
+            let mut most = 0;
+            let banded = shrink([w, h], [lw, lh], band, &mut |r| {
+                most = most.max(r.len());
+                reader(&p)(Rect { x: 0, y: r.start, width: w, height: r.len() })
+            });
+            assert_eq!(banded.data, whole.data, "band {band}");
+            assert!(most <= band.max(16), "band {band} read {most} rows");
         }
     }
 

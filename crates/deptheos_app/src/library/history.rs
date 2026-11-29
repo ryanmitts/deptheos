@@ -532,9 +532,10 @@ impl History {
     }
 
     /// Save `stack` as the next render of stack `of` ([`Self::save_render`]):
-    /// encoded on the pool as a write quit waits for, then written on the
-    /// store thread in order (ADR-143). Never canceled: dropping the future
-    /// only stops the wait.
+    /// what it inherits read on the store thread, after the writes sent
+    /// before, encoded on the pool as a write quit waits for, then written
+    /// on the store thread in order (ADR-143). Never canceled: dropping the
+    /// future only stops the wait.
     ///
     /// A render that inherits adjustments ([`Self::inherited_by`]) has its
     /// thumbnail drawn under them by `engine`, in place of `thumbnail`
@@ -551,17 +552,25 @@ impl History {
     {
         let (tx, rx) = futures::channel::oneshot::channel();
         let history = self.clone();
+        // Read in order with Adjust's writes to the base render.
+        let inheriting = {
+            let (history, stack, made) = (self.clone(), stack.clone(), made.clone());
+            crate::engine::store::store().write(move || history.inherited_by(&stack, &made))
+        };
         // The job holds the token quit waits on until the write is queued.
-        let save = move || match history.encode_inheriting(&stack, &thumbnail, &made, &engine) {
-            Err(e) => {
-                let _ = tx.send(Err(Unsaved::Failed(e)));
-            }
-            Ok(pictures) => {
-                // Not awaited: its result goes to `tx`.
-                let _written = crate::engine::store::store().write(move || {
-                    let saved = history.save_encoded(&frames, &stack, pictures, &of, &made);
-                    let _ = tx.send(saved.map_err(Unsaved::Failed));
-                });
+        let save = move || {
+            let inherited = inheriting.wait().flatten();
+            match history.encode_inheriting(&stack, &thumbnail, inherited, &engine) {
+                Err(e) => {
+                    let _ = tx.send(Err(Unsaved::Failed(e)));
+                }
+                Ok(pictures) => {
+                    // Not awaited: its result goes to `tx`.
+                    let _written = crate::engine::store::store().write(move || {
+                        let saved = history.save_encoded(&frames, &stack, pictures, &of, &made);
+                        let _ = tx.send(saved.map_err(Unsaved::Failed));
+                    });
+                }
             }
         };
         crate::engine::work::pool()
@@ -595,16 +604,15 @@ impl History {
         self.save_encoded(frames, stack, pictures, of, made)
     }
 
-    /// [`Self::encode_render`] with what `made` inherits, its thumbnail
-    /// drawn under it.
+    /// [`Self::encode_render`] with what the render `inherited`, its
+    /// thumbnail drawn under it.
     fn encode_inheriting(
         &self,
         stack: &CompletedStack,
         thumbnail: &RgbImage,
-        made: &Made,
+        inherited: Option<RenderAdjustments>,
         engine: &crate::engine::Engine,
     ) -> Result<EncodedPictures> {
-        let inherited = self.inherited_by(stack, made);
         let drawn = inherited.as_ref().and_then(|value| {
             let generation = crate::engine::generation::Generation::ON_DISK;
             crate::library::thumbnails::rewrite::draw(
@@ -616,6 +624,7 @@ impl History {
             )
             .inspect_err(|e| tracing::warn!("the inherited look's thumbnail wasn't drawn: {e}"))
             .ok()
+            .flatten()
         });
         let mut pictures = self.encode_render(stack, drawn.as_ref().unwrap_or(thumbnail))?;
         pictures.inherited = inherited;

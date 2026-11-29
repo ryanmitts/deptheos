@@ -83,8 +83,13 @@ pub enum Source {
     Render { stack: Arc<CompletedStack>, other: OtherStack },
 }
 
-/// Reads the stack a [`Source::Render`] compares against; runs with the load.
-pub type OtherStack = Arc<dyn Fn() -> Result<CompletedStack, deptheos_app::Error> + Send + Sync>;
+/// Reads the stack a [`Source::Render`] compares against and its saved
+/// sliders; runs with the load.
+pub type OtherStack = Arc<
+    dyn Fn() -> Result<(CompletedStack, deptheos_app::Adjustments), deptheos_app::Error>
+        + Send
+        + Sync,
+>;
 
 /// What the two compare panes show: the compare source, then the result.
 pub type CompareLabels = (SharedString, SharedString);
@@ -523,13 +528,17 @@ impl Viewer {
         self.secondary.as_ref().map(|p| (p.width, p.height))
     }
 
-    /// The tool a left drag uses. Leaving Paint ends a stroke in progress.
+    /// The tool a left drag uses. Leaving Paint ends a stroke in progress;
+    /// any change ends a crop drag.
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         if tool != Tool::Paint
             && let Gesture::Stroke { button, .. } = self.gesture
         {
             self.set_gesture(Gesture::Spent(button));
             cx.emit(ViewerEvent::Paint(PaintInput::End));
+        }
+        if tool != self.tool {
+            self.end_crop_drag(cx);
         }
         // The crop tool shows the picture uncropped (`view::Tool::Crop`).
         let crop = |t: Tool| matches!(t, Tool::Crop(_));
@@ -984,6 +993,93 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["begin", "end"]);
+    }
+
+    /// The crop events a viewer sent.
+    fn crops(f: &Fixture) -> Vec<Reframe> {
+        let events = f.events.borrow();
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ViewerEvent::Crop(r) => Some(*r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The crop tool on a 100 × 100 picture cropped to its left 80
+    /// columns, drawn 1:1 in a pane clipped at x = 90.
+    fn cropping(v: &mut Viewer, cx: &mut Context<Viewer>) {
+        use deptheos_app::adjust::crop::Aspect;
+        use deptheos_app::reframe::{Rect, Size};
+        let crop = Some(Rect { x: 0, y: 0, width: 80, height: 100 });
+        v.set_reframe(
+            Some(Size { width: 100, height: 100 }),
+            Reframe { crop, ..Reframe::NONE },
+            cx,
+        );
+        v.set_tool(Tool::Crop(Aspect::Free), cx);
+        v.framed.shown = (100, 100);
+        let clip = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(90.0), px(100.0)) };
+        let rect = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(100.0), px(100.0)) };
+        v.panes = vec![(clip, rect)];
+    }
+
+    /// A crop handle dragged out of the pane follows the pointer, the
+    /// crop kept on the picture.
+    #[gpui::test]
+    fn a_crop_drag_follows_the_pointer_out_of_the_pane(cx: &mut TestAppContext) {
+        let f = fixture(cx);
+        let at = |x: f32| point(px(x), px(50.0));
+        f.viewer.update(cx, |v, cx| {
+            cropping(v, cx);
+            v.mouse_down(at(80.0), MouseButton::Left, false, cx);
+            assert!(matches!(v.gesture, Gesture::Crop { .. }), "{:?}", v.gesture);
+            v.mouse_move(at(150.0), false, cx);
+        });
+        assert_eq!(crops(&f), [Reframe::NONE], "out to the picture's edge: the whole picture");
+    }
+
+    /// A crop drag ends, committed, when the tool or the turn changes under
+    /// it; the held button does nothing more.
+    #[gpui::test]
+    fn a_crop_drag_ends_on_a_tool_or_turn(cx: &mut TestAppContext) {
+        use deptheos_app::adjust::crop::Aspect;
+        use deptheos_app::reframe::Turn;
+        let f = fixture(cx);
+        let at = |x: f32| point(px(x), px(50.0));
+        let changes: [fn(&mut Viewer, &mut Context<Viewer>); 3] = [
+            |v, cx| v.set_tool(Tool::Crop(Aspect::Ratio(1, 1)), cx),
+            |v, cx| v.set_tool(Tool::Pan, cx),
+            |v, cx| {
+                let turned = Reframe { turn: Turn::Quarter, ..v.reframe_of_shown() };
+                v.reframe_shown(turned, cx)
+            },
+        ];
+        for change in changes {
+            f.events.borrow_mut().clear();
+            f.viewer.update(cx, |v, cx| {
+                cropping(v, cx);
+                v.mouse_down(at(80.0), MouseButton::Left, false, cx);
+                v.mouse_move(at(70.0), true, cx);
+                change(v, cx);
+                assert_eq!(v.gesture, Gesture::Spent(MouseButton::Left));
+                v.mouse_move(at(60.0), true, cx);
+                assert!(!v.mouse_up(MouseButton::Left, cx));
+                assert!(v.gesture == Gesture::Idle && !v.held.get());
+            });
+            let events = f.events.borrow();
+            let kinds: Vec<&str> = events
+                .iter()
+                .map(|e| match e {
+                    ViewerEvent::Crop(_) => "crop",
+                    ViewerEvent::CropEnd => "end",
+                    _ => "other",
+                })
+                .filter(|k| *k != "other")
+                .collect();
+            assert_eq!(kinds, ["crop", "end"]);
+        }
     }
 
     /// Zoom keys anchor at the pointer, else the center; touchpad scroll

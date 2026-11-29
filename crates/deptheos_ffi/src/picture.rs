@@ -296,7 +296,7 @@ impl StackResult {
                 if let Some(held) = self.held(true) {
                     return Ok(Some(Picture::shared(held)));
                 }
-                self.stack.present_map(None)
+                self.stack.present_map(None).map(|map| self.oriented(map))
             }
             PictureOf::LitMap { frame } => self.lit_map(frame),
             PictureOf::ComparedFrame { path, contribution } => {

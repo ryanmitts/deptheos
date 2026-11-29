@@ -23,7 +23,7 @@ The engine can draw a picture in Display P3 (ADR-135). How an app gets it onto t
 
 - **The window follows its screen** (`crates/deptheos_gpui/src/color.rs`): Display P3 when the main window's screen can show it (`canRepresentDisplayGamut:`), else sRGB, read as the window opens, moves, changes screen or comes to the front. That sets the engine's screen and tags every window's Metal layer with the space, which macOS converts per screen. It follows the screen rather than drawing P3 everywhere, for the round trip measured below.
 - **The theme and brand colors are generated in both spaces** (`script/tokens.mjs`: `themes/deptheos-p3.json` and `brand.rs`'s `DISPLAY_P3`), so the chrome keeps its colors in a P3 window. True grays come out the same; the faintly blue ones move a code. A change of space reinstalls the theme.
-- **Pictures are converted at hand-off, as each tile is painted** (`crates/deptheos_gpui/src/images.rs`): a tile in another space than the window's, such as a thumbnail, the depth map or a picture kept across a change of screen, is converted as it reaches GPUI's atlas, so a change of screen converts only what is seen. The rail's legend, Adjust's flat preview and its histogram's colors are converted too. In the same space nothing is converted.
+- **Pictures are converted at hand-off, as each tile is painted** (`crates/deptheos_gpui/src/images.rs`): a tile in another space than the window's, such as a thumbnail, the depth map or a picture kept across a change of screen, is converted as it reaches GPUI's atlas, so a change of screen converts only what is seen. A tile is always converted from its pixels in the picture's own space, which are kept, so a P3 picture shown on an sRGB screen and back shows every color again; the converted copy goes with its atlas copy, so the extra memory is at most the atlas budget (ADR-114), and nothing when the picture is in the window's space. The rail's legend, Adjust's flat preview and its histogram's colors are converted too. In the same space nothing is converted.
 - **Color Management off is unchanged:** windows untagged, the sRGB theme, the engine passing values through, nothing converted.
 - **Windows and Linux stay sRGB.**
 
@@ -50,7 +50,7 @@ Half-float pictures would hold any gamut and let the system convert, but double 
 
 - On an sRGB screen nothing changes: the engine draws sRGB, which `just handoff-check` proves bit for bit.
 - A picture shown on one screen and kept while the window moves to another is converted by the system, clipped if the new screen is narrower, until it is drawn again.
-- On a Mac with a P3 screen and an sRGB one, a window moved between them converts what it shows as it next paints; thumbnails and the Library's pictures are converted at once, and disk caches stay sRGB.
+- On a Mac with a P3 screen and an sRGB one, a window moved between them converts what it shows as it next paints, from the pictures' own pixels, so moving back loses no color; thumbnails and the Library's pictures are converted at once, and disk caches stay sRGB.
 - The Simulator's screenshots are always sRGB; the debug build's `-DumpShown <path>` writes the result's picture as handed to the screen, with its own color space.
 
 ## Code

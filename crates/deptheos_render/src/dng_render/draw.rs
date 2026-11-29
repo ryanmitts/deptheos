@@ -436,11 +436,18 @@ impl DngRenderPipeline {
             );
             ctx.submit(encoder);
         }
-        let mut data = Vec::with_capacity(region.width as usize * region.height as usize);
-        download_texture_with(ctx, &output, [0, 0], [region.width, region.height], |row| {
-            data.extend(row.as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)));
-        })
-        .expect("read back log brightness");
+        let count = region.width as usize * region.height as usize;
+        let mut data = Vec::with_capacity(count);
+        let read =
+            download_texture_with(ctx, &output, [0, 0], [region.width, region.height], |row| {
+                data.extend(row.as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)));
+            });
+        // Zeros, the fault kept for the caller's check.
+        if let Err(fault) = read {
+            tracing::warn!("log brightness not read back: {fault}");
+            ctx.record(fault);
+            data = vec![0.0; count];
+        }
         Plane { width: region.width as usize, height: region.height as usize, data }
     }
 

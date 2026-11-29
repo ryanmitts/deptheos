@@ -8,8 +8,8 @@ use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::export::{self, ExportFormat, NameParts};
 use deptheos_app::library::history::{History, RenderId};
 use deptheos_app::{
-    Adjustments, CompletedStack, Engine as AppEngine, ExportSpace, Look, PresentedImage,
-    PresentedStack, SaveOptions,
+    CompletedStack, Engine as AppEngine, ExportSpace, Look, PresentedImage, PresentedStack,
+    SaveOptions,
 };
 
 use crate::request::{Ask, on_pool};
@@ -159,6 +159,8 @@ pub struct StackResult {
     /// The reframe its pictures were handed over under, turned and
     /// flipped; the app draws the crop.
     reframe: deptheos_render::Reframe,
+    /// The reframe its saved adjustments had when last read for an export.
+    exported: Mutex<Option<deptheos_render::Reframe>>,
 }
 
 /// A result's display and map levels, full size down: for 44 MP about
@@ -194,6 +196,7 @@ impl StackResult {
             }),
             saved: std::sync::OnceLock::new(),
             reframe,
+            exported: Mutex::new(None),
         })
     }
 
@@ -213,6 +216,7 @@ impl StackResult {
             displays: Mutex::new(Displays::Released),
             saved: std::sync::OnceLock::new(),
             reframe: deptheos_render::Reframe::NONE,
+            exported: Mutex::new(None),
         })
     }
 
@@ -225,36 +229,52 @@ impl StackResult {
         }
     }
 
-    /// Lit for the frame at `frame`, made from the stack; `None` when it
-    /// can't be lit ([`PictureOf::LitMap`]).
+    /// `image`, of the stored picture, turned and flipped as this result's
+    /// display is (ADR-149).
+    pub(crate) fn oriented(&self, image: PresentedImage) -> PresentedImage {
+        let picture =
+            deptheos_render::reframe::Size { width: self.stack.width, height: self.stack.height };
+        deptheos_app::engine::orient::Orient::of(self.reframe, picture).presented(image)
+    }
+
+    /// Lit for the frame at `frame`, made from the stack, turned; `None`
+    /// when it can't be lit ([`PictureOf::LitMap`]).
     pub(crate) fn lit_map(&self, frame: &Path) -> Option<PresentedImage> {
         self.stack.frame_map.as_ref()?;
         let index = self.stack.paths.iter().position(|p| p == frame)?;
         if self.stack.geometry.is_left_out(index) {
             return None;
         }
-        self.stack.present_map(Some(index))
+        self.stack.present_map(Some(index)).map(|map| self.oriented(map))
     }
 
-    /// In this result's geometry, as [`PictureOf::ComparedFrame`] shows it,
-    /// every level.
+    /// In this result's geometry, turned, as [`PictureOf::ComparedFrame`]
+    /// shows it, every level.
     pub(crate) fn compared_frame(&self, path: &Path, contribution: bool) -> Result<PresentedImage> {
         let index = self.stack.paths.iter().position(|p| p == path);
         let overlay = match contribution {
             true => deptheos_app::Overlay::Contribution,
             false => deptheos_app::Overlay::None,
         };
-        self.engine
+        let frame = self
+            .engine
             .load_compare(path, index, Look::stored(&self.stack), overlay)
-            .told(self.engine.words())
+            .told(self.engine.words())?;
+        Ok(self.oriented(frame))
     }
 
-    /// In this result's geometry, as [`PictureOf::ComparedRender`] shows
-    /// it, every level.
+    /// In this result's geometry, turned, as [`PictureOf::ComparedRender`]
+    /// shows it, every level: under `other`'s saved sliders without its
+    /// reframe, or as stored if they can't be read.
     pub(crate) fn compared_render(&self, other: &StackResult) -> Result<PresentedImage> {
-        self.engine
-            .load_render_compare(&self.stack, Look::shown(&other.stack, &Adjustments::NEUTRAL))
-            .told(self.engine.words())
+        let saved = other.read_saved().unwrap_or_else(|e| {
+            tracing::warn!("a compared render shown without its adjustments: {e}");
+            RenderAdjustments::NONE
+        });
+        let look = Look::shown(&other.stack, &saved.adjustments);
+        let render =
+            self.engine.load_render_compare(&self.stack, look).told(self.engine.words())?;
+        Ok(self.oriented(render))
     }
 
     /// Drop the map's levels, keeping the display: a save, having taken its
@@ -355,11 +375,14 @@ impl StackResult {
     }
 
     /// The size of a rendered export (not DNG, which keeps the whole
-    /// picture): its reframe's crop, turned.
+    /// picture): its saved reframe's crop, turned, as read by
+    /// [`Self::export_adjusted`] or an export; until then the reframe its
+    /// pictures came with.
     pub fn output_size(&self) -> crate::picture::PictureSize {
         let whole =
             deptheos_render::reframe::Size { width: self.stack.width, height: self.stack.height };
-        let size = self.reframe.output_size(whole).unwrap_or(whole);
+        let reframe = crate::lock(&self.exported).unwrap_or(self.reframe);
+        let size = reframe.output_size(whole).unwrap_or(whole);
         crate::picture::PictureSize { width: size.width, height: size.height }
     }
 
@@ -379,7 +402,8 @@ impl StackResult {
     }
 
     /// Whether it is a render with adjustments set, which decides what the
-    /// Export sheet offers; read on the pool for `request`.
+    /// Export sheet offers, and its reframe for [`Self::output_size`]; read
+    /// on the pool for `request`.
     pub async fn export_adjusted(self: Arc<Self>, request: Arc<Request>) -> Result<bool> {
         let this = self.clone();
         let read = move || this.adjusted();
@@ -477,8 +501,15 @@ impl StackResult {
     /// The adjustments of the render it is, read after their pending
     /// writes; a result not saved has none.
     pub(crate) fn saved_adjustments(&self) -> Result<RenderAdjustments> {
+        let saved = self.read_saved().told(self.engine.words())?;
+        *crate::lock(&self.exported) = Some(saved.reframe);
+        Ok(saved)
+    }
+
+    /// [`Self::saved_adjustments`], not kept for [`Self::output_size`].
+    fn read_saved(&self) -> deptheos_app::Result<RenderAdjustments> {
         match self.saved.get() {
-            Some((history, id)) => history.adjustments_to_export(id).told(self.engine.words()),
+            Some((history, id)) => history.adjustments_to_export(id),
             None => Ok(RenderAdjustments::NONE),
         }
     }

@@ -88,15 +88,33 @@ impl super::DngRenderPipeline {
             })
             .collect();
         let mut uploader = ImageUploader::new(ctx);
-        let prepared = uploader.prepare_rgb16(ctx, &ramp, n, 1).expect("a ramp uploads");
+        let prepared = match uploader.prepare_rgb16(ctx, &ramp, n, 1) {
+            Ok(prepared) => prepared,
+            // sRGB's, the fault kept for the caller's check.
+            Err(e) => {
+                tracing::warn!("the response ramp not uploaded: {e}");
+                ctx.record(match e {
+                    deptheos_core::CoreError::Gpu(fault) => fault,
+                    other => deptheos_gpu::GpuError::Internal(other.to_string()),
+                });
+                return Encoding::Srgb;
+            }
+        };
         let input = ImageUploader::create_target(ctx, n, 1, "response_ramp");
         let mut encoder = ctx.encoder("response_ramp");
         prepared.dispatch_to_rgba(ctx, &mut encoder, &input);
         ctx.submit(encoder);
         let shown = self.render(ctx, &input, &of);
         let mut bytes = Vec::new();
-        download_texture_with(ctx, &shown, [0, 0], [n, 1], |row| bytes.extend_from_slice(row))
-            .expect("read back the ramp");
+        let read =
+            download_texture_with(ctx, &shown, [0, 0], [n, 1], |row| bytes.extend_from_slice(row));
+        // Zeros, the fault kept for the caller's check.
+        if let Err(fault) = read {
+            tracing::warn!("the response ramp not read back: {fault}");
+            ctx.record(fault);
+            let texel = shown.format().block_copy_size(None).unwrap_or(8) as usize;
+            bytes = vec![0; texel * n as usize];
+        }
         let texel = bytes.len() / n as usize;
         let channel = |t: &[u8], c: usize| match texel {
             8 => f32::from(u16::from_le_bytes([t[2 * c], t[2 * c + 1]])) / 65535.0,

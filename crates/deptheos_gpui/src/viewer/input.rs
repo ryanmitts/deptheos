@@ -36,12 +36,15 @@ pub(super) enum Gesture {
         button: MouseButton,
         pane: usize,
     },
-    /// Held after its stroke ended (Paint tool left): inert until released.
+    /// Held after its stroke or crop drag ended (the tool, or the turn or
+    /// flip, changed): inert until released.
     Spent(MouseButton),
     /// The crop tool's `handle` dragged from shown point `at`, the crop
-    /// then `from`, now `now`.
+    /// then `from`, now `now`; mapped through `pane` inside it or not, so
+    /// the crop follows the pointer out of the pane.
     Crop {
         button: MouseButton,
+        pane: usize,
         handle: Handle,
         at: (f32, f32),
         from: Area,
@@ -155,11 +158,12 @@ impl Viewer {
             return None;
         }
         let (frame, area) = (self.crop_frame()?, self.crop_area()?);
-        let at = self.image_point(position)?;
-        let rect = self.panes.last()?.1;
+        let pane = self.pane_at(position)?;
+        let at = self.image_point_in(pane, position)?;
+        let rect = self.panes.get(pane)?.1;
         let reach = f64::from(CROP_REACH / self.per_pixel(rect).max(f32::MIN_POSITIVE));
         let handle = frame.handle_at(area, (f64::from(at.0), f64::from(at.1)), reach)?;
-        Some(Gesture::Crop { button, handle, at, from: area, now: area })
+        Some(Gesture::Crop { button, pane, handle, at, from: area, now: area })
     }
 
     /// ⌥-click: the pixel under `position`, for the sharpest frame there. No
@@ -234,19 +238,32 @@ impl Viewer {
                 }
                 ring_moved
             }
-            Gesture::Crop { button, handle, at, from, .. } => {
-                let (Some(frame), Some(p)) = (self.crop_frame(), self.image_point(position)) else {
+            Gesture::Crop { button, pane, handle, at, from, .. } => {
+                let (Some(frame), Some(p)) =
+                    (self.crop_frame(), self.image_point_in(pane, position))
+                else {
                     return false;
                 };
                 let Tool::Crop(aspect) = self.tool else { return false };
                 let by = (f64::from(p.0 - at.0), f64::from(p.1 - at.1));
                 let now = frame.drag(from, handle, by, aspect);
-                self.set_gesture(Gesture::Crop { button, handle, at, from, now });
+                self.set_gesture(Gesture::Crop { button, pane, handle, at, from, now });
                 cx.emit(ViewerEvent::Crop(frame.reframed(now)));
                 true
             }
             Gesture::Pan(_) => self.view.drag(x, y) || ring_moved,
             Gesture::Idle | Gesture::Spent(_) => ring_moved,
+        }
+    }
+
+    /// A crop drag in progress ends where it is, its change committed: the
+    /// tool or the picture's turn or flip changed under it. The held
+    /// button does nothing more.
+    pub(super) fn end_crop_drag(&mut self, cx: &mut Context<Self>) {
+        if let Gesture::Crop { button, .. } = self.gesture {
+            tracing::debug!("viewer gesture: crop -> spent");
+            self.set_gesture(Gesture::Spent(button));
+            cx.emit(ViewerEvent::CropEnd);
         }
     }
 

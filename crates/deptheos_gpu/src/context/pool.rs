@@ -88,9 +88,13 @@ impl TexturePool {
         Some(texture)
     }
 
+    /// The count changes under the lock, as in `take`, so it never wraps.
     fn give(&self, kind: Kind, texture: wgpu::Texture) {
-        self.free.lock().unwrap_or_else(|e| e.into_inner()).push_back((kind, texture));
-        self.pooled.fetch_add(kind.bytes(), Ordering::Relaxed);
+        {
+            let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+            free.push_back((kind, texture));
+            self.pooled.fetch_add(kind.bytes(), Ordering::Relaxed);
+        }
         self.trim(self.limit.load(Ordering::Relaxed));
     }
 

@@ -16,6 +16,7 @@
 //!     │             └── back ── Away ◀─────────────┘
 //!     │
 //!     └── Leaving, its write and last full picture in ◀── leave (any open state)
+//!            (then Opening, when an open waits on it)
 //! ```
 //!
 //! What it settles, the same way on both apps:
@@ -250,9 +251,10 @@ impl Open {
 /// Scrubbing ──set──▶ Scrubbing (next: Preview)   ──commit──▶ Scrubbing (next: Settle)
 /// Scrubbing ──its tick lands──▶ next None: Scrubbed; Preview: Scrubbing; Settle: Settling
 /// Idle, Counting, Scrubbed ──commit, undo, redo──▶ Settling (the full picture sent)
+/// Settling ──undo, redo──▶ Settling (the full picture of the new value sent)
 /// Settling ──it lands──▶ Idle
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Pace {
     /// The full picture on screen shows the value.
     Idle,
@@ -264,8 +266,8 @@ enum Pace {
     /// A preview shows the value, the full picture not drawn: a drag held
     /// still.
     Scrubbed,
-    /// The full picture of the value drawing.
-    Settling(RequestId),
+    /// Full picture `full` of `value` drawing.
+    Settling { full: RequestId, value: RenderAdjustments },
 }
 
 /// What follows the preview tick in flight.
@@ -285,7 +287,7 @@ impl Pace {
             Self::Counting(_) => "counting",
             Self::Scrubbing { .. } => "scrubbing",
             Self::Scrubbed => "scrubbed",
-            Self::Settling(_) => "settling",
+            Self::Settling { .. } => "settling",
         }
     }
 }
@@ -301,7 +303,9 @@ impl Pace {
 ///   while ready trims the preview's copies and stays.
 /// - Ready, Opening → Opening: [`Event::StoredChanged`].
 /// - any open state → Leaving: [`Event::Leave`] or another render opened;
-///   Leaving → Closed: its write and last full draw in.
+///   Leaving → Closed: its write and last full draw in, then → Opening
+///   when an open waits on it ([`Event::Open`] while leaving, which drops
+///   the full draw; [`Event::Leave`] drops the open waiting).
 #[derive(Debug)]
 enum State {
     Closed,
@@ -320,11 +324,13 @@ enum State {
         open: Box<Open>,
         why: String,
     },
-    /// Left render `key`, its full picture `full` still drawing.
+    /// Left render `key`, its full picture `full` still drawing; `then`,
+    /// the open that follows its close.
     Leaving {
         key: RenderId,
         full: Option<RequestId>,
         redraw: bool,
+        then: Option<Box<Open>>,
     },
 }
 
@@ -450,10 +456,33 @@ impl Machine {
         self.writes.contains_key(key)
     }
 
+    /// Whether Adjust is closed, nothing left or waiting to open.
+    pub fn is_closed(&self) -> bool {
+        matches!(self.state, State::Closed)
+    }
+
+    /// Whether render `key` is adjusted, or waits to open while the one
+    /// before it is left.
+    pub fn is_on(&self, key: &RenderId) -> bool {
+        match &self.state {
+            State::Leaving { then, .. } => then.as_ref().is_some_and(|open| open.key == *key),
+            _ => self.adjusting() == Some(key),
+        }
+    }
+
     /// Whether full picture `id` is the one the render settles on now:
     /// the session shows its view on screen first while it is.
     pub fn is_settling(&self, id: RequestId) -> bool {
-        matches!(&self.state, State::Ready { pace: Pace::Settling(full), .. } if *full == id)
+        matches!(&self.state, State::Ready { pace: Pace::Settling { full, .. }, .. } if *full == id)
+    }
+
+    /// Whether full picture `id` is still wanted: settled on, or the last
+    /// of a render being left.
+    pub fn wants_full(&self, id: RequestId) -> bool {
+        match &self.state {
+            State::Leaving { full, .. } => *full == Some(id),
+            _ => self.is_settling(id),
+        }
     }
 
     /// Results dropped as stale so far.
@@ -464,7 +493,9 @@ impl Machine {
     /// Proof for deleting `ids`: none of them is adjusted, being left, or
     /// has a write pending.
     pub fn closed(&self, ids: &[RenderId]) -> Option<AdjustClosed> {
-        let busy = |id: &RenderId| self.state.key() == Some(id) || self.writes.contains_key(id);
+        let busy = |id: &RenderId| {
+            self.state.key() == Some(id) || self.is_on(id) || self.writes.contains_key(id)
+        };
         (!ids.iter().any(busy)).then_some(AdjustClosed(()))
     }
 
@@ -522,7 +553,7 @@ impl Machine {
                     self.upload(open, out);
                 }
             }
-            Event::Leave => self.leave(out),
+            Event::Leave => self.leave(true, out),
             Event::Shed(Shed::Moderate) => {
                 if let State::Ready { .. } = self.state {
                     out.push(Action::TrimPreview);
@@ -598,16 +629,26 @@ impl Machine {
         if self.state.open().is_some_and(|open| open.key == key) {
             return;
         }
-        self.leave(out);
+        self.leave(false, out);
         let steps = self.steps.remove(&key).unwrap_or_default();
-        let open = Open {
+        let open = Box::new(Open {
             key,
             value: value.clone(),
             committed: value.clone(),
             settled: Some(value),
             steps,
-        };
-        self.upload(Box::new(open), out);
+        });
+        match &mut self.state {
+            // Opened once the one left closes; its full picture won't show.
+            State::Leaving { full, redraw, then, .. } => {
+                if full.take().is_some() {
+                    *redraw = true;
+                }
+                *then = Some(open);
+                self.close_if_done(out);
+            }
+            _ => self.upload(open, out),
+        }
     }
 
     /// Ask for `open`'s reduced copy.
@@ -628,7 +669,9 @@ impl Machine {
             Pace::Scrubbing { tick, .. } => {
                 self.set_pace(Pace::Scrubbing { tick, next: Next::Preview })
             }
-            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed | Pace::Settling(_) => self.tick(out),
+            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed | Pace::Settling { .. } => {
+                self.tick(out)
+            }
         }
     }
 
@@ -694,13 +737,16 @@ impl Machine {
     /// lands, unless it is on screen or drawing.
     fn settle(&mut self, out: &mut Out) {
         let State::Ready { open, pace } = &self.state else { return };
-        match *pace {
+        match pace {
             Pace::Idle | Pace::Counting(_) if open.is_settled() => {}
-            Pace::Settling(_) => {}
+            Pace::Settling { value, .. } if *value == open.value => {}
             Pace::Scrubbing { tick, .. } => {
+                let tick = *tick;
                 self.set_pace(Pace::Scrubbing { tick, next: Next::Settle });
             }
-            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed => self.full(out),
+            Pace::Idle | Pace::Counting(_) | Pace::Scrubbed | Pace::Settling { .. } => {
+                self.full(out)
+            }
         }
     }
 
@@ -708,9 +754,9 @@ impl Machine {
     fn full(&mut self, out: &mut Out) {
         let Some(open) = self.state.open() else { return };
         let value = open.value.clone();
-        let id = self.request();
-        out.push(Action::DrawFull { id, value });
-        self.set_pace(Pace::Settling(id));
+        let full = self.request();
+        out.push(Action::DrawFull { id: full, value: value.clone() });
+        self.set_pace(Pace::Settling { full, value });
     }
 
     /// Undo (`back`) or redo one committed change, a change in progress
@@ -749,10 +795,8 @@ impl Machine {
 
     fn full_drawn(&mut self, id: RequestId, out: &mut Out) {
         match &mut self.state {
-            State::Ready { open, pace: pace @ Pace::Settling(_) }
-                if *pace == Pace::Settling(id) =>
-            {
-                open.settled = Some(open.value.clone());
+            State::Ready { open, pace: Pace::Settling { full, value } } if *full == id => {
+                open.settled = Some(std::mem::take(value));
                 out.push(Action::Show(id));
                 self.set_pace(Pace::Idle);
             }
@@ -769,7 +813,7 @@ impl Machine {
     fn draw_failed(&mut self, id: RequestId, why: String, out: &mut Out) {
         let current = match &self.state {
             State::Ready { pace: Pace::Scrubbing { tick, .. }, .. } => *tick == id,
-            State::Ready { pace: Pace::Settling(full), .. } => *full == id,
+            State::Ready { pace: Pace::Settling { full, .. }, .. } => *full == id,
             State::Leaving { full, .. } => *full == Some(id),
             _ => false,
         };
@@ -782,8 +826,8 @@ impl Machine {
                 out.push(Action::FreeGpu);
                 self.set_state(State::Failed { open: on_screen(open, pace), why });
             }
-            State::Leaving { key, .. } => {
-                self.state = State::Leaving { key, full: None, redraw: true };
+            State::Leaving { key, then, .. } => {
+                self.state = State::Leaving { key, full: None, redraw: true, then };
                 self.close_if_done(out);
             }
             other => self.state = other,
@@ -800,8 +844,14 @@ impl Machine {
     }
 
     /// Leave the open render, a change in progress committed: Leaving
-    /// until its write and last full draw are in.
-    fn leave(&mut self, out: &mut Out) {
+    /// until its write and, if `draw`, its last full draw are in. An open
+    /// waiting on an earlier leave is dropped.
+    fn leave(&mut self, draw: bool, out: &mut Out) {
+        if let State::Leaving { then, .. } = &mut self.state
+            && let Some(open) = then.take()
+        {
+            self.steps.insert(open.key, open.steps);
+        }
         if !self.commit(out) {
             return;
         }
@@ -819,26 +869,39 @@ impl Machine {
         self.steps.insert(key.clone(), steps);
         let shown = settled.as_ref() == Some(&committed);
         // Drawn only where the GPU copies still are; else the viewer draws it.
-        let full = (!shown && ready).then(|| {
+        let full = (!shown && ready && draw).then(|| {
             let id = self.request();
             out.push(Action::DrawFull { id, value: committed });
             id
         });
         self.reported = None;
-        self.set_state(State::Leaving { key, full, redraw: !shown && full.is_none() });
+        let redraw = !shown && full.is_none();
+        self.set_state(State::Leaving { key, full, redraw, then: None });
         self.close_if_done(out);
     }
 
-    /// Closed, once leaving's write and full draw are in.
+    /// Closed, once leaving's write and full draw are in, then the open
+    /// waiting on it. The same render opened again isn't reported closed:
+    /// it draws its full picture itself if the screen doesn't show it.
     fn close_if_done(&mut self, out: &mut Out) {
-        let State::Leaving { key, full: None, redraw } = &self.state else { return };
+        let State::Leaving { key, full: None, redraw, then } = &mut self.state else { return };
         if self.writes.contains_key(key) {
             return;
         }
-        let report = Report::Closed { key: key.clone(), redraw: *redraw };
+        let (key, redraw, mut then) = (key.clone(), *redraw, then.take());
         out.push(Action::FreeGpu);
-        out.push(Action::Report(report));
+        match then.as_mut() {
+            Some(open) if open.key == key => {
+                if redraw {
+                    open.settled = None;
+                }
+            }
+            _ => out.push(Action::Report(Report::Closed { key, redraw })),
+        }
         self.set_state(State::Closed);
+        if let Some(open) = then {
+            self.upload(open, out);
+        }
     }
 }
 

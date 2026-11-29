@@ -98,6 +98,14 @@ struct Held {
     copies: GpuCopies,
 }
 
+/// The GPU copies held, and the latest epoch freed: an upload of that
+/// epoch or older that lands after its free is dropped.
+#[derive(Default)]
+struct Gpu {
+    held: Option<Held>,
+    freed: u64,
+}
+
 /// An open whose adjustments are being read, before the machine hears it.
 struct Reading {
     token: u64,
@@ -149,7 +157,7 @@ struct Inner {
     core: Mutex<Core>,
     /// Woken after every event, for [`close`].
     changed: Condvar,
-    copies: Mutex<Option<Held>>,
+    copies: Mutex<Gpu>,
     outbox: Mutex<Outbox>,
     slot: FlatSlot,
     /// The device runs hot: ticks at fit are drawn smaller (ADR-138).
@@ -189,7 +197,7 @@ impl AdjustSession {
                 eyedrops: 0,
             }),
             changed: Condvar::new(),
-            copies: Mutex::new(None),
+            copies: Mutex::default(),
             outbox: Mutex::default(),
             slot: FlatSlot::default(),
             hot: AtomicBool::new(false),
@@ -310,9 +318,10 @@ impl AdjustSession {
         self.inner.on(Event::Retry);
     }
 
-    /// Leave Adjust, a change in progress committed.
+    /// Leave Adjust, a change in progress committed, and drop an open
+    /// still being read.
     pub fn leave(&self) {
-        self.inner.on(Event::Leave);
+        self.inner.on_after(Event::Leave, |core| core.reading = None);
     }
 
     /// The app went to the background, or memory ran low: the GPU copies
@@ -410,12 +419,22 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) -> AdjustClosed {
 }
 
 impl Inner {
-    /// Leave Adjust if it is on one of `ids`, then wait for their writes.
+    /// Leave Adjust if it is on one of `ids`, or drop an open of one
+    /// being read, then wait for their writes.
     fn close(&self, ids: &[RenderId]) {
-        let adjusting = crate::lock(&self.core).machine.adjusting().cloned();
-        if adjusting.is_some_and(|key| ids.contains(&key)) {
-            self.on(Event::Leave);
+        let mut updates = Vec::new();
+        {
+            let mut core = crate::lock(&self.core);
+            if core.reading.as_ref().is_some_and(|r| ids.contains(&r.key)) {
+                core.reading = None;
+            }
+            if ids.iter().any(|id| core.machine.is_on(id)) {
+                self.feed(&mut core, Event::Leave, &mut updates);
+                crate::lock(&self.outbox).queue.extend(updates);
+            }
         }
+        self.changed.notify_all();
+        self.deliver();
         let until = Instant::now() + CLOSE_WAIT;
         let mut core = crate::lock(&self.core);
         while core.machine.closed(ids).is_none() {
@@ -438,9 +457,15 @@ impl Inner {
     }
 
     fn on(&self, event: Event) {
+        self.on_after(event, |_| {});
+    }
+
+    /// `event` to the machine after `before`, under the same lock.
+    fn on_after(&self, event: Event, before: impl FnOnce(&mut Core)) {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
+            before(&mut core);
             self.feed(&mut core, event, &mut updates);
             crate::lock(&self.outbox).queue.extend(updates);
         }
@@ -463,9 +488,22 @@ impl Inner {
         commit: bool,
         to: impl FnOnce(&RenderAdjustments, &Panel) -> RenderAdjustments,
     ) {
+        self.change_if(|_| true, commit, to);
+    }
+
+    /// [`Self::change`], if `current` holds under the same lock.
+    fn change_if(
+        &self,
+        current: impl FnOnce(&Core) -> bool,
+        commit: bool,
+        to: impl FnOnce(&RenderAdjustments, &Panel) -> RenderAdjustments,
+    ) {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
+            if !current(&core) {
+                return;
+            }
             let (Some(status), Some(open)) = (core.machine.status(), core.current.clone()) else {
                 return;
             };
@@ -506,7 +544,8 @@ impl Inner {
             }
             Action::DrawFull { id, value } => {
                 let Some(open) = core.current.clone() else { return };
-                let shown = core.shown;
+                // Leaving, the view on screen is not shown.
+                let shown = core.shown.filter(|_| core.machine.is_settling(id));
                 self.settle(id, open, value, shown);
             }
             Action::CountHistogram { id, value } => {
@@ -558,6 +597,11 @@ impl Inner {
                     self.rewrite(key.clone(), stack);
                 }
                 updates.push(Update::Closed { key, redraw });
+                // An open dropped while waiting on this close leaves its own.
+                if core.machine.is_closed() {
+                    core.next = None;
+                    core.stacks.clear();
+                }
             }
         }
     }
@@ -608,13 +652,7 @@ impl Inner {
                 let Some(inner) = me.upgrade() else { return };
                 let event = match inner.make(&open) {
                     Ok(copies) => {
-                        // A stale upload's copies are dropped here, and an
-                        // older one never replaces a newer one's.
-                        let current = crate::lock(&inner.core).upload == Some((id, epoch));
-                        let mut held = crate::lock(&inner.copies);
-                        if current && held.as_ref().is_none_or(|h| h.epoch < epoch) {
-                            *held = Some(Held { epoch, key: open.key, copies });
-                        }
+                        inner.install(id, Held { epoch, key: open.key, copies });
                         Event::ReducedReady(id)
                     }
                     Err(why) => Event::ReducedFailed { id, why },
@@ -622,6 +660,17 @@ impl Inner {
                 inner.on(event);
             })
             .detach();
+    }
+
+    /// Hold upload `id`'s copies, unless it is stale or freed, or a newer
+    /// upload's are held.
+    fn install(&self, id: RequestId, held: Held) {
+        let current = crate::lock(&self.core).upload == Some((id, held.epoch));
+        let mut gpu = crate::lock(&self.copies);
+        let newer = gpu.held.as_ref().is_none_or(|h| h.epoch < held.epoch);
+        if current && held.epoch > gpu.freed && newer {
+            gpu.held = Some(held);
+        }
     }
 
     fn make(&self, open: &Opened) -> Result<GpuCopies, String> {
@@ -655,16 +704,19 @@ impl Inner {
         })
     }
 
-    /// Free the copies of uploads up to `epoch`, on the pool, after any
-    /// draw from them.
+    /// Free the copies of uploads up to `epoch` and the preview's buffers,
+    /// on the pool, after any draw from them.
     fn free(&self, epoch: u64) {
         let me = self.me.clone();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-free", epoch), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
-                let mut held = crate::lock(&inner.copies);
-                if held.as_ref().is_some_and(|h| h.epoch <= epoch) {
-                    *held = None;
+                let mut gpu = crate::lock(&inner.copies);
+                gpu.freed = gpu.freed.max(epoch);
+                let held = gpu.held.take_if(|h| h.epoch <= epoch);
+                drop(gpu);
+                inner.slot.clear();
+                if held.is_some() {
                     drop(held);
                     deptheos_gpu::trim_pools(0);
                     tracing::debug!("adjust: GPU copies freed");
@@ -680,7 +732,7 @@ impl Inner {
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-trim", 0), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
-                if let Some(held) = crate::lock(&inner.copies).as_mut() {
+                if let Some(held) = crate::lock(&inner.copies).held.as_mut() {
                     held.copies.trim_preview();
                 }
                 inner.slot.clear();
@@ -740,7 +792,11 @@ impl Inner {
                 if let Some(shown) = shown {
                     inner.on_screen(id, &open, &value, shown);
                 }
-                let drawn = inner.drawing(&open, &value);
+                let drawn = match inner.drawing(id, &open, &value) {
+                    Ok(None) => return tracing::debug!("adjust: a stale full picture not drawn"),
+                    Ok(Some(drawn)) => Ok(drawn),
+                    Err(e) => Err(e),
+                };
                 let mut updates = Vec::new();
                 {
                     let mut core = crate::lock(&inner.core);
@@ -773,8 +829,8 @@ impl Inner {
             .run(Lane::Interactive, Key::of("adjust-count", id), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
                 let counted = {
-                    let mut held = crate::lock(&inner.copies);
-                    Self::copies_for(&mut held, &open, &value).and_then(|(copies, drawing)| {
+                    let mut gpu = crate::lock(&inner.copies);
+                    Self::copies_for(&mut gpu, &open, &value).and_then(|(copies, drawing)| {
                         copies.histogram(
                             &inner.engine,
                             &drawing.counted,
@@ -813,6 +869,9 @@ impl Inner {
     /// The settled picture of `shown`, handed over at once if full picture
     /// `id` is still the one settled on; a failure waits for the full draw.
     fn on_screen(&self, id: RequestId, open: &Opened, value: &RenderAdjustments, shown: Shown) {
+        if !crate::lock(&self.core).machine.is_settling(id) {
+            return;
+        }
         let drawn = self.drawing_shown(open, value, shown, Draft::Settled);
         let (picture, histogram) = match drawn {
             Ok(drawn) => drawn,
@@ -821,42 +880,61 @@ impl Inner {
                 return;
             }
         };
-        let current = crate::lock(&self.core).machine.is_settling(id);
-        if current {
+        // Queued under the lock, so no newer update or close goes before it.
+        let core = crate::lock(&self.core);
+        if core.machine.is_settling(id) {
             crate::lock(&self.outbox).queue.push_back(Update::OnScreen { picture, histogram });
+            drop(core);
             self.deliver();
         } else {
+            drop(core);
             tracing::debug!("adjust: a stale view on screen dropped");
             self.slot.give_back(picture);
         }
     }
 
-    /// The full picture of `value` of `open`, its clipping counted over
-    /// every pixel. On a Display P3 screen the clipping is counted over a
-    /// second full draw, in sRGB, after the first is let go of.
-    fn drawing(&self, open: &Opened, value: &RenderAdjustments) -> crate::Result<Drawn> {
+    /// Full picture `id` of `value` of `open`, its clipping counted over
+    /// every pixel; `None` once the machine no longer wants it. On a
+    /// Display P3 screen the clipping is counted over a second full draw,
+    /// in sRGB. The copies' lock is let go between the two, so a preview
+    /// tick can draw.
+    fn drawing(
+        &self,
+        id: RequestId,
+        open: &Opened,
+        value: &RenderAdjustments,
+    ) -> crate::Result<Option<Drawn>> {
         let engine = &self.engine;
-        let mut held = crate::lock(&self.copies);
-        let (copies, drawing) = Self::copies_for(&mut held, open, value)?;
         let crop = value.reframe.crop;
-        let full = copies.draw_full(engine, &drawing.shown);
-        let (picture, clipping) = match drawing.counted == drawing.shown {
-            true => {
-                let clipping = histogram::clipping(engine, &full, crop)?;
-                (engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?, clipping)
-            }
-            false => {
-                let picture = engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?;
-                drop(full);
-                let counted = copies.draw_full(engine, &drawing.counted);
-                (picture, histogram::clipping(engine, &counted, crop)?)
-            }
+        let wanted = || crate::lock(&self.core).machine.wants_full(id);
+        if !wanted() {
+            return Ok(None);
+        }
+        let (picture, clipping) = {
+            let mut gpu = crate::lock(&self.copies);
+            let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
+            let full = copies.draw_full(engine, &drawing.shown);
+            let picture = engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?;
+            let clipping = match drawing.counted == drawing.shown {
+                true => Some(histogram::clipping(engine, &full, crop)?),
+                false => None,
+            };
+            (picture, clipping)
+        };
+        if clipping.is_none() && !wanted() {
+            return Ok(None);
+        }
+        let mut gpu = crate::lock(&self.copies);
+        let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
+        let clipping = match clipping {
+            Some(clipping) => clipping,
+            None => histogram::clipping(engine, &copies.draw_full(engine, &drawing.counted), crop)?,
         };
         let picture = Self::orient(open, value).presented(picture);
         let histogram = copies
             .histogram(engine, &drawing.counted, crop, Draft::Settled)?
             .with_clipping(clipping);
-        Ok(Drawn::Settled { key: open.key.clone(), picture, histogram })
+        Ok(Some(Drawn::Settled { key: open.key.clone(), picture, histogram }))
     }
 
     /// `value` of `open` drawn for `shown` as one flat picture, with the
@@ -869,8 +947,8 @@ impl Inner {
         draft: Draft,
     ) -> crate::Result<(FlatPicture, Histogram)> {
         let engine = &self.engine;
-        let mut held = crate::lock(&self.copies);
-        let (copies, drawing) = Self::copies_for(&mut held, open, value)?;
+        let mut gpu = crate::lock(&self.copies);
+        let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
         let picture = copies.draw_preview(engine, &drawing.shown, shown, draft, &self.slot)?;
         let picture = picture.oriented(&Self::orient(open, value), &self.slot);
         let histogram = copies.histogram(engine, &drawing.counted, value.reframe.crop, draft)?;
@@ -885,11 +963,11 @@ impl Inner {
 
     /// The copies of `open` and the constants of `value` on them.
     fn copies_for<'a>(
-        held: &'a mut Option<Held>,
+        gpu: &'a mut Gpu,
         open: &Opened,
         value: &RenderAdjustments,
     ) -> crate::Result<(&'a mut GpuCopies, Drawing)> {
-        let copies = match held.as_mut() {
+        let copies = match gpu.held.as_mut() {
             Some(held) if held.key == open.key => &mut held.copies,
             _ => return Err(crate::Error::InvalidState("no GPU copies to draw from".into())),
         };
@@ -939,21 +1017,20 @@ impl Inner {
         key: &RenderId,
         white: Result<deptheos_render::WhiteBalance, super::eyedropper::Refused>,
     ) {
-        let current = {
-            let core = crate::lock(&self.core);
-            core.eyedrops == token && core.machine.adjusting() == Some(key)
-        };
-        if !current {
-            return;
-        }
+        let current = |core: &Core| core.eyedrops == token && core.machine.adjusting() == Some(key);
         match white {
-            Ok(white_balance) => self.change(true, |current, _| RenderAdjustments {
+            Ok(white_balance) => self.change_if(current, true, |current, _| RenderAdjustments {
                 adjustments: Adjustments { white_balance, ..current.adjustments.clone() },
                 ..current.clone()
             }),
             Err(refused) => {
+                let core = crate::lock(&self.core);
+                if !current(&core) {
+                    return;
+                }
                 let text = refused.say(self.engine.words());
                 crate::lock(&self.outbox).queue.push_back(Update::Notice(text));
+                drop(core);
                 self.deliver();
             }
         }

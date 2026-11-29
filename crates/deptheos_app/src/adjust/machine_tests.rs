@@ -355,12 +355,83 @@ fn opening_another_render_leaves_the_first() {
     let mut m = ready(1, RenderAdjustments::NONE);
     m.on(Event::Set(at(1.0)));
     let a = m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
-    assert_eq!(writes(&a).len(), 1, "render 1's change written");
+    let [(write, 1.0)] = writes(&a)[..] else { panic!("{a:?}") };
+    assert!(fulls(&a).is_empty(), "render 1's full picture won't show");
+    assert!(uploads(&a).is_empty(), "waits for render 1's write");
+    assert!(m.is_on(&key(2)) && m.closed(&[key(2)]).is_none());
+    let a = m.on(Event::Written { key: key(1), id: write });
+    assert_eq!(closed(&a), Some((key(1), true)));
     assert_eq!(uploads(&a).len(), 1);
     assert_eq!(m.adjusting(), Some(&key(2)));
-    // Render 1 is no longer the state's, but its write still holds a delete.
-    assert!(m.closed(&[key(1)]).is_none());
+    assert!(m.closed(&[key(1)]).is_some());
     assert!(m.on(Event::Open { key: key(2), value: at(9.0) }).is_empty(), "already open");
+}
+
+#[test]
+fn opening_another_render_while_one_settles_closes_it_first() {
+    // Next or previous while a full picture draws: no explicit leave.
+    let mut m = ready(1, RenderAdjustments::NONE);
+    let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
+    let write = writes(&m.on(Event::Commit))[0].0;
+    let full = fulls(&m.on(Event::PreviewDrawn(tick)))[0].0;
+    let a = m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
+    assert!(uploads(&a).is_empty() && closed(&a).is_none(), "{a:?}");
+    assert!(shown(&m.on(Event::FullDrawn(full))).is_empty(), "stale");
+    let a = m.on(Event::Written { key: key(1), id: write });
+    assert_eq!(closed(&a), Some((key(1), true)));
+    let [upload] = uploads(&a)[..] else { panic!("{a:?}") };
+    m.on(Event::ReducedReady(upload));
+    assert_eq!(phase(&m), Some(Phase::Ready));
+    assert_eq!(m.adjusting(), Some(&key(2)));
+}
+
+#[test]
+fn opening_while_leaving_closes_the_one_left_first() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    m.on(Event::Set(at(2.0)));
+    let a = m.on(Event::Leave);
+    let [(write, _)] = writes(&a)[..] else { panic!("{a:?}") };
+    let [(full, _)] = fulls(&a)[..] else { panic!("{a:?}") };
+    m.on(Event::Written { key: key(1), id: write });
+    let a = m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
+    assert_eq!(closed(&a), Some((key(1), true)), "its full picture dropped");
+    assert_eq!(uploads(&a).len(), 1);
+    assert!(shown(&m.on(Event::FullDrawn(full))).is_empty(), "stale");
+    assert_eq!(m.adjusting(), Some(&key(2)));
+}
+
+#[test]
+fn opening_the_render_left_again_draws_it_and_isnt_closed() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    m.on(Event::Set(at(2.0)));
+    let a = m.on(Event::Leave);
+    let [(write, _)] = writes(&a)[..] else { panic!("{a:?}") };
+    let [(full, _)] = fulls(&a)[..] else { panic!("{a:?}") };
+    let a = m.on(Event::Open { key: key(1), value: at(2.0) });
+    assert!(uploads(&a).is_empty(), "waits for its write");
+    assert!(m.is_on(&key(1)) && m.adjusting().is_none());
+    let a = m.on(Event::Written { key: key(1), id: write });
+    assert!(closed(&a).is_none(), "{a:?}");
+    let [upload] = uploads(&a)[..] else { panic!("{a:?}") };
+    assert!(shown(&m.on(Event::FullDrawn(full))).is_empty(), "stale");
+    // The screen still shows a preview: the full picture is drawn.
+    let a = m.on(Event::ReducedReady(upload));
+    assert_eq!(fulls(&a).iter().map(|f| f.1).collect::<Vec<_>>(), [2.0]);
+    assert_eq!(m.status().unwrap().undo, 1, "its undo kept");
+}
+
+#[test]
+fn leaving_drops_an_open_waiting_on_the_one_left() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    m.on(Event::Set(at(1.0)));
+    let a = m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
+    let write = writes(&a)[0].0;
+    m.on(Event::Leave);
+    assert!(!m.is_on(&key(2)) && m.closed(&[key(2)]).is_some());
+    let a = m.on(Event::Written { key: key(1), id: write });
+    assert_eq!(closed(&a), Some((key(1), true)));
+    assert!(uploads(&a).is_empty(), "{a:?}");
+    assert!(m.closed(&[key(1), key(2)]).is_some());
 }
 
 #[test]
@@ -478,4 +549,55 @@ fn a_moderate_shed_while_opening_or_away_does_nothing() {
     m.on(Event::Open { key: key(1), value: at(0.0) });
     assert!(m.on(Event::Shed(Shed::Moderate)).is_empty());
     assert_eq!(phase(&m), Some(Phase::Opening));
+}
+
+#[test]
+fn undo_while_the_full_picture_draws_settles_on_the_undone_value() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    change(&mut m, 1, 1.0);
+    let tick = previews(&m.on(Event::Set(at(2.0))))[0].0;
+    m.on(Event::Commit);
+    let [(first, 2.0)] = fulls(&m.on(Event::PreviewDrawn(tick)))[..] else { panic!() };
+    // Undo before it lands: 1.0 is drawn, 2.0's picture is stale.
+    let a = m.on(Event::Undo);
+    let [(second, 1.0)] = fulls(&a)[..] else { panic!("{a:?}") };
+    assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::FullDrawn(second))), [second]);
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 1.0");
+    // Redo, then undo and redo before it lands: each step draws its value.
+    let [(third, 2.0)] = fulls(&m.on(Event::Redo))[..] else { panic!() };
+    let [(_, 1.0)] = fulls(&m.on(Event::Undo))[..] else { panic!() };
+    let [(fifth, 2.0)] = fulls(&m.on(Event::Redo))[..] else { panic!() };
+    assert!(shown(&m.on(Event::FullDrawn(third))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::FullDrawn(fifth))), [fifth]);
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 2.0");
+}
+
+#[test]
+fn undo_while_the_first_full_picture_draws_settles_on_the_undone_value() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    change(&mut m, 1, 1.0);
+    // The stored picture changed: once its copy is in, 1.0 is drawn in full.
+    let upload = uploads(&m.on(Event::StoredChanged))[0];
+    let [(first, 1.0)] = fulls(&m.on(Event::ReducedReady(upload)))[..] else { panic!() };
+    let [(second, 0.0)] = fulls(&m.on(Event::Undo))[..] else { panic!() };
+    assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::FullDrawn(second))), [second]);
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "settled on 0.0");
+}
+
+#[test]
+fn a_full_picture_is_wanted_while_settled_on_or_left_on() {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
+    m.on(Event::Commit);
+    let full = fulls(&m.on(Event::PreviewDrawn(tick)))[0].0;
+    assert!(m.wants_full(full) && m.is_settling(full));
+    m.on(Event::Set(at(2.0)));
+    assert!(!m.wants_full(full), "a drag made it stale");
+    let a = m.on(Event::Leave);
+    let [(last, 2.0)] = fulls(&a)[..] else { panic!("{a:?}") };
+    assert!(m.wants_full(last) && !m.is_settling(last), "leaving: no view on screen");
+    m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
+    assert!(!m.wants_full(last), "another render opened");
 }

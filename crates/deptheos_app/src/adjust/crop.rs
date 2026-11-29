@@ -176,12 +176,15 @@ impl CropFrame {
     }
 
     /// `from` dragged by `handle` through `by` shown pixels, kept on the
-    /// picture, at least [`MIN_SIDE`], and of `aspect`'s shape.
+    /// picture, at least [`MIN_SIDE`] (or the picture's side), and of
+    /// `aspect`'s shape.
     pub fn drag(&self, from: Area, handle: Handle, by: (f64, f64), aspect: Aspect) -> Area {
         let whole = Area::whole(self.shown());
+        // `v` within `lo..=hi`, `lo` winning when they cross.
+        let within = |v: f64, lo: f64, hi: f64| v.min(hi).max(lo);
         if handle == Handle::Inside {
-            let dx = by.0.clamp(whole.left - from.left, whole.right - from.right);
-            let dy = by.1.clamp(whole.top - from.top, whole.bottom - from.bottom);
+            let dx = within(by.0, whole.left - from.left, whole.right - from.right);
+            let dy = within(by.1, whole.top - from.top, whole.bottom - from.bottom);
             return Area {
                 left: from.left + dx,
                 top: from.top + dy,
@@ -189,19 +192,27 @@ impl CropFrame {
                 bottom: from.bottom + dy,
             };
         }
+        let (min_w, min_h) = (MIN_SIDE.min(whole.width()), MIN_SIDE.min(whole.height()));
         let [l, t, r, b] = handle.edges();
         let mut a = from;
         if l {
-            a.left = (from.left + by.0).clamp(whole.left, from.right - MIN_SIDE);
+            a.left = within(from.left + by.0, whole.left, from.right - min_w);
         }
         if r {
-            a.right = (from.right + by.0).clamp(from.left + MIN_SIDE, whole.right);
+            a.right = within(from.right + by.0, from.left + min_w, whole.right).min(whole.right);
         }
         if t {
-            a.top = (from.top + by.1).clamp(whole.top, from.bottom - MIN_SIDE);
+            a.top = within(from.top + by.1, whole.top, from.bottom - min_h);
         }
         if b {
-            a.bottom = (from.bottom + by.1).clamp(from.top + MIN_SIDE, whole.bottom);
+            a.bottom = within(from.bottom + by.1, from.top + min_h, whole.bottom).min(whole.bottom);
+        }
+        // A side already under the minimum grows away from the edge dragged.
+        if l || r {
+            (a.left, a.right) = widened(a.left, a.right, min_w, (whole.left, whole.right), !l);
+        }
+        if t || b {
+            (a.top, a.bottom) = widened(a.top, a.bottom, min_h, (whole.top, whole.bottom), !t);
         }
         let Some(ratio) = aspect.ratio(self.shown()) else { return a };
         // The edge dragged leads; the other side follows, anchored at the
@@ -239,8 +250,13 @@ impl CropFrame {
             (false, true) => whole.bottom - ay,
             _ => 2.0 * (ay - whole.top).min(whole.bottom - ay),
         };
-        let fit = (room_w / w).min(room_h / h).min(1.0);
-        let (w, h) = (w * fit, h * fit);
+        // Shrunk to the room, but no smaller than the minimum and no larger
+        // than the picture; the anchor gives way when the room is short.
+        let (w, h) = (w.max(f64::MIN_POSITIVE), h.max(f64::MIN_POSITIVE));
+        let least = (min_w / w).max(min_h / h);
+        let most = (whole.width() / w).min(whole.height() / h);
+        let scale = (room_w / w).min(room_h / h).min(1.0).max(least).min(most);
+        let (w, h) = (w * scale, h * scale);
         let (left, right) = match (l, r) {
             (true, false) => (ax - w, ax),
             (false, true) => (ax, ax + w),
@@ -251,7 +267,9 @@ impl CropFrame {
             (false, true) => (ay, ay + h),
             _ => (ay - h / 2.0, ay + h / 2.0),
         };
-        Area { left, top, right, bottom }
+        let dx = within(0.0, whole.left - left, whole.right - right);
+        let dy = within(0.0, whole.top - top, whole.bottom - bottom);
+        Area { left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy }
     }
 
     /// The largest area of `aspect`'s shape inside `area`, centered on it:
@@ -281,6 +299,20 @@ impl CropFrame {
             crop: (!whole && crop.width > 0 && crop.height > 0).then_some(crop),
             ..self.reframe
         }
+    }
+}
+
+/// The span `lo..hi` grown to at least `min` inside `bounds` (at least
+/// `min` long): from `lo` when `keep_lo`, else from `hi`.
+fn widened(lo: f64, hi: f64, min: f64, bounds: (f64, f64), keep_lo: bool) -> (f64, f64) {
+    if hi - lo >= min {
+        (lo, hi)
+    } else if keep_lo {
+        let lo = lo.min(bounds.1 - min);
+        (lo, lo + min)
+    } else {
+        let hi = hi.max(bounds.0 + min);
+        (hi - min, hi)
     }
 }
 
@@ -351,6 +383,84 @@ mod tests {
                     assert!(d.left >= -1e-9 && d.top >= -1e-9, "{d:?}");
                     assert!(d.right <= 400.0 + 1e-9 && d.bottom <= 300.0 + 1e-9, "{d:?}");
                 }
+            }
+        }
+    }
+
+    /// Asserts `d` lies on `frame`'s picture with each side at least
+    /// [`MIN_SIDE`] or the picture's side, unless its shape spans the
+    /// picture one way.
+    fn on_picture_and_not_too_small(frame: &CropFrame, d: Area, case: &str) {
+        let shown = frame.shown();
+        let (w, h) = (f64::from(shown.width), f64::from(shown.height));
+        let eps = 1e-6;
+        assert!(d.left >= -eps && d.top >= -eps, "{case}: {d:?}");
+        assert!(d.right <= w + eps && d.bottom <= h + eps, "{case}: {d:?}");
+        let big_enough = d.width() >= MIN_SIDE.min(w) - eps && d.height() >= MIN_SIDE.min(h) - eps;
+        let spans = (d.width() - w).abs() < eps || (d.height() - h).abs() < eps;
+        assert!(big_enough || spans, "{case}: {d:?}");
+    }
+
+    const HANDLES: [Handle; 9] = [
+        Handle::TopLeft,
+        Handle::Top,
+        Handle::TopRight,
+        Handle::Right,
+        Handle::BottomRight,
+        Handle::Bottom,
+        Handle::BottomLeft,
+        Handle::Left,
+        Handle::Inside,
+    ];
+
+    const ASPECTS: [Aspect; 5] = [
+        Aspect::Free,
+        Aspect::Original,
+        Aspect::Ratio(1, 1),
+        Aspect::Ratio(16, 9),
+        Aspect::Ratio(9, 16),
+    ];
+
+    const DRAGS: [(f64, f64); 6] =
+        [(0.0, 0.0), (3.0, -2.0), (-900.0, 900.0), (900.0, 900.0), (-900.0, -900.0), (900.0, -5.0)];
+
+    #[test]
+    fn a_picture_under_the_minimum_takes_any_drag() {
+        for picture in [Size { width: 4, height: 4 }, Size { width: 4, height: 300 }] {
+            let frame = CropFrame::of(picture, Reframe::NONE);
+            for aspect in ASPECTS {
+                let start = frame.shaped(frame.area(), aspect);
+                for handle in HANDLES {
+                    for by in DRAGS {
+                        let d = frame.drag(start, handle, by, aspect);
+                        let case = format!("{picture:?} {aspect:?} {handle:?} {by:?}");
+                        on_picture_and_not_too_small(&frame, d, &case);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shaped_crop_at_its_smallest_keeps_the_minimum() {
+        let frame = CropFrame::of(PICTURE, Reframe::NONE);
+        let wide = Aspect::Ratio(16, 9);
+        let start = frame.shaped(frame.area(), wide);
+        // A corner dragged as far in as it goes.
+        let smallest = frame.drag(start, Handle::BottomRight, (-900.0, -900.0), wide);
+        on_picture_and_not_too_small(&frame, smallest, "corner in");
+        // Moved to the top edge, its top dragged either way.
+        let at_top = frame.drag(smallest, Handle::Inside, (0.0, -900.0), wide);
+        for by in DRAGS {
+            let d = frame.drag(at_top, Handle::Top, by, wide);
+            on_picture_and_not_too_small(&frame, d, &format!("top {by:?}"));
+        }
+        // A crop already under the minimum, at the picture's corner.
+        let thin = Area { left: 0.0, top: 0.0, right: 16.0, bottom: 9.0 };
+        for handle in &HANDLES[..8] {
+            for by in DRAGS {
+                let d = frame.drag(thin, *handle, by, wide);
+                on_picture_and_not_too_small(&frame, d, &format!("thin {handle:?} {by:?}"));
             }
         }
     }

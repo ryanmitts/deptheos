@@ -55,7 +55,7 @@ pub enum LiveStep {
 pub trait LiveStackObserver: Send + Sync {
     /// After each change of step, and each frame taken in.
     fn step(&self, step: LiveStep);
-    /// The stack so far, at the stack's `preview_side`.
+    /// The stack so far, at the stack's `preview_side`; never without one.
     fn preview(&self, image: DisplayImage);
 }
 
@@ -64,7 +64,8 @@ impl Engine {
     /// Stack the frames `feed` brings as they are shot, with Pyramid, in
     /// the order shot, on a stack thread of its own; returns once the feed
     /// has finished and its last frame is in, or `request` is canceled.
-    /// `most_frames` is the most the burst can bring.
+    /// `most_frames` is the most the burst can bring. Without a
+    /// `preview_side` the stack so far isn't made.
     #[allow(clippy::too_many_arguments)]
     pub async fn live_stack(
         &self,
@@ -72,7 +73,7 @@ impl Engine {
         most_frames: u32,
         settings: StackSettings,
         alignment: AlignmentPreferences,
-        preview_side: u32,
+        preview_side: Option<u32>,
         request: Arc<Request>,
         observer: Arc<dyn LiveStackObserver>,
     ) -> Result<Arc<StackResult>> {
@@ -81,7 +82,7 @@ impl Engine {
         let engine = self.engine.clone();
         let feed = feed.feed.clone();
         on_thread(self.engine.words(), "stack", &request, move |cancel| {
-            let side = preview_side.max(64);
+            let side = preview_side.map(|side| side.max(64));
             let presented = engine
                 .live_stack(
                     &feed,
@@ -93,7 +94,7 @@ impl Engine {
                     cancel,
                     |step| observer.step(step),
                     |picture| {
-                        if let Some(image) = level_image(&picture, side) {
+                        if let Some(image) = side.and_then(|side| level_image(&picture, side)) {
                             observer.preview(image);
                         }
                     },

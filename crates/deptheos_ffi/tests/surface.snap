@@ -455,7 +455,7 @@ method Engine.keep_working(working: WorkingInfo) throws EngineError
 method Engine.list_failures(request: Arc<Request>) async -> Vec<FailureInfo> throws EngineError
 method Engine.list_renders(request: Arc<Request>) async -> Vec<RenderInfo> throws EngineError
 method Engine.list_unstacked(request: Arc<Request>) async -> Vec<UnstackedInfo> throws EngineError
-method Engine.live_stack(feed: Arc<LiveFeed>, most_frames: u32, settings: StackSettings, alignment: AlignmentPreferences, preview_side: u32, request: Arc<Request>, observer: Arc<LiveStackObserver>) async -> Arc<StackResult> throws EngineError
+method Engine.live_stack(feed: Arc<LiveFeed>, most_frames: u32, settings: StackSettings, alignment: AlignmentPreferences, preview_side: Option<u32>, request: Arc<Request>, observer: Arc<LiveStackObserver>) async -> Arc<StackResult> throws EngineError
 method Engine.load_render(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
 method Engine.load_render_pixels(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
 method Engine.locate(old: PathBuf, new: PathBuf, bookmark: Option<Vec<u8>>) async -> LocatedInfo throws EngineError

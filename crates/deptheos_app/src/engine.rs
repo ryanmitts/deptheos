@@ -500,7 +500,8 @@ impl Engine {
     /// thread, until the feed ends: a pyramid stack of at most `most`
     /// frames, never reversed (`StackingSession::run_live`). `on_preview`
     /// gets the stack so far after each frame, `preview_side` on its long
-    /// side, read back on its own thread as [`Self::stack`]'s live map is.
+    /// side (none without one), read back on its own thread as
+    /// [`Self::stack`]'s live map is.
     #[allow(clippy::too_many_arguments)]
     pub fn live_stack(
         &self,
@@ -509,7 +510,7 @@ impl Engine {
         config: StackerConfig,
         options: SessionOptions,
         adjustments: &Adjustments,
-        preview_side: u32,
+        preview_side: Option<u32>,
         cancel: &deptheos_core::Cancel,
         mut on_step: impl FnMut(LiveStep),
         on_preview: impl Fn(PresentedImage) + Sync,

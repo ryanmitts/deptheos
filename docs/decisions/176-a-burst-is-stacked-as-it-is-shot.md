@@ -29,7 +29,7 @@ A stack run reads its whole list first: it plans memory and read-ahead from it, 
 
 - **From the pyramid's coarse levels.** After each frame the stacker collapses only down to the finest level no longer than the preview's side (`PyramidStacker::collapse_small`), finished and drawn in the reference's color, and read back on its own thread, the newest replacing one not yet read.
 - **An inset on the viewfinder.** The camera shows the stack so far in a corner of the picture with a count of the frames stacked; a tap swaps it with the camera's picture. It is a photo, so it is never mirrored.
-- **Chosen before the burst.** Stack Preview While Shooting sets where the stack so far shows (small in the corner, large with the viewfinder in the corner, or off), so nothing need be touched while shooting.
+- **Chosen before the burst.** Stack Preview While Shooting sets where the stack so far shows (small in the corner, large with the viewfinder in the corner, or off, when it isn't made), so nothing need be touched while shooting.
 
 ### The bridge
 

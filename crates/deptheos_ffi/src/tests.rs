@@ -1742,7 +1742,7 @@ fn a_live_stack_takes_its_feed_and_is_awaited() {
     }
     feed.finish();
     let stacking =
-        engine.live_stack(feed, 120, stack_settings(), alignment, 64, req(), heard.clone());
+        engine.live_stack(feed, 120, stack_settings(), alignment, Some(64), req(), heard.clone());
     let result = now(stacking).unwrap();
     assert_eq!(result.frames(), paths);
     let steps = heard.steps.lock().unwrap().clone();
@@ -1751,13 +1751,24 @@ fn a_live_stack_takes_its_feed_and_is_awaited() {
     assert!(steps.contains(&LiveStep::Taking { taken: 3, left_out: 0, waiting: 0 }));
     assert!(heard.previews.load(std::sync::atomic::Ordering::Relaxed) >= 1);
 
+    // Without a side, the same stack and no preview.
+    let (feed, unseen) = (LiveFeed::new(), Arc::new(LiveHeard::default()));
+    for path in &paths {
+        feed.push(path.clone());
+    }
+    feed.finish();
+    let stacking =
+        engine.live_stack(feed, 120, stack_settings(), alignment, None, req(), unseen.clone());
+    assert_eq!(now(stacking).unwrap().frames(), paths);
+    assert_eq!(unseen.previews.load(std::sync::atomic::Ordering::Relaxed), 0);
+
     let request = req();
     let waiting = engine.live_stack(
         LiveFeed::new(),
         120,
         stack_settings(),
         alignment,
-        64,
+        Some(64),
         request.clone(),
         Arc::new(LiveHeard::default()),
     );

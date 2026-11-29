@@ -158,12 +158,12 @@ impl StackingSession {
     /// frames, as [`Self::run`] makes of the same frames when it doesn't
     /// reverse. After each stacked frame `on_preview` gets the stack so
     /// far, `preview_side` at most on its long side, in the reference's
-    /// color. A frame that can't be read or aligned is left out, checked
+    /// color; none without a side. A frame that can't be read or aligned is left out, checked
     /// against [`left_out_limit`] at the end.
     pub(crate) fn run_live(
         mut self,
         most: u32,
-        preview_side: u32,
+        preview_side: Option<u32>,
         feed: &Arc<LiveFeed>,
         on_step: &mut dyn FnMut(LiveStep),
         on_preview: &mut dyn FnMut(wgpu::Texture, Color<'_>),
@@ -285,11 +285,13 @@ impl StackingSession {
                             Color::Standard(reference.as_ref().and_then(|r| r.profile.as_ref()))
                         }
                     };
-                    match stacker.collapse_small(preview_side) {
-                        Ok(small) => on_preview(small, color),
-                        Err(e) => tracing::debug!("no preview of the stack so far: {e}"),
+                    if let Some(side) = preview_side {
+                        match stacker.collapse_small(side) {
+                            Ok(small) => on_preview(small, color),
+                            Err(e) => tracing::debug!("no preview of the stack so far: {e}"),
+                        }
+                        self.gpu_check()?;
                     }
-                    self.gpu_check()?;
                 }
             }
             taken += 1;
@@ -390,7 +392,7 @@ mod tests {
                 config,
                 options,
                 &neutral,
-                64,
+                Some(64),
                 &cancel,
                 |step| steps.push(step),
                 |_| {
@@ -428,7 +430,7 @@ mod tests {
         let (options, neutral) = (SessionOptions::default(), Adjustments::NEUTRAL);
         let live = |feed: &Arc<LiveFeed>, cancel: &Cancel| {
             engine
-                .live_stack(feed, 8, config, options, &neutral, 64, cancel, |_| {}, |_| {})
+                .live_stack(feed, 8, config, options, &neutral, Some(64), cancel, |_| {}, |_| {})
                 .map(|_| ())
         };
         let feed = LiveFeed::new();

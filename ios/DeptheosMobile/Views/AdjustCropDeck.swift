@@ -1,9 +1,10 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// Adjust's Crop tool: the crop's shape, turn, flip and reset; the crop
-/// itself is dragged on the photo. Each change is one undoable step, the
-/// engine's (`reframeTurned`, `reframeFlipped`, `CropFrame`).
+/// Adjust's Crop tool: the crop's shape, angle, turn, flip and reset; the
+/// crop itself is dragged on the photo, and a drag outside it turns the
+/// photo too. Each change is one undoable step, the engine's
+/// (`reframeTurned`, `reframeFlipped`, `CropFrame`).
 struct AdjustCropDeck: View {
     @Environment(AppModel.self) private var model
     @Binding var aspect: CropAspect
@@ -44,6 +45,9 @@ struct AdjustCropDeck: View {
                 }
             }
             .scrollIndicators(.hidden)
+            if let angle = adjust.panel?.angle, let value = adjust.value {
+                AdjustSliderRow(control: .angle(angle), value: value)
+            }
             HStack(spacing: 8) {
                 button(
                     LocalizedStringResource("Turn Left", comment: "Adjust's Crop tool: a quarter turn counterclockwise."),
@@ -65,7 +69,7 @@ struct AdjustCropDeck: View {
                 ) { change(reframe, to: reframeFlipped(reframe: reframe, vertical: true)) }
                 guideMenu
                 Spacer(minLength: 0)
-                Button(LocalizedStringResource("Reset Crop", comment: "Adjust's Crop tool: the whole photo, unturned and unflipped.")) {
+                Button(LocalizedStringResource("Reset Crop", comment: "Adjust's Crop tool: the whole photo, unstraightened, unturned and unflipped.")) {
                     aspect = .original
                     change(reframe, to: whole)
                 }

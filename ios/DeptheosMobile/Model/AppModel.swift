@@ -194,6 +194,9 @@ final class AppModel {
     /// `fitViewPictures`; dropped by `setView` when the view lines up
     /// something else.
     var alignedLoad = CompareLoad.none
+    /// The result unstraightened, while a straightened one is compared.
+    /// Changed only by `setLevelLoad`, as `fitLevelResult` says.
+    var levelLoad = Latest<LevelRequest, LevelResult>.none
     /// The depth map's lit picture. Changed only by `setLitMap` and the
     /// picture fitting; put out by `setView` when the map is left.
     var litMap = MapLighting.whole
@@ -317,6 +320,7 @@ final class AppModel {
     /// What the view lines up with the result, one load at a time
     /// (`CompareRequest`).
     @ObservationIgnored let alignedLoads = LatestLoad(name: "compare load")
+    @ObservationIgnored let levelLoads = LatestLoad(name: "level result")
     /// Every frame's preview, one at a time (`PreviewRequest`).
     @ObservationIgnored let previewLoads = LatestLoad(name: "preview")
     /// The frame selected at full size once it has settled, the newest
@@ -696,7 +700,7 @@ final class AppModel {
         stoppedLoads = []
         if !again.isEmpty { stateLog.debug("foreground: \(again.count) stopped loads asked again") }
         for ask in again { ask() }
-        for loads in [previewLoads, fullFrameLoads, alignedLoads, resultPictures, mapPictures] {
+        for loads in [previewLoads, fullFrameLoads, alignedLoads, levelLoads, resultPictures, mapPictures] {
             loads.askAgain()
         }
     }

@@ -381,7 +381,7 @@ extension AppModel {
         await show(stack, renderID: id, generation: generation, keepsView: { true })
         guard retouching, paint.renderID == id, let now = result, now.stack === stack else { return }
         let from = frame.map { now.stacked.contains($0) ? $0 : pathNow($0) }
-        paint.open(now.stack, renderID: id, frame: from, standIn: now.display, lease: now.lease)
+        paint.open(now.stack, renderID: id, frame: from, standIn: now.levelDisplay, lease: now.lease)
     }
 
     private func showFetching(_ current: UInt32, of total: UInt32, request: Request) {

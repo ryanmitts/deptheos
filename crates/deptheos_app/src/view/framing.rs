@@ -185,6 +185,13 @@ impl Framing {
         Area { left, top, right, bottom }
     }
 
+    /// The point of a picture held at angle `to` that shows what point `p`
+    /// of one held at angle `from` does. A frame, the depth map or a
+    /// compare is at 0.
+    pub fn same_point(&self, from: f64, to: f64, p: (f64, f64)) -> (f64, f64) {
+        self.held_at(to).to_drawn(self.held_at(from).to_stored(p))
+    }
+
     /// The stored point under the pin's crop's center, which stays in place
     /// as the angle moves; `None` where the picture isn't straightened.
     fn pivot(&self) -> Option<(f64, f64)> {
@@ -396,6 +403,22 @@ mod tests {
                 assert_eq!((part.left, part.top), (want.x.into(), want.y.into()), "{pane:?}");
                 let size = (part.right - part.left, part.bottom - part.top);
                 assert_eq!(size, (want.width.into(), want.height.into()), "{pane:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_is_the_same_on_pictures_of_two_angles() {
+        let reframe = Reframe { angle: 12.0, ..TURNED.oriented() };
+        let f = Framing::of(PICTURE, reframe, Pane::Result);
+        let level = Framing::of(PICTURE, TURNED.oriented(), Pane::Uncropped);
+        for p in [(3.0, 4.0), (15.5, 20.25)] {
+            let on = f.same_point(0.0, 12.0, p);
+            assert_eq!(f.same_point(0.0, 0.0, p), p);
+            for (a, b) in
+                [(f.same_point(12.0, 0.0, on), p), (f.held().to_stored(on), level.to_stored(p))]
+            {
+                assert!((a.0 - b.0).abs().max((a.1 - b.1).abs()) < 1e-9, "{a:?}, not {b:?}");
             }
         }
     }

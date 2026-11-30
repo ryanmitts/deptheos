@@ -71,6 +71,22 @@ enum DisplayPicture {
     }
 }
 
+/// How a display is laid out: its size in pixels and the angle it was drawn
+/// at (ADR-136), kept when its `Picture` is let go of.
+struct DisplayCanvas {
+    let size: CGSize
+    let angle: Double
+
+    init(size: CGSize, angle: Double = 0) {
+        (self.size, self.angle) = (size, angle)
+    }
+
+    init?(_ picture: Picture?) {
+        guard let picture, let size = PanePicture.size(of: picture) else { return nil }
+        self.init(size: size, angle: picture.angle())
+    }
+}
+
 /// A finished stack on screen. The engine lets go of its own display and
 /// map once these are made, so they are the only copies: the flat pictures
 /// show first and stand in, and the `Picture`s' tiles show the full size
@@ -85,8 +101,11 @@ struct ShownResult {
     /// The whole depth map, each frame in its `legend` color; `nil` when
     /// the render has none.
     let map: CGImage?
-    /// In pixels: what `display` and `map` are laid out at.
-    let fullSize: CGSize
+    /// What `display` is laid out at, and `plainDisplay`.
+    let canvas: DisplayCanvas
+    let plainCanvas: DisplayCanvas
+    /// In pixels: what `map` is laid out at, never straightened.
+    let mapSize: CGSize
     /// Held only while it can be on screen, let go of in the background
     /// (`AppModel.fitPictures`).
     var displayPicture: DisplayPicture
@@ -106,21 +125,28 @@ struct ShownResult {
     /// Its frames' scopes while shown: read to compare, paint and export.
     let lease: Lease
 
-    /// `size`: a picture turned since (Adjust), else the same.
-    func showing(_ display: CGImage?, picture: DisplayPicture, renderID: String, size: CGSize? = nil) -> ShownResult {
+    /// `canvas`: `display`'s own.
+    func showing(_ display: CGImage?, picture: DisplayPicture, renderID: String, canvas: DisplayCanvas) -> ShownResult {
         ShownResult(
             stack: stack, renderID: renderID, display: display, plainDisplay: plainDisplay,
-            map: map, fullSize: size ?? fullSize, displayPicture: picture, mapPicture: mapPicture,
+            map: map, canvas: canvas, plainCanvas: plainCanvas, mapSize: mapSize,
+            displayPicture: picture, mapPicture: mapPicture,
             legend: legend, leftOut: leftOut, stacked: stacked, contributions: contributions,
             lease: lease)
     }
 
     var displayPane: PanePicture? {
-        display.map { PanePicture($0, source: displayPicture.picture, size: fullSize) }
+        display.map {
+            PanePicture($0, source: displayPicture.picture, size: canvas.size, angle: canvas.angle)
+        }
     }
 
+    /// `display` where it isn't straightened, to stand in for the canvas
+    /// Retouch paints on.
+    var levelDisplay: CGImage? { canvas.angle == 0 ? display : nil }
+
     var mapPane: PanePicture? {
-        map.map { PanePicture($0, source: mapPicture, size: fullSize) }
+        map.map { PanePicture($0, source: mapPicture, size: mapSize) }
     }
 
     /// `colors` names every frame of the stack (`nil` for one left out),
@@ -143,23 +169,20 @@ struct PanePicture: Equatable {
     let base: CGImage
     let source: (any TileSource)?
     let size: CGSize
-    /// The part shown, in its pixels: a render's crop (ADR-171); `nil`
+    /// The angle it was drawn at, whatever the value's is now.
+    let angle: Double
+    /// Where it lies in a pane that shows the result straightened; `nil`
     /// shows the whole.
-    var window: CGRect?
-
-    /// Showing only `window` of it.
-    func windowed(_ window: CGRect?) -> PanePicture {
-        var windowed = self
-        windowed.window = window
-        return windowed
-    }
+    var layout: PaneLayout?
 
     init(_ base: CGImage) {
         self.init(base, source: nil, size: CGSize(width: base.width, height: base.height))
     }
 
     init(_ base: CGImage, picture: Picture?) {
-        self.init(base, source: picture, size: Self.size(of: picture) ?? CGSize(width: base.width, height: base.height))
+        self.init(
+            base, source: picture, size: Self.size(of: picture) ?? CGSize(width: base.width, height: base.height),
+            angle: picture?.angle() ?? 0)
     }
 
     /// In pixels.
@@ -170,18 +193,81 @@ struct PanePicture: Equatable {
         }
     }
 
-    init(_ base: CGImage, source: (any TileSource)?, size: CGSize) {
+    init(_ base: CGImage, source: (any TileSource)?, size: CGSize, angle: Double = 0) {
         self.base = base
         self.source = source
         self.size = size
+        self.angle = angle
     }
 
     /// By identity.
     static func == (a: PanePicture, b: PanePicture) -> Bool {
-        a.base === b.base && a.source === b.source && a.size == b.size && a.window == b.window
+        a.base === b.base && a.source === b.source && a.size == b.size && a.angle == b.angle
+            && a.layout == b.layout
     }
 }
 
+/// Where a picture of any angle lies in the result's pane or the crop tool:
+/// the engine says which part of it shows (`PaneFraming.partOf`, ADR-149).
+struct PaneLayout: Equatable {
+    let framing: PaneFraming
+    /// The crop tool's: the angle of the canvas laid out. `nil` in the
+    /// result's pane, which shows its part alone.
+    let canvas: Double?
+    /// In the picture's pixels, past its edges where its canvas is another
+    /// angle's.
+    let part: CGRect
+
+    init(_ framing: PaneFraming, canvas: Double?, of angle: Double) {
+        (self.framing, self.canvas) = (framing, canvas)
+        let part = framing.partOf(angle: angle, canvas: canvas ?? 0)
+        self.part = CGRect(
+            x: part.left, y: part.top, width: part.right - part.left, height: part.bottom - part.top)
+    }
+
+    /// What it says, not the framing that said it.
+    static func == (a: PaneLayout, b: PaneLayout) -> Bool {
+        a.canvas == b.canvas && a.part == b.part
+    }
+}
+
+extension PaneFraming {
+    /// Where the canvas of a picture drawn at `angle` lies on that at `held`.
+    func offset(of angle: Double, on held: Double) -> CGPoint {
+        let at = offsetOf(angle: angle, held: held)
+        return CGPoint(x: at.x, y: at.y)
+    }
+
+    /// The size of a picture drawn at `angle`.
+    func size(at angle: Double) -> CGSize {
+        let size = heldAt(angle: angle)
+        return CGSize(width: Int(size.x), height: Int(size.y))
+    }
+}
+
+/// The result neither straightened nor cropped, asked for a compare of
+/// `display`, which is straightened.
+struct LevelRequest: LoadRequest {
+    let ticket: Ticket
+    let display: CGImage
+}
+
+/// The result neither straightened nor cropped, with the paint and
+/// adjustments of `display`. Its picture is let go of in the background.
+struct LevelResult: LoadMade {
+    let request: Ticket
+    let display: CGImage
+    let base: CGImage
+    let picture: Picture?
+    let size: CGSize
+
+    var pane: PanePicture { PanePicture(base, source: picture, size: size) }
+
+    /// With its picture let go of.
+    var flat: LevelResult {
+        LevelResult(request: request, display: display, base: base, picture: nil, size: size)
+    }
+}
 
 
 /// What the viewer shows is the engine's `ViewState` (ADR-149), as on the

@@ -133,6 +133,10 @@ struct ExportSheet: View {
                             comment: "Export sheet: the note shown when DNG is the format.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    // Once its saved angle is read (`exportAdjusted`).
+                    if adjusted != nil, let note = result.exportAngleNote(format: format) {
+                        Text(verbatim: note).font(.footnote).foregroundStyle(.secondary)
+                    }
                     if resolved.offersSpaces {
                         Picker(
                             LocalizedStringResource(

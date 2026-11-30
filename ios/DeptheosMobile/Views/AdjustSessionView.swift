@@ -23,6 +23,8 @@ struct AdjustSessionView: View {
     @State private var eyedropping = false
     /// The crop's shape while dragging it, set as Crop opens.
     @State private var aspect = CropAspect.original
+    /// The reframe Crop opened on, which Esc puts back.
+    @State private var cropOpened: Reframe?
 
     private var adjust: AdjustModel { model.adjust }
     private var column: Bool { place != .under }
@@ -124,7 +126,8 @@ struct AdjustSessionView: View {
         .onChange(of: model.adjustView?.tool, initial: true) { _, tool in
             guard tool == .crop else { return }
             eyedropping = false
-            if let reframe = adjust.value?.reframe() { aspect = cropAspectOpening(reframe: reframe) }
+            cropOpened = adjust.value?.reframe()
+            if let cropOpened { aspect = cropAspectOpening(reframe: cropOpened) }
         }
     }
 
@@ -133,53 +136,59 @@ struct AdjustSessionView: View {
     @ViewBuilder
     private var photo: some View {
         let holding = model.adjustView?.before == true
-        if let picture = (holding ? adjust.before.map(model.windowed) : nil) ?? model.resultPicture {
+        if let picture = (holding ? adjust.before.map(model.laidOut) : nil) ?? model.resultPicture {
+            let overlay = holding ? nil : adjust.overlay(previewing: model.adjustView?.preview == true)
             ZoomableImage(
                 picture: picture, keepsFrame: true, fitRequest: model.fitRequest,
-                onImageTap: eyedropping ? { point in pickWhite(at: point, in: picture.size) } : nil,
-                adjustOverlay: holding ? nil : adjust.overlay(previewing: model.adjustView?.preview == true),
-                onView: { zoom, visible in adjust.viewChanged(zoom: zoom, visible: visible) },
-                crop: holding ? nil : cropTool(for: picture.size))
+                onImageTap: eyedropping ? { point in pickWhite(at: point, of: picture, under: overlay) } : nil,
+                adjustOverlay: overlay,
+                onView: { zoom, visible in
+                    adjust.viewChanged(zoom: zoom, visible: visible, angle: picture.angle)
+                },
+                crop: holding ? nil : cropTool(on: picture))
                 .accessibilityPhoto(.app(model.adjustTitle))
         }
     }
 
-    /// In the crop tool, on the uncropped picture it was drawn for.
     /// The eyedropper or Crop is up: Esc leaves it before Adjust.
     private var inTool: Bool { eyedropping || model.adjustView?.tool == .crop }
 
+    /// Esc: the eyedropper off, or Crop closed with the reframe it opened
+    /// on put back, as one change with any drag going on.
     private func leaveTool() {
         if eyedropping {
             eyedropping = false
         } else {
+            if let cropOpened { adjust.setReframe(cropOpened) }
+            adjust.commit()
             model.view(.tool(tool: .sliders))
         }
     }
 
-    private func cropTool(for size: CGSize) -> CropTool? {
-        guard model.adjustView?.tool == .crop, let result = model.result?.stack, let value = adjust.value else { return nil }
+    /// The crop tool, on a picture laid out for it (`AppModel.laidOut`).
+    private func cropTool(on picture: PanePicture) -> CropTool? {
+        guard model.adjustView?.tool == .crop, picture.layout?.canvas != nil,
+              let result = model.result?.stack, let value = adjust.value
+        else { return nil }
         let stored = result.storedSize
         let frame = CropFrame(width: stored.width, height: stored.height, reframe: value.reframe())
-        let shown = frame.area()
-        guard CGFloat(PaneFraming(width: stored.width, height: stored.height, reframe: value.reframe(), pane: .uncropped).size().x) == size.width
-        else { return nil }
         let guide = model.preferences.crop.guide
-        return CropTool(frame: frame, area: shown, aspect: aspect, guide: guide) { [adjust] reframe, ended in
-            adjust.setReframe(reframe)
-            if ended { adjust.commit() }
-        }
+        return CropTool(
+            frame: frame, area: frame.area(), aspect: aspect, guide: guide,
+            changed: { [adjust] in adjust.setReframe($0) }, ended: { [adjust] in adjust.commit() })
     }
 
-    /// The stored pixel under `point` (fractions of the uncropped picture
-    /// shown), on a picture drawn under the reframe it is mapped by.
-    private func pickWhite(at point: CGPoint, in size: CGSize) -> Bool {
-        guard let result = model.result?.stack, let value = adjust.value else { return false }
-        let stored = result.storedSize
-        let framing = PaneFraming(width: stored.width, height: stored.height, reframe: value.reframe(), pane: .uncropped)
-        let drawn = framing.size()
-        guard CGFloat(drawn.x) == size.width, CGFloat(drawn.y) == size.height else { return false }
-        let shown = PicturePoint(x: Double(point.x * size.width), y: Double(point.y * size.height))
-        guard let pixel = framing.storedPixel(p: shown) else { return false }
+    /// The stored pixel seen at `point` (fractions of `picture`): the
+    /// preview's where one covers it, which can be of another angle.
+    private func pickWhite(at point: CGPoint, of picture: PanePicture, under overlay: AdjustOverlay?) -> Bool {
+        guard let framing = picture.layout?.framing else { return false }
+        var (angle, p) = (picture.angle, CGPoint(x: point.x * picture.size.width, y: point.y * picture.size.height))
+        if let overlay, overlay.shows == .preview {
+            let at = framing.offset(of: overlay.angle, on: picture.angle)
+            let over = CGPoint(x: p.x - at.x, y: p.y - at.y)
+            if overlay.covers.contains(over) { (angle, p) = (overlay.angle, over) }
+        }
+        guard let pixel = framing.storedPixelOn(angle: angle, p: PicturePoint(x: p.x, y: p.y)) else { return false }
         adjust.eyedrop(at: pixel)
         eyedropping = false
         return true
@@ -333,7 +342,7 @@ struct AdjustDeck: View {
                             Text(info.label).font(.headline)
                             VStack(spacing: 6) {
                                 ForEach(info.sliders, id: \.slider) { slider in
-                                    AdjustSliderRow(info: slider, value: value)
+                                    AdjustSliderRow(control: .slider(slider), value: value)
                                 }
                             }
                             if info.group == .whiteBalance {
@@ -454,7 +463,7 @@ private struct AdjustCompactDrawer: View {
         let rows = VStack(spacing: 0) {
             ForEach(info.sliders, id: \.slider) { each in
                 let active = draggingSlider == each.slider
-                AdjustSliderRow(info: each, value: value) { editing in
+                AdjustSliderRow(control: .slider(each), value: value) { editing in
                     withAnimation(.easeInOut(duration: editing ? 0.14 : 0.18)) {
                         if editing {
                             draggingSlider = each.slider
@@ -523,7 +532,8 @@ private struct AdjustCompactDock: View {
                             }
                         }
                         let reframe = value.reframe()
-                        let cropEdited = reframe.crop != nil || reframe.flip != .none || reframe.turn != .none
+                        let cropEdited = reframe.angle != 0 || reframe.crop != nil || reframe.flip != .none
+                            || reframe.turn != .none
                         let cropSelected = tool == .crop
                         tabButton(
                             label: Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")),
@@ -660,14 +670,15 @@ private final class TypedValue {
     init(renderID: String) { self.renderID = renderID }
 }
 
-/// One slider: its label, its value as the engine words it, and the track
+/// One slider or the crop tool's angle: its label, its value as the engine
+/// words it, and the track
 /// in the engine's positions (the kelvin track's bend is its). A change
 /// goes on until let go, then commits; a double tap on the label resets
 /// it, and a tap on the value types one. VoiceOver reads the value, steps
 /// it and types it.
 struct AdjustSliderRow: View {
     @Environment(AppModel.self) private var model
-    let info: AdjustSliderInfo
+    let control: AdjustControl
     let value: AdjustValue
     var onEditingChanged: ((Bool) -> Void)? = nil
     /// The finger's place while dragging, so the thumb doesn't wait on the
@@ -684,25 +695,26 @@ struct AdjustSliderRow: View {
     }
 
     var body: some View {
-        let current = value.get(slider: info.slider)
+        let current = control.current(in: value)
+        let text = control.text(in: value)
         // The fill runs from here to the thumb.
-        let neutral: Double? = value.position(slider: info.slider, value: info.defaultValue)
+        let neutral: Double? = control.position(of: control.neutral, in: value)
         let position = Binding<Double>(
-            get: { dragging ?? value.position(slider: info.slider, value: current) },
+            get: { dragging ?? control.position(of: current, in: value) },
             set: { p in
                 dragging = p
-                adjust.set(info.slider, to: value.valueAt(slider: info.slider, p: p))
+                adjust.set(control, to: control.number(at: p, in: value))
             })
         VStack(spacing: 2) {
             HStack {
-                Text(info.label)
+                Text(control.label)
                     .font(.subheadline)
-                    .onTapGesture(count: 2) { adjust.reset(info.slider) }
+                    .onTapGesture(count: 2) { adjust.reset(control) }
                 Spacer()
                 Button(action: startTyping) {
-                    Text(value.text(slider: info.slider))
+                    Text(text)
                         .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(value.isDefault(slider: info.slider) ? .secondary : .primary)
+                        .foregroundStyle(control.isDefault(in: value) ? .secondary : .primary)
                         // A finger's room, the row as tall as its text.
                         .padding(.vertical, 12)
                         .padding(.leading, 24)
@@ -715,7 +727,7 @@ struct AdjustSliderRow: View {
                 value: position,
                 in: 0...1,
                 neutralValue: neutral,
-                label: { Text(info.label) },
+                label: { Text(control.label) },
                 onEditingChanged: { editing in
                     onEditingChanged?(editing)
                     if !editing {
@@ -726,36 +738,36 @@ struct AdjustSliderRow: View {
             .accessibilityHidden(true)
         }
         // Dimmed while moving it changes nothing.
-        .opacity(value.isInert(slider: info.slider) ? 0.5 : 1)
-        .help(info.help)
+        .opacity(control.isInert(in: value) ? 0.5 : 1)
+        .help(control.help)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(info.label))
-        .accessibilityValue(Text(value.text(slider: info.slider)))
-        .accessibilityHint(Text(info.help))
+        .accessibilityLabel(Text(control.label))
+        .accessibilityValue(Text(text))
+        .accessibilityHint(Text(control.help))
         .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? info.step : -info.step
-            let next = min(max(current + step, info.min), info.max)
-            adjust.set(info.slider, to: next)
+            let step = direction == .increment ? control.step : -control.step
+            let next = min(max(current + step, control.range.lowerBound), control.range.upperBound)
+            adjust.set(control, to: next)
             adjust.commit()
         }
         .accessibilityAction(named: LocalizedStringResource("Reset", comment: "VoiceOver action on an Adjust slider: back to its start.")) {
-            adjust.reset(info.slider)
+            adjust.reset(control)
         }
         .accessibilityAction(named: LocalizedStringResource("Type Value", comment: "VoiceOver action on an Adjust slider: types its value.")) {
             startTyping()
         }
-        .accessibilityIdentifier("adjust-slider-\(String(describing: info.slider))")
+        .accessibilityIdentifier(control.identifier)
         .alert(
-            Text(info.label),
+            Text(control.label),
             isPresented: Binding(get: { typing != nil }, set: { if !$0 { typing = nil } }),
             presenting: typing
         ) { typed in
             // Empty, the value shown behind it. The decimal pad has no minus.
-            TextField(value.text(slider: info.slider), text: Bindable(typed).text)
+            TextField(text, text: Bindable(typed).text)
                 .keyboardType(.numbersAndPunctuation)
                 .autocorrectionDisabled()
             Button(LocalizedStringResource("Set", comment: "Adjust: in the alert that types a slider's value, sets it.")) {
-                adjust.type(typed.text, for: info.slider, on: typed.renderID)
+                adjust.type(typed.text, for: control, on: typed.renderID)
             }
             Button(
                 LocalizedStringResource("Cancel", comment: "Adjust: in the alert that types a slider's value, closes it, and nothing changes."),

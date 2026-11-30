@@ -393,11 +393,13 @@ extension AppModel {
             }
             return
         }
+        // Turned as handed over.
+        let canvas = DisplayCanvas(plainPicture)
+            ?? DisplayCanvas(size: CGSize(width: Int(stack.width()), height: Int(stack.height())))
         setResult(ShownResult(
             stack: stack, renderID: renderID, display: display, plainDisplay: display, map: map,
-            // Turned as handed over.
-            fullSize: PanePicture.size(of: plainPicture)
-                ?? CGSize(width: Int(stack.width()), height: Int(stack.height())),
+            canvas: canvas, plainCanvas: canvas,
+            mapSize: PanePicture.size(of: mapPicture) ?? canvas.size,
             displayPicture: DisplayPicture(plainPicture), mapPicture: mapPicture,
             legend: ShownResult.legend(colors, frames: frames), leftOut: leftOut, stacked: Set(frames),
             contributions: contributions, lease: lease))

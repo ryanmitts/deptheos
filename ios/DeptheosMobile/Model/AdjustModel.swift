@@ -17,8 +17,110 @@ struct AdjustOverlay {
 
     let shows: Shows
     let image: CGImage
-    /// In the shown picture's pixels: turned and flipped, uncropped.
+    /// In the pixels of the canvas it was drawn on: turned and flipped,
+    /// uncropped.
     let covers: CGRect
+    /// That canvas's angle, whatever the value's is now.
+    let angle: Double
+}
+
+/// What one row of sliders changes: a slider, or the crop tool's angle,
+/// which no Copy, Paste or Reset All takes.
+enum AdjustControl {
+    case slider(AdjustSliderInfo)
+    case angle(AdjustAngleInfo)
+
+    var label: String {
+        switch self {
+        case .slider(let info): info.label
+        case .angle(let info): info.label
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .slider(let info): info.help
+        case .angle(let info): info.help
+        }
+    }
+
+    var range: ClosedRange<Double> {
+        switch self {
+        case .slider(let info): info.min...info.max
+        case .angle(let info): info.min...info.max
+        }
+    }
+
+    var step: Double {
+        switch self {
+        case .slider(let info): info.step
+        case .angle(let info): info.step
+        }
+    }
+
+    var neutral: Double {
+        switch self {
+        case .slider(let info): info.defaultValue
+        case .angle: 0
+        }
+    }
+
+    var identifier: String {
+        switch self {
+        case .slider(let info): "adjust-slider-\(String(describing: info.slider))"
+        case .angle: "adjust-slider-angle"
+        }
+    }
+
+    func current(in value: AdjustValue) -> Double {
+        switch self {
+        case .slider(let info): value.get(slider: info.slider)
+        case .angle: value.angle()
+        }
+    }
+
+    func text(in value: AdjustValue) -> String {
+        switch self {
+        case .slider(let info): value.text(slider: info.slider)
+        case .angle: value.angleText(value: value.angle())
+        }
+    }
+
+    /// `number`'s place on the track, 0 to 1.
+    func position(of number: Double, in value: AdjustValue) -> Double {
+        switch self {
+        case .slider(let info): value.position(slider: info.slider, value: number)
+        case .angle: adjustAnglePosition(value: number)
+        }
+    }
+
+    func number(at position: Double, in value: AdjustValue) -> Double {
+        switch self {
+        case .slider(let info): value.valueAt(slider: info.slider, p: position)
+        case .angle: adjustAngleAt(p: position)
+        }
+    }
+
+    func parse(_ text: String, in value: AdjustValue) -> Double? {
+        switch self {
+        case .slider(let info): value.parse(slider: info.slider, text: text)
+        case .angle: adjustAngleParse(text: text)
+        }
+    }
+
+    func isDefault(in value: AdjustValue) -> Bool {
+        switch self {
+        case .slider(let info): value.isDefault(slider: info.slider)
+        case .angle: value.angle() == 0
+        }
+    }
+
+    func isInert(in value: AdjustValue) -> Bool {
+        switch self {
+        case .slider(let info): value.isInert(slider: info.slider)
+        case .angle: false
+        }
+    }
 }
 
 /// Before, asked under a turn and flip.
@@ -72,7 +174,7 @@ final class AdjustModel {
     @ObservationIgnored private var session: AdjustSession?
     @ObservationIgnored private let beforeLoad = LatestLoad(name: "adjust before")
     /// The last view told, so a scroll that moves nothing tells nothing.
-    @ObservationIgnored private var toldView: (zoom: Float, visible: PictureRegion)?
+    @ObservationIgnored private var toldView: (zoom: Float, visible: PictureRegion, angle: Double)?
     /// Renders whose thumbnail rewrite hasn't landed: asked again once
     /// back in front (a rewrite in the background is refused).
     @ObservationIgnored private var unrewritten: Set<String> = []
@@ -220,18 +322,32 @@ final class AdjustModel {
 
     func set(_ slider: Slider, to value: Double) { session?.setSlider(slider: slider, value: value) }
     func setReframe(_ reframe: Reframe) { session?.setReframe(reframe: reframe) }
-    /// `text` typed as `slider`'s value on render `id`, as one change.
+    func set(_ control: AdjustControl, to number: Double) {
+        switch control {
+        case .slider(let info): set(info.slider, to: number)
+        // From the crop as the change began, the engine's.
+        case .angle: session?.straighten(angle: number)
+        }
+    }
+    /// `text` typed as `control`'s value on render `id`, as one change.
     /// Nothing changes if it isn't a number or another render is open.
-    func type(_ text: String, for slider: Slider, on id: String) {
-        guard renderID == id, let typed = value?.parse(slider: slider, text: text) else { return }
-        set(slider, to: typed)
+    func type(_ text: String, for control: AdjustControl, on id: String) {
+        guard renderID == id, let value, let typed = control.parse(text, in: value) else { return }
+        set(control, to: typed)
         commit()
     }
     /// The change ends: written and undoable if the value moved.
     func commit() { session?.commit() }
     func undo() { session?.undo() }
     func redo() { session?.redo() }
-    func reset(_ slider: Slider) { session?.reset(slider: slider) }
+    func reset(_ control: AdjustControl) {
+        switch control {
+        case .slider(let info): session?.reset(slider: info.slider)
+        case .angle:
+            set(control, to: control.neutral)
+            commit()
+        }
+    }
     func resetAll() { session?.resetAll() }
     func paste(_ copied: AdjustValue) { session?.paste(copied: copied) }
     func retry() { session?.retry() }
@@ -244,20 +360,23 @@ final class AdjustModel {
     }
 
     /// The viewer's zoom (screen pixels per shown pixel) over `visible`, in
-    /// the shown picture's pixels, told in stored pixels.
-    func viewChanged(zoom: CGFloat, visible: CGRect) {
-        guard let session, let open = adjusting, let value = open.status?.value else { return }
+    /// the pixels of the shown picture, drawn at `angle`.
+    func viewChanged(zoom: CGFloat, visible: CGRect, angle: Double) {
+        guard let session, let open = adjusting, let status = open.status else { return }
         let size = open.result.storedSize
-        let framing = PaneFraming(width: size.width, height: size.height, reframe: value.reframe(), pane: .crop)
+        let framing = PaneFraming(
+            width: size.width, height: size.height, reframe: status.value.reframe(), pane: .crop)
         guard
             let region = framing.visibleOn(
-                angle: 0, from: PicturePoint(x: Double(visible.minX), y: Double(visible.minY)),
+                angle: angle, from: PicturePoint(x: Double(visible.minX), y: Double(visible.minY)),
                 to: PicturePoint(x: Double(visible.maxX), y: Double(visible.maxY)))
         else { return }
-        let told = (zoom: Float(zoom), visible: region)
-        if let last = toldView, last.visible == region, abs(last.zoom - told.zoom) < 0.001 { return }
+        let told = (zoom: Float(zoom), visible: region, angle: angle)
+        if let last = toldView, last.visible == region, last.angle == angle, abs(last.zoom - told.zoom) < 0.001 {
+            return
+        }
         toldView = told
-        session.view(zoom: told.zoom, visible: region, angle: 0)
+        session.view(zoom: told.zoom, visible: region, angle: angle)
     }
 
     /// Before held up: drawn as Adjust opens and on each turn or flip.
@@ -392,7 +511,7 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
         guard let image = preview.makeCGImage(clear: shows == .marks) else { return nil }
         let c = preview.covers()
         let covers = CGRect(x: Int(c.x), y: Int(c.y), width: Int(c.width), height: Int(c.height))
-        return AdjustOverlay(shows: shows, image: image, covers: covers)
+        return AdjustOverlay(shows: shows, image: image, covers: covers, angle: preview.angle())
     }
 
     func settled(

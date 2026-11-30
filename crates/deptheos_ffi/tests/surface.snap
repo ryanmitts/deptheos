@@ -340,6 +340,7 @@ enum WorkMode::Viewing
 fn add_plan(files: Vec<PathBuf>, into: String, on_screen: String, running: bool, list: ListInfo, words: Arc<Words>) -> AddPlan
 fn adjust_angle_at(p: f64) -> f64
 fn adjust_angle_parse(text: String) -> Option<f64>
+fn adjust_angle_position(value: f64) -> f64
 fn algorithm_ranges() -> AlgorithmRanges
 fn brush_ranges() -> BrushRanges
 fn bundled_samples() -> Vec<BundledSample>
@@ -563,6 +564,7 @@ method PaneFraming.offset_of(angle: f64, held: f64) -> PicturePoint
 method PaneFraming.offset_on(angle: f64) -> PicturePoint
 method PaneFraming.part_of(angle: f64, canvas: f64) -> CropArea
 method PaneFraming.pinned(pin: Reframe) -> Arc<PaneFraming>
+method PaneFraming.same_point(from: f64, to: f64, p: PicturePoint) -> PicturePoint
 method PaneFraming.size() -> PicturePixel
 method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
 method PaneFraming.stored_pixel_on(angle: f64, p: PicturePoint) -> Option<PicturePixel>

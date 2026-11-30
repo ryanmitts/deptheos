@@ -1,19 +1,31 @@
 import UIKit
 @preconcurrency import DeptheosEngine
 
+private let stateLog = AppLog(category: "state")
+
 /// The crop tool on the photo (ADR-171): the crop over the uncropped
 /// picture as shown, dimmed outside, with its handles. Every drag is the
-/// engine's (`CropFrame.drag`); the app only draws its answer.
+/// engine's (`CropFrame.drag`, or `CropFrame.rotated` outside the crop);
+/// the app only draws its answer. `area` is on the value's own canvas.
 struct CropTool {
     let frame: CropFrame
     let area: CropArea
     let aspect: CropAspect
     let guide: Guide
-    /// A drag's reframe as it moves; `ended` at its last.
-    let changed: (Reframe, _ ended: Bool) -> Void
+    /// A drag's reframe as it moves.
+    let changed: (Reframe) -> Void
+    /// The drag is over: one change.
+    let ended: () -> Void
 }
 
-/// Drawn in the picture's pixels, inside `pictureView`.
+/// What a press in the crop tool holds: one of the crop's handles, or the
+/// picture outside it, which a drag turns.
+enum CropHold: Hashable {
+    case handle(CropHandle)
+    case picture
+}
+
+/// Drawn in the pixels of the canvas laid out, inside `windowView`.
 final class CropMarkView: UIView {
     private let dim = CAShapeLayer()
     private let border = CAShapeLayer()
@@ -21,6 +33,8 @@ final class CropMarkView: UIView {
     private let handles = CAShapeLayer()
     private var area: CropArea?
     private var guide = Guide.thirds
+    /// What is dimmed around the crop.
+    private var extent = CGRect.zero
     private var zoom: CGFloat = 1
 
     override init(frame: CGRect) {
@@ -39,9 +53,16 @@ final class CropMarkView: UIView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ tool: CropTool?, zoom: CGFloat) {
-        area = tool?.area
+    /// `tool`'s canvas at `offset` on this one, `extent` dimmed around its
+    /// crop.
+    func show(_ tool: CropTool?, at offset: CGPoint, over extent: CGRect, zoom: CGFloat) {
+        area = tool.map {
+            CropArea(
+                left: $0.area.left + offset.x, top: $0.area.top + offset.y,
+                right: $0.area.right + offset.x, bottom: $0.area.bottom + offset.y)
+        }
         if let tool { guide = tool.guide }
+        self.extent = extent
         self.zoom = max(zoom, 0.0001)
         isHidden = area == nil
         redraw()
@@ -53,7 +74,7 @@ final class CropMarkView: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let rect = CGRect(x: area.left, y: area.top, width: area.right - area.left, height: area.bottom - area.top)
-        let outside = UIBezierPath(rect: bounds)
+        let outside = UIBezierPath(rect: extent)
         outside.append(UIBezierPath(rect: rect))
         dim.path = outside.cgPath
         border.path = UIBezierPath(rect: rect).cgPath
@@ -95,14 +116,41 @@ final class CropMarkView: UIView {
     }
 }
 
-/// A press on a crop handle drags it; anywhere else the photo pans.
+/// One finger on a crop handle, or inside the crop, drags it, and outside
+/// the crop turns the picture under it; two pan and zoom the photo.
 final class CropDrag: NSObject, UIGestureRecognizerDelegate {
+    /// Lifecycle: `idle`, `crop` or `turn`, changed only by `setDrag`: a
+    /// press that moves holds a handle (`crop`) or the picture (`turn`),
+    /// and letting go, a cancel or the tool closing ends it. Each holds
+    /// what it started from, which a cancel puts back.
+    ///
+    ///     idle ──one finger moves, on a handle or in the crop──▶ crop
+    ///     idle ──one finger moves, outside it──▶ turn
+    ///     crop, turn ──let go, canceled, or the tool closed──▶ idle
+    private enum Drag {
+        case idle
+        case crop(CropHandle, from: CropArea)
+        /// The frame as it began, and where the finger was from the crop's
+        /// center.
+        case turn(CropFrame, from: PicturePoint)
+
+        var name: String {
+            switch self {
+            case .idle: "idle"
+            case .crop: "crop"
+            case .turn: "turn"
+            }
+        }
+    }
+
     let pan = UIPanGestureRecognizer()
     let hover = UIHoverGestureRecognizer()
     weak var view: ZoomingScrollView?
     var tool: CropTool?
-    /// The handle held and the crop it started from.
-    private var held: (handle: CropHandle, from: CropArea)?
+    private var drag = Drag.idle
+    var dragging: Bool {
+        if case .idle = drag { false } else { true }
+    }
     /// A handle's reach, in screen points.
     private static let reach: CGFloat = 28
 
@@ -118,42 +166,88 @@ final class CropDrag: NSObject, UIGestureRecognizerDelegate {
         view.panGestureRecognizer.require(toFail: pan)
     }
 
-    private func handle(at point: CGPoint) -> CropHandle? {
+    private func setDrag(_ new: Drag) {
+        stateLog.debug("crop drag: \(self.drag.name, privacy: .public) → \(new.name, privacy: .public)")
+        drag = new
+    }
+
+    /// `gesture`'s place on the value's canvas.
+    private func point(of gesture: UIGestureRecognizer, in view: ZoomingScrollView) -> CGPoint {
+        let (at, offset) = (gesture.location(in: view.windowView), view.cropOffset)
+        return CGPoint(x: at.x - offset.x, y: at.y - offset.y)
+    }
+
+    private func hold(at point: CGPoint) -> CropHold? {
         guard let tool, let view else { return nil }
         let reach = Double(Self.reach / max(view.zoomScale, 0.0001))
-        return tool.frame.handleAt(area: tool.area, x: Double(point.x), y: Double(point.y), reach: reach)
+        let handle = tool.frame.handleAt(area: tool.area, x: Double(point.x), y: Double(point.y), reach: reach)
+        return handle.map(CropHold.handle) ?? .picture
+    }
+
+    /// `point` from the center of the crop drawn now.
+    private func aroundCrop(_ point: CGPoint, _ tool: CropTool) -> PicturePoint {
+        PicturePoint(
+            x: Double(point.x) - (tool.area.left + tool.area.right) / 2,
+            y: Double(point.y) - (tool.area.top + tool.area.bottom) / 2)
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard gesture === pan, let view else { return true }
-        return handle(at: gesture.location(in: view.pictureView)) != nil
+        gesture !== pan || tool != nil
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         guard let view, let tool else { return }
         switch pan.state {
         case .began:
-            held = handle(at: pan.location(in: view.pictureView)).map { ($0, tool.area) }
-        case .changed, .ended:
-            guard let held else { return }
-            let by = pan.translation(in: view.pictureView)
-            let area = tool.frame.drag(
-                from: held.from, handle: held.handle, dx: Double(by.x), dy: Double(by.y), aspect: tool.aspect)
-            let ended = pan.state == .ended
-            if ended { self.held = nil }
-            tool.changed(tool.frame.reframed(area: area), ended)
+            let point = point(of: pan, in: view)
+            switch hold(at: point) {
+            case .handle(let handle): setDrag(.crop(handle, from: tool.area))
+            case .picture: setDrag(.turn(tool.frame, from: aroundCrop(point, tool)))
+            case nil: break
+            }
+        case .changed:
+            move(tool, in: view)
+        case .ended:
+            move(tool, in: view)
+            end()
         case .cancelled, .failed:
-            if let held { tool.changed(tool.frame.reframed(area: held.from), true) }
-            held = nil
+            switch drag {
+            case .idle: return
+            case .crop(_, let from): tool.changed(tool.frame.reframed(area: from))
+            case .turn(let frame, _): tool.changed(frame.reframed(area: frame.area()))
+            }
+            end()
         default:
             break
         }
     }
 
+    private func move(_ tool: CropTool, in view: ZoomingScrollView) {
+        switch drag {
+        case .idle:
+            return
+        case .crop(let handle, let from):
+            let by = pan.translation(in: view.windowView)
+            let area = tool.frame.drag(
+                from: from, handle: handle, dx: Double(by.x), dy: Double(by.y), aspect: tool.aspect)
+            tool.changed(tool.frame.reframed(area: area))
+        case .turn(let frame, let from):
+            let to = aroundCrop(point(of: pan, in: view), tool)
+            if let turned = frame.rotated(from: from, to: to) { tool.changed(turned) }
+        }
+    }
+
+    /// The drag going on, if any, ends where it is, as one change; its
+    /// later moves do nothing.
+    func end() {
+        guard dragging else { return }
+        setDrag(.idle)
+        tool?.ended()
+    }
+
     /// With a pointer: the cursor says what a press would hold.
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         guard let view else { return }
-        let held = hover.state == .ended ? nil : handle(at: hover.location(in: view.pictureView))
-        view.cropHover = held
+        view.cropHover = hover.state == .ended ? nil : hold(at: point(of: hover, in: view))
     }
 }

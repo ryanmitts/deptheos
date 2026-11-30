@@ -14,10 +14,11 @@ extension Picture {
     }
 }
 
-/// Only the pictures on screen are held (ADR-164): the result's, the depth
-/// map's while shown or under Retouch, what the result is compared with
-/// (and the one it replaces until that lands), one lit map, one frame
-/// alone. Every holder keeps its full size beside its picture, so a pane
+/// Only the pictures on screen are held (ADR-164): the result's (with it
+/// unstraightened, while a straightened one is compared), the depth map's
+/// while shown or under Retouch, what the result is compared with (and the
+/// one it replaces until that lands), one lit map, one frame alone. Every
+/// holder keeps its full size beside its picture, so a pane
 /// lays out the same either way.
 ///
 /// In the background every full-size picture goes and the flat ones stay;
@@ -31,6 +32,7 @@ extension AppModel {
     /// make again those on screen that have none.
     func fitPictures(background: Bool = UIApplication.shared.applicationState == .background) {
         fitResultPictures(background: background)
+        fitLevelResult(background: background)
         fitViewPictures(background: background)
         fitFramePicture(background: background)
     }

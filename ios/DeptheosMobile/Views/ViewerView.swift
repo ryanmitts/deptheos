@@ -194,7 +194,7 @@ struct ViewerView: View {
     private var photo: some View {
         if !model.viewing {
             Color.viewer
-        } else if model.comparing, let display = model.result?.displayPane {
+        } else if model.comparing, let display = model.comparedResult {
             CompareView(
                 result: display, below: below, controlsHidden: model.panel.hidesControls,
                 chrome: chrome, labelInsets: safeArea,

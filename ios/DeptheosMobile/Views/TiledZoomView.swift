@@ -23,8 +23,10 @@ class TiledZoomView: UIScrollView, UIScrollViewDelegate {
     private var split: CGFloat?
     /// In image pixels: the picture's size at zoom 1; zero before one.
     private(set) var imageSize = CGSize.zero
-    /// In image pixels: the part shown and fitted, a render's crop (ADR-171),
-    /// else the whole picture. The content size at zoom 1.
+    /// In image pixels: the part shown and fitted, a render's crop (ADR-171)
+    /// or the crop tool's canvas, which a picture of another angle's covers
+    /// in part (`PaneLayout`), else the whole picture. The content size at
+    /// zoom 1.
     private(set) var shownWindow = CGRect.zero
     private(set) weak var sync: ZoomSync?
     /// What the controls cover at the bottom past the safe area.
@@ -116,14 +118,21 @@ class TiledZoomView: UIScrollView, UIScrollViewDelegate {
     /// Lay out and fit at `size`, the cover over the same, showing
     /// `window` of it (the whole when `nil`).
     func layOut(at size: CGSize, window: CGRect? = nil) {
+        let window = window ?? CGRect(origin: .zero, size: size)
+        layOutZoomed(windowView, at: window.size)
+        place(size, window: window)
+        zoomToFit(window.size, fitInsets: fitInsets, panMargins: panMargins)
+    }
+
+    /// Show `window` of a picture of `size` where the window laid out is,
+    /// the zoom as it is: one of the same size.
+    func place(_ size: CGSize, window: CGRect) {
         imageSize = size
-        self.shownWindow = window ?? CGRect(origin: .zero, size: size)
-        layOutZoomed(windowView, at: self.shownWindow.size)
+        shownWindow = window
         withoutAnimation {
-            pictureView.frame = CGRect(origin: CGPoint(x: -self.shownWindow.minX, y: -self.shownWindow.minY), size: size)
+            pictureView.frame = CGRect(origin: CGPoint(x: -window.minX, y: -window.minY), size: size)
             coverView.frame = CGRect(origin: .zero, size: size)
         }
-        zoomToFit(self.shownWindow.size, fitInsets: fitInsets, panMargins: panMargins)
     }
 
     /// Left of `split` (a fraction of the width) or whole; `nil` uncovers.
@@ -403,6 +412,10 @@ final class ZoomingScrollView: TiledZoomView {
     /// Names the picture for the zoom kept in the model (`ViewerZoom`).
     private var shownImage: CGImage?
     private var shownSource: (any TileSource)?
+    /// The picture's angle and layout, the crop tool's on the canvas laid
+    /// out.
+    private var shownAngle = 0.0
+    private(set) var shownLayout: PaneLayout?
     /// Took its sync's zoom since its image was fitted (`catchUp`).
     private var caughtUp = false
     private let hold = UILongPressGestureRecognizer()
@@ -429,8 +442,8 @@ final class ZoomingScrollView: TiledZoomView {
     /// Adjust's crop tool, over everything.
     private let cropMark = CropMarkView()
     private lazy var cropDrag = CropDrag(self)
-    /// The handle under the pointer, for its cursor.
-    var cropHover: CropHandle? {
+    /// What a press would hold, for the pointer's cursor.
+    var cropHover: CropHold? {
         didSet { if cropHover != oldValue { pointer.invalidate() } }
     }
     private lazy var pointer = UIPointerInteraction(delegate: self)
@@ -448,7 +461,7 @@ final class ZoomingScrollView: TiledZoomView {
         pictureView.layer.addSublayer(overlayLayer)
         cropMark.isHidden = true
         cropMark.layer.zPosition = 2
-        pictureView.addSubview(cropMark)
+        windowView.addSubview(cropMark)
         for (layer, color) in [(ghostDark, UIColor.black), (ghostLight, .white)] {
             layer.fillColor = nil
             layer.strokeColor = color.withAlphaComponent(0.6).cgColor
@@ -488,39 +501,57 @@ final class ZoomingScrollView: TiledZoomView {
     /// fitted by the same rule, so switching images never changes framing
     /// at fit. With `keepingFrame`, a zoomed view stays as far in relative
     /// to each fit, on the same part of the picture, as
-    /// `TiledZoomView.follow` does.
+    /// `TiledZoomView.follow` does. The crop tool keeps the canvas laid out
+    /// until a drag ends, so a picture that lands in one moves nothing
+    /// under the finger.
     func show(_ picture: PanePicture, keepingFrame: Bool = false) {
         let image = picture.base
-        let window = picture.window ?? CGRect(origin: .zero, size: picture.size)
+        var layout = picture.layout
+        if let next = layout, next.canvas != nil, cropDrag.dragging, let held = shownLayout?.canvas {
+            layout = PaneLayout(next.framing, canvas: held, of: picture.angle)
+        }
+        let window = layout?.part ?? CGRect(origin: .zero, size: picture.size)
+        let (before, from) = (shownLayout, shownAngle)
+        // The framing follows the value even where the layout is the same.
+        shownLayout = layout
         guard image !== shownImage || picture.source !== shownSource || picture.size != imageSize
-            || window != self.shownWindow
+            || window != self.shownWindow || before != layout || from != picture.angle
         else { return }
         shownImage = image
         shownSource = picture.source
+        shownAngle = picture.angle
+        // The crop tool draws pictures past its canvas.
+        windowView.clipsToBounds = layout?.canvas == nil
         let size = picture.size
-        if size != imageSize || window != self.shownWindow {
+        if let canvas = layout?.canvas, canvas == before?.canvas, window.size == shownWindow.size {
+            pictureView.show(base: image, source: nil)
+            place(size, window: window)
+        } else if size != imageSize || window != self.shownWindow {
             // Where the view is in the image shown before, when zoomed in. A
             // new window of the same picture keeps the point in the middle
-            // (the crop put on or taken off).
-            let sameSize = size == imageSize
-            var kept: (relative: CGFloat, center: CGPoint)?
-            if keepingFrame || sameSize, imageSize != .zero, bounds.width > 0, minimumZoomScale > 0,
+            // (the crop put on or taken off), and so does one of another
+            // angle.
+            let keeps = keepingFrame || size == imageSize || from != picture.angle
+            var kept: (scale: CGFloat?, relative: CGFloat, center: CGPoint)?
+            if keeps, imageSize != .zero, bounds.width > 0, minimumZoomScale > 0,
                zoomScale > fitZoomScale * 1.0001 {
                 let center = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: pictureView)
+                // The crop tool's pixels stay the size they are.
+                let scale = before?.canvas != nil && layout?.canvas != nil ? zoomScale : nil
                 kept = (
-                    zoomScale / fitZoomScale,
-                    CGPoint(x: center.x / imageSize.width, y: center.y / imageSize.height))
+                    scale, zoomScale / fitZoomScale,
+                    moved(center, from: (imageSize, from, before), to: (size, picture.angle, layout)))
             }
             // The base alone until laid out: tiles are asked only once in
             // their geometry.
             pictureView.show(base: image, source: nil)
             layOut(at: size, window: window)
             if let kept {
-                zoomScale = min(fitZoomScale * kept.relative, maximumZoomScale)
+                zoomScale = min(kept.scale ?? fitZoomScale * kept.relative, maximumZoomScale)
                 centerContent(fitInsets: fitInsets, panMargins: panMargins)
                 let offset = CGPoint(
-                    x: (kept.center.x * size.width - window.minX) * zoomScale - bounds.width / 2,
-                    y: (kept.center.y * size.height - window.minY) * zoomScale - bounds.height / 2)
+                    x: (kept.center.x - window.minX) * zoomScale - bounds.width / 2,
+                    y: (kept.center.y - window.minY) * zoomScale - bounds.height / 2)
                 contentOffset = clampedOffset(offset)
                 reportOwnZoom()
             }
@@ -530,27 +561,68 @@ final class ZoomingScrollView: TiledZoomView {
         updateTiles()
     }
 
-    /// Over the part of the picture it covers; `nil` hides it.
+    /// A picture shown: its size, angle and layout.
+    private typealias Shown = (size: CGSize, angle: Double, layout: PaneLayout?)
+
+    /// Where `point` of the picture `from` is on `to`: where it lies over
+    /// it in the panes that straighten, the same point of the photo from
+    /// one that doesn't, else the same part of the picture.
+    private func moved(_ point: CGPoint, from: Shown, to: Shown) -> CGPoint {
+        let part = CGPoint(x: point.x / from.size.width, y: point.y / from.size.height)
+        let same = CGPoint(x: part.x * to.size.width, y: part.y * to.size.height)
+        guard from.angle != to.angle, let framing = (to.layout ?? from.layout)?.framing else { return same }
+        if from.layout != nil, to.layout != nil {
+            let offset = framing.offset(of: from.angle, on: to.angle)
+            return CGPoint(x: point.x + offset.x, y: point.y + offset.y)
+        }
+        // A frame or the map can be drawn smaller than the render.
+        let (on, at) = (framing.size(at: from.angle), framing.size(at: to.angle))
+        let found = framing.samePoint(
+            from: from.angle, to: to.angle, p: PicturePoint(x: part.x * on.width, y: part.y * on.height))
+        return CGPoint(x: found.x * to.size.width / at.width, y: found.y * to.size.height / at.height)
+    }
+
+    /// Over the part of the picture it covers, where its own canvas lies on
+    /// the picture's; `nil` hides it.
     func showOverlay(_ overlay: AdjustOverlay?) {
         withoutAnimation {
             overlayLayer.isHidden = overlay == nil
             overlayLayer.contents = overlay?.image
-            if let overlay { overlayLayer.frame = overlay.covers }
+            if let overlay {
+                let at = shownLayout?.framing.offset(of: overlay.angle, on: shownAngle) ?? .zero
+                overlayLayer.frame = overlay.covers.offsetBy(dx: at.x, dy: at.y)
+            }
         }
     }
 
-    /// The crop tool, or `nil` outside it.
+    /// The crop tool, or `nil` outside it, which ends a drag where it is.
     func showCrop(_ tool: CropTool?) {
         if tool != nil, pointer.view == nil { addInteraction(pointer) }
+        if tool == nil { cropDrag.end() }
         cropDrag.tool = tool
         cropDrag.pan.isEnabled = tool != nil
-        cropMark.frame = CGRect(origin: .zero, size: imageSize)
-        cropMark.show(tool, zoom: zoomScale)
+        showCropMark()
+    }
+
+    /// Where the value's canvas, whose pixels the crop is in, lies on the
+    /// one laid out.
+    var cropOffset: CGPoint {
+        guard let layout = shownLayout, let canvas = layout.canvas else { return .zero }
+        let at = layout.framing.offsetOn(angle: canvas)
+        return CGPoint(x: at.x, y: at.y)
+    }
+
+    private func showCropMark() {
+        cropMark.frame = CGRect(origin: .zero, size: shownWindow.size)
+        // Dimmed past the canvas laid out, where a picture can be.
+        let picture = overlayLayer.isHidden ? pictureView.frame : pictureView.frame.union(
+            overlayLayer.frame.offsetBy(dx: pictureView.frame.minX, dy: pictureView.frame.minY))
+        cropMark.show(cropDrag.tool, at: cropOffset, over: picture.union(cropMark.frame), zoom: zoomScale)
     }
 
     override func zoomChanged() {
         if ghost != nil { updateGhost() }
-        if !cropMark.isHidden { cropMark.show(cropDrag.tool, zoom: zoomScale) }
+        if !cropMark.isHidden { showCropMark() }
     }
 
     override func updateTiles() {
@@ -645,10 +717,20 @@ final class ZoomingScrollView: TiledZoomView {
 }
 
 extension ZoomingScrollView: UIPointerInteractionDelegate {
-    /// Over a crop handle, a cursor of the way it drags.
+    /// Over a crop handle, a cursor of the way it drags; outside the crop,
+    /// an arc, as a drag there turns the picture.
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        let handle: CropHandle
         switch cropHover {
         case nil: return nil
+        case .picture:
+            let arc = UIBezierPath(
+                arcCenter: .zero, radius: 9, startAngle: -0.2, endAngle: 1.5 * .pi, clockwise: true)
+            let ring = arc.cgPath.copy(strokingWithWidth: 3, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            return UIPointerStyle(shape: .path(UIBezierPath(cgPath: ring)))
+        case .handle(let held): handle = held
+        }
+        switch handle {
         case .inside: return UIPointerStyle(shape: .path(UIBezierPath(ovalIn: CGRect(x: -6, y: -6, width: 12, height: 12))))
         case .left, .right: return UIPointerStyle(shape: .verticalBeam(length: 18), constrainedAxes: [])
         case .top, .bottom: return UIPointerStyle(shape: .horizontalBeam(length: 18), constrainedAxes: [])

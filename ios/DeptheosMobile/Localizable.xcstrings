@@ -2522,7 +2522,7 @@
       "comment" : "Adjust menu button: every slider back to its start, as one undoable change."
     },
     "Reset Crop" : {
-      "comment" : "Adjust's Crop tool: the whole photo, unturned and unflipped."
+      "comment" : "Adjust's Crop tool: the whole photo, unstraightened, unturned and unflipped."
     },
     "Reset Retouching…" : {
       "comment" : "Retouch menu button: asks, then takes the result back to as stacked."

@@ -434,10 +434,11 @@ nonisolated final class AutomationStackResult: StackResult, @unchecked Sendable 
                 return (file, Color(hue: (0.72 + 0.42 * t).truncatingRemainder(dividingBy: 1), saturation: 0.85, brightness: 0.55 + 0.4 * t))
             },
             uniquingKeysWith: { first, _ in first })
+        let canvas = DisplayCanvas(size: CGSize(width: image.width, height: image.height))
         return ShownResult(
             stack: stack, renderID: "automation-result",
             display: image, plainDisplay: image, map: image,
-            fullSize: CGSize(width: image.width, height: image.height), displayPicture: .none, mapPicture: nil,
+            canvas: canvas, plainCanvas: canvas, mapSize: canvas.size, displayPicture: .none, mapPicture: nil,
             legend: legend, leftOut: leftOut,
             stacked: Set(frames).subtracting(leftOut.keys), contributions: contributions, lease: .none)
     }

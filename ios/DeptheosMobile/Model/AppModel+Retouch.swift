@@ -84,16 +84,19 @@ extension AppModel {
             // result as stacked, remade by `fitPictures`, unless shown.
             if painted == nil, shown.display === shown.plainDisplay { return }
             let image = painted?.image ?? shown.plainDisplay
+            let canvas = painted.flatMap { DisplayCanvas($0.picture) } ?? shown.plainCanvas
             // The same render, painted or not, so it keeps its zoom.
             if let replaced = shown.display, let image, let zoom = viewerZoom,
                zoom.image == ObjectIdentifier(replaced) {
-                viewerZoom = ViewerZoom(image: ObjectIdentifier(image), visible: zoom.visible)
+                let visible = visible(zoom.visible, of: shown.canvas, on: canvas)
+                viewerZoom = ViewerZoom(image: ObjectIdentifier(image), visible: visible)
             }
             // A stack started since: the paint shows, its picture asked for
             // again if the stack ends without a result (`fitPictures`).
             let wanted = wantsPictures(of: shown)
             if !wanted, painted != nil { appLog.debug("paint's picture landed while a stack runs: dropped") }
-            setResult(shown.showing(image, picture: DisplayPicture(wanted ? painted?.picture : nil), renderID: id))
+            let picture = DisplayPicture(wanted ? painted?.picture : nil)
+            setResult(shown.showing(image, picture: picture, renderID: id, canvas: canvas))
         }
         paint.onFailed = { [weak self] message in self?.errorMessage = ErrorMessage(message) }
         paint.onNotice = { [weak self] text in self?.showBriefNotice(text) }
@@ -115,12 +118,12 @@ extension AppModel {
         stopAdjusting()
         setPanel(.closed)
         paint.open(
-            result.stack, renderID: result.renderID, frame: selectedFile, standIn: result.display,
+            result.stack, renderID: result.renderID, frame: selectedFile, standIn: result.levelDisplay,
             lease: result.lease)
         guard paint.active else { return }
         // Retouch opens where the viewer was zoomed on this render.
         if let display = result.display, let zoom = viewerZoom, zoom.image == ObjectIdentifier(display) {
-            paint.zoom = zoom.visible
+            paint.zoom = visible(zoom.visible, of: result.canvas, on: levelCanvas(of: result))
         }
         showResultAlone()
     }
@@ -142,12 +145,18 @@ extension AppModel {
         // Nothing painted or nothing to show it from: the result as stacked,
         // then its paint if any, as the worker's last state may lag. Its
         // picture is remade (`fitPictures`) unless its paint comes first.
+        // The canvas isn't straightened.
         let display = painted ?? result.plainDisplay
-        viewerZoom = zoom.flatMap { visible in
-            display.map { ViewerZoom(image: ObjectIdentifier($0), visible: visible) }
+        let level = levelCanvas(of: result)
+        let canvas = painted == nil ? result.plainCanvas : level
+        viewerZoom = zoom.flatMap { zoomed in
+            display.map {
+                ViewerZoom(image: ObjectIdentifier($0), visible: visible(zoomed, of: level, on: canvas))
+            }
         }
         // The paint's picture is on its way, so `fitPictures` doesn't ask.
-        setResult(result.showing(display, picture: painted == nil ? .none : .painting, renderID: id))
+        let picture: DisplayPicture = painted == nil ? .none : .painting
+        setResult(result.showing(display, picture: picture, renderID: id, canvas: canvas))
         // The result alone shows the selected frame while held: its preview.
         requestSourcePreview()
     }

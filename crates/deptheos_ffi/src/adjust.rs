@@ -147,6 +147,12 @@ pub fn adjust_angle_parse(text: String) -> Option<f64> {
     angle::parse(&text).map(|v| angle::SPEC.clamp(v))
 }
 
+/// The track position (0 to 1) of angle `value`.
+#[uniffi::export]
+pub fn adjust_angle_position(value: f64) -> f64 {
+    angle::SPEC.position(value)
+}
+
 /// The angle at track position `p` (0 to 1), on a step.
 #[uniffi::export]
 pub fn adjust_angle_at(p: f64) -> f64 {
@@ -955,6 +961,14 @@ impl PaneFraming {
     /// whole picture.
     pub fn part_of(&self, angle: f64, canvas: f64) -> crate::crop::CropArea {
         self.framing.part_of(angle, canvas).into()
+    }
+
+    /// The point of a picture held at angle `to` that shows what point `p`
+    /// of one held at angle `from` does. A frame, the depth map or a
+    /// compare is at 0.
+    pub fn same_point(&self, from: f64, to: f64, p: PicturePoint) -> PicturePoint {
+        let (x, y) = self.framing.same_point(from, to, (p.x, p.y));
+        PicturePoint { x, y }
     }
 
     /// What [`crate::AdjustSession::view`] is told of the part from `from`

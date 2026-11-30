@@ -12,12 +12,13 @@ extension AppModel {
         adjust.app = self
         adjust.onSettled = { [weak self] id, image, picture in
             guard let self, let shown = result, shown.renderID == id else { return }
+            let canvas = DisplayCanvas(picture) ?? shown.canvas
             // The same render, drawn again, keeps its zoom.
             if let replaced = shown.display, let zoom = viewerZoom, zoom.image == ObjectIdentifier(replaced) {
-                viewerZoom = ViewerZoom(image: ObjectIdentifier(image), visible: zoom.visible)
+                let visible = visible(zoom.visible, of: shown.canvas, on: canvas)
+                viewerZoom = ViewerZoom(image: ObjectIdentifier(image), visible: visible)
             }
-            let size = PanePicture.size(of: picture) ?? shown.fullSize
-            setResult(shown.showing(image, picture: .made(picture), renderID: id, size: size))
+            setResult(shown.showing(image, picture: .made(picture), renderID: id, canvas: canvas))
         }
         adjust.onClosed = { [weak self] id, redraw in
             guard let self, let shown = result, shown.renderID == id, viewing else { return }
@@ -114,28 +115,113 @@ extension AppModel {
     }
 
     /// The result's display as its pane draws it: the crop alone where the
-    /// view shows the result reframed, uncropped elsewhere (ADR-171).
+    /// view shows the result reframed, the whole canvas in the crop tool,
+    /// uncropped elsewhere (ADR-171).
     var resultPicture: PanePicture? {
-        result?.displayPane.map(windowed)
+        result?.displayPane.map(laidOut)
     }
 
-    /// `picture`, a turned and flipped picture of the result shown,
-    /// showing only its crop where the pane is the result.
-    func windowed(_ picture: PanePicture) -> PanePicture {
-        guard resultPane == .result, let window = cropWindow(fitting: picture.size) else { return picture }
-        return picture.windowed(window)
+    /// `picture`, a turned and flipped picture of the result shown of any
+    /// angle, where it lies in the result's pane or the crop tool. One
+    /// drawn under another turn shows whole until the next lands.
+    func laidOut(_ picture: PanePicture) -> PanePicture {
+        guard let result, let pane = layoutPane, let framing = framing(of: result, in: pane),
+              framing.size(at: picture.angle) == picture.size
+        else { return picture }
+        var laid = picture
+        laid.layout = PaneLayout(
+            framing, canvas: pane == .crop ? result.canvas.angle : nil, of: picture.angle)
+        return laid
     }
 
-    /// The crop on the held picture, in its pixels, if there is one and the
-    /// picture is that size (one drawn under another turn shows whole until
-    /// the next lands).
-    private func cropWindow(fitting size: CGSize) -> CGRect? {
-        guard let result, let reframe = shownReframe else { return nil }
+    /// The pane the result is laid out for: the result's where it shows
+    /// straightened alone, until a compare has it unstraightened.
+    private var layoutPane: Pane? {
+        switch resultPane {
+        case .result, .crop: resultPane
+        case .uncropped, .retouch, .stored: result.flatMap { $0.canvas.angle == 0 ? nil : .result }
+        }
+    }
+
+    /// How `pane` shows `result` under the value now, whatever angle its
+    /// pictures were drawn at.
+    private func framing(of result: ShownResult, in pane: Pane) -> PaneFraming? {
+        guard let reframe = shownReframe else { return nil }
         let stored = result.stack.storedSize
-        let framing = PaneFraming(width: stored.width, height: stored.height, reframe: reframe, pane: .result)
-        let held = framing.held()
-        guard CGFloat(held.x) == size.width, CGFloat(held.y) == size.height, let window = framing.window()
-        else { return nil }
-        return CGRect(x: Int(window.x), y: Int(window.y), width: Int(window.width), height: Int(window.height))
+        let framing = PaneFraming(width: stored.width, height: stored.height, reframe: reframe, pane: pane)
+        return adjust.status.map { framing.pinned(pin: $0.pin) } ?? framing
+    }
+
+    /// The canvas of `result` unstraightened: Retouch's.
+    func levelCanvas(of result: ShownResult) -> DisplayCanvas {
+        guard result.canvas.angle != 0, let framing = framing(of: result, in: .result) else { return result.canvas }
+        return DisplayCanvas(size: framing.size(at: 0))
+    }
+
+    /// `fractions` of the canvas `from` as fractions of `to`, with the same
+    /// point of the result in the middle.
+    func visible(_ fractions: CGRect, of from: DisplayCanvas, on to: DisplayCanvas) -> CGRect {
+        guard from.angle != to.angle, let result, let framing = framing(of: result, in: .result) else { return fractions }
+        let center = PicturePoint(x: fractions.midX * from.size.width, y: fractions.midY * from.size.height)
+        let same = framing.samePoint(from: from.angle, to: to.angle, p: center)
+        let width = fractions.width * from.size.width / to.size.width
+        let height = fractions.height * from.size.height / to.size.height
+        return CGRect(
+            x: same.x / to.size.width - width / 2, y: same.y / to.size.height - height / 2,
+            width: width, height: height)
+    }
+}
+
+extension AppModel {
+    /// The result beside what it is compared with: the display, or
+    /// unstraightened once that is made (`levelLoad`).
+    var comparedResult: PanePicture? {
+        guard let result else { return nil }
+        guard result.canvas.angle != 0 else { return result.displayPane }
+        return levelLoad.shown.flatMap { $0.display === result.display ? $0.pane : nil }
+    }
+
+    /// Make the unstraightened result while a compare shows a straightened
+    /// one, again if its display changed or its picture was let go of. One
+    /// that couldn't be made isn't asked for again.
+    func fitLevelResult(background: Bool) {
+        guard let result, result.canvas.angle != 0, let display = result.display, viewState.compare != nil else {
+            return setLevelLoad(.none)
+        }
+        guard !background, wantsPictures(of: result) else {
+            let held = levelLoad.abandoned.map { $0.picture == nil ? $0 : $0.flat }
+            return setLevelLoad(held)
+        }
+        switch levelLoad {
+        case .loading(let request, _) where request.display === display: return
+        case .failed(let request) where request.display === display: return
+        case .loaded(let level) where level.display === display && level.picture != nil: return
+        case .none, .loading, .loaded, .failed: break
+        }
+        let request = LevelRequest(ticket: levelLoads.ticket(), display: display)
+        setLevelLoad(levelLoad.asking(request) { $0.display === display })
+        let stack = result.stack
+        levelLoads.load(
+            request,
+            latest: { [weak self] in self?.levelLoad },
+            set: { [weak self] in self?.setLevelLoad($0) },
+            make: {
+                let made = try await Request().load {
+                    try await stack.picture(request: $0, of: .comparedResult, baseSide: Self.displaySide)
+                }
+                guard let made, let flat = made.base, let size = PanePicture.size(of: made.picture) else { return nil }
+                let base = try await Blocking.run { flat.makeCGImage().map(Self.preparedForDisplay) }
+                return base.map {
+                    LevelResult(request: request.ticket, display: display, base: $0, picture: made.picture, size: size)
+                }
+            })
+    }
+
+    /// The one place `levelLoad` changes, logged.
+    private func setLevelLoad(_ load: Latest<LevelRequest, LevelResult>) {
+        if case .none = levelLoad, case .none = load { return }
+        let (old, new) = (levelLoad.logName, load.logName)
+        levelLoad = load
+        if old != new { stateLog.debug("level result: \(old, privacy: .public) → \(new, privacy: .public)") }
     }
 }

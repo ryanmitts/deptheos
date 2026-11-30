@@ -165,6 +165,7 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                     val lit = viewer.lit.latest.shown?.takeIf { state.light is ViewLight.Lit }
                     val picture = lit?.picture ?: viewer.map.latest.shown?.picture ?: result?.picture
                     if (picture != null) {
+                        val standIn = model.standInLayout(picture)
                         TiledPicture(
                             picture,
                             model.viewerZoom,
@@ -172,9 +173,10 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                             clear,
                             fitsNewPicture = false,
                             onTap = toggle,
-                            // A tap lights the frame the result took that point from, with the controls up.
-                            onImageTap = { at -> labels && viewer.tapMap(at.x, at.y) },
-                            layout = model.standInLayout(picture),
+                            // A tap lights the frame the result took that point from, with the
+                            // controls up; not on a straightened result, which lies otherwise.
+                            onImageTap = { at -> labels && standIn == null && viewer.tapMap(at.x, at.y) },
+                            layout = standIn,
                         )
                     } else {
                         Waiting(model)

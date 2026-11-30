@@ -731,9 +731,7 @@ extension AppModel {
     /// whole map. `false` when it can't, so the tap acts as on the photo.
     func tapMap(at point: CGPoint) -> Bool {
         guard canLightMap, let result, (0...1).contains(point.x), (0...1).contains(point.y) else { return false }
-        let stack = result.stack
-        let (x, y) = (Float(point.x) * Float(stack.width()), Float(point.y) * Float(stack.height()))
-        guard let file = stack.frameAt(x: x, y: y) else { return false }
+        guard let file = result.stack.frameAt(x: Float(point.x), y: Float(point.y)) else { return false }
         view(.showFrame(frame: pick(file), putOut: true))
         return true
     }

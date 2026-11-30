@@ -1541,14 +1541,15 @@ fn frame_contributions_and_the_frame_at_a_point() {
         shares,
         [row("a.png", 0.75, false), row("b.png", 0.0, true), row("c.png", 0.25, false)]
     );
-    assert_eq!(result.frame_at(0.5, 0.5).as_deref(), Some(Path::new("a.png")));
-    assert_eq!(result.frame_at(1.5, 1.5).as_deref(), Some(Path::new("c.png")));
-    assert_eq!(result.frame_at(2.0, 0.0), None);
-    assert_eq!(result.frame_at(-0.5, 0.0), None);
+    assert_eq!(result.frame_at(0.25, 0.25).as_deref(), Some(Path::new("a.png")));
+    assert_eq!(result.frame_at(0.75, 0.75).as_deref(), Some(Path::new("c.png")));
+    assert_eq!(result.frame_at(1.0, 0.0), None);
+    assert_eq!(result.frame_at(-0.25, 0.0), None);
+    assert_eq!(result.frame_at(f32::NAN, 0.0), None);
 }
 
 /// A turned result's map, lit or made again, comes turned as its display
-/// does (ADR-149).
+/// does, and a point of it is the frame seen there (ADR-149).
 #[test]
 fn a_turned_results_maps_are_turned() {
     use deptheos_render::reframe::{Flip, Turn};
@@ -1588,6 +1589,11 @@ fn a_turned_results_maps_are_turned() {
     assert_eq!(size(PictureOf::LitMap { frame: stacked[0].clone() }), (4, 8));
     result.release_map();
     assert_eq!(size(PictureOf::Map), (4, 8), "made again, turned");
+    // Turned clockwise, the left half is the top one.
+    for x in [0.1, 0.9] {
+        assert_eq!(result.frame_at(x, 0.1).as_deref(), Some(stacked[0].as_path()), "{x}");
+        assert_eq!(result.frame_at(x, 0.9).as_deref(), Some(stacked[1].as_path()), "{x}");
+    }
 }
 
 /// The depth map in legend colors for every method, lit for one frame, and

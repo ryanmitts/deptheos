@@ -8,6 +8,7 @@ use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::export::options::{self, ExportAsked, ExportResolved, ExportSource};
 use deptheos_app::library::export::{self, ExportFormat, NameParts};
 use deptheos_app::library::history::{History, RenderId};
+use deptheos_app::view::{Framing, Pane};
 use deptheos_app::{
     CompletedStack, Engine as AppEngine, ExportSpace, Look, PresentedImage, PresentedStack,
     SaveOptions,
@@ -471,11 +472,17 @@ impl StackResult {
         Some(frames.map(contribution).collect())
     }
 
-    /// The frame the pixel at `x`, `y` came from (as
-    /// [`crate::paint::PaintSample`]): the sharpest there. `None` off the
-    /// image or without a frame map.
+    /// The frame the pixel at `x`, `y` of the depth map came from: the
+    /// sharpest there. In fractions of the map as its picture shows it,
+    /// turned and flipped. `None` off it or without a frame map.
     pub fn frame_at(&self, x: f32, y: f32) -> Option<PathBuf> {
-        frame_at(&self.stack, x, y)
+        let whole =
+            deptheos_render::reframe::Size { width: self.stack.width, height: self.stack.height };
+        let framing = Framing::of(whole, self.reframe, Pane::Uncropped);
+        let size = framing.size();
+        let p = (f64::from(x) * f64::from(size.width), f64::from(y) * f64::from(size.height));
+        let index = framing.frame_at(&self.stack, p)?;
+        self.stack.paths.get(index).cloned()
     }
 
     /// A frame map is kept, so contribution can be shown
@@ -483,16 +490,6 @@ impl StackResult {
     pub fn has_contribution(&self) -> bool {
         self.stack.frame_map.is_some()
     }
-}
-
-/// The frame `stack` took the pixel at `x`, `y` from; `None` off the image,
-/// at a NaN, or without a frame map.
-pub(crate) fn frame_at(stack: &CompletedStack, x: f32, y: f32) -> Option<PathBuf> {
-    if !(x >= 0.0 && y >= 0.0 && x < stack.width as f32 && y < stack.height as f32) {
-        return None;
-    }
-    let index = stack.frame_at(x as u32, y as u32)?;
-    stack.paths.get(index).cloned()
 }
 
 impl StackResult {

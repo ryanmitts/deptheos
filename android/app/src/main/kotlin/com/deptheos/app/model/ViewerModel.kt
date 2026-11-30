@@ -218,8 +218,7 @@ class ViewerModel(private val app: AppModel) {
         val facts = facts ?: return false
         if (state !is ViewState.Map || !facts.hasFrameMap || app.running !is Running.Idle) return false
         if (x !in 0f..1f || y !in 0f..1f) return false
-        val result = facts.result
-        val file = result.frameAt(x * result.width().toFloat(), y * result.height().toFloat()) ?: return false
+        val file = facts.result.frameAt(x, y) ?: return false
         on(ViewEvent.ShowFrame(pick(file), putOut = true))
         return true
     }

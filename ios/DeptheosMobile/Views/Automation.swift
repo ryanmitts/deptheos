@@ -402,8 +402,8 @@ nonisolated final class AutomationStackResult: StackResult, @unchecked Sendable 
 
     /// The frames in bands left to right, so a tap on the map lights one.
     override func frameAt(x: Float, y: Float) -> String? {
-        guard !fakeFrames.isEmpty, fakeSize.width > 0, x >= 0, x < Float(fakeSize.width) else { return nil }
-        return fakeFrames[min(Int(x / Float(fakeSize.width) * Float(fakeFrames.count)), fakeFrames.count - 1)]
+        guard !fakeFrames.isEmpty, x >= 0, x < 1 else { return nil }
+        return fakeFrames[min(Int(x * Float(fakeFrames.count)), fakeFrames.count - 1)]
     }
 
     /// A shown result whose picture and map are `image`, legend colors along

@@ -126,6 +126,10 @@ final class AppModel {
     var revertAsked: RevertInfo? {
         if case .revert(let revert) = presented { revert } else { nil }
     }
+    /// What New Batch over Stacking opens on.
+    var batchFolder: BatchFolder? {
+        if case .batch(let folder) = presented { folder } else { nil }
+    }
     var showCamera: Bool { presented == .camera }
 
     var list = ListInfo(files: [], excluded: [], source: .raw)
@@ -265,6 +269,9 @@ final class AppModel {
     /// Frames just added to a stack that had frames, offering New Stack
     /// Instead.
     var addedToExisting: AddedToExisting?
+    /// The folder just added, looked at for several stacks; changed only by
+    /// `setSplitting`.
+    private(set) var splitting = Splitting.none
     var errorMessage: ErrorMessage?
 
     let paint = PaintModel()
@@ -580,6 +587,7 @@ final class AppModel {
             requestSourcePreview()
         }
         checkFiles()
+        followSplitOffer()
         if save { saveList() }
     }
 
@@ -596,7 +604,6 @@ final class AppModel {
         let stacked = history.renders.contains { $0.stack == stackID }
         if working.list.files.isEmpty && !stacked { return }
         let fresh = newWorking(settings: working.settings)
-        addedToExisting = nil
         await switchStack(to: fresh.stack, opening: .newStack(fresh.stack), fallback: fresh)
     }
 
@@ -839,6 +846,15 @@ extension AppModel {
         appLog.debug("adding: \(self.adding.name, privacy: .public)")
     }
 
+    /// The one place `splitting` changes, logged; a look left is canceled.
+    func setSplitting(_ new: Splitting) {
+        if splitting.name != new.name {
+            stateLog.debug("splitting: \(self.splitting.name, privacy: .public) → \(new.name, privacy: .public)")
+        }
+        if case .looking(let task) = splitting { task.cancel() }
+        splitting = new
+    }
+
     /// The one place `deleteUndo` changes, logged.
     func setDeleteUndo(_ new: DeleteUndo) {
         guard new != deleteUndo else { return }
@@ -853,15 +869,15 @@ extension AppModel {
         sampleCopy = state
     }
 
-    /// The one place `presented` changes. Export and the camera close the
-    /// sheet first; Render Info at compact width is pushed onto it
+    /// The one place `presented` changes. Export, New Batch and the camera
+    /// close the sheet first; Render Info at compact width is pushed onto it
     /// instead (`StackingView`).
     func present(_ new: Presented) {
         guard new != presented else { return }
         stateLog.debug("presented: \(self.presented.name, privacy: .public) → \(new.name, privacy: .public)")
         presented = new
         switch new {
-        case .export, .camera: setPanel(.closed)
+        case .export, .batch, .camera: setPanel(.closed)
         case .none, .renderInfo, .revert: break
         }
     }

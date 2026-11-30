@@ -192,6 +192,7 @@ impl AppView {
             return false;
         }
         self.leave_paint(cx);
+        self.drop_split_offer(window, cx);
         self.set_last_stack(LastStack::Nothing, cx);
         // The settings a stack runs with are worth keeping.
         if batch.is_none() {

@@ -142,6 +142,7 @@ This covers every string a person can read in the desktop app, the iPhone and iP
 | Use | Meaning | Don't use | Notes |
 |---|---|---|---|
 | auto sort | Split each folder into stacks by capture time | auto split, smart sort | "Auto sort" as the option, sentence case. |
+| Split into 3 Stacks | Opens New Batch on a folder just added, with Auto sort chosen | Auto Sort (for this), Separate | All the apps. Offered beside New Stack Instead. |
 | One stack per folder | The other batch split | One per Folder | |
 | Batch n of N | Batch progress | job n, item n | "Batch 2 of 14 · bee". Delete items count stacks: "Delete Batch (3 Stacks)…", not "Items". |
 | grow sequence | Numbered frames where frame k stacks k frames | grow movie, build-up | "Export Grow Sequence…". |

@@ -397,6 +397,7 @@ class AppModel(internal val context: Context) {
         val changed = running.name != to.name
         if (changed) stateLog.debug { "running: ${running.name} → ${to.name}" }
         runningState.value = to
+        if (to !is Running.Idle) frames.dropAdded()
         if (changed) viewer.runningChanged()
     }
 
@@ -458,9 +459,10 @@ class AppModel(internal val context: Context) {
 
     /** Its settings filled where it has none, the other methods' values kept (`MethodValues`). */
     internal fun setWorking(to: WorkingInfo) {
-        val listed = workingState.value.list
+        val was = workingState.value
         workingState.value = methodValues.filled(to, settings)
-        if (to.list != listed) frames.checkFiles()
+        if (to.stack != was.stack) frames.dropAdded() else followSplitOffer()
+        if (to.list != was.list) frames.checkFiles()
         viewer.refresh()
     }
 

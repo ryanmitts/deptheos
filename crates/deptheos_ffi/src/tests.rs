@@ -1033,6 +1033,43 @@ fn a_batch_plans_each_folder() {
     assert_eq!(plan.summary, "2 folders → 1 render, 1 frame skipped, 1 folder with too few frames");
 }
 
+/// The split offered is the batch planned, and ends with its frames.
+#[test]
+fn a_split_is_offered_as_batch_plans_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("card");
+    std::fs::create_dir_all(&folder).unwrap();
+    let start = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for i in 0..10u64 {
+        let file = std::fs::File::create(folder.join(format!("{i}.jpg"))).unwrap();
+        let at = std::time::Duration::from_millis(i / 5 * 60_000 + i % 5 * 100);
+        file.set_modified(start + at).unwrap();
+    }
+    let words = Words::new("en".into());
+    let offer = |paths: Vec<PathBuf>| {
+        now(split_offer(req(), paths, Source::Raw, RawBackend::LibRaw, words.clone())).unwrap()
+    };
+    let found = offer(vec![folder.clone()]).unwrap();
+    let plan = now(plan_batch(
+        req(),
+        vec![BatchInput::Folder { path: folder.clone() }],
+        Split::AutoSort,
+        Source::Raw,
+        RawBackend::LibRaw,
+        words.clone(),
+    ))
+    .unwrap();
+    assert_eq!((found.stacks as usize, plan.jobs.len()), (2, 2));
+    assert_eq!(found.button, "Split into 2 Stacks");
+    assert_eq!(offer(found.files.clone()), None, "frames picked one by one");
+
+    let list = ListInfo { files: found.files.clone(), excluded: vec![], source: Source::Raw };
+    assert!(split_offer_applies(found.clone(), list.clone(), RawBackend::LibRaw));
+    assert!(!split_offer_applies(found.clone(), list.clone(), RawBackend::Apple));
+    let left = list_remove(list, vec![found.files[0].clone()]);
+    assert!(!split_offer_applies(found, left, RawBackend::LibRaw));
+}
+
 #[test]
 fn left_out_frames_and_summary_line_are_reported() {
     let dir = tempfile::tempdir().unwrap();

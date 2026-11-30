@@ -237,6 +237,8 @@ pub struct AppView {
     window_title: gpui::SharedString,
     /// Files from outside the app being dragged over the window.
     file_drag: list::FileDrag,
+    /// Split into N Stacks. Changed only by [`Self::set_splitting`].
+    splitting: list::Splitting,
     /// The zoom field: the zoom while unfocused, a percentage to go to
     /// while focused.
     pub(crate) zoom_input: Entity<InputState>,
@@ -420,6 +422,7 @@ impl AppView {
             ),
             window_title: say!(cx, "window-title").into(),
             file_drag: list::FileDrag::None,
+            splitting: list::Splitting::None,
             zoom_input,
             samples: sample::bundled(),
             sample_open: sample::SampleOpen::Idle,
@@ -482,6 +485,7 @@ impl AppView {
             FileListEvent::Selected(id) => self.show_file(*id, window, cx),
             FileListEvent::Changed => {
                 self.save_list(cx);
+                self.follow_split_offer(window, cx);
             }
             // Every frame gone; the stack stays (only New Stack starts one).
             // A render shown stays, and Revert brings its frames back.

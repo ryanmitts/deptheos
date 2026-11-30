@@ -14,7 +14,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.AddPlan
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Listed
@@ -25,6 +28,8 @@ import uniffi.deptheos_ffi.isFrame
 import uniffi.deptheos_ffi.listExpand
 import uniffi.deptheos_ffi.listRemove
 import uniffi.deptheos_ffi.newStackId
+import uniffi.deptheos_ffi.splitOffer
+import uniffi.deptheos_ffi.splitOfferApplies
 
 private val log = AppLog("files")
 
@@ -263,15 +268,56 @@ internal suspend fun AppModel.addPaths(paths: List<String>) {
     } else {
         null
     }
+    lookForStacks(all)
     // The render shown stays behind the frame.
     viewer.select(first.file)
+}
+
+/** Offer to split `paths`, just added, if they are a folder of several stacks. */
+private fun AppModel.lookForStacks(paths: List<String>) {
+    val words = words ?: return
+    val (source, decoder) = working.list.source to settings.rawDecoder
+    val job = scope.launch(start = CoroutineStart.LAZY) {
+        val me = coroutineContext.job
+        // The folder's mirror, held while it is read.
+        val lease = access(paths)
+        val found = try {
+            Request().ask { splitOffer(it, paths, source, decoder, words) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } finally {
+            lease.close()
+        }
+        if ((frames.splitting as? Splitting.Looking)?.job !== me) return@launch
+        frames.setSplitting(found?.let { Splitting.Offered(it) } ?: Splitting.None)
+        followSplitOffer()
+    }
+    frames.setSplitting(Splitting.Looking(job))
+    job.start()
+}
+
+/** The offer ends once it no longer applies. */
+internal fun AppModel.followSplitOffer() {
+    val offer = frames.splitting.offer ?: return
+    if (!splitOfferApplies(offer, working.list, settings.rawDecoder)) frames.setSplitting(Splitting.None)
+}
+
+/** Split into N Stacks: New Batch on the folder, Auto sort chosen. The frames stay in this stack. */
+fun AppModel.takeSplitOffer() {
+    if (busy) return
+    val offer = frames.splitting.offer ?: return
+    frames.dropAdded()
+    setPanel(Panel.Closed)
+    present(Presented.Batch(BatchSheetModel(this, offer.folder)))
 }
 
 /** New Stack Instead: the frames just added move to a new stack. */
 fun AppModel.moveAddedToNewStack() {
     if (held) return
     val added = frames.addedToExisting ?: return
-    frames.addedToExisting = null
+    frames.dropAdded()
     if (added.files.isEmpty()) return
     launch {
         setList(listRemove(working.list, added.files))

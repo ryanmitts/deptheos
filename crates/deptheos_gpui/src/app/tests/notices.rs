@@ -282,3 +282,82 @@ fn the_added_notice_is_for_a_stack_under_way(cx: &mut TestAppContext) {
     add(cx, &folders[3], AddedFrom::Outside, 2);
     assert_eq!(notices(cx), 1);
 }
+
+/// A folder `name` of brackets of five frames a minute apart, by when its
+/// files were last changed.
+fn write_brackets(root: &Path, name: &str, brackets: u8) -> PathBuf {
+    let folder = root.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let start = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let frame = write_frames(root, 1).remove(0);
+    for i in 0..u64::from(brackets) * 5 {
+        let path = folder.join(format!("b{i:02}.png"));
+        std::fs::copy(&frame, &path).unwrap();
+        let at = start + std::time::Duration::from_millis(i / 5 * 60_000 + i % 5 * 100);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+    }
+    folder
+}
+
+/// A folder of several brackets offers to split it, beside New Stack
+/// Instead in one notice. Taken, New Batch has the folder with auto sort,
+/// planning as many stacks as offered, and the frames stay. One bracket
+/// offers nothing, and the offer goes with its frames.
+#[gpui::test]
+fn a_folder_of_brackets_offers_to_split_it(cx: &mut TestAppContext) {
+    let Some(engine) = engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let one = write_brackets(dir.path(), "one", 1);
+    let two = write_brackets(dir.path(), "two", 2);
+    let (window, app) = launch(cx, &engine, Vec::new(), &dir.path().join("history"));
+    let offered =
+        |cx: &mut TestAppContext| app.read_with(cx, |app, _| app.split_offered().map(|o| o.stacks));
+    let rows =
+        |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.files.read(cx).rows().count());
+    let add = |cx: &mut TestAppContext, folder: &Path, want: usize| {
+        let paths = vec![folder.to_path_buf()];
+        act(cx, window, &app, |app, window, cx| app.add_paths(paths, window, cx));
+        wait_until(cx, "the frames", |cx| rows(cx) == want);
+        wait_until(cx, "the look for stacks", |cx| {
+            app.read_with(cx, |app, _| !app.looks_for_stacks())
+        });
+    };
+
+    add(cx, &one, 5);
+    assert_eq!(offered(cx), None, "one bracket");
+    add(cx, &two, 15);
+    assert_eq!(offered(cx), Some(2));
+    let (notices, said) = cx
+        .update_window(window, |_, window, cx| {
+            (window.notifications(cx).len(), crate::notices::last_said(window, cx))
+        })
+        .unwrap();
+    assert_eq!(notices, 1, "one notice for both offers");
+    let said = said.unwrap();
+    assert!(said.contains("Added 10 frames") && said.contains("looks like 2 stacks"), "{said}");
+
+    // Excluded, its frames are still in the folder; removed, the offer goes.
+    act(cx, window, &app, |app, _, cx| {
+        app.files.update(cx, |f, cx| {
+            let last = f.rows().last().unwrap().0;
+            f.set_included(last, false, cx)
+        })
+    });
+    assert_eq!(offered(cx), Some(2));
+    act(cx, window, &app, |app, window, cx| app.files.update(cx, |f, cx| f.clear(window, cx)));
+    assert_eq!(offered(cx), None);
+
+    add(cx, &two, 10);
+    assert_eq!(offered(cx), Some(2));
+    act(cx, window, &app, |app, window, cx| app.take_split_offer(window, cx));
+    assert_eq!(offered(cx), None, "taken");
+    assert_eq!(rows(cx), 10, "the frames stay in their stack");
+    let sheet = app.read_with(cx, |app, _| batch_sheet(app)).expect("New Batch is up");
+    wait_until(cx, "the plan", |cx| sheet.read_with(cx, |d, _| d.plan().is_some()));
+    sheet.read_with(cx, |d, _| {
+        assert_eq!(d.folders(), std::slice::from_ref(&two));
+        let plan = d.plan().unwrap();
+        assert_eq!(plan.split, deptheos_app::runs::batch::Split::AutoSort);
+        assert_eq!(plan.jobs.len(), 2, "as many as offered");
+    });
+}

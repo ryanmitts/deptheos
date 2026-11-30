@@ -366,6 +366,8 @@ fn sanitized_preferences(preferences: SharedPreferences) -> SharedPreferences
 fn set_screen_space(space: ScreenSpace)
 fn set_verbose_logging(on: bool)
 fn shed_memory(level: MemoryShed)
+fn split_offer(request: Arc<Request>, paths: Vec<PathBuf>, source: Source, raw_decoder: RawBackend, words: Arc<Words>) async -> Option<SplitOfferInfo> throws EngineError
+fn split_offer_applies(offer: SplitOfferInfo, list: ListInfo, raw_decoder: RawBackend) -> bool
 fn stack_problem(request: Arc<Request>, listed: u32, included: Vec<PathBuf>, missing: u32, raw_decoder: RawBackend, words: Arc<Words>) async -> Option<String> throws EngineError
 fn unstarred_of(stack: String, renders: Vec<RenderInfo>) -> Vec<String>
 fn verbose_logging() -> bool
@@ -1020,6 +1022,14 @@ record ShowingInfo.shown: Option<u32>
 record ShowingsInfo
 record ShowingsInfo.renders: HashMap<String, ShowingInfo>
 record ShowingsInfo.shown: ShowingInfo
+record SplitOfferInfo
+record SplitOfferInfo.button: String
+record SplitOfferInfo.files: Vec<PathBuf>
+record SplitOfferInfo.folder: PathBuf
+record SplitOfferInfo.raw_decoder: RawBackend
+record SplitOfferInfo.source: Source
+record SplitOfferInfo.stacks: u32
+record SplitOfferInfo.text: String
 record StackProgress
 record StackProgress.current: u32
 record StackProgress.fraction: f64

@@ -844,6 +844,22 @@ add-added (n=2)
     Added 2 frames to <name>.
 add-added (n=1000)
     Added 1000 frames to <name>.
+split-offer (n=0)
+    "<folder>" looks like 0 stacks.
+split-offer (n=1)
+    "<folder>" looks like 1 stack.
+split-offer (n=2)
+    "<folder>" looks like 2 stacks.
+split-offer (n=1000)
+    "<folder>" looks like 1000 stacks.
+split-offer-button (n=0)
+    Split into 0 Stacks
+split-offer-button (n=1)
+    Split into 1 Stack
+split-offer-button (n=2)
+    Split into 2 Stacks
+split-offer-button (n=1000)
+    Split into 1000 Stacks
 library-count (renders=0, stacks=0)
     No stacks · No renders
 library-count (renders=1, stacks=1)

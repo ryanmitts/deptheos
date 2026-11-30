@@ -35,7 +35,7 @@ fun AppModel.remove(files: List<String>) {
  */
 fun AppModel.clearList() {
     if (held) return
-    frames.addedToExisting = null
+    frames.dropAdded()
     if (adding is Adding.Reading) setAdding(Adding.None)
     setList(listClear(working.list))
     val base = baseRender

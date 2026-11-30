@@ -40,6 +40,7 @@ sealed interface Screen {
  *     none ──Revert that would lose changes──▶ confirmRevert(revert)
  *     none ──Export… (Stacking's bar, a tile's menu once its render loads)──▶ export(sheet), Stacking's sheet closed
  *     none ──New Batch… (the Library's menu)──▶ batch(sheet)
+ *     none ──Split into N Stacks (the added notice)──▶ batch(sheet), Stacking's sheet closed
  *     none ──Take Burst (the Library, the Frames list)──▶ camera(model), Stacking's sheet closed
  *     camera ──closed, or its burst opened as a stack──▶ none
  *     any ──its buttons, Back, dismissed──▶ none

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use deptheos_app::engine::work::{self, Lane};
 use deptheos_app::frames::folder::{self, Source};
 use deptheos_app::runs::batch::sources::Sources;
-use deptheos_app::runs::batch::{self, Input, Split};
+use deptheos_app::runs::batch::{self, Input, Split, offer};
 use deptheos_app::{RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
@@ -100,6 +100,74 @@ pub async fn plan_batch(
         })
     })
     .await
+}
+
+/// A folder just added that auto sort makes several stacks of
+/// (`deptheos_app::runs::batch::offer`), to open New Batch on with Auto
+/// sort chosen.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SplitOfferInfo {
+    pub folder: PathBuf,
+    /// How many stacks Batch plans for it.
+    pub stacks: u32,
+    /// The folder's frames.
+    pub files: Vec<PathBuf>,
+    /// What it was planned with.
+    pub source: Source,
+    pub raw_decoder: RawBackend,
+    /// "\"canon1\" looks like 3 stacks."
+    pub text: String,
+    /// "Split into 3 Stacks".
+    pub button: String,
+}
+
+/// The offer for adding `paths`, as they were added: one folder that Batch
+/// makes two or more stacks of, pairs by `source`, RAW by `raw_decoder`.
+/// Reads every capture time inside the folder's scope, on the background
+/// lane, until `request` is canceled.
+#[uniffi::export]
+pub async fn split_offer(
+    request: Arc<Request>,
+    paths: Vec<PathBuf>,
+    source: Source,
+    raw_decoder: RawBackend,
+    words: Arc<Words>,
+) -> Result<Option<SplitOfferInfo>> {
+    let told = words.words.clone();
+    on_pool(&words.words, &request, Lane::Background, Ask::Own("split-offer"), move || {
+        let cancel = work::current();
+        // Once canceled, nothing more is read.
+        let read = |path: &std::path::Path| match cancel.is_canceled() {
+            true => deptheos_app::frames::capture::CaptureInfo::default(),
+            false => batch::capture_info(path),
+        };
+        let found = offer::split_offer(&paths, source, raw_decoder, read, &told);
+        cancel.check().told(&told)?;
+        Ok(found.map(|found| SplitOfferInfo {
+            text: found.text(&told),
+            button: found.button(&told),
+            stacks: found.stacks as u32,
+            folder: found.folder,
+            files: found.files,
+            source: found.source,
+            raw_decoder: found.backend,
+        }))
+    })
+    .await
+}
+
+/// Whether `offer` still applies with `list` on screen and RAW by
+/// `raw_decoder`. Doesn't block.
+#[uniffi::export]
+pub fn split_offer_applies(offer: SplitOfferInfo, list: ListInfo, raw_decoder: RawBackend) -> bool {
+    let offer = offer::SplitOffer {
+        folder: offer.folder,
+        stacks: offer.stacks as usize,
+        files: offer.files,
+        source: offer.source,
+        backend: offer.raw_decoder,
+    };
+    offer.applies(&list.into(), raw_decoder)
 }
 
 impl From<BatchJob> for batch::Job {

@@ -10,6 +10,8 @@ use deptheos_app::frames::list::{Expanded, List};
 use deptheos_app::frames::names::file_label;
 use deptheos_app::library::history::StackId;
 use deptheos_app::library::stacks::Working;
+use deptheos_app::runs::batch::offer::{SplitOffer, split_offer};
+use deptheos_app::runs::batch::{self, Split};
 use gpui::prelude::*;
 use gpui::{App, Context, ExternalPaths, PathPromptOptions, Task, Window, div};
 use gpui_kit::assets::IconName;
@@ -90,6 +92,39 @@ impl FileDrag {
 }
 
 pub(crate) use deptheos_app::frames::list::add::AddedFrom;
+
+/// What a split offer is planned with. Every desktop decoder sorts frames
+/// into the same kinds, so the choice doesn't change the count.
+const SPLIT_BACKEND: RawBackend = RawBackend::LibRaw;
+
+/// Split into N Stacks, for the folder added last.
+///
+/// Lifecycle: `None`, `Looking` or `Offered`, held by `AppView` and changed
+/// only by [`AppView::set_splitting`]. Any → `Looking` when one folder's
+/// frames are added (an earlier look's task is dropped, canceling it).
+/// `Looking` → `Offered` when Batch would make two or more stacks of it
+/// and its frames are still listed, else → `None`. `Offered` → `None`,
+/// closing its notice, when taken, when other frames are added or when the
+/// list no longer matches it. Any → `None` when a stack starts or another
+/// working version comes on screen.
+pub(super) enum Splitting {
+    None,
+    Looking {
+        /// Dropping it cancels the look.
+        _task: Task<()>,
+    },
+    Offered(SplitOffer),
+}
+
+impl Splitting {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Looking { .. } => "looking",
+            Self::Offered(_) => "offered",
+        }
+    }
+}
 
 /// Which of the Library's two targets folders were dropped on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,23 +397,28 @@ impl AppView {
         // Another stack may be on screen when the listing ends.
         let into = self.stack.clone();
         // Listing reads the disk (slow on shares and cards): off this thread.
+        let added = paths.clone();
         cx.spawn_in(window, async move |this, cx| {
             let listed = crate::work::background("list-folder", move || List::expand(paths)).await;
             let expanded = listed.unwrap_or_else(|e| {
                 tracing::warn!("listing the added folders failed: {e}");
                 Default::default()
             });
-            this.update_in(cx, |this, window, cx| this.land(expanded, &into, from, window, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.land(expanded, added, &into, from, window, cx)
+            })
+            .ok();
         })
         .detach();
     }
 
-    /// Images listed for `into` landed: add them by [`add::plan`], saying
-    /// what couldn't be read and why nothing was added, if so.
+    /// Images listed from `paths` for `into` landed: add them by
+    /// [`add::plan`], saying what couldn't be read and why nothing was
+    /// added, if so.
     fn land(
         &mut self,
         listed: Expanded,
+        paths: Vec<PathBuf>,
         into: &StackId,
         from: AddedFrom,
         window: &mut Window,
@@ -427,7 +467,7 @@ impl AppView {
                 let text = add::nothing_text(cx.wording().shared());
                 self.post(Kind::Warning, Subject::Alone, text, Vec::new(), window, cx);
             }
-            add::Outcome::Add { files, offer } => self.add_planned(files, offer, window, cx),
+            add::Outcome::Add { files, offer } => self.add_planned(files, paths, offer, window, cx),
         }
     }
 
@@ -441,14 +481,15 @@ impl AppView {
     ) {
         let into = self.stack.clone();
         let listed = Expanded { files, unreadable: Vec::new() };
-        self.land(listed, &into, from, window, cx);
+        self.land(listed, Vec::new(), &into, from, window, cx);
     }
 
-    /// Add new `files` and show the first; with `offer`, say where they went,
-    /// with New Stack Instead.
+    /// Add new `files`, listed from `paths`, and show the first; with
+    /// `offer`, say where they went, with New Stack Instead.
     fn add_planned(
         &mut self,
         files: Vec<PathBuf>,
+        paths: Vec<PathBuf>,
         offer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -464,27 +505,163 @@ impl AppView {
         self.leave_paint(cx);
         self.show_file(first, window, cx);
         self.suggest_converter(window, cx);
+        // What was offered for the frames added before goes.
+        self.drop_split_offer(window, cx);
         if offer {
-            self.offer_new_stack(added, window, cx);
+            self.offer_new_stack(added.clone(), None, window, cx);
+        }
+        self.look_for_stacks(paths, offer.then_some(added), window, cx);
+    }
+
+    /// The only place `splitting` changes; an offer left closes its notice.
+    fn set_splitting(&mut self, to: Splitting, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!("split offer: {} -> {}", self.splitting.name(), to.name());
+        if let Splitting::Offered(_) = std::mem::replace(&mut self.splitting, to) {
+            crate::notices::dismiss(&Subject::Added, window, cx);
         }
     }
 
-    /// "Added 12 frames to canon1", with New Stack Instead.
+    /// When `paths` is one folder, look off this thread for several stacks
+    /// in it and offer to split it. `instead` is the frames New Stack
+    /// Instead was offered for, which the one notice then offers too.
+    fn look_for_stacks(
+        &mut self,
+        paths: Vec<PathBuf>,
+        instead: Option<Vec<crate::files::FileId>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.len() != 1 {
+            return;
+        }
+        let source = self.files.read(cx).source();
+        let words = crate::words::of(cx).clone();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let looked = crate::work::background("split-offer", move || {
+                let cancel = crate::work::current();
+                // Once canceled, no one takes the answer: nothing more is read.
+                let read = |path: &Path| match cancel.is_canceled() {
+                    true => Default::default(),
+                    false => batch::capture_info(path),
+                };
+                split_offer(&paths, source, SPLIT_BACKEND, read, &words)
+            })
+            .await;
+            // Its task lives in `Looking`, so what lands is still wanted.
+            this.update_in(cx, |this, window, cx| {
+                let found = looked.unwrap_or_else(|e| {
+                    tracing::warn!("looking for stacks in the added folder failed: {e}");
+                    None
+                });
+                this.offer_split(found, instead, window, cx);
+            })
+            .ok();
+        });
+        self.set_splitting(Splitting::Looking { _task: task }, window, cx);
+    }
+
+    /// Offer what [`Self::look_for_stacks`] found, if it still applies.
+    fn offer_split(
+        &mut self,
+        found: Option<SplitOffer>,
+        instead: Option<Vec<crate::files::FileId>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self.files.read(cx).list();
+        let current = found.filter(|o| o.applies(list, SPLIT_BACKEND));
+        let Some(offer) = current.filter(|_| !self.is_processing(cx)) else {
+            self.set_splitting(Splitting::None, window, cx);
+            return;
+        };
+        self.set_splitting(Splitting::Offered(offer.clone()), window, cx);
+        if let Some(added) = instead {
+            self.offer_new_stack(added, Some(&offer), window, cx);
+            return;
+        }
+        let text = offer.text(cx.wording().shared());
+        let split = self.split_action(&offer, cx);
+        self.post(Kind::Info, Subject::Added, text, vec![split], window, cx);
+    }
+
+    /// The notice's Split into N Stacks.
+    fn split_action(&self, offer: &SplitOffer, cx: &mut Context<Self>) -> Action {
+        let label = offer.button(cx.wording().shared());
+        self.action(label, |this, window, cx| this.take_split_offer(window, cx), cx)
+    }
+
+    /// Split into N Stacks: New Batch on the folder, with auto sort chosen.
+    /// The frames added stay in their stack, so closing it loses nothing.
+    pub(super) fn take_split_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_split_offer(window, cx);
+        let Splitting::Offered(offer) = &self.splitting else { return };
+        let folder = offer.folder.clone();
+        self.set_splitting(Splitting::None, window, cx);
+        self.open_batch(window, cx);
+        if let super::Sheet::Batch(sheet) = &self.sheet {
+            sheet.dialog.update(cx, |d, cx| {
+                d.set_split(Split::AutoSort, cx);
+                d.add_folders(vec![folder], cx);
+            });
+        }
+    }
+
+    /// The list changed: an offer that no longer applies goes.
+    pub(super) fn follow_split_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Splitting::Offered(offer) = &self.splitting else { return };
+        if self.is_processing(cx) || !offer.applies(self.files.read(cx).list(), SPLIT_BACKEND) {
+            self.set_splitting(Splitting::None, window, cx);
+        }
+    }
+
+    /// A stack starts, other frames are added or another working version
+    /// comes on screen: what the last add offered goes, or the look for it.
+    pub(super) fn drop_split_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.splitting, Splitting::None) {
+            self.set_splitting(Splitting::None, window, cx);
+        }
+        // New Stack Instead too, offered before or without a split.
+        crate::notices::dismiss(&Subject::Added, window, cx);
+    }
+
+    /// The split offered now, for tests.
+    #[cfg(test)]
+    pub(super) fn split_offered(&self) -> Option<&SplitOffer> {
+        match &self.splitting {
+            Splitting::Offered(offer) => Some(offer),
+            Splitting::None | Splitting::Looking { .. } => None,
+        }
+    }
+
+    /// Whether an added folder is being looked at, for tests.
+    #[cfg(test)]
+    pub(super) fn looks_for_stacks(&self) -> bool {
+        matches!(self.splitting, Splitting::Looking { .. })
+    }
+
+    /// "Added 12 frames to canon1", with New Stack Instead and, for
+    /// `split`, its sentence and Split into N Stacks.
     fn offer_new_stack(
         &mut self,
         added: Vec<crate::files::FileId>,
+        split: Option<&SplitOffer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let name = self.renders.read(cx).stack_name(&self.stack, cx.wording());
-        let message = add::added_text(added.len(), &name, cx.wording().shared());
+        let mut message = add::added_text(added.len(), &name, cx.wording().shared());
+        if let Some(offer) = split {
+            let w = cx.wording().shared();
+            message = deptheos_app::words::sentences(w, [message, offer.text(w)]);
+        }
         let instead = self.action(
             say!(cx, "list-new-stack-instead"),
             move |this, window, cx| this.move_to_new_stack(&added, window, cx),
             cx,
         );
-        let subject = Subject::Stack(self.stack.clone());
-        self.post(Kind::Info, subject, message, vec![instead], window, cx);
+        let split = split.map(|offer| self.split_action(offer, cx));
+        let actions = std::iter::once(instead).chain(split).collect();
+        self.post(Kind::Info, Subject::Added, message, actions, window, cx);
     }
 
     /// New Stack Instead: move the frames just added into a new stack.

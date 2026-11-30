@@ -37,6 +37,12 @@ Each shared rule is a pure function or reducer in `deptheos_app` with table test
 - **Shared rules:** unreadable folders always report; listings landing after a stack switch or run start refuse with an explanation; New Stack Instead triggers when the list has frames or system-delivered files (desktop open-with, Android `SEND`/`VIEW` intents, ADR-173) hit a stack with renders; additions merge into the live list without re-reading disk.
 - **Integration:** iOS and Android use `list_expand` / `listExpand` and `add_plan` / `addPlan`, keeping picker/copy UI per app.
 
+### Splitting a folder just added (`deptheos_app::runs::batch::offer`)
+
+- **The batch's own plan.** `split_offer` plans the folder as Batch does with Auto sort, reading capture times through a function passed in, and offers Split into N Stacks when that plan has two or more stacks, so N is what Batch then makes. Only an add of one folder is offered: `Input::List` takes the whole list, not the frames just added.
+- **After the add, in the background.** It runs once the frames are listed, on the background lane. iOS skips it when a frame is in iCloud and not downloaded, since reading its time would download it. One notice carries it and New Stack Instead.
+- **`SplitOffer::applies`** ends the offer when a frame of the folder leaves the list, or the RAW/JPEG choice or RAW decoder changes. Excluding frames doesn't, as Batch reads the folder. More frames added, a run or another stack on screen end it too.
+
 ### Adjustment rules (`deptheos_app::library::adjustments::rules`)
 
 - **Pure functions over `RenderAdjustments`:** inheritance on new renders (base sliders in base process version; reframe only when pixels align identically, ADR-147, ADR-152), paste (sliders and vignette only, preserving target reframe, process version and incompatible white-balance scales), and reset all (neutral sliders in latest process, keeping reframe).
@@ -67,6 +73,7 @@ Eligibility depends on on-screen state when listing finishes, known only on the 
 ## Code
 
 - `crates/deptheos_app/src/runs/batch/machine.rs`
+- `crates/deptheos_app/src/runs/batch/offer.rs`
 - `crates/deptheos_app/src/library.rs`
 - `crates/deptheos_app/src/library/tests.rs`
 - `crates/deptheos_app/src/library/history/strip.rs`

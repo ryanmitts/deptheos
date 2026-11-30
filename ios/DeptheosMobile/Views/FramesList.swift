@@ -53,9 +53,9 @@ struct ListScreen: View {
     var body: some View {
         @Bindable var model = model
         List(selection: selectionBinding) {
-            if let added = model.addedToExisting {
+            if model.offersForAdded {
                 Section {
-                    AddedToStackBanner(added: added)
+                    AddedBanner()
                         .disabled(busy)
                 }
             }
@@ -299,20 +299,24 @@ struct FrameRow: View {
     }
 }
 
-/// Frames added to a stack that had some: offers New Stack Instead in case
-/// they're another subject.
-struct AddedToStackBanner: View {
+/// Frames just added: offers New Stack Instead when the stack had some, in
+/// case they're another subject, and Split into N Stacks when they're a
+/// folder of several.
+struct AddedBanner: View {
     @Environment(AppModel.self) private var model
-    let added: AddedToExisting
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(verbatim: added.text)
-                    .font(.subheadline)
+                // The engine's words.
+                VStack(alignment: .leading, spacing: 2) {
+                    if let added = model.addedToExisting { Text(verbatim: added.text) }
+                    if let offer = model.splitting.offer { Text(verbatim: offer.text) }
+                }
+                .font(.subheadline)
                 Spacer()
                 Button {
-                    model.addedToExisting = nil
+                    model.dropAdded()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
@@ -322,16 +326,31 @@ struct AddedToStackBanner: View {
                 .accessibilityLabel(LocalizedStringResource(
                     "Dismiss", comment: "Closes the Added frames notice."))
             }
+            // Side by side where they fit.
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons }
+                VStack(alignment: .leading) { buttons }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        if model.addedToExisting != nil {
             Button(LocalizedStringResource(
                 "New Stack Instead",
                 comment: "Button on the Added frames notice: moves the newly added frames into a new stack of their own.")
             ) {
                 Task { await model.moveAddedToNewStack() }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
-        .padding(.vertical, 2)
+        if let offer = model.splitting.offer {
+            Button { model.takeSplitOffer() } label: { Text(verbatim: offer.button) }
+                .disabled(model.busy)
+        }
     }
 }
 

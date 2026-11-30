@@ -243,6 +243,36 @@ struct AddedToExisting: Equatable {
     let files: [String]
 }
 
+/// A folder just added, looked at for several stacks once its frames are in
+/// the list (`splitOffer`).
+///
+/// Lifecycle: none, looking (its task) or offered. Changed only by
+/// `AppModel.setSplitting`; leaving looking cancels its task.
+///
+///     any ──frames added──▶ looking
+///     looking ──several stacks, its frames still listed──▶ offered
+///     looking ──one stack, not one folder, or it failed──▶ none
+///     offered ──Split into N Stacks (New Batch opens), Dismiss──▶ none
+///     offered ──a frame of it removed, RAW or JPEG, or the decoder changed──▶ none
+///     looking, offered ──a stack or batch, an open, another stack, Remove All Frames──▶ none
+enum Splitting {
+    case none
+    case looking(Task<Void, Never>)
+    case offered(SplitOfferInfo)
+
+    var name: String {
+        switch self {
+        case .none: "none"
+        case .looking: "looking"
+        case .offered: "offered"
+        }
+    }
+
+    var offer: SplitOfferInfo? {
+        if case .offered(let offer) = self { offer } else { nil }
+    }
+}
+
 /// A read of frames into the list, numbered so an overtaken one drops.
 struct ReadRequest {
     let id: Ticket
@@ -315,15 +345,71 @@ extension AppModel {
         } else {
             addedToExisting = nil
         }
+        lookForStacks(in: paths, of: listed.files)
         // The render shown stays behind the frame for the home control and
         // the change line.
         await select(first.file)
     }
 
+    /// Offer to split `paths`, just added with the frames `files`, if they
+    /// are a folder of several stacks. Not with one in iCloud, not
+    /// downloaded: reading their times would download them all.
+    private func lookForStacks(in paths: [String], of files: [String]) {
+        let (source, decoder) = (list.source, stackSettings.rawDecoder)
+        setSplitting(.looking(Task { [weak self] in
+            // The folder's scope, held while it is read.
+            guard let lease = await self?.access(paths), !Task.isCancelled else { return }
+            let found: SplitOfferInfo?
+            do {
+                let away = try await Blocking.run(.interactive) {
+                    files.contains { FrameFiles.state(of: $0) == .inCloud }
+                }
+                found = away ? nil : try await Request().run {
+                    try await splitOffer(
+                        request: $0, paths: paths, source: source, rawDecoder: decoder, words: AppWords.words)
+                }
+            } catch {
+                found = nil
+            }
+            withExtendedLifetime(lease) {}
+            // Canceled once `splitting` has moved on.
+            guard !Task.isCancelled, let self else { return }
+            setSplitting(found.map { .offered($0) } ?? .none)
+            followSplitOffer()
+        }))
+    }
+
+    /// Whether the added notice shows (`AddedBanner`).
+    var offersForAdded: Bool { addedToExisting != nil || splitting.offer != nil }
+
+    /// The offer ends once it no longer applies.
+    func followSplitOffer() {
+        guard let offer = splitting.offer,
+            !splitOfferApplies(offer: offer, list: list, rawDecoder: stackSettings.rawDecoder)
+        else { return }
+        setSplitting(.none)
+    }
+
+    /// Split into N Stacks: New Batch on the folder, Auto sort chosen. The
+    /// frames stay in this stack.
+    func takeSplitOffer() {
+        guard !busy else { return }
+        followSplitOffer()
+        guard let offer = splitting.offer else { return }
+        dropAdded()
+        present(.batch(BatchFolder(path: offer.folder)))
+    }
+
+    /// The offers for the frames just added end, and the look for one.
+    func dropAdded() {
+        addedToExisting = nil
+        setSplitting(.none)
+    }
+
     /// New Stack Instead: the frames just added move to a new stack.
     func moveAddedToNewStack() async {
         guard !held, let added = addedToExisting else { return }
-        addedToExisting = nil
+        dropAdded()
         let files = added.files
         guard !files.isEmpty else { return }
         setList(listRemove(list: list, files: files))

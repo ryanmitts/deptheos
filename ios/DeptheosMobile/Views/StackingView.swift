@@ -146,6 +146,15 @@ struct StackingView: View {
                     .errorAlert()
             }
         }
+        // New Batch on a folder just added, after the compact sheet as
+        // Export is.
+        .sheet(item: Binding(
+            get: { compact && model.panel.isOpen ? nil : model.batchFolder },
+            set: { if $0 == nil, let folder = model.batchFolder { model.dismiss(.batch(folder)) } })
+        ) { folder in
+            BatchSheet(folder: folder.path)
+                .errorAlert()
+        }
         // Render Info at regular width: a sheet of its own.
         .sheet(isPresented: model.showsRenderInfo(!compact)) {
             RenderInfoSheet()

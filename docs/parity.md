@@ -22,6 +22,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Camera: Live Stack (ADR-176) | none | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Camera: Take Burst | none (`tools/stackrig/` drives a camera from a Mac, ADR-167) | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Add frames and folders | `gpui/src/app/list.rs` | `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
+| Split a folder added into stacks | `gpui/src/app/list.rs` | `Model/AppModel+Adding.swift` | `model/AppModelAdding.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
 | Folders read in place | `gpui/src/app/list.rs` | `Views/FoldersView.swift` | `settings/FoldersPage.kt` | `cli/src/args.rs` | — |
 | Images shared to or opened with Deptheos | `gpui/src/main.rs` | none | `model/AppModelAdding.kt` | — | — |
 | Long work outlasting the screen | — | `Model/ContinuedWork.swift` (ADR-165) | `model/ContinuedWork.kt` (ADR-173) | — | — |

@@ -22,6 +22,7 @@ import kotlinx.coroutines.isActive
 import uniffi.deptheos_ffi.Reach
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.RootInfo
+import uniffi.deptheos_ffi.SplitOfferInfo
 
 private val log = AppLog("files")
 
@@ -68,6 +69,35 @@ data class AddedToExisting(
 )
 
 /**
+ * A folder just added, looked at for several stacks once its frames are
+ * in the list (`splitOffer`).
+ *
+ * Lifecycle: none, looking (its job) or offered. Changed only by
+ * `FramesModel.setSplitting`; leaving looking cancels its job.
+ *
+ *     any ──frames added──▶ looking
+ *     looking ──several stacks, its frames still listed──▶ offered
+ *     looking ──one stack, not one folder, or it failed──▶ none
+ *     offered ──Split into N Stacks (New Batch opens), Dismiss──▶ none
+ *     offered ──a frame of it removed, RAW or JPEG, or the decoder changed──▶ none
+ *     looking, offered ──a stack or batch, another stack, Remove All Frames──▶ none
+ */
+sealed interface Splitting {
+    data object None : Splitting
+    data class Looking(val job: Job) : Splitting
+    data class Offered(val of: SplitOfferInfo) : Splitting
+
+    val offer: SplitOfferInfo? get() = (this as? Offered)?.of
+
+    val name: String
+        get() = when (this) {
+            None -> "none"
+            is Looking -> "looking"
+            is Offered -> "offered"
+        }
+}
+
+/**
  * The Frames list's side of the model: each frame's thumbnail and
  * whether it can be read, the folders it is read from, and the roots'
  * access (`FolderAccess`), its frames' mirrors held open while listed
@@ -88,6 +118,23 @@ class FramesModel(private val model: AppModel) {
         private set
 
     var addedToExisting: AddedToExisting? by mutableStateOf(null)
+
+    private val splittingState = mutableStateOf<Splitting>(Splitting.None)
+    val splitting: Splitting get() = splittingState.value
+
+    /** The one place `splitting` changes; a look left is canceled. */
+    internal fun setSplitting(to: Splitting) {
+        val was = splitting
+        if (was.name != to.name) stateLog.debug { "splitting: ${was.name} → ${to.name}" }
+        splittingState.value = to
+        (was as? Splitting.Looking)?.job?.cancel()
+    }
+
+    /** The offers for the frames just added end, and the look for one. */
+    fun dropAdded() {
+        addedToExisting = null
+        setSplitting(Splitting.None)
+    }
 
     /** Numbers reads into the list, so an overtaken one drops (`Adding.Reading`). */
     internal val reads = Tickets()

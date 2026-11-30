@@ -18,26 +18,31 @@ enum AppScreen: Hashable {
 
 /// What is presented over the screen, one at a time, each modal: Export,
 /// Render Info (a sheet at regular width, pushed onto the renders at
-/// compact width), the menu bar's Revert confirmation, or the camera.
-/// Export and the camera close the compact sheet first.
+/// compact width), the menu bar's Revert confirmation, New Batch on a folder
+/// just added (the Library presents its own), or the camera. Export, New
+/// Batch and the camera close the compact sheet first.
 ///
 /// Lifecycle: none, export, renderInfo (its render), revert (what it
-/// reverts to) or camera. Changed only by `present` and `dismiss`.
+/// reverts to), batch (its folder) or camera. Changed only by `present` and
+/// `dismiss`.
 ///
 ///     none ──Export… (bar, ⌘E)──▶ export, the sheet closed
 ///     none ──Render Info (title menu, a render's menu, ⌘I)──▶ renderInfo(id)
 ///     none ──Stack ▸ Revert to #n, when it would lose changes──▶ revert
+///     none ──Split into N Stacks (the added notice)──▶ batch(folder), the sheet closed
 ///     none ──Take Burst (Library, sources, ⇧⌘N)──▶ camera, the sheet closed
 ///     any ──another of these, from the menu bar──▶ that one
 ///     export ──Done, dragged down──▶ none
 ///     renderInfo ──Close, its way back, the compact sheet closed or turned off the sources──▶ none
 ///     revert ──Revert, Cancel──▶ none
+///     batch ──Start, Cancel, dragged down──▶ none
 ///     camera ──closed, a burst taken──▶ none
 enum Presented: Equatable {
     case none
     case export
     case renderInfo(String)
     case revert(RevertInfo)
+    case batch(BatchFolder)
     case camera
 
     var name: String {
@@ -46,9 +51,16 @@ enum Presented: Equatable {
         case .export: "export"
         case .renderInfo: "render info"
         case .revert: "revert"
+        case .batch: "new batch"
         case .camera: "camera"
         }
     }
+}
+
+/// A folder New Batch opens on, with Auto sort chosen.
+struct BatchFolder: Identifiable, Equatable {
+    let path: String
+    var id: String { path }
 }
 
 /// What is over Stacking's photo: its controls, nothing (a tap hid them),

@@ -63,6 +63,7 @@ impl AppView {
 
     /// Put `working` in the frame list and the settings.
     pub(super) fn edit(&mut self, working: Working, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_split_offer(window, cx);
         let Working { stack, base, list, settings } = working;
         (self.stack, self.base) = (stack, base);
         self.files.update(cx, |f, cx| f.set_list(list, window, cx));

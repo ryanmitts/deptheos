@@ -131,7 +131,7 @@ extension AppModel {
     /// With a base, its result stays and Revert brings the frames back.
     func clearList() {
         guard !held else { return }
-        addedToExisting = nil
+        dropAdded()
         if adding.isReading { setAdding(.none) }
         viewGeneration += 1
         setList(listClear(list: list))
@@ -145,6 +145,7 @@ extension AppModel {
     }
 
     func edit(_ working: WorkingInfo) {
+        dropAdded()
         (stackID, base) = (working.stack, working.base)
         // Settings first: the list's save writes them too.
         if let settings = working.settings { stackSettings.use(settings) }
@@ -173,6 +174,7 @@ extension AppModel {
 
     /// Kept; Edited and the change line follow, being derived.
     func settingsChanged() {
+        followSplitOffer()
         saveList()
     }
 }

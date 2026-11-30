@@ -222,6 +222,9 @@ pub(crate) enum Subject {
     Alone,
     /// One stack: its run, its frames, its renders.
     Stack(StackId),
+    /// Frames just added: New Stack Instead and Split into N Stacks share
+    /// one notice.
+    Added,
     /// An export.
     Export,
     /// A batch.
@@ -242,6 +245,7 @@ impl Subject {
         match self {
             Self::Alone => format!("alone-{serial}").into(),
             Self::Stack(id) => format!("stack-{}", id.as_str()).into(),
+            Self::Added => "added".into(),
             Self::Export => "export".into(),
             Self::Batch => "batch".into(),
             Self::Sequence => "sequence".into(),

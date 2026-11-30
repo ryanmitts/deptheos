@@ -38,6 +38,7 @@ extension AppModel {
             return
         }
         notice = nil
+        dropAdded()
         let queue = BatchQueue(jobs: plan.jobs, words: AppWords.words)
         let batch = newBatch(plan: plan)
         setRunning(.batch(

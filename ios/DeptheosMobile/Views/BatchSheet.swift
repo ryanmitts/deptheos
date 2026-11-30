@@ -70,6 +70,15 @@ struct BatchSheet: View {
         var id: Self { self }
     }
 
+    /// Empty, or on `folder` with Auto sort chosen.
+    init(folder: String? = nil) {
+        guard let folder else { return }
+        let sources = BatchSources()
+        _now = State(initialValue: sources.addFolders(folders: [folder]))
+        _sources = State(initialValue: sources)
+        _split = State(initialValue: .autoSort)
+    }
+
     /// In order, each once.
     private var entries: [BatchSource] { now.entries }
 

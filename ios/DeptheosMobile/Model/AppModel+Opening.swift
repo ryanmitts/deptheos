@@ -261,7 +261,7 @@ extension AppModel {
 
     /// A new view request, `busy` until [`endOpening`].
     func beginOpening(_ target: Opening.Target) -> Int {
-        addedToExisting = nil
+        dropAdded()
         viewGeneration += 1
         setOpening(Opening(target: target, generation: viewGeneration))
         return viewGeneration

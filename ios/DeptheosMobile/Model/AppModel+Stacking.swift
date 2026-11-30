@@ -267,7 +267,7 @@ extension AppModel {
             return false
         }
         notice = nil
-        addedToExisting = nil
+        dropAdded()
         saveList()
         // Both files of a pair, so the render's list brings the pair back.
         let listed = considered.flatMap(\.files)

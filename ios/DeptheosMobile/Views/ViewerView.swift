@@ -296,8 +296,8 @@ struct ViewerView: View {
     @ViewBuilder
     private var notices: some View {
         VStack(spacing: 8) {
-            if let added = model.addedToExisting {
-                AddedToStackBanner(added: added)
+            if model.offersForAdded {
+                AddedBanner()
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .frame(maxWidth: 420)

@@ -43,7 +43,7 @@ private val log = AppLog("files")
  * a folder's grant reaches only its own frames where they are.
  */
 @MainThread
-class BatchSheetModel internal constructor(private val model: AppModel) {
+class BatchSheetModel internal constructor(private val model: AppModel, folder: String? = null) {
     /**
      * What the run would make, for the folders and choices as they are.
      *
@@ -121,6 +121,14 @@ class BatchSheetModel internal constructor(private val model: AppModel) {
 
     /** The parents' listing under way, which a newer one replaces. */
     private var listing: Job? = null
+
+    init {
+        // On `folder`, its access already kept, with Auto sort chosen.
+        if (folder != null) {
+            splitState.value = Split.AUTO_SORT
+            step { it.addFolders(listOf(folder)) }
+        }
+    }
 
     /** The list's stacks need two frames at the least. */
     val listUsable: Boolean get() = model.rows.count { it.included } >= 2

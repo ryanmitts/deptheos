@@ -768,6 +768,19 @@ add-added = Added { $n ->
         [one] 1 frame
        *[other] { $n } frames
     } to { $name }.
+# Offered after a folder is added when Batch's auto sort would make several
+# stacks of it, over split-offer-button. $folder: the folder's name; $n:
+# how many stacks, two or more.
+split-offer = "{ $folder }" looks like { $n ->
+        [one] 1 stack
+       *[other] { $n } stacks
+    }.
+# The button under split-offer: opens New Batch on the folder with Auto
+# sort chosen. $n: how many stacks, two or more. Title Case.
+split-offer-button = { $n ->
+    [one] Split into 1 Stack
+   *[other] Split into { $n } Stacks
+}
 
 ## The Library (library.rs): its count line, Jump To and a tile's badge, on
 ## both apps.

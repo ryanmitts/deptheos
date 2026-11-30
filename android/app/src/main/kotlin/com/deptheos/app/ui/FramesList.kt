@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -58,7 +59,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
-import com.deptheos.app.model.AddedToExisting
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.FrameState
 import com.deptheos.app.model.Place
@@ -73,6 +73,7 @@ import com.deptheos.app.model.setAllIncluded
 import com.deptheos.app.model.setPairSource
 import com.deptheos.app.model.showFrame
 import com.deptheos.app.model.shownFrame
+import com.deptheos.app.model.takeSplitOffer
 import com.deptheos.app.model.toggleIncluded
 import java.io.File
 import uniffi.deptheos_ffi.ListRow
@@ -96,8 +97,8 @@ fun FramesList(model: AppModel, pickers: FramePickers) {
         FramesHead(model, pickers)
         if (rows.isEmpty() && !model.adding.inList) return@Column EmptyFrames(model, pickers)
         LazyColumn(Modifier.fillMaxWidth()) {
-            model.frames.addedToExisting?.let { added ->
-                item(key = "added") { AddedBanner(model, added) }
+            if (model.frames.addedToExisting != null || model.frames.splitting.offer != null) {
+                item(key = "added") { AddedBanner(model) }
             }
             val missing = model.frames.missing
             if (missing.isNotEmpty() && model.frames.offlinePlace == null) {
@@ -413,19 +414,36 @@ private fun MissingBanner(model: AppModel, count: Int, locate: () -> Unit) {
     }
 }
 
-/** Frames added to a stack that had some: New Stack Instead, in case they're another subject. */
+/**
+ * Frames just added: New Stack Instead when the stack had some, in case
+ * they're another subject, and Split into N Stacks when they're a folder
+ * of several.
+ */
 @Composable
-private fun AddedBanner(model: AppModel, added: AddedToExisting) {
+private fun AddedBanner(model: AppModel) {
+    val added = model.frames.addedToExisting
+    val offer = model.frames.splitting.offer
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             // The engine's words.
-            Text(added.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            IconButton(onClick = { model.frames.addedToExisting = null }) {
+            Column(Modifier.weight(1f)) {
+                if (added != null) Text(added.text, style = MaterialTheme.typography.bodyMedium)
+                if (offer != null) Text(offer.text, style = MaterialTheme.typography.bodyMedium)
+            }
+            IconButton(onClick = { model.frames.dropAdded() }) {
                 Icon(painterResource(R.drawable.ic_close), stringResource(R.string.frames_dismiss))
             }
         }
-        OutlinedButton(onClick = { model.moveAddedToNewStack() }, enabled = !model.held) {
-            Text(stringResource(R.string.frames_new_stack_instead))
+        // Side by side where they fit.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (added != null) {
+                OutlinedButton(onClick = { model.moveAddedToNewStack() }, enabled = !model.held) {
+                    Text(stringResource(R.string.frames_new_stack_instead))
+                }
+            }
+            if (offer != null) {
+                OutlinedButton(onClick = { model.takeSplitOffer() }, enabled = !model.busy) { Text(offer.button) }
+            }
         }
     }
 }

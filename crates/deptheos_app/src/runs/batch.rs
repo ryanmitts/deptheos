@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub mod machine;
+pub mod offer;
 pub mod sources;
 
 pub use machine::{

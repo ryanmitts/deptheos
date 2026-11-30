@@ -12,7 +12,7 @@ use deptheos_app::library::history::StackId;
 use deptheos_app::{Explain, FrameOrder, RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
-use crate::{Request, Result, Words, shown};
+use crate::{Request, Result, Told, Words, shown};
 
 /// Which file of a RAW + JPEG pair to stack
 /// (`deptheos_app::frames::folder::Source`).
@@ -41,7 +41,7 @@ pub struct ListInfo {
     /// Excluded shots, by any of their files.
     pub excluded: Vec<PathBuf>,
     pub source: Source,
-    /// Changed by [`list_sort`].
+    /// Always the order `files` are in ([`list_sort`]).
     pub order: FrameOrder,
 }
 
@@ -173,8 +173,7 @@ pub enum AddPlan {
 }
 
 /// What adding `files`, listed for `into`, comes to now (ADR-144). Doesn't
-/// block: in capture-time order the new ones go after their folder's, until
-/// [`list_sort`].
+/// block: the list with them added is in name order, until [`list_sort`].
 #[uniffi::export]
 pub fn add_plan(
     files: Vec<PathBuf>,
@@ -256,24 +255,27 @@ pub fn list_can_choose(list: ListInfo, choice: FrameChoice, files: Vec<PathBuf>)
     List::from(list).can_choose(choice.into(), &files)
 }
 
-/// `list` in `order`. On the pool: capture-time order reads every frame's
-/// time, inside their folders' scope.
+/// `list` in `order`: the only call that puts a list in capture-time order.
+/// On the pool: that reads every frame's time, inside their folders' scope,
+/// and throws when one can't be read.
+///
+/// [`add_plan`], [`list_remove`], [`list_set_source`] and [`list_follow`]
+/// put the list in name order when keeping capture-time order would need
+/// the disk. The app then sorts it back.
 #[uniffi::export]
 pub async fn list_sort(
     request: Arc<Request>,
     list: ListInfo,
     order: FrameOrder,
+    words: Arc<Words>,
 ) -> Result<ListInfo> {
-    let sort = move || Ok(with_list(list, |list| list.set_order(order)));
-    let words = AppWords::english(crate::PLATFORM);
-    on_pool(&words, &request, Lane::Interactive, Ask::Own("list-sort"), sort).await
-}
-
-/// Whether [`list_sort`] reads the disk to put `list` in its order, so
-/// frames added or moved need it again.
-#[uniffi::export]
-pub fn list_sorts_from_disk(list: ListInfo) -> bool {
-    List::from(list).sorts_from_disk()
+    let told = words.words.clone();
+    let sort = move || {
+        let mut list = List::from(list);
+        list.set_order(order).told(&told)?;
+        Ok(ListInfo::from(&list))
+    };
+    on_pool(&words.words, &request, Lane::Interactive, Ask::Own("list-sort"), sort).await
 }
 
 /// What the frame order check found, for the banner over the list
@@ -321,7 +323,7 @@ pub fn list_clear(list: ListInfo) -> ListInfo {
 /// Stack the RAW or the standard file of each RAW + JPEG pair.
 #[uniffi::export]
 pub fn list_set_source(list: ListInfo, source: Source) -> ListInfo {
-    with_list(list, |list| list.source = source)
+    with_list(list, |list| list.set_source(source))
 }
 
 /// A folder a relink moved ([`Engine::locate`], [`Engine::find_again`],

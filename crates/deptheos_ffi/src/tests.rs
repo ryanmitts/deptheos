@@ -669,7 +669,8 @@ fn the_working_version_through_the_bindings() {
     assert_eq!(since(&read).change_line, changes, "settings kept too");
 
     // Another frame order is a change to the frames, and kept.
-    let list = now(list_sort(req(), edited.list, FrameOrder::CaptureTime)).unwrap();
+    let words = Words::new("en".into());
+    let list = now(list_sort(req(), edited.list, FrameOrder::CaptureTime, words)).unwrap();
     let edited = WorkingInfo { list, ..read };
     let changes = since(&edited).change_line;
     assert_eq!(changes.as_deref(), Some("1 change to the settings and 2 to the frames since #1"));
@@ -1084,12 +1085,11 @@ fn the_frame_order_and_choices_through_the_bindings() {
     let list = now(list_add(req(), ListInfo::default(), vec![folder.clone()])).unwrap();
     assert_eq!(names(&list.files), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
     assert!(warning(&list).unwrap().offers_capture_time);
-    assert!(!list_sorts_from_disk(list.clone()));
 
-    let list = now(list_sort(req(), list, FrameOrder::CaptureTime)).unwrap();
+    let sort = |list: ListInfo| now(list_sort(req(), list, FrameOrder::CaptureTime, words.clone()));
+    let list = sort(list).unwrap();
     assert_eq!(names(&list.files), ["2.jpg", "3.jpg", "4.jpg", "1.jpg"]);
     assert!(warning(&list).is_none_or(|w| !w.offers_capture_time));
-    assert!(list_sorts_from_disk(list.clone()));
 
     let plan = now(plan_batch(
         req(),
@@ -1115,6 +1115,64 @@ fn the_frame_order_and_choices_through_the_bindings() {
     assert_eq!(included(FrameChoice::Before, 0), ["2", "3", "4", "1"]);
     assert_eq!(included(FrameChoice::After, 1), ["2", "3"]);
     assert_eq!(included(FrameChoice::EveryNth { n: 2 }, 1), ["2", "4"]);
+}
+
+/// Adding to a list in capture-time order, or relinking two of its folders
+/// to one, returns it in name order, in both its files and what it records.
+/// Sorting restores capture-time order, unless a file can't be read.
+#[test]
+fn a_lists_order_is_its_files_through_the_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = |name: &str, shots: &[(&str, usize)]| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, second) in shots {
+            std::fs::write(folder.join(name), jpeg_shot_at(*second)).unwrap();
+        }
+        folder
+    };
+    let words = Words::new("en".into());
+    let names = |list: &ListInfo| -> Vec<String> {
+        list.files.iter().map(|f| f.file_name().unwrap().to_str().unwrap().into()).collect()
+    };
+    let sort = |list: ListInfo| now(list_sort(req(), list, FrameOrder::CaptureTime, words.clone()));
+    let one = folder("one", &[("1.jpg", 9), ("2.jpg", 5)]);
+    let two = folder("two", &[("3.jpg", 7), ("4.jpg", 1)]);
+    let list = now(list_add(req(), ListInfo::default(), vec![one.clone()])).unwrap();
+    let list = sort(list).unwrap();
+    assert_eq!(names(&list), ["2.jpg", "1.jpg"]);
+
+    let stack = new_stack_id();
+    let files = vec![two.join("3.jpg"), two.join("4.jpg")];
+    let added = add_plan(files, stack.clone(), stack, false, list, words.clone());
+    let AddPlan::Add { list, .. } = added else { panic!("{added:?}") };
+    assert_eq!((list.order, names(&list)), (FrameOrder::Name, strings(&["1", "2", "3", "4"])));
+    let list = sort(list).unwrap();
+    assert_eq!(list.order, FrameOrder::CaptureTime);
+    assert_eq!(names(&list), ["2.jpg", "1.jpg", "4.jpg", "3.jpg"]);
+
+    // A whole folder moved stays sorted; two moved to one can't be.
+    let moved = folder("moved", &[("3.jpg", 7), ("4.jpg", 1)]);
+    let whole = list_follow(list.clone(), vec![FolderMove { old: two.clone(), new: moved }]);
+    assert_eq!(whole, sort(whole.clone()).unwrap());
+    let all = folder("all", &[("1.jpg", 9), ("2.jpg", 5), ("3.jpg", 7), ("4.jpg", 1)]);
+    let moves = [one, two].map(|old| FolderMove { old, new: all.clone() }).to_vec();
+    let merged = list_follow(list, moves);
+    assert_eq!((merged.order, names(&merged)), (FrameOrder::Name, strings(&["1", "2", "3", "4"])));
+    let sorted = sort(merged.clone()).unwrap();
+    assert_eq!(sorted.order, FrameOrder::CaptureTime);
+    assert_eq!(names(&sorted), ["4.jpg", "2.jpg", "3.jpg", "1.jpg"]);
+
+    std::fs::remove_file(all.join("3.jpg")).unwrap();
+    match sort(merged) {
+        Err(EngineError::Failed { message }) => assert!(message.contains("3.jpg"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The JPEG file names of `stems`.
+fn strings(stems: &[&str]) -> Vec<String> {
+    stems.iter().map(|stem| format!("{stem}.jpg")).collect()
 }
 
 /// The split offered is the batch planned, and ends with its frames.

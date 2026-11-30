@@ -3,14 +3,17 @@
 //! records its list, which [`List::from_render`] loads back.
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::frames::capture::read_all_capture_info;
 use crate::frames::folder::{self, Shot, Source};
 use crate::frames::names::natural_path_cmp;
 use crate::frames::order::{FrameOrder, TimeKey, capture_order};
 use crate::frames::raw_backend::RawBackend;
+use crate::fsutil::{StoreError, io_error};
 use crate::library::history::{Moves, Render};
 use crate::runs::session::check_same_kind;
 use crate::words::explain::Platform;
@@ -29,8 +32,10 @@ pub struct List {
     /// Which file of a pair is stacked.
     #[serde(default)]
     pub source: Source,
-    /// How each folder's shots are ordered. In capture-time order,
-    /// [`Self::files`] holds that order (see [`Self::sort`]).
+    /// How each folder's shots are ordered: always the order
+    /// [`Self::files`] is in. Only [`Self::set_order`] makes it
+    /// capture-time order, and a change that would need the disk to keep
+    /// that order puts the list in name order.
     #[serde(default, skip_serializing_if = "FrameOrder::is_name")]
     pub order: FrameOrder,
 }
@@ -61,12 +66,47 @@ impl List {
         }
     }
 
-    /// Order each folder's shots by `order`, reading capture times from
-    /// disk; a folder that can't be time-sorted stays in name order
-    /// ([`Self::order_notes`] says why).
-    pub fn set_order(&mut self, order: FrameOrder) {
-        self.order = order;
-        self.sort();
+    /// Order each folder's shots by `order`. Capture-time order reads the
+    /// stacked files' times from disk (a GUI does it off the UI thread); a
+    /// folder whose times can't order it stays in name order
+    /// ([`Self::order_notes`] says why). With a file that can't be read,
+    /// the list stays as it is: its time may yet be known.
+    pub fn set_order(&mut self, order: FrameOrder) -> Result<(), StoreError> {
+        self.set_order_with(order, |path| {
+            read_all_capture_info(path).map(TimeKey::from).map_err(io_error(path))
+        })
+    }
+
+    pub(crate) fn set_order_with<E>(
+        &mut self,
+        order: FrameOrder,
+        time: impl Fn(&Path) -> Result<TimeKey, E>,
+    ) -> Result<(), E> {
+        let mut sorted = self.clone();
+        sorted.sort_by_name();
+        if order == FrameOrder::CaptureTime {
+            let mut files = Vec::with_capacity(sorted.files.len());
+            for (_, shots) in sorted.folders() {
+                let paths: Vec<PathBuf> =
+                    shots.iter().map(|s| s.file(sorted.source).to_path_buf()).collect();
+                let keys = paths.iter().map(|p| time(p)).collect::<Result<Vec<TimeKey>, E>>()?;
+                for i in capture_order(&paths, &keys).0 {
+                    files.extend(shots[i].files.iter().cloned());
+                }
+            }
+            (sorted.files, sorted.order) = (files, order);
+        }
+        *self = sorted;
+        Ok(())
+    }
+
+    /// Put the list in name order, which needs no disk read.
+    fn sort_by_name(&mut self) {
+        self.order = FrameOrder::Name;
+        self.files.sort_by(|a, b| {
+            let (fa, fb) = (a.parent().unwrap_or(a), b.parent().unwrap_or(b));
+            natural_path_cmp(fa, fb).then_with(|| natural_path_cmp(a, b))
+        });
     }
 
     /// "s036: …" lines: in capture order, why folders stayed in name order
@@ -144,19 +184,22 @@ impl List {
         expanded
     }
 
-    /// Add unlisted files and [`Self::sort`], which may read the disk (a
-    /// GUI uses [`Self::add_files_unsorted`]). Returns how many were added.
+    /// Add unlisted files in the list's order, which may read the disk (a
+    /// GUI uses [`Self::add_files_unsorted`]); with one that can't be read,
+    /// the list is left in name order. Returns how many were added.
     pub fn add_files(&mut self, files: Vec<PathBuf>) -> usize {
+        let order = self.order;
         let added = self.add_files_unsorted(files);
-        if added > 0 {
-            self.sort();
+        if self.order != order
+            && let Err(e) = self.set_order(order)
+        {
+            tracing::warn!("the list stays in name order: {e}");
         }
         added
     }
 
-    /// Add unlisted files without reading the disk; in capture-time order
-    /// they go after their folder's frames until [`Self::sort`]. Returns
-    /// how many were added.
+    /// Add unlisted files without reading the disk, which puts the list in
+    /// name order if any is added. Returns how many were added.
     pub fn add_files_unsorted(&mut self, files: Vec<PathBuf>) -> usize {
         let mut listed: BTreeSet<PathBuf> = self.files.iter().cloned().collect();
         let before = self.files.len();
@@ -165,15 +208,38 @@ impl List {
                 self.files.push(file);
             }
         }
-        self.place();
-        self.files.len() - before
+        let added = self.files.len() - before;
+        if added > 0 {
+            self.sort_by_name();
+        }
+        added
     }
 
-    /// Take `shots` out of the list.
+    /// Take `shots` out of the list. Its order may need the times of the
+    /// frames left in their folders (one without a time kept its folder in
+    /// name order), so a folder left in part puts the list in name order.
     pub fn remove(&mut self, shots: &[Shot]) {
         let gone: BTreeSet<&PathBuf> = shots.iter().flat_map(|s| &s.files).collect();
-        self.files.retain(|f| !gone.contains(f));
+        let (out, left): (Vec<PathBuf>, Vec<PathBuf>) =
+            std::mem::take(&mut self.files).into_iter().partition(|f| gone.contains(f));
+        self.files = left;
         self.excluded.retain(|f| !gone.contains(f));
+        let from: BTreeSet<Option<&Path>> = out.iter().map(|f| f.parent()).collect();
+        if !self.order.is_name() && self.files.iter().any(|f| from.contains(&f.parent())) {
+            self.sort_by_name();
+        }
+    }
+
+    /// Stack the `source` file of each pair. Its time may differ from the
+    /// other's, so with pairs the list is put in name order.
+    pub fn set_source(&mut self, source: Source) {
+        if source == self.source {
+            return;
+        }
+        self.source = source;
+        if !self.order.is_name() && self.shots().iter().any(Shot::is_pair) {
+            self.sort_by_name();
+        }
     }
 
     pub fn clear(&mut self) {
@@ -252,14 +318,16 @@ impl List {
         let source = if raw { Source::Raw } else { Source::Standard };
         let mut list = Self { files, excluded: BTreeSet::new(), source, order };
         if order == FrameOrder::Name {
-            list.sort();
+            list.sort_by_name();
         }
         list
     }
 
-    /// Follow moved folders ([`Moves`]) without reading capture times.
-    /// Returns each moved file's old and new path.
+    /// Follow moved folders ([`Moves`]) without reading capture times
+    /// ([`Self::moved_from`]). Returns each moved file's old and new path.
     pub fn follow(&mut self, moves: &Moves) -> HashMap<PathBuf, PathBuf> {
+        let was: Vec<Option<PathBuf>> =
+            self.files.iter().map(|f| f.parent().map(Path::to_path_buf)).collect();
         let mut moved = HashMap::new();
         for file in self.files.iter_mut() {
             if let Some(to) = moves.path(file) {
@@ -270,52 +338,29 @@ impl List {
         if !moved.is_empty() {
             self.excluded =
                 self.excluded.iter().map(|p| moves.path(p).unwrap_or_else(|| p.clone())).collect();
-            self.place();
+            self.moved_from(&was);
+            match self.order {
+                FrameOrder::Name => self.sort_by_name(),
+                FrameOrder::CaptureTime => self.files.sort_by(|a, b| {
+                    natural_path_cmp(a.parent().unwrap_or(a), b.parent().unwrap_or(b))
+                }),
+            }
         }
         moved
     }
 
-    /// Whether [`Self::sort`] reads the disk, so a GUI sorts off the UI
-    /// thread.
-    pub fn sorts_from_disk(&self) -> bool {
-        self.order == FrameOrder::CaptureTime
-    }
-
-    /// Put [`Self::files`] in the list's order; capture order reads the
-    /// stacked files' times from disk.
-    pub fn sort(&mut self) {
-        self.sort_with(crate::frames::order::time_key);
-    }
-
-    /// Order [`Self::files`] without reading the disk; in capture order,
-    /// folders sort and each keeps its files' order.
-    fn place(&mut self) {
-        match self.order {
-            FrameOrder::Name => self.sort_with(|_| TimeKey::default()),
-            FrameOrder::CaptureTime => self
-                .files
-                .sort_by(|a, b| natural_path_cmp(a.parent().unwrap_or(a), b.parent().unwrap_or(b))),
-        }
-    }
-
-    pub(crate) fn sort_with(&mut self, time: impl Fn(&Path) -> TimeKey) {
-        self.files.sort_by(|a, b| {
-            let (fa, fb) = (a.parent().unwrap_or(a), b.parent().unwrap_or(b));
-            natural_path_cmp(fa, fb).then_with(|| natural_path_cmp(a, b))
+    /// The files moved, `was` naming the folder each was in. A whole folder
+    /// keeps its frames' order; one merged or split would need their times,
+    /// so a list in capture-time order is put in name order.
+    pub(crate) fn moved_from<K: Eq + Hash>(&mut self, was: &[K]) {
+        let (mut to, mut from) = (HashMap::new(), HashMap::new());
+        let whole = was.iter().zip(&self.files).all(|(was, file)| {
+            let now = file.parent();
+            *to.entry(was).or_insert(now) == now && *from.entry(now).or_insert(was) == was
         });
-        if self.order == FrameOrder::Name {
-            return;
+        if !whole && !self.order.is_name() {
+            self.sort_by_name();
         }
-        let mut files = Vec::with_capacity(self.files.len());
-        for (_, shots) in self.folders() {
-            let paths: Vec<PathBuf> =
-                shots.iter().map(|s| s.file(self.source).to_path_buf()).collect();
-            let keys: Vec<TimeKey> = paths.iter().map(|p| time(p)).collect();
-            for i in capture_order(&paths, &keys).0 {
-                files.extend(shots[i].files.iter().cloned());
-            }
-        }
-        self.files = files;
     }
 }
 
@@ -596,34 +641,34 @@ mod tests {
         assert_eq!((by_time.text.as_str(), by_time.offers_capture_time), ("a: one", false));
     }
 
-    #[test]
-    fn adding_unsorted_keeps_the_capture_order_until_sorted() {
+    /// `name`'s time: the number after its dash, or none without one.
+    fn dashed(p: &Path) -> Result<TimeKey, std::convert::Infallible> {
         use crate::frames::capture::CaptureTime;
-        // Shot in the order of the number after the name's dash.
-        let key = |p: &Path| {
-            let stem = p.file_stem().unwrap().to_str().unwrap();
-            let n: u32 = stem.split('-').nth(1).unwrap().parse().unwrap();
-            TimeKey {
-                time: Some(CaptureTime { seconds: 1, micros: Some(n) }),
-                model: None,
-                shot: None,
-            }
-        };
+        let n = p.file_stem().unwrap().to_str().unwrap().split('-').nth(1);
+        let time = |n: &str| CaptureTime { seconds: 1, micros: Some(n.parse().unwrap()) };
+        Ok(TimeKey { time: n.map(time), model: None, shot: None })
+    }
+
+    fn by_time(names: &[&str]) -> List {
+        let order = FrameOrder::CaptureTime;
+        List { files: names.iter().map(PathBuf::from).collect(), order, ..List::default() }
+    }
+
+    #[test]
+    fn adding_leaves_name_order_until_the_list_is_sorted_again() {
         let paths = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
-        let mut list = List {
-            files: paths(&["/a/b-1.jpg", "/a/a-2.jpg", "/c/x-1.jpg"]),
-            order: FrameOrder::CaptureTime,
-            ..List::default()
-        };
-        assert!(list.sorts_from_disk());
-        // Unsorted, new files go after their folder's.
+        let sorted = ["/a/b-1.jpg", "/a/a-2.jpg", "/c/x-1.jpg"];
+        let mut list = by_time(&sorted);
+        assert_eq!(list.add_files_unsorted(paths(&sorted[..1])), 0);
+        assert_eq!(list, by_time(&sorted), "nothing new changes nothing");
         let added = list.add_files_unsorted(paths(&["/b/y-1.jpg", "/a/c-0.jpg", "/a/b-1.jpg"]));
-        assert_eq!(added, 2);
+        assert_eq!((added, list.order), (2, FrameOrder::Name));
         assert_eq!(
             list.files,
-            paths(&["/a/b-1.jpg", "/a/a-2.jpg", "/a/c-0.jpg", "/b/y-1.jpg", "/c/x-1.jpg"])
+            paths(&["/a/a-2.jpg", "/a/b-1.jpg", "/a/c-0.jpg", "/b/y-1.jpg", "/c/x-1.jpg"])
         );
-        list.sort_with(key);
+        list.set_order_with(FrameOrder::CaptureTime, dashed).unwrap();
+        assert_eq!(list.order, FrameOrder::CaptureTime);
         assert_eq!(
             list.files,
             paths(&["/a/c-0.jpg", "/a/b-1.jpg", "/a/a-2.jpg", "/b/y-1.jpg", "/c/x-1.jpg"])
@@ -631,9 +676,88 @@ mod tests {
 
         // In name order they go in their places at once.
         let mut list = List { files: paths(&["/a/2.jpg"]), ..List::default() };
-        assert!(!list.sorts_from_disk());
         list.add_files_unsorted(paths(&["/a/10.jpg", "/a/1.jpg"]));
         assert_eq!(list.files, paths(&["/a/1.jpg", "/a/2.jpg", "/a/10.jpg"]));
+    }
+
+    /// A frame without a time keeps its folder in name order; without that
+    /// frame, the folder's times order it.
+    #[test]
+    fn removing_part_of_a_folder_leaves_name_order() {
+        let mut list = by_time(&["/a/a-2.jpg", "/a/b-1.jpg", "/a/c.jpg", "/b/y-2.jpg"]);
+        let kept = list.clone();
+        list.set_order_with(FrameOrder::CaptureTime, dashed).unwrap();
+        assert_eq!(list, kept, "in its order");
+
+        let mut whole = list.clone();
+        whole.remove(&list.shots()[3..]);
+        assert_eq!(whole.order, FrameOrder::CaptureTime, "a whole folder went");
+        list.remove(&list.shots()[2..3]);
+        assert_eq!(list.order, FrameOrder::Name);
+        list.set_order_with(FrameOrder::CaptureTime, dashed).unwrap();
+        assert_eq!(list, by_time(&["/a/b-1.jpg", "/a/a-2.jpg", "/b/y-2.jpg"]));
+    }
+
+    #[test]
+    fn another_source_leaves_name_order_where_there_are_pairs() {
+        let mut list = by_time(&["/a/2.ORF", "/a/1.ORF"]);
+        list.set_source(Source::Standard);
+        assert_eq!(list.order, FrameOrder::CaptureTime, "no pair: the same files are stacked");
+        let mut list = by_time(&["/a/2.ORF", "/a/1.ORF", "/a/1.JPG"]);
+        list.set_source(list.source);
+        assert_eq!(list.order, FrameOrder::CaptureTime);
+        list.set_source(Source::Standard);
+        assert_eq!(list.order, FrameOrder::Name);
+        assert_eq!(list.files.last(), Some(&PathBuf::from("/a/2.ORF")));
+    }
+
+    /// A file that can't be read isn't one without a time: it may have one.
+    #[test]
+    fn a_frame_that_cant_be_read_leaves_the_list_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = touch(dir.path(), &["1.jpg", "2.jpg"]);
+        let mut list = List::default();
+        list.add_files(files.clone());
+        files.push(dir.path().join("gone.jpg"));
+        let mut missing = list.clone();
+        missing.add_files(files.clone());
+        let before = missing.clone();
+        let error = missing.set_order(FrameOrder::CaptureTime).unwrap_err();
+        assert!(matches!(error, StoreError::Io { path, .. } if path == files[2]));
+        assert_eq!(missing, before);
+
+        // Read, but without times.
+        list.set_order(FrameOrder::CaptureTime).unwrap();
+        assert_eq!((list.order, &list.files[..]), (FrameOrder::CaptureTime, &files[..2]));
+        list.add_files(files.clone());
+        assert_eq!((list.order, list.files), (FrameOrder::Name, files));
+    }
+
+    #[test]
+    fn a_move_that_merges_or_splits_folders_leaves_name_order() {
+        let moves = |folders: &[(&str, &str)]| {
+            Moves::new(folders.iter().map(|(a, b)| (a.into(), b.into())).collect())
+        };
+        let sorted = ["/a/b-1.jpg", "/a/a-4.jpg", "/b/d-2.jpg", "/b/c-3.jpg"];
+        for (what, moved, order) in [
+            ("one onto another", moves(&[("/b", "/a")]), FrameOrder::Name),
+            ("both onto a third", moves(&[("/a", "/c"), ("/b", "/c")]), FrameOrder::Name),
+            ("each to its own", moves(&[("/a", "/y"), ("/b", "/x")]), FrameOrder::CaptureTime),
+            ("swapped", moves(&[("/a", "/b"), ("/b", "/a")]), FrameOrder::CaptureTime),
+        ] {
+            let mut list = by_time(&sorted);
+            list.follow(&moved);
+            assert_eq!(list.order, order, "{what}");
+            let mut again = list.clone();
+            again.set_order_with(order, dashed).unwrap();
+            assert_eq!(again, list, "{what}: its files are in its order");
+            list.set_order_with(FrameOrder::CaptureTime, dashed).unwrap();
+            assert_eq!(list.order, FrameOrder::CaptureTime, "{what}: sorted back");
+        }
+        // Two frames of one folder, now in two.
+        let mut split = by_time(&["/a/b-1.jpg", "/c/a-2.jpg"]);
+        split.moved_from(&["/a", "/a"]);
+        assert_eq!(split.order, FrameOrder::Name);
     }
 
     #[test]
@@ -727,7 +851,7 @@ mod tests {
             order: FrameOrder::CaptureTime,
             ..List::default()
         };
-        list.sort_with(key);
+        list.set_order_with(FrameOrder::CaptureTime, |p| Ok::<_, ()>(key(p))).unwrap();
         let frames: Vec<PathBuf> = list.frames().into_iter().map(|(f, _)| f).collect();
         let want: Vec<PathBuf> = ["/a/10.jpg", "/a/11.jpg", "/a/9.jpg", "/b/10.jpg", "/b/9.jpg"]
             .iter()

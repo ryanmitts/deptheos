@@ -37,6 +37,7 @@ use gpui_kit::component::{
 
 use crate::app::actions::ClearFrames;
 use crate::multi_select::{Click, MultiSelect};
+use crate::notices::{Kind, Subject};
 use crate::thumbs::{Thumb, Thumbs};
 use crate::r#type::TypeStyled as _;
 use crate::words::{DesktopWords, Wording as _, say};
@@ -124,15 +125,19 @@ impl EventEmitter<FileListEvent> for FileList {}
 /// A sort that reads capture times, off the UI thread; others sort in place.
 ///
 /// `Idle` → `Running` when such an order is chosen ([`FileList::set_order`])
-/// or files are added or relinked under it. `Running` → `Running` when a
-/// later request replaces it (its task dropped) or the list changed while
-/// it read (sorted again). `Running` → `Idle` when shown, dropped while
-/// locked, replaced by an in-place order, or by [`FileList::set_list`].
+/// or a change to the list left it for name order ([`FileList::sort_back`]).
+/// `Running` → `Running` when a later request replaces it (its task
+/// dropped) or the list changed while it read (sorted again). `Running` →
+/// `Idle` when shown, when it failed, dropped while locked, replaced by an
+/// in-place order, or by [`FileList::set_list`].
 enum Sorting {
-    /// The list is in its order.
     Idle,
-    /// Sorting into `order`, which the list takes when the result lands.
-    Running { order: deptheos_app::FrameOrder, _task: Task<()> },
+    /// Sorting into `order`, which the list takes when the result lands;
+    /// until then it is in the order it records.
+    Running {
+        order: deptheos_app::FrameOrder,
+        _task: Task<()>,
+    },
 }
 
 impl FileList {
@@ -255,26 +260,30 @@ impl FileList {
     ) {
         let from = self.list.clone();
         let mut list = from.clone();
-        list.order = order;
-        if !list.sorts_from_disk() {
-            list.sort();
+        if order.is_name() {
             self.set_sorting(Sorting::Idle);
-            if list != self.list {
+            // Name order reads nothing, so it can't fail.
+            if list.set_order(order).is_ok() && list != self.list {
                 self.show_list(list, window, cx);
                 cx.emit(FileListEvent::Changed);
             }
             return;
         }
         let task = cx.spawn_in(window, async move |this, cx| {
-            let sorted = crate::work::interactive("sort", move || {
-                list.sort();
-                list
-            })
-            .await;
+            let sorted =
+                crate::work::interactive("sort", move || list.set_order(order).map(|()| list))
+                    .await;
             this.update_in(cx, |this, window, cx| {
-                let Ok(sorted) = sorted else {
-                    this.set_sorting(Sorting::Idle);
-                    return;
+                let lead = say!(this.words, "files-sort-failed");
+                let sorted = match crate::notices::worked(&this.words, &lead, sorted) {
+                    Ok(sorted) => sorted,
+                    Err(why) => {
+                        this.set_sorting(Sorting::Idle);
+                        this.check_order(cx);
+                        let (kind, about) = (Kind::Error, Subject::Alone);
+                        crate::notices::post(kind, about, why.text, Vec::new(), window, cx);
+                        return;
+                    }
                 };
                 if !this.editable() {
                     tracing::debug!("the list can't change: the sort is dropped");
@@ -295,11 +304,10 @@ impl FileList {
         self.set_sorting(Sorting::Running { order, _task: task });
     }
 
-    /// The files changed: sort again if sorting, or if the order reads
-    /// capture times (adds and relinks only place files near their spot).
-    fn sort_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let order = self.wanted_order();
-        if matches!(self.sorting, Sorting::Running { .. }) || self.list.sorts_from_disk() {
+    /// The list changed: sort it into `order`, the one wanted before the
+    /// change, if it left it ([`ImageList::order`]) or was being sorted.
+    fn sort_back(&mut self, order: FrameOrder, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editable() && (self.sorting() || self.list.order != order) {
             self.sort_into(order, window, cx);
         }
     }
@@ -363,10 +371,9 @@ impl FileList {
     }
 
     /// Add the images and folders picked, expanded by [`ImageList::expand`]
-    /// off the UI thread (network shares and cards read slowly). In capture
-    /// order rows go after their folder's, then into place when the times
-    /// come back ([`Self::sort_into`]). Returns the rows added; refused while
-    /// locked.
+    /// off the UI thread (network shares and cards read slowly). A list in
+    /// capture order goes to name order, and back when the times come
+    /// ([`Self::sort_back`]). Returns the rows added; refused while locked.
     pub fn add(
         &mut self,
         files: Vec<PathBuf>,
@@ -377,6 +384,7 @@ impl FileList {
             return Vec::new();
         }
         let before: HashSet<FileId> = self.rows.iter().map(|r| r.id).collect();
+        let order = self.wanted_order();
         if self.list.add_files_unsorted(files) == 0 {
             return Vec::new();
         }
@@ -385,7 +393,7 @@ impl FileList {
         self.rebuild();
         self.rows_moved(shown, window, cx);
         cx.emit(FileListEvent::Changed);
-        self.sort_again(window, cx);
+        self.sort_back(order, window, cx);
         if !self.sorting() {
             // A sort's result checks the order when it is shown.
             self.check_order(cx);
@@ -411,11 +419,13 @@ impl FileList {
         }
         let shown = self.selected(cx);
         let before = shown.and_then(|id| self.path(id).map(Path::to_path_buf));
-        self.list.source = source;
+        let order = self.wanted_order();
+        self.list.set_source(source);
         self.rebuild();
         self.rows_moved(shown, window, cx);
         self.check_files(cx);
         cx.emit(FileListEvent::Changed);
+        self.sort_back(order, window, cx);
         if let Some(id) = shown.filter(|&id| self.path(id) != before.as_deref()) {
             cx.emit(FileListEvent::Selected(id));
         }
@@ -679,6 +689,7 @@ impl FileList {
             let after = self.rows[at..].iter().find(|r| !ids.contains(&r.id));
             after.or_else(|| self.rows[..at].iter().next_back()).map(|r| r.id)
         });
+        let order = self.wanted_order();
         self.list.remove(&shots);
         if self.list.is_empty() {
             self.clear(window, cx);
@@ -689,6 +700,7 @@ impl FileList {
         self.rows_moved(keep, window, cx);
         self.check_order(cx);
         cx.emit(FileListEvent::Changed);
+        self.sort_back(order, window, cx);
         if let Some(next) = next {
             cx.emit(FileListEvent::Selected(next));
         }
@@ -763,8 +775,9 @@ impl FileList {
     }
 
     /// Folders were relinked ([`Moves`]): rows keep their ids, so the shown
-    /// row and selection stay; capture order sorts again ([`Self::sort_into`]).
+    /// row and selection stay ([`Self::sort_back`] if folders merged).
     pub fn follow(&mut self, moves: &Moves, window: &mut Window, cx: &mut Context<Self>) {
+        let order = self.wanted_order();
         let moved = self.list.follow(moves);
         if moved.is_empty() {
             return;
@@ -775,9 +788,7 @@ impl FileList {
         self.rows_moved(shown, window, cx);
         self.check_files(cx);
         cx.emit(FileListEvent::Changed);
-        if self.editable() {
-            self.sort_again(window, cx);
-        }
+        self.sort_back(order, window, cx);
     }
 
     /// Re-id each shot moved in `moved`, counting it there until the next

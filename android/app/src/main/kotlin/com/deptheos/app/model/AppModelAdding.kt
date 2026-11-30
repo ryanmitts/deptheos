@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.AddPlan
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Listed
 import uniffi.deptheos_ffi.Request
@@ -259,8 +260,7 @@ internal suspend fun AppModel.addPaths(paths: List<String>) {
     if (plan !is AddPlan.Add) return
     val before = rows.map { it.file }.toSet()
     val existingName = stackName
-    setList(plan.list)
-    sortAgain()
+    setChangedList(plan.list)
     val added = rows.filter { it.file !in before }
     val first = added.firstOrNull() ?: return
     frames.addedToExisting = if (plan.offer) {
@@ -321,12 +321,12 @@ fun AppModel.moveAddedToNewStack() {
     frames.dropAdded()
     if (added.files.isEmpty()) return
     launch {
-        setList(listRemove(working.list, added.files))
-        val list = ListInfo(added.files, emptyList(), working.list.source, working.list.order)
+        val order = frameOrder
+        setChangedList(listRemove(working.list, added.files))
+        val list = ListInfo(added.files, emptyList(), working.list.source, FrameOrder.NAME)
         val fresh = WorkingInfo(newStackId(), null, list, working.settings)
         val switched = switchStack(fresh.stack, Opening.Target.NewStack(fresh.stack), fresh) { showFirstFrame() }
-        // They may have moved before they were sorted.
-        if (switched && working.stack == fresh.stack) sortAgain()
+        if (switched && working.stack == fresh.stack) sortBack(order)
     }
 }
 

@@ -66,16 +66,31 @@ pub(crate) fn read_capture_info(path: &Path) -> io::Result<CaptureInfo> {
     read_from(deptheos_open::open(path)?)
 }
 
+/// [`read_capture_info`], or the error when any read failed, so what isn't
+/// found isn't in the file.
+pub(crate) fn read_all_capture_info(path: &Path) -> io::Result<CaptureInfo> {
+    read_all_from(deptheos_open::open(path)?)
+}
+
+fn read_all_from<R: Read + Seek>(reader: R) -> io::Result<CaptureInfo> {
+    let mut src = Source::new(reader)?;
+    let info = capture_info(&mut src);
+    src.failed.map_or(Ok(info), Err)
+}
+
 /// The capture info of a file read through `reader`.
 pub fn read_from<R: Read + Seek>(reader: R) -> io::Result<CaptureInfo> {
-    let mut src = Source::new(reader)?;
+    Ok(capture_info(&mut Source::new(reader)?))
+}
+
+fn capture_info<R: Read + Seek>(src: &mut Source<R>) -> CaptureInfo {
     let mut found = Found::default();
-    for base in tiff_streams(&mut src) {
-        read_tiff(&mut src, base, &mut found);
+    for base in tiff_streams(src) {
+        read_tiff(src, base, &mut found);
     }
     let Found { mut info, digitized } = found;
     info.time = info.time.or(digitized);
-    Ok(info)
+    info
 }
 
 /// Read so far. `digitized` stands in only when no stream has an original
@@ -257,12 +272,14 @@ struct Source<R> {
     len: u64,
     blocks: HashMap<u64, Box<[u8]>>,
     loaded: u64,
+    /// The last read that failed.
+    failed: Option<io::Error>,
 }
 
 impl<R: Read + Seek> Source<R> {
     fn new(mut inner: R) -> io::Result<Self> {
         let len = inner.seek(SeekFrom::End(0))?;
-        Ok(Self { inner, len, blocks: HashMap::new(), loaded: 0 })
+        Ok(Self { inner, len, blocks: HashMap::new(), loaded: 0, failed: None })
     }
 
     /// `n` bytes at `offset`, or `None` past the end or the budget.
@@ -289,8 +306,11 @@ impl<R: Read + Seek> Source<R> {
                 return None;
             }
             let mut buf = vec![0; n as usize];
-            self.inner.seek(SeekFrom::Start(start)).ok()?;
-            self.inner.read_exact(&mut buf).ok()?;
+            let at = self.inner.seek(SeekFrom::Start(start));
+            if let Err(e) = at.and_then(|_| self.inner.read_exact(&mut buf)) {
+                self.failed = Some(e);
+                return None;
+            }
             self.loaded += n;
             self.blocks.insert(index, buf.into());
         }

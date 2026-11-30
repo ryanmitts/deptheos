@@ -7,7 +7,7 @@ import Foundation
 /// Lifecycle: idle or running (the order, its task). Changed only by
 /// `AppModel.setSorting`; leaving running cancels its task.
 ///
-///     any ──an order chosen; frames added or relinked in capture-time order──▶ running
+///     any ──an order chosen; a change to the list put it in name order──▶ running
 ///     running ──the list changed while it read──▶ running (sorted again)
 ///     running ──shown, it failed, or another working version on screen──▶ idle
 enum Sorting {
@@ -40,21 +40,33 @@ extension AppModel {
         sortList(into: order)
     }
 
-    /// Frames were added or relinked: sort again if sorting, or if the
-    /// order reads their times.
-    func sortAgain() {
-        if sorting.isRunning || listSortsFromDisk(list: list) { sortList(into: frameOrder) }
+    /// Show `list`, its frames added, removed, relinked or of another pair
+    /// source. The engine may have put it in name order rather than read
+    /// the disk; it is then sorted back.
+    func setChangedList(_ list: ListInfo) {
+        // Before the change, which may take it.
+        let order = frameOrder
+        setList(list)
+        sortBack(into: order)
     }
 
-    /// The result lands even while `held`, so frames just added never stay
-    /// out of their order; only another working version drops it.
+    /// Sort the list into `order`, unless it is in it and not being sorted.
+    func sortBack(into order: FrameOrder) {
+        if sorting.isRunning || list.order != order { sortList(into: order) }
+    }
+
+    /// The list keeps the order it is in until the result lands, even while
+    /// `held`; only another working version drops it. Lasting: it reads no
+    /// GPU, and leaving the app mustn't lose the order.
     private func sortList(into order: FrameOrder) {
         let from = list
         setSorting(.running(order, Task { [weak self] in
             guard let lease = await self?.accessInFull(from.files), !Task.isCancelled else { return }
             let sorted: ListInfo
             do {
-                sorted = try await Request().run { try await listSort(request: $0, list: from, order: order) }
+                sorted = try await Request.lasting().run {
+                    try await listSort(request: $0, list: from, order: order, words: AppWords.words)
+                }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 setSorting(.idle)

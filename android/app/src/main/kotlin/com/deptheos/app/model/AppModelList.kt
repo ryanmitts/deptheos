@@ -38,7 +38,7 @@ fun AppModel.remove(files: List<String>) {
     val left = listRemove(working.list, files)
     if (left.files.isEmpty()) return clearList()
     viewer.reselect(files, null)
-    setList(left)
+    setChangedList(left)
 }
 
 /**
@@ -65,7 +65,7 @@ val AppModel.hasPairs: Boolean get() = rows.any { it.isPair }
 fun AppModel.setPairSource(source: Source) {
     if (held || source == working.list.source) return
     val selected = viewer.selected?.let { path -> rows.firstOrNull { it.file == path } }
-    setList(listSetSource(working.list, source))
+    setChangedList(listSetSource(working.list, source))
     val now = selected?.let { was -> rows.firstOrNull { it.stem == was.stem && it.files == was.files } } ?: return
     viewer.reselect(listOf(selected.file), now.file)
 }

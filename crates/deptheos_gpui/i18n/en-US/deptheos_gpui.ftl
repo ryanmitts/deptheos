@@ -906,6 +906,9 @@ files-keep-every-nth-text = Of the included frames, keeps the first and every Nt
 # The same question, asked of two or more selected frames.
 files-keep-every-nth-selected-text = Of the included frames selected, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.
 files-keep-every-nth-ok = Keep
+# Sort by Capture Time failed, and the frames are still in name order. Why
+# follows: the file that couldn't be read.
+files-sort-failed = The frames couldn't be sorted by capture time.
 files-remove-from-list = Remove from List
 files-remove-frames-from-list = Remove Frames from List
 files-include-all = Include All

@@ -360,8 +360,7 @@ fn list_remove(list: ListInfo, files: Vec<PathBuf>) -> ListInfo
 fn list_rows(list: ListInfo) -> Vec<ListRow>
 fn list_set_included(list: ListInfo, files: Vec<PathBuf>, included: bool) -> ListInfo
 fn list_set_source(list: ListInfo, source: Source) -> ListInfo
-fn list_sort(request: Arc<Request>, list: ListInfo, order: FrameOrder) async -> ListInfo throws EngineError
-fn list_sorts_from_disk(list: ListInfo) -> bool
+fn list_sort(request: Arc<Request>, list: ListInfo, order: FrameOrder, words: Arc<Words>) async -> ListInfo throws EngineError
 fn log_line(level: LogLevel, category: String, message: String)
 fn memory_reading() -> String
 fn new_batch(plan: BatchPlan) -> Batch

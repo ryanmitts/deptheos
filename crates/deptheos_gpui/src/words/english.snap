@@ -1026,6 +1026,8 @@ files-keep-every-nth-selected-text
     Of the included frames selected, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.
 files-keep-every-nth-ok
     Keep
+files-sort-failed
+    The frames couldn't be sorted by capture time.
 files-remove-from-list
     Remove from List
 files-remove-frames-from-list

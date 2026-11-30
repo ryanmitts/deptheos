@@ -419,13 +419,19 @@ impl ListFrames {
         Ok(Self { files: named, excluded, source: list.source, order: list.order })
     }
 
+    /// The list, its frames where they are now: their folders may have
+    /// moved since it was kept ([`List::moved_from`]).
     fn list(self, frames: &Frames) -> Result<List> {
-        Ok(List {
+        let mut list = List {
             files: frames.paths(&self.files)?,
             excluded: frames.paths(&self.excluded)?.into_iter().collect(),
             source: self.source,
             order: self.order,
-        })
+        };
+        let folder = |path: &str| path.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+        let was: Vec<_> = self.files.iter().map(|f| (&f.root, folder(&f.path))).collect();
+        list.moved_from(&was);
+        Ok(list)
     }
 }
 
@@ -1924,6 +1930,32 @@ mod tests {
         assert_eq!(render(&history, 7).frames, moved);
         let kept = history.stacks().unwrap().remove(&fly.stack).unwrap().working.unwrap();
         assert_eq!(kept.list.files, moved);
+    }
+
+    /// A kept list whose two folders are relinked to one is read in name
+    /// order: its frames aren't in capture-time order there.
+    #[test]
+    fn a_kept_list_whose_folders_merged_is_read_in_name_order() {
+        let (root, history) = two_stacks();
+        let renders = history.list().unwrap();
+        let mut fly = Working::new(None);
+        fly.list = List {
+            files: vec![frame(&history, "/one/2.jpg"), frame(&history, "/two/1.jpg")],
+            order: FrameOrder::CaptureTime,
+            ..List::default()
+        };
+        history.switch_stack(&fly, &stack(1), &renders, None).unwrap().unwrap();
+        let kept = || history.stacks().unwrap().remove(&fly.stack).unwrap().working.unwrap().list;
+        assert_eq!(kept(), fly.list);
+
+        let all = root.path().join("all");
+        frame(&history, "/all/1.jpg");
+        frame(&history, "/all/2.jpg");
+        history.relink_folder(&root.path().join("one"), &all).unwrap();
+        history.relink_folder(&root.path().join("two"), &all).unwrap();
+        let now = kept();
+        assert_eq!(now.files, [all.join("1.jpg"), all.join("2.jpg")]);
+        assert_eq!(now.order, FrameOrder::Name);
     }
 
     /// A render whose stack isn't an id this store writes can't be read:

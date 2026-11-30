@@ -320,8 +320,8 @@ fn names(cx: &mut TestAppContext, files: &Entity<FileList>) -> Vec<String> {
     files.read_with(cx, |f, _| f.rows().map(|(_, p)| file_label(&p)).collect())
 }
 
-/// In capture order, added files go after their folder's at once, then into
-/// place when the times come back; Stack waits for them.
+/// A list in capture order is in name order, and says so, from an add until
+/// the times come back; Stack waits for them.
 #[gpui::test]
 fn adding_in_capture_order_sorts_off_the_ui_thread(cx: &mut TestAppContext) {
     let (window, files) = open(cx, |window, cx| {
@@ -337,16 +337,52 @@ fn adding_in_capture_order_sorts_off_the_ui_thread(cx: &mut TestAppContext) {
     let events = record(cx, &files);
     let ids = on_window(cx, window, &files, |f, w, cx| f.add(vec![paths[0].clone()], w, cx));
     assert_eq!(ids.len(), 1);
-    assert_eq!(names(cx, &files), ["b.jpg", "c.jpg", "a.jpg"]);
+    assert_eq!(names(cx, &files), ["a.jpg", "b.jpg", "c.jpg"]);
     files.read_with(cx, |f, _| {
+        assert_eq!(f.order(), FrameOrder::Name, "what is saved meanwhile");
         assert!(f.sorting());
         assert!(!f.can_stack(), "not until the frames are in their places");
     });
     wait_until(cx, "the sort", |cx| files.read_with(cx, |f, _| !f.sorting()));
     // Files without capture times stay in name order.
     assert_eq!(names(cx, &files), ["a.jpg", "b.jpg", "c.jpg"]);
-    files.read_with(cx, |f, _| assert!(f.can_stack()));
+    files.read_with(cx, |f, _| {
+        assert_eq!(f.order(), FrameOrder::CaptureTime);
+        assert!(f.can_stack());
+    });
     assert_eq!(*events.borrow(), [FileListEvent::Changed, FileListEvent::Changed]);
+
+    // One added to it, replacing the sort its removal starts.
+    on_window(cx, window, &files, |f, w, cx| {
+        f.remove(&ids, w, cx);
+        assert_eq!(f.order(), FrameOrder::Name);
+        f.add(vec![paths[0].clone()], w, cx);
+        assert_eq!(f.order(), FrameOrder::Name);
+    });
+    wait_until(cx, "the sort", |cx| files.read_with(cx, |f, _| !f.sorting()));
+    files.read_with(cx, |f, _| assert_eq!(f.order(), FrameOrder::CaptureTime));
+}
+
+/// A sort that can't read a file leaves the list in name order.
+#[gpui::test]
+fn a_sort_that_fails_leaves_name_order(cx: &mut TestAppContext) {
+    let (window, files) = open(cx, |window, cx| {
+        cx.new(|cx| FileList::new(crate::test_support::frames(), window, cx))
+    });
+    let (_dir, paths) = folder(&["a.jpg", "b.jpg"]);
+    let list = ImageList {
+        files: vec![paths[1].clone(), paths[1].with_file_name("gone.jpg")],
+        order: FrameOrder::CaptureTime,
+        ..ImageList::default()
+    };
+    on_window(cx, window, &files, |f, w, cx| {
+        f.set_list(list, w, cx);
+        f.add(vec![paths[0].clone()], w, cx);
+        assert!(f.sorting());
+    });
+    wait_until(cx, "the sort", |cx| files.read_with(cx, |f, _| !f.sorting()));
+    files.read_with(cx, |f, _| assert_eq!(f.order(), FrameOrder::Name));
+    assert_eq!(names(cx, &files), ["a.jpg", "b.jpg", "gone.jpg"]);
 }
 
 /// Choosing the current order during a sort to another drops it: the last

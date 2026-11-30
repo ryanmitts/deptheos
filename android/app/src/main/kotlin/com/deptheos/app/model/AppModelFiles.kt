@@ -191,11 +191,7 @@ suspend fun AppModel.relocate(old: String, tree: Uri): Boolean {
 internal suspend fun AppModel.relinked(moved: List<FolderMove>) {
     if (moved.isEmpty()) return
     log.info { "following ${moved.size} folders moved" }
-    val followed = listFollow(working.list, moved)
-    if (followed != working.list) {
-        setList(followed)
-        sortAgain()
-    }
+    setChangedList(listFollow(working.list, moved))
     paint.relink(moved)
     history.refresh()
     reopenShown()

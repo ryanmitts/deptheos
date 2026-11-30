@@ -334,8 +334,7 @@ extension AppModel {
         guard case .add(let added, let offer) = plan else { return }
         let before = Set(rows.map(\.file))
         let existingStackName = stackName
-        setList(added)
-        sortAgain()
+        setChangedList(added)
         let addedRows = rows.filter { !before.contains($0.file) }
         guard let first = addedRows.first else { return }
         if offer {
@@ -413,11 +412,11 @@ extension AppModel {
         dropAdded()
         let files = added.files
         guard !files.isEmpty else { return }
-        setList(listRemove(list: list, files: files))
-        let fresh = newWorking(files, order: list.order, settings: working.settings)
+        let order = frameOrder
+        setChangedList(listRemove(list: list, files: files))
+        let fresh = newWorking(files, settings: working.settings)
         await switchStack(to: fresh.stack, opening: .newStack(fresh.stack), fallback: fresh)
-        // They may have moved before they were sorted.
-        if stackID == fresh.stack { sortAgain() }
+        if stackID == fresh.stack { sortBack(into: order) }
         if let first = rows.first {
             await select(first.file)
         }

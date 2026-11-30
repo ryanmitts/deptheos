@@ -4,6 +4,29 @@ use deptheos_core::io::metadata::TAG_ORIENTATION;
 
 use super::*;
 
+/// A file whose reads fail, as on a share that went away.
+struct Gone(Cursor<Vec<u8>>);
+
+impl Read for Gone {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
+
+impl Seek for Gone {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+#[test]
+fn a_failed_read_is_told_from_a_file_without_a_time() {
+    let gone = || Gone(Cursor::new(vec![0; 64]));
+    assert_eq!(read_all_from(gone()).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(read_from(gone()).unwrap().time, None);
+    assert_eq!(read_all_from(Cursor::new(vec![0; 64])).unwrap().time, None);
+}
+
 /// A little-endian TIFF stream built bottom-up, each IFD followed by its
 /// out-of-line values.
 struct Builder {

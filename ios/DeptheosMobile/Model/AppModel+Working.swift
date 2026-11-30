@@ -127,7 +127,7 @@ extension AppModel {
         addedToExisting = nil
         let left = listRemove(list: list, files: files)
         guard !left.files.isEmpty else { return clearList() }
-        setList(left)
+        setChangedList(left)
     }
 
     /// Remove All Frames, in the same stack; frames being read in drop.

@@ -14,7 +14,6 @@ import uniffi.deptheos_ffi.OrderWarningInfo
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.Source
 import uniffi.deptheos_ffi.listSort
-import uniffi.deptheos_ffi.listSortsFromDisk
 import uniffi.deptheos_ffi.orderWarning
 
 /**
@@ -24,7 +23,7 @@ import uniffi.deptheos_ffi.orderWarning
  * Lifecycle: idle or running (the order, its job). Changed only by
  * `FramesModel.setSorting`; leaving running cancels its job.
  *
- *     any ──an order chosen; frames added or relinked in capture-time order──▶ running
+ *     any ──an order chosen; a change to the list put it in name order──▶ running
  *     running ──the list changed while it read──▶ running (sorted again)
  *     running ──shown, it failed, or another working version on screen──▶ idle
  */
@@ -53,22 +52,36 @@ fun AppModel.sortFrames(by: FrameOrder) {
     sortList(by)
 }
 
-/** Frames were added or relinked: sort again if sorting, or if the order reads their times. */
-internal fun AppModel.sortAgain() {
-    if (frames.sorting.isRunning || listSortsFromDisk(working.list)) sortList(frameOrder)
+/**
+ * Show `list`, its frames added, removed, relinked or of another pair
+ * source. The engine may have put it in name order rather than read the
+ * disk; it is then sorted back.
+ */
+internal fun AppModel.setChangedList(list: ListInfo) {
+    // Before the change, which may take it.
+    val order = frameOrder
+    setList(list)
+    sortBack(order)
+}
+
+/** Sort the list into `into`, unless it is in it and not being sorted. */
+internal fun AppModel.sortBack(into: FrameOrder) {
+    if (frames.sorting.isRunning || working.list.order != into) sortList(into)
 }
 
 /**
- * The result lands even while `held`, so frames just added never stay out
- * of their order; only another working version drops it.
+ * The list keeps the order it is in until the result lands, even while
+ * `held`; only another working version drops it. Lasting: it reads no
+ * GPU, and leaving the app mustn't lose the order.
  */
 private fun AppModel.sortList(into: FrameOrder) {
+    val words = words ?: return
     val from = working.list
     val job = scope.launch(start = CoroutineStart.LAZY) {
         val me = coroutineContext.job
         val lease = accessInFull(from.files)
         val sorted = try {
-            Request().ask { listSort(it, from, into) }
+            Request.lasting().ask { listSort(it, from, into, words) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

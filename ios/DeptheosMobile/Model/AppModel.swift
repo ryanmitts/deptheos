@@ -613,13 +613,11 @@ final class AppModel {
         await switchStack(to: fresh.stack, opening: .newStack(fresh.stack), fallback: fresh)
     }
 
-    /// A new stack of `files`, which are in `order`.
-    func newWorking(
-        _ files: [String] = [], order: FrameOrder = .name, settings: StackSettings?
-    ) -> WorkingInfo {
+    /// A new stack of `files`, in name order.
+    func newWorking(_ files: [String] = [], settings: StackSettings?) -> WorkingInfo {
         WorkingInfo(
             stack: newStackId(), base: nil,
-            list: ListInfo(files: files, excluded: [], source: list.source, order: order),
+            list: ListInfo(files: files, excluded: [], source: list.source, order: .name),
             settings: settings)
     }
 
@@ -639,7 +637,7 @@ final class AppModel {
     func setPairSource(_ source: Source) async {
         guard !held, source != list.source else { return }
         let shown = rows.first { $0.file == selectedFile }
-        setList(listSetSource(list: list, source: source))
+        setChangedList(listSetSource(list: list, source: source))
         if let shown, let now = rows.first(where: { $0.stem == shown.stem && $0.files == shown.files }) {
             selectedFile = now.file
         }

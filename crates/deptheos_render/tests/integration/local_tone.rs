@@ -192,7 +192,7 @@ fn a_region_with_a_vignette_draws_as_the_whole_picture() {
 #[test]
 fn kept_planes_draw_as_planes_made_for_each_draw() {
     use deptheos_render::WhiteBalance;
-    use deptheos_render::dng_render::KeptPlanes;
+    use deptheos_render::dng_render::{KeptPlanes, KeptTables};
     let Some(ctx) = GpuContext::new_or_skip() else { return };
     let pipeline = DngRenderPipeline::new(&ctx);
     let source = upload(&ctx, FRAME, frame());
@@ -219,12 +219,14 @@ fn kept_planes_draw_as_planes_made_for_each_draw() {
     for [first, moved, rebalanced] in kinds {
         assert_eq!(first.planes_key(FRAME), moved.planes_key(FRAME), "the same planes");
         assert_ne!(first.planes_key(FRAME), rebalanced.planes_key(FRAME), "the white moved");
-        let mut kept = KeptPlanes::default();
+        let (mut kept, mut tables) = (KeptPlanes::default(), KeptTables::default());
         for (i, constants) in [&first, &moved, &rebalanced, &first].into_iter().enumerate() {
             let source_of = Source::whole(&source);
             let made = PreparedRender::new(&ctx, constants);
             let made = pipeline.with_planes(&ctx, made, source_of, FRAME[1]);
-            let reused = pipeline.with_kept_planes(&ctx, constants, source_of, FRAME[1], &mut kept);
+            let (band, tables) = (FRAME[1], &mut tables);
+            let reused =
+                pipeline.with_kept_planes(&ctx, constants, source_of, band, &mut kept, tables);
             assert!(kept.is_kept());
             let made = read(&ctx, &draw(&ctx, &pipeline, &made, &source, whole), whole, [0, 0]);
             let reused = read(&ctx, &draw(&ctx, &pipeline, &reused, &source, whole), whole, [0, 0]);

@@ -9,7 +9,7 @@ use deptheos_gpu::gpu_utils::{
 };
 use deptheos_gpu::{GpuContext, PooledTexture};
 
-use super::{DngRenderPipeline, Planes, Prepared, PreparedRender, place};
+use super::{DngRenderPipeline, KeptTables, Planes, Prepared, PreparedRender, place};
 use crate::local_tone::{self, Patch, Plane, Rect};
 
 /// The side of a tile, in pixels: one dispatch and one submit each, so no
@@ -516,6 +516,7 @@ impl DngRenderPipeline {
     /// [`Self::with_planes`], taking them from `kept` when it holds the
     /// planes these constants read of this `source`, and keeping them
     /// there. The caller empties `kept` when the source's pixels change.
+    /// Its tables' buffers are kept in `tables` ([`PreparedRender::keeping`]).
     pub fn with_kept_planes(
         &self,
         ctx: &GpuContext,
@@ -523,8 +524,9 @@ impl DngRenderPipeline {
         source: Source<'_>,
         band: u32,
         kept: &mut KeptPlanes,
+        tables: &mut KeptTables,
     ) -> PreparedRender {
-        let mut prepared = PreparedRender::new(ctx, constants);
+        let mut prepared = PreparedRender::keeping(ctx, constants, tables);
         let Some(key) = constants.planes_key(source.frame) else { return prepared };
         if let Some((held, planes)) = &kept.0
             && *held == key
@@ -549,11 +551,12 @@ impl DngRenderPipeline {
         constants: &super::Constants,
         frame: [u32; 2],
         kept: &KeptPlanes,
+        tables: &mut KeptTables,
     ) -> Option<PreparedRender> {
         let key = constants.planes_key(frame)?;
         let (held, planes) = kept.0.as_ref()?;
         held.same_sliders(&key).then(|| {
-            let mut prepared = PreparedRender::new(ctx, constants);
+            let mut prepared = PreparedRender::keeping(ctx, constants, tables);
             prepared.planes = Planes::Built(planes.clone());
             prepared
         })

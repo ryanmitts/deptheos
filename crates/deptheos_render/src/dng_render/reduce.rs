@@ -15,7 +15,7 @@ use deptheos_gpu::gpu_utils::{
     download_texture_with, tex,
 };
 
-use super::{Constants, Kind, lut_buffer};
+use super::{Constants, Kind, Table, lut_buffer};
 
 /// The reduced copy's longest side.
 pub const REDUCED_LONG: u32 = 4096;
@@ -267,10 +267,14 @@ impl Constants {
 
     /// These constants drawing from the reduced copy
     /// ([`super::DngRenderPipeline::reduce`]), whose values are already
-    /// linear.
+    /// linear. The decode table goes too, unless the output is encoded
+    /// back through it: one in the stack's own profile.
     pub fn reduced(mut self) -> Self {
         if let Kind::Standard(standard) = &mut self.kind {
             standard.uniform.flags.x = 1;
+            if standard.uniform.flags.y == 0 {
+                standard.decode = Table::default();
+            }
         }
         self
     }
@@ -287,5 +291,23 @@ mod tests {
         assert_eq!(reduced_size(4096, 100), [4096, 100]);
         assert_eq!(reduced_size(3000, 2000), [3000, 2000]);
         assert_eq!(reduced_size(100_000, 1), [4096, 1]);
+    }
+
+    /// A reduced draw drops the decode table only where nothing reads it:
+    /// in the stack's own profile it encodes its output.
+    #[test]
+    fn a_reduced_draw_keeps_the_table_its_output_is_encoded_through() {
+        use crate::{Adjustments, Color, OutputSpace, resolve_adjusted};
+        let profile = deptheos_core::io::IccProfile::adobe_rgb_compatible();
+        for (output, kept) in [
+            (OutputSpace::Srgb, false),
+            (OutputSpace::DisplayP3, false),
+            (OutputSpace::StackProfile, true),
+        ] {
+            let color = Color::Standard(Some(&profile));
+            let constants = resolve_adjusted(color, &Adjustments::NEUTRAL, output).reduced();
+            let Kind::Standard(standard) = &constants.kind else { unreachable!() };
+            assert_eq!(!standard.decode.is_empty(), kept, "{output:?}");
+        }
     }
 }

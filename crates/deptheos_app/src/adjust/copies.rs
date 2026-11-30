@@ -9,9 +9,9 @@ use deptheos_core::io;
 use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::dng_render::{
-    ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, PlanesKey,
-    PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE, Source, TILE, reduced_size,
-    straightened_reads,
+    ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, KeptTables,
+    PlanesKey, PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE, Source, TILE,
+    reduced_size, straightened_reads,
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
@@ -41,6 +41,9 @@ pub struct GpuCopies {
     /// How the reduced copy and its fit copy take their means.
     encoding: Encoding,
     planes: KeptPlanes,
+    /// Every draw's tables, the same from tick to tick but for those the
+    /// slider moves.
+    tables: KeptTables,
     /// The fit tier's, at the size shown.
     fit: Fitted,
     /// The histogram's and the thumbnail's, at their sizes.
@@ -76,6 +79,7 @@ impl GpuCopies {
             reduced,
             encoding,
             planes: KeptPlanes::default(),
+            tables: KeptTables::default(),
             fit: Fitted::default(),
             small: Fitted::default(),
             grid: None,
@@ -119,7 +123,8 @@ impl GpuCopies {
         self.region = None;
         let source = Source::whole(&self.source);
         let band = frame[1].min(TILE);
-        let prepared = color.with_kept_planes(ctx, constants, source, band, &mut self.planes);
+        let (planes, tables) = (&mut self.planes, &mut self.tables);
+        let prepared = color.with_kept_planes(ctx, constants, source, band, planes, tables);
         let output = color_output(engine, frame[0], frame[1]);
         match constants.planes_key(frame) {
             Some(key) => {
@@ -386,9 +391,9 @@ impl GpuCopies {
         if drawn.has_local_tone() {
             self.fit_planes(engine, constants, size, draft, which);
         }
+        let prepared = PreparedRender::keeping(ctx, &drawn, &mut self.tables);
         let fitted = self.fitted(which);
         let (_, copy) = fitted.copy.as_ref().expect("made above");
-        let prepared = PreparedRender::new(ctx, &drawn);
         let (output, whole) =
             (color_output(engine, size[0], size[1]), Region::whole(size[0], size[1]));
         match &fitted.planes {
@@ -486,14 +491,16 @@ impl GpuCopies {
     ) -> (PreparedRender, Option<PlanesKey>) {
         let (color, ctx) = (engine.color(), engine.gpu());
         let frame = self.frame();
+        let (planes, tables) = (&self.planes, &mut self.tables);
         if draft == Draft::Tick
-            && let Some(prepared) = color.with_planes_like(ctx, constants, frame, &self.planes)
+            && let Some(prepared) = color.with_planes_like(ctx, constants, frame, planes, tables)
         {
             return (prepared, self.planes.key().cloned());
         }
         let source = Source::whole(&self.source);
         let band = frame[1].min(TILE);
-        let prepared = color.with_kept_planes(ctx, constants, source, band, &mut self.planes);
+        let (planes, tables) = (&mut self.planes, &mut self.tables);
+        let prepared = color.with_kept_planes(ctx, constants, source, band, planes, tables);
         (prepared, self.planes.key().cloned().filter(|_| constants.has_local_tone()))
     }
 

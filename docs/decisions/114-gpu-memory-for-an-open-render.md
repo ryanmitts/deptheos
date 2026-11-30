@@ -21,6 +21,7 @@ While Adjust is open on a render, `GpuCopies` keeps these resources for one gene
 - **The fit preview's copies (ADR-138):** the reduced copy at display size, plus whole-frame local-tone values on a grid and at that size.
 - **The local tone's planes (ADR-137):** cached alongside a key holding which planes are needed and every parameter log brightness depends on (white balance, camera matrix and hue-saturation table, baseline exposure, and standard-stack decode). Dragging exposure, the tone curve or a local slider's amount reuses the planes; changing white balance rebuilds them. The key shares the decode or hue-saturation table with the constants, so comparing keys doesn't copy it.
 - **What a standard stack's profile makes (under 1 MB, CPU):** its matrices and its decode table of every 16-bit code. Every draw's constants of one profile share them (`Input::shared`) for as long as any hold them. `GpuCopies` holds some constants, so they are made once an open.
+- **The render's tables on the GPU (about 1 MB):** the buffers of the decode table, the camera's tables and the tone curves last drawn with (`KeptTables`). A draw uploads only those that changed. A draw from the reduced copy has no decode table, unless its output is in the stack's own profile, which it encodes through that table.
 
 ### Generations
 

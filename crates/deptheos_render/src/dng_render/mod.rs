@@ -19,6 +19,7 @@ pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};
 pub(crate) use stages::{Exposure, LocalTone, Stages};
 pub use standard::{Linearizer, adjusted_in_srgb};
 pub use straighten::{STRAIGHTENED_TILE, straightened_reads};
+pub use tables::KeptTables;
 
 use tables::Table;
 
@@ -541,31 +542,33 @@ enum Prepared {
 
 impl PreparedRender {
     pub fn new(ctx: &GpuContext, constants: &Constants) -> Self {
-        let buffers = Self::buffers(ctx, constants);
-        let planes = constants.local.map_or(Planes::None, Planes::Needed);
-        Self { buffers, planes }
+        Self::keeping(ctx, constants, &mut KeptTables::default())
     }
 
-    fn buffers(ctx: &GpuContext, constants: &Constants) -> Prepared {
-        match &constants.kind {
+    /// [`Self::new`], taking its tables' buffers from `tables` where they
+    /// are the same, and keeping them there.
+    pub fn keeping(ctx: &GpuContext, constants: &Constants, tables: &mut KeptTables) -> Self {
+        let buffers = match &constants.kind {
             Kind::Linear { uniform, tone, hsm, look, curve, output: _ } => Prepared::Linear {
                 params: ctx.create_uniform_buffer(uniform, "dng_color_params"),
-                tone: storage_buffer(ctx, tone, "dng_tone_curve"),
-                hsm: lut_buffer(ctx, hsm, "dng_hsm"),
-                look: lut_buffer(ctx, look, "dng_look"),
-                curve: lut_buffer(ctx, &stages::pack_curve(curve.as_ref()).0, "dng_curve"),
+                tone: tables.buffer(ctx, tone, "dng_tone_curve"),
+                hsm: tables.buffer(ctx, hsm, "dng_hsm"),
+                look: tables.buffer(ctx, look, "dng_look"),
+                curve: tables.buffer(ctx, &curve_table(curve.as_ref()), "dng_curve"),
             },
             Kind::Standard(standard) => Prepared::Standard {
                 params: ctx.create_uniform_buffer(&standard.uniform, "standard_params"),
-                decode: lut_buffer(ctx, &standard.decode, "standard_decode"),
-                curve: lut_buffer(
-                    ctx,
-                    &stages::pack_curve(standard.curve.as_ref()).0,
-                    "standard_curve",
-                ),
+                decode: tables.buffer(ctx, &standard.decode, "standard_decode"),
+                curve: tables.buffer(ctx, &curve_table(standard.curve.as_ref()), "standard_curve"),
             },
-        }
+        };
+        let planes = constants.local.map_or(Planes::None, Planes::Needed);
+        Self { buffers, planes }
     }
+}
+
+fn curve_table(curve: Option<&crate::curve::Curve>) -> Table {
+    stages::pack_curve(curve).0.into()
 }
 
 /// Pack render params into the shader uniform, the ramp at `ramp` stops.
@@ -736,14 +739,11 @@ fn precompose_tone_curve(raw_curve: &[f32], tone: Vec4, count: usize) -> Vec<f32
     result
 }
 
-fn storage_buffer(ctx: &GpuContext, data: &[f32], label: &str) -> wgpu::Buffer {
-    ctx.create_buffer_with_data(label, bytemuck::cast_slice(data), wgpu::BufferUsages::STORAGE)
-}
-
 /// LUT storage buffer; an absent (empty) LUT binds a one-float placeholder
 /// (the shaders gate reads on `flags`).
 fn lut_buffer(ctx: &GpuContext, lut: &[f32], label: &str) -> wgpu::Buffer {
-    storage_buffer(ctx, if lut.is_empty() { &[0.0] } else { lut }, label)
+    let lut = if lut.is_empty() { &[0.0] } else { lut };
+    ctx.create_buffer_with_data(label, bytemuck::cast_slice(lut), wgpu::BufferUsages::STORAGE)
 }
 
 #[cfg(test)]

@@ -316,6 +316,10 @@ pub struct AdjustStatus {
     pub phase: AdjustPhase,
     /// The value shown, a change in progress included.
     pub value: Arc<AdjustValue>,
+    /// Its reframe as its angle, flip or turn last changed: where its
+    /// canvas lies over a picture of another angle
+    /// ([`PaneFraming::pinned`]), however the crop has moved since.
+    pub pin: Reframe,
     pub undo: u32,
     pub redo: u32,
     /// The clipping overlay is on ([`AdjustSession::toggle_clipping`]).
@@ -615,6 +619,7 @@ impl AdjustSession {
             render_id: status.key.as_str().to_string(),
             phase,
             value: AdjustValue::of(&self.engine, status.value, panel),
+            pin: status.pin,
             undo: status.undo as u32,
             redo: status.redo as u32,
             clipping_shown: status.clips.resting() == Resting::Overlay,
@@ -904,6 +909,11 @@ impl PaneFraming {
     #[uniffi::constructor]
     pub fn new(width: u32, height: u32, reframe: Reframe, pane: Pane) -> Arc<Self> {
         Arc::new(Self { framing: Framing::of(Size { width, height }, reframe, pane) })
+    }
+
+    /// Placed on pictures of other angles by `pin` ([`AdjustStatus::pin`]).
+    pub fn pinned(&self, pin: Reframe) -> Arc<Self> {
+        Arc::new(Self { framing: self.framing.pinned(pin) })
     }
 
     /// The size of the picture handed over that the pane draws from: the

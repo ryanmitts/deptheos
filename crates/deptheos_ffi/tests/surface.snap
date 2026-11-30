@@ -560,6 +560,7 @@ method PaneFraming.held() -> PicturePixel
 method PaneFraming.keeping(placement: PicturePlacement, to: Arc<PaneFraming>, screen: PicturePoint) -> PicturePlacement
 method PaneFraming.offset_of(angle: f64, held: f64) -> PicturePoint
 method PaneFraming.offset_on(angle: f64) -> PicturePoint
+method PaneFraming.pinned(pin: Reframe) -> Arc<PaneFraming>
 method PaneFraming.size() -> PicturePixel
 method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
 method PaneFraming.stored_pixel_on(angle: f64, p: PicturePoint) -> Option<PicturePixel>
@@ -697,6 +698,7 @@ record AdjustSliderInfo.step: f64
 record AdjustStatus
 record AdjustStatus.clipping_shown: bool
 record AdjustStatus.phase: AdjustPhase
+record AdjustStatus.pin: Reframe
 record AdjustStatus.redo: u32
 record AdjustStatus.render_id: String
 record AdjustStatus.undo: u32

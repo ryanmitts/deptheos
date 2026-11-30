@@ -48,6 +48,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use deptheos_render::Reframe;
+
 use super::marks::{ClipView, End};
 use crate::RenderId;
 use crate::engine::memory::Shed;
@@ -201,6 +203,12 @@ pub struct Status {
     pub phase: Phase,
     /// The value shown, a change in progress included.
     pub value: RenderAdjustments,
+    /// Its reframe as its angle, flip or turn last changed: what keeps its
+    /// canvas in place over the picture held ([`Framing::pinned`]), however
+    /// the crop has moved since.
+    ///
+    /// [`Framing::pinned`]: crate::view::Framing::pinned
+    pub pin: Reframe,
     pub undo: usize,
     pub redo: usize,
     /// How clipping shows on the photo.
@@ -264,6 +272,8 @@ struct Open {
     key: RenderId,
     /// What is shown and drawn, a change in progress included.
     value: RenderAdjustments,
+    /// [`Status::pin`].
+    pin: Reframe,
     /// What the last commit wrote (or the value as opened).
     committed: RenderAdjustments,
     /// The value of the full picture on screen; `None` when it is stale
@@ -275,6 +285,14 @@ struct Open {
 impl Open {
     fn is_settled(&self) -> bool {
         self.settled.as_ref() == Some(&self.value)
+    }
+
+    fn show(&mut self, value: RenderAdjustments) {
+        let turned = |r: Reframe| (r.angle, r.flip, r.turn);
+        if turned(value.reframe) != turned(self.value.reframe) {
+            self.pin = value.reframe;
+        }
+        self.value = value;
     }
 }
 
@@ -497,6 +515,7 @@ impl Machine {
             key: open.key.clone(),
             phase,
             value: open.value.clone(),
+            pin: open.pin,
             undo: open.steps.done.len() + usize::from(open.value != open.committed),
             redo: open.steps.undone.len(),
             clips: self.clips,
@@ -506,6 +525,11 @@ impl Machine {
     /// The value as the change going on began.
     pub fn committed(&self) -> Option<&RenderAdjustments> {
         self.state.open().map(|open| &open.committed)
+    }
+
+    /// [`Status::pin`].
+    pub fn pin(&self) -> Option<Reframe> {
+        self.state.open().map(|open| open.pin)
     }
 
     /// How clipping shows on the photo.
@@ -836,6 +860,7 @@ impl Machine {
         let open = Box::new(Open {
             key,
             value: value.clone(),
+            pin: value.reframe,
             committed: value.clone(),
             settled: Some(value),
             steps,
@@ -865,7 +890,7 @@ impl Machine {
         if open.value == value {
             return;
         }
-        open.value = value;
+        open.show(value);
         let State::Ready { pace, .. } = &self.state else { return };
         match *pace {
             Pace::Scrubbing { tick, clips, .. } => {
@@ -982,7 +1007,7 @@ impl Machine {
         };
         let Some(value) = from.pop() else { return };
         to.push(std::mem::replace(&mut open.committed, value.clone()));
-        open.value = value;
+        open.show(value);
         self.write(out);
         self.settle(out);
     }

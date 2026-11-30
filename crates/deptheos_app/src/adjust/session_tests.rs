@@ -582,6 +582,13 @@ fn an_angle_moves_from_the_crop_as_its_change_began() {
     session.straighten(2.0);
     let near = now();
     assert!(near.crop.unwrap().width > far.crop.unwrap().width);
+    // The canvas is pinned by the crop the angle moved with.
+    let pin = || session.status().unwrap().pin;
+    assert_eq!(pin(), near);
+    let kept = near.crop.unwrap();
+    let moved = Some(Rect { width: kept.width - 4, ..kept });
+    session.set_reframe(Reframe { crop: moved, ..near });
+    assert_eq!(pin(), near, "not by a crop moved at that angle");
     session.straighten(0.0);
     assert_eq!(now(), began, "restored");
     session.straighten(2.0);

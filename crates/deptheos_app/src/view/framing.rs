@@ -56,6 +56,8 @@ pub struct Framing {
     /// The render's reframe, a crop outside the picture dropped with its
     /// angle.
     reframe: Reframe,
+    /// Whose crop's center stays in place as the angle moves.
+    pin: Reframe,
     pane: Pane,
 }
 
@@ -68,7 +70,15 @@ impl Framing {
                 reframe.oriented()
             }
         };
-        Self { picture, reframe, pane }
+        Self { picture, reframe, pin: reframe, pane }
+    }
+
+    /// Placed on pictures of other angles by the center of `pin`'s crop
+    /// ([`crate::adjust::machine::Status::pin`]), so its own crop can move
+    /// with the picture still; as it is if `pin` doesn't fit the picture.
+    pub fn pinned(self, pin: Reframe) -> Self {
+        let pin = if pin.window(self.picture).is_ok() { pin } else { self.pin };
+        Self { pin, ..self }
     }
 
     pub fn pane(&self) -> Pane {
@@ -154,15 +164,15 @@ impl Framing {
         (on.0 - at.0, on.1 - at.1)
     }
 
-    /// The stored point under the crop's center, which stays in place as
-    /// the angle moves; `None` where the picture isn't straightened.
+    /// The stored point under the pin's crop's center, which stays in place
+    /// as the angle moves; `None` where the picture isn't straightened.
     fn pivot(&self) -> Option<(f64, f64)> {
-        let kept = self.reframe.window(self.picture).ok().filter(|_| self.pane.straightened())?;
+        let kept = self.pin.window(self.picture).ok().filter(|_| self.pane.straightened())?;
         let center = (
             f64::from(kept.x) + f64::from(kept.width) / 2.0,
             f64::from(kept.y) + f64::from(kept.height) / 2.0,
         );
-        Some(self.reframe.tilt(self.picture).to_stored(center))
+        Some(self.pin.tilt(self.picture).to_stored(center))
     }
 
     /// The whole canvas at `angle`, turned and flipped as this one is.
@@ -468,6 +478,19 @@ mod tests {
         }
         let stored = Framing::of(LARGE, Reframe { angle: 9.0, ..Reframe::NONE }, Pane::Stored);
         assert_eq!(stored.offset_on(0.0), (0.0, 0.0), "not straightened");
+        // Pinned, the canvas stays still as the crop moves on it.
+        let at = |x| Reframe {
+            angle: 9.0,
+            crop: Some(Rect { x, y: 150, width: 100, height: 60 }),
+            ..Reframe::NONE
+        };
+        let framing = |x| Framing::of(LARGE, at(x), Pane::Crop);
+        assert_ne!(framing(170).offset_on(0.0), framing(200).offset_on(0.0));
+        let pinned = framing(200).pinned(at(170));
+        assert_eq!(pinned.offset_on(0.0), framing(170).offset_on(0.0));
+        let part = Region { x: 100, y: 100, width: 60, height: 60 };
+        assert_eq!(pinned.over(0.0, part), framing(170).over(0.0, part));
+        assert_eq!(framing(200).pinned(at(100_000)), framing(200), "not on the picture");
     }
 
     #[test]

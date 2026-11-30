@@ -208,9 +208,16 @@ impl Core {
     /// it until the viewer says.
     fn shown_on(&self, open: &Opened, value: &RenderAdjustments) -> Shown {
         match self.shown {
-            Some(viewed) => viewed.on(&framing(open, value)),
+            Some(viewed) => viewed.on(&self.framing(open, value)),
             None => whole(&open.stack, value.reframe),
         }
+    }
+
+    /// The canvas the pictures of `value` of `open` are drawn on.
+    fn framing(&self, open: &Opened, value: &RenderAdjustments) -> Framing {
+        let framing = Framing::of(size_of(&open.stack), value.reframe, Pane::Crop);
+        let pin = self.machine.pin().filter(|_| self.machine.is_on(&open.key));
+        pin.map_or(framing, |pin| framing.pinned(pin))
     }
 
     /// Let go of the marks kept; a layer of them being made is stale.
@@ -667,7 +674,7 @@ impl Inner {
                 let Some(open) = core.current.clone() else { return };
                 // Leaving, the view on screen is not shown.
                 let shown = core.shown.filter(|_| core.machine.is_settling(id));
-                let shown = shown.map(|viewed| viewed.on(&framing(&open, &value)));
+                let shown = shown.map(|viewed| viewed.on(&core.framing(&open, &value)));
                 self.settle(id, open, value, shown, marks);
             }
             Action::DrawMarks { id, value } => {
@@ -957,10 +964,12 @@ impl Inner {
     /// `marks` of `value` of `open`, with their layer for the view as it
     /// is now.
     fn laid(&self, open: &Opened, value: &RenderAdjustments, marks: Marks) -> Laid {
-        let shown = crate::lock(&self.core).shown_on(open, value);
+        let (shown, framing) = {
+            let core = crate::lock(&self.core);
+            (core.shown_on(open, value), core.framing(open, value))
+        };
         let placed = marks.placed(shown);
         let layer = marks.layer(placed, &self.slot);
-        let framing = framing(open, value);
         Laid { kept: Kept { marks: Arc::new(marks), framing, placed }, layer }
     }
 
@@ -1448,11 +1457,6 @@ fn whole(stack: &CompletedStack, reframe: Reframe) -> Shown {
         zoom: (super::preview::FIT_LONG as f32 / long as f32).min(1.0),
         visible: deptheos_render::dng_render::Region::whole(width, height),
     }
-}
-
-/// The canvas the pictures of `value` of `open` are drawn on.
-fn framing(open: &Opened, value: &RenderAdjustments) -> Framing {
-    Framing::of(size_of(&open.stack), value.reframe, Pane::Crop)
 }
 
 fn size_of(stack: &CompletedStack) -> Size {

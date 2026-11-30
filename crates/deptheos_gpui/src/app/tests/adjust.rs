@@ -149,7 +149,7 @@ fn arrow_keys_and_a_typed_value_commit(cx: &mut TestAppContext) {
     // ↓ picks the next slider: Contrast after Exposure.
     cx.simulate_keystrokes(window, "down");
     let picked = app.read_with(cx, |app, cx| app.adjust.read(cx).selected());
-    assert_eq!(picked, Some(Slider::Contrast));
+    assert_eq!(picked, Some(Slider::Contrast.into()));
 
     // Click Exposure's value, type, Enter.
     click(cx, window, "adjust-exposure-value");
@@ -842,4 +842,322 @@ fn the_crop_tool_cycles_guides_and_takes_a_typed_ratio(cx: &mut TestAppContext) 
     assert_eq!(aspect(cx), Some(Aspect::Custom(2500, 1000)));
     cx.simulate_keystrokes(window, "x");
     assert_eq!(aspect(cx), Some(Aspect::Custom(1000, 2500)));
+}
+
+/// The reframe now and its undo steps, from the session itself.
+fn reframed(cx: &mut TestAppContext, app: &Entity<AppView>) -> (deptheos_app::Reframe, usize) {
+    cx.run_until_parked();
+    app.read_with(cx, |app, cx| {
+        let status = app.adjust.read(cx).session().status().unwrap();
+        (status.value.reframe, status.undo)
+    })
+}
+
+/// A crop around the middle, so there is picture outside it, and the crop
+/// tool open on it.
+fn cropping(cx: &mut TestAppContext, window: gpui::AnyWindowHandle, app: &Entity<AppView>) {
+    use deptheos_app::reframe::{Rect, Reframe};
+    act(cx, window, app, |app, _, cx| {
+        let picture = app.viewer.read(cx).picture().unwrap();
+        let (width, height) = (picture.width / 2, picture.height / 2);
+        let crop = Rect { x: width / 2, y: height / 2, width, height };
+        let adjust = app.adjust.read(cx);
+        adjust.set_reframe(Reframe { crop: Some(crop), ..Reframe::NONE });
+        adjust.commit();
+    });
+    wait_until(cx, "the crop", |cx| steps(cx, app)[0] == 1);
+    cx.simulate_keystrokes(window, "c");
+    cx.run_until_parked();
+}
+
+/// The angle's row, only in the crop tool: typed with a comma and a minus
+/// sign to a hundredth, nudged, scrubbed and reset, each one change, and
+/// no adjustment; Esc puts the angle back and Reset Crop clears it.
+#[gpui::test]
+fn the_angle_row_straightens(cx: &mut TestAppContext) {
+    use crate::adjust::Control;
+    use deptheos_app::Reframe;
+    use gpui::{Modifiers, point};
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    assert!(drawn(cx, window).debug_bounds("adjust-angle").is_none(), "not among the sliders");
+    cropping(cx, window, &app);
+    let opened = reframed(cx, &app).0;
+    let angle = |cx: &mut TestAppContext| {
+        let (reframe, undo) = reframed(cx, &app);
+        (reframe.shown_angle(), undo)
+    };
+
+    let value = drawn(cx, window).debug_bounds("adjust-angle-value").expect("its value").center();
+    click(cx, window, "adjust-angle-value");
+    let typed = app.read_with(cx, |app, cx| app.adjust.read(cx).typing(Control::Angle).cloned());
+    let input = typed.expect("typing the angle");
+    act(cx, window, &app, |_, window, cx| {
+        input.update(cx, |i, cx| i.set_value("\u{2212}1,25", window, cx))
+    });
+    cx.simulate_keystrokes(window, "enter");
+    assert_eq!(angle(cx), (-1.25, 2));
+    wait_until(cx, "its status", |cx| steps(cx, &app)[0] == 2);
+    cx.simulate_keystrokes(window, "right");
+    let (nudged, undo) = angle(cx);
+    assert!((nudged + 1.15).abs() < 1e-9 && undo == 3, "a tenth: {nudged}, {undo}");
+
+    let mut vcx = drawn(cx, window);
+    vcx.simulate_mouse_down(value, MouseButton::Left, Modifiers::none());
+    for by in [4.0, 24.0, 44.0] {
+        let to = point(value.x + px(by), value.y);
+        vcx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    }
+    vcx.simulate_mouse_up(value, MouseButton::Left, Modifiers::none());
+    let (scrubbed, undo) = angle(cx);
+    assert!(scrubbed > nudged && undo == 4, "{scrubbed}, {undo}");
+
+    act(cx, window, &app, |app, _, cx| app.with_adjust(cx, |a, _| a.reset_all()));
+    assert_eq!(angle(cx).0, scrubbed, "no adjustment");
+    act(cx, window, &app, |app, _, cx| app.with_adjust(cx, |a, cx| a.reset(Control::Angle, cx)));
+    assert_eq!(angle(cx), (0.0, 5));
+
+    // Esc while the value is still on its way to the window.
+    act(cx, window, &app, |app, _, cx| {
+        app.with_adjust(cx, |a, cx| a.set(Control::Angle, 8.0, cx));
+        assert!(app.cancel_crop(cx));
+    });
+    assert_eq!(reframed(cx, &app).0, opened);
+    act(cx, window, &app, |app, _, cx| app.with_adjust(cx, |a, cx| a.set(Control::Angle, 8.0, cx)));
+    assert_eq!(angle(cx).0, 0.0, "only in the crop tool");
+    assert!(drawn(cx, window).debug_bounds("adjust-angle").is_none());
+
+    // Done keeps an angle being typed; Reset Crop clears it.
+    cx.simulate_keystrokes(window, "c");
+    act(cx, window, &app, |app, window, cx| {
+        app.adjust.update(cx, |a, cx| a.start_typing(Control::Angle, window, cx));
+        let input = app.adjust.read(cx).typing(Control::Angle).cloned().unwrap();
+        input.update(cx, |i, cx| i.set_value("3", window, cx));
+        app.crop_done(cx);
+    });
+    assert_eq!(angle(cx).0, 3.0);
+    act(cx, window, &app, |app, _, cx| {
+        app.toggle_crop(cx);
+        app.reset_crop(cx);
+    });
+    assert_eq!(reframed(cx, &app).0, Reframe::NONE);
+}
+
+/// A drag outside the crop turns the picture as one change; with the focus
+/// lost in it, or in a drag of the angle's track, it ends once and later
+/// moves do nothing.
+#[gpui::test]
+fn turning_is_one_change_and_ends_with_the_focus(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    cropping(cx, window, &app);
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    let none = Modifiers::none();
+    let held = Some(MouseButton::Left);
+    let (clip, _) = *viewer.read_with(&drawn(cx, window), |v, _| v.pane_rects()).last().unwrap();
+    // Beside the crop, at the pane's right: down there is clockwise.
+    let at = |down: f32| point(clip.right() - px(30.0), clip.center().y + px(down));
+    let turn = |cx: &mut TestAppContext| {
+        let mut vcx = drawn(cx, window);
+        vcx.simulate_mouse_down(at(0.0), MouseButton::Left, none);
+        for down in [5.0, 15.0, 25.0] {
+            vcx.simulate_mouse_move(at(down), held, none);
+        }
+    };
+    turn(cx);
+    VisualTestContext::from_window(window, cx).simulate_mouse_up(at(25.0), MouseButton::Left, none);
+    let (turned, undo) = reframed(cx, &app);
+    assert!(turned.shown_angle() > 1.0 && undo == 2, "{turned:?}, {undo}");
+    cx.simulate_keystrokes(window, "cmd-z");
+    assert_eq!(reframed(cx, &app).0.angle, 0.0, "one step back");
+    cx.simulate_keystrokes(window, "cmd-shift-z");
+    assert_eq!(reframed(cx, &app), (turned, 2));
+
+    let still = |cx: &mut TestAppContext, undo, at: &dyn Fn(f32) -> gpui::Point<Pixels>| {
+        lose_focus(cx, window);
+        let ended = reframed(cx, &app);
+        assert_eq!(ended.1, undo);
+        for (button, down) in [(held, 40.0), (held, 60.0), (None, 80.0)] {
+            VisualTestContext::from_window(window, cx).simulate_mouse_move(at(down), button, none);
+            assert_eq!(reframed(cx, &app), ended, "{button:?}");
+        }
+        VisualTestContext::from_window(window, cx).simulate_mouse_up(
+            at(80.0),
+            MouseButton::Left,
+            none,
+        );
+        assert_eq!(reframed(cx, &app), ended);
+    };
+    turn(cx);
+    still(cx, 3, &at);
+
+    let row = drawn(cx, window).debug_bounds("adjust-angle").expect("its row");
+    let on_track =
+        |across: f32| point(row.left() + row.size.width * 0.5 + px(across), row.bottom() - px(6.0));
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_down(on_track(0.0), MouseButton::Left, none);
+    vcx.simulate_mouse_move(on_track(10.0), held, none);
+    vcx.simulate_mouse_move(on_track(20.0), held, none);
+    still(cx, 4, &on_track);
+}
+
+/// Esc in the drag, or after one that came back to where it began, puts
+/// the reframe back with no change left going on or to undo.
+#[gpui::test]
+fn escape_mid_turn_puts_the_angle_back(cx: &mut TestAppContext) {
+    use crate::adjust::Control;
+    use gpui::{Modifiers, point};
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    cropping(cx, window, &app);
+    let opened = reframed(cx, &app);
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    let mut vcx = drawn(cx, window);
+    let (clip, _) = *viewer.read_with(&vcx, |v, _| v.pane_rects()).last().unwrap();
+    let at = |down: f32| point(clip.right() - px(30.0), clip.center().y + px(down));
+    let held = Some(MouseButton::Left);
+    vcx.simulate_mouse_down(at(0.0), MouseButton::Left, Modifiers::none());
+    for down in [5.0, 25.0] {
+        vcx.simulate_mouse_move(at(down), held, Modifiers::none());
+    }
+    assert!(reframed(cx, &app).0.angle != 0.0);
+    cx.simulate_keystrokes(window, "escape");
+    assert_eq!(reframed(cx, &app), opened);
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    vcx.simulate_mouse_move(at(60.0), held, Modifiers::none());
+    vcx.simulate_mouse_up(at(60.0), MouseButton::Left, Modifiers::none());
+    assert_eq!(reframed(cx, &app), opened);
+
+    cx.simulate_keystrokes(window, "c");
+    act(cx, window, &app, |app, _, cx| {
+        app.with_adjust(cx, |a, cx| {
+            a.set(Control::Angle, 4.0, cx);
+            a.set(Control::Angle, 0.0, cx);
+        });
+        assert!(app.cancel_crop(cx));
+    });
+    assert_eq!(reframed(cx, &app), opened);
+    wait_until(cx, "the full picture again", |cx| {
+        viewer.read_with(cx, |v, _| {
+            v.flat().is_none()
+                && v.adjusting().is_some_and(|a| a.picture == deptheos_app::view::Picture::Settled)
+        })
+    });
+}
+
+/// Away in a change of angle, marked: the older full picture shows again,
+/// placed by the angle it was drawn at, with its crop's center where the
+/// value's is, and pointers on the pixels it shows.
+#[gpui::test]
+fn away_mid_turn_the_older_picture_is_placed_by_its_angle(cx: &mut TestAppContext) {
+    use crate::adjust::Control;
+    use deptheos_app::view::Pane;
+    use deptheos_app::view::framing::Framing;
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    cropping(cx, window, &app);
+    cx.simulate_keystrokes(window, "j");
+    let tiles = viewer.read_with(cx, |v, _| v.primary_identity());
+    act(cx, window, &app, |app, _, cx| {
+        app.with_adjust(cx, |a, cx| {
+            a.set(Control::Angle, 5.0, cx);
+            a.commit();
+        })
+    });
+    let drawn_at = |cx: &mut TestAppContext| viewer.read_with(cx, |v, _| v.drawn_at());
+    wait_until(cx, "the picture straightened", |cx| {
+        drawn(cx, window);
+        drawn_at(cx).0 == 5.0 && viewer.read_with(cx, |v, _| v.primary_identity() != tiles)
+    });
+    let old = reframed(cx, &app).0;
+    act(cx, window, &app, |app, _, cx| {
+        app.with_adjust(cx, |a, cx| a.set(Control::Angle, 12.0, cx))
+    });
+    wait_until(cx, "its preview", |cx| drawn_at(cx).1 == Some(12.0));
+    act(cx, window, &app, |app, _, cx| app.adjust.read(cx).session().away());
+    wait_until(cx, "away", |cx| {
+        app.read_with(cx, |app, cx| {
+            app.adjust.read(cx).status().is_some_and(|s| s.phase == Phase::Away)
+        })
+    });
+    assert_eq!(drawn_at(cx), (5.0, None), "the older picture, no preview");
+
+    for pane in [Pane::Crop, Pane::Result] {
+        if pane == Pane::Result {
+            act(cx, window, &app, |app, _, cx| app.crop_done(cx));
+        }
+        let vcx = drawn(cx, window);
+        let now = reframed(cx, &app).0;
+        assert_eq!((now.shown_angle(), old.shown_angle()), (12.0, 5.0));
+        viewer.read_with(&vcx, |v, _| {
+            assert_eq!(v.pane(), pane);
+            let picture = v.picture().unwrap();
+            let held = Framing::of(picture, old, Pane::Crop).held();
+            assert_eq!(v.image_shown(), (held.size().width, held.size().height));
+            let (_, rect) = *v.pane_rects().last().unwrap();
+            let per = f32::from(rect.size.width) / held.size().width as f32;
+            // The value's crop's center, where it is drawn.
+            let (w, framing) = {
+                let f = Framing::of(picture, now, Pane::Crop);
+                (f.window().unwrap(), f)
+            };
+            let on = framing.offset_on(5.0);
+            let center = (
+                f64::from(w.x) + f64::from(w.width) / 2.0 + on.0,
+                f64::from(w.y) + f64::from(w.height) / 2.0 + on.1,
+            );
+            for (dx, dy) in [(0.3, 0.2), (30.3, -20.2)] {
+                let p = (center.0 + dx, center.1 + dy);
+                let at = gpui::point(
+                    rect.origin.x + px(p.0 as f32 * per),
+                    rect.origin.y + px(p.1 as f32 * per),
+                );
+                let seen = held.to_stored(p);
+                let got = v.pixel_under(at).expect("on the picture");
+                let off = (f64::from(got.0) + 0.5 - seen.0).abs();
+                let off = off.max((f64::from(got.1) + 0.5 - seen.1).abs());
+                assert!(off < 0.51, "{pane:?}: {got:?}, not at {seen:?}");
+            }
+        });
+    }
+}
+
+/// A compare with a frame shows a straightened result level, turned and
+/// flipped, its crop marked; leaving it shows the result straightened.
+#[gpui::test]
+fn a_compare_shows_a_straightened_result_level(cx: &mut TestAppContext) {
+    use crate::adjust::Control;
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    cropping(cx, window, &app);
+    act(cx, window, &app, |app, _, cx| {
+        app.with_adjust(cx, |a, cx| {
+            a.set(Control::Angle, 9.0, cx);
+            a.commit();
+        });
+        app.crop_done(cx);
+        app.leave_adjust(cx);
+    });
+    let shown = |cx: &mut TestAppContext| {
+        drawn(cx, window);
+        viewer.read_with(cx, |v, _| (v.shows_level(), v.drawn_at().0, v.image_shown()))
+    };
+    wait_until(cx, "the result straightened", |cx| shown(cx).1 == 9.0);
+    assert!(viewer.read_with(cx, |v, _| v.crop_window()).is_some());
+
+    act(cx, window, &app, |app, window, cx| app.set_view(Look::SideBySide, window, cx));
+    wait_until(cx, "the compare, level", |cx| {
+        shown(cx).0 && viewer.read_with(cx, |v, _| v.pane_rects().len()) == 2
+    });
+    let picture = viewer.read_with(cx, |v, _| v.picture()).unwrap();
+    assert_eq!(shown(cx), (true, 0.0, (picture.width, picture.height)));
+    viewer.read_with(cx, |v, _| {
+        assert!(v.crop_marked() && v.crop_window().is_none());
+        assert!(v.shown_labels().is_some(), "both panes labeled");
+    });
+
+    act(cx, window, &app, |app, window, cx| app.set_view(Look::Result, window, cx));
+    wait_until(cx, "the result again", |cx| {
+        let (level, angle, _) = shown(cx);
+        !level && angle == 9.0
+    });
+    assert!(viewer.read_with(cx, |v, _| v.crop_window()).is_some());
 }

@@ -11,13 +11,17 @@ use deptheos_app::adjust::histogram::Histogram;
 use deptheos_app::adjust::machine::{Phase, Status};
 use deptheos_app::adjust::preview::{FlatPicture, Region, Shown};
 use deptheos_app::adjust::scrub::{self, Scrub};
-use deptheos_app::adjust::{AdjustSession, Observer, Panel, Resting, Slider, Update};
+use deptheos_app::adjust::{AdjustSession, Observer, Panel, Resting, Slider, Update, angle};
 use deptheos_app::engine::orient::Orient;
+use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::history::History;
 use deptheos_app::paint::Flattened;
+use deptheos_app::slider::SliderSpec;
 use deptheos_app::view::Pane;
 use deptheos_app::view::framing::Framing;
-use deptheos_app::{Adjustments, CompletedStack, Engine, Look, PresentedImage, RenderId, reframe};
+use deptheos_app::{
+    Adjustments, CompletedStack, Engine, Look, PresentedImage, RenderId, Words, reframe,
+};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
@@ -58,12 +62,13 @@ pub enum AdjustEvent {
     Notice(String),
 }
 
-/// One flat picture as GPUI draws it, covering `covers` of the stored
-/// picture, in `space`.
+/// One flat picture as GPUI draws it, covering `covers` of the canvas at
+/// `angle`, turned and flipped, in `space`.
 #[derive(Clone)]
 pub struct Flat {
     pub image: Arc<RenderImage>,
     pub covers: Region,
+    pub angle: f64,
     pub space: deptheos_app::ScreenSpace,
     pub shows: FlatShows,
 }
@@ -124,7 +129,7 @@ fn flat(picture: &FlatPicture, shows: FlatShows) -> Flat {
     let buffer = RgbaImage::from_raw(picture.width, picture.height, pixels)
         .unwrap_or_else(|| RgbaImage::new(picture.width.max(1), picture.height.max(1)));
     let image = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
-    Flat { image, covers: picture.covers, space, shows }
+    Flat { image, covers: picture.covers, angle: picture.angle, space, shows }
 }
 
 fn marks_flat(marks: FlatPicture) -> (Flat, FlatPicture) {
@@ -156,10 +161,92 @@ struct Copied(Option<Adjustments>);
 
 impl Global for Copied {}
 
+/// What a slider row moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Slider(Slider),
+    /// The crop tool's angle, part of the reframe: no adjustment.
+    Angle,
+}
+
+impl From<Slider> for Control {
+    fn from(slider: Slider) -> Self {
+        Self::Slider(slider)
+    }
+}
+
+impl Control {
+    pub fn slider(self) -> Option<Slider> {
+        match self {
+            Self::Slider(slider) => Some(slider),
+            Self::Angle => None,
+        }
+    }
+
+    /// Its row's id.
+    pub fn id(self) -> String {
+        match self {
+            Self::Slider(slider) => format!("adjust-{slider:?}").to_lowercase(),
+            Self::Angle => "adjust-angle".to_string(),
+        }
+    }
+
+    pub fn spec(self, panel: &Panel) -> SliderSpec {
+        match self {
+            Self::Slider(slider) => slider.spec(panel),
+            Self::Angle => angle::SPEC,
+        }
+    }
+
+    pub fn neutral(self, panel: &Panel) -> f64 {
+        match self {
+            Self::Slider(slider) => slider.neutral(panel),
+            Self::Angle => 0.0,
+        }
+    }
+
+    /// Its value in `value`.
+    pub fn get(self, value: &RenderAdjustments, panel: &Panel) -> f64 {
+        match self {
+            Self::Slider(slider) => slider.get(&value.adjustments, panel),
+            Self::Angle => value.reframe.shown_angle(),
+        }
+    }
+
+    pub fn value_text(self, v: f64, panel: &Panel, words: &Words) -> String {
+        match self {
+            Self::Slider(slider) => slider.value_text(v, panel, words),
+            Self::Angle => angle::value_text(v, words),
+        }
+    }
+
+    /// A value typed, on its step; an angle keeps its hundredths.
+    fn parse(self, text: &str, panel: &Panel) -> Option<f64> {
+        match self {
+            Self::Slider(slider) => Some(slider.spec(panel).snap(slider.parse(text)?)),
+            Self::Angle => angle::parse(text),
+        }
+    }
+
+    pub fn label(self, words: &Words) -> String {
+        match self {
+            Self::Slider(slider) => slider.label(words),
+            Self::Angle => angle::label(words),
+        }
+    }
+
+    pub fn help(self, words: &Words) -> String {
+        match self {
+            Self::Slider(slider) => slider.help(words),
+            Self::Angle => angle::help(words),
+        }
+    }
+}
+
 /// The sliders of the render open, each a track from 0 to 1.
 struct Controls {
     panel: Panel,
-    sliders: Vec<(Slider, Entity<SliderState>)>,
+    tracks: Vec<(Control, Entity<SliderState>)>,
     drag: Drag,
     _subscriptions: Vec<Subscription>,
 }
@@ -176,6 +263,7 @@ struct Controls {
 /// Pressed ──let go──▶ Idle (the number is typed)
 /// Track, Scrubbing ──let go, or the window's focus lost──▶ Idle (the change committed)
 /// Pressed ──the focus lost──▶ Idle
+/// any, of the angle ──the crop tool left──▶ Idle (its change committed)
 ///
 /// With the focus lost the tracks are made again, so none starts a drag
 /// from a press before it.
@@ -183,20 +271,29 @@ struct Controls {
 enum Drag {
     Idle,
     /// Its thumb is under the pointer, so no status moves it.
-    Track(Slider),
+    Track(Control),
     /// Its number was pressed at window x `x`.
     Pressed {
-        slider: Slider,
+        control: Control,
         x: f32,
     },
     /// Its number is dragged sideways.
     Scrubbing {
-        slider: Slider,
+        control: Control,
         scrub: Scrub,
     },
 }
 
 impl Drag {
+    fn control(self) -> Option<Control> {
+        match self {
+            Self::Idle => None,
+            Self::Track(control)
+            | Self::Pressed { control, .. }
+            | Self::Scrubbing { control, .. } => Some(control),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Idle => "idle",
@@ -218,7 +315,7 @@ impl Controls {
 
 /// A value being typed into a slider's field.
 struct Typing {
-    slider: Slider,
+    control: Control,
     input: Entity<InputState>,
     /// The value's text as shown: left as it is, it sets nothing.
     shown: String,
@@ -242,8 +339,9 @@ pub struct Adjust {
     controls: Option<Controls>,
     /// Option (Alt on Windows and Linux) is down.
     alt: bool,
-    /// The slider the arrow keys move: the last one touched.
-    selected: Option<Slider>,
+    /// The slider the arrow keys move: the last one touched (the angle's
+    /// only while the crop tool is open).
+    selected: Option<Control>,
     typing: Option<Typing>,
     typing_ratio: Option<TypingRatio>,
     tool: AdjustTool,
@@ -338,10 +436,15 @@ impl Adjust {
         self.session.clip_only(slider.and_then(Slider::clip_end));
     }
 
-    /// The slider dragged, by its track or its number.
+    /// The adjustment's slider dragged, by its track or its number.
     pub fn dragging(&self) -> Option<Slider> {
+        self.dragged()?.slider()
+    }
+
+    /// What is dragged, by its track or its number.
+    pub fn dragged(&self) -> Option<Control> {
         match self.controls.as_ref()?.drag {
-            Drag::Track(slider) | Drag::Scrubbing { slider, .. } => Some(slider),
+            Drag::Track(control) | Drag::Scrubbing { control, .. } => Some(control),
             Drag::Idle | Drag::Pressed { .. } => None,
         }
     }
@@ -367,7 +470,7 @@ impl Adjust {
     /// End a drag whose release went elsewhere.
     fn end_drag(&mut self) {
         self.alt = false;
-        let dragged = self.dragging().is_some();
+        let dragged = self.dragged().is_some();
         if let Some(controls) = &mut self.controls {
             controls.set_drag(Drag::Idle);
         }
@@ -376,11 +479,11 @@ impl Adjust {
         }
     }
 
-    /// `slider`'s number pressed at window x `x`: a click types it, a drag
+    /// `control`'s number pressed at window x `x`: a click types it, a drag
     /// scrubs it.
-    pub fn press_number(&mut self, slider: Slider, x: f32) {
+    pub fn press_number(&mut self, control: Control, x: f32) {
         if let Some(controls) = &mut self.controls {
-            controls.set_drag(Drag::Pressed { slider, x });
+            controls.set_drag(Drag::Pressed { control, x });
         }
     }
 
@@ -398,23 +501,23 @@ impl Adjust {
             Some(controls) => controls.drag,
             None => return,
         };
-        let (slider, scrub) = match drag {
+        let (control, scrub) = match drag {
             Drag::Idle | Drag::Track(_) => return,
             // Let go where no release was heard.
             _ if !held => return self.end_drag(),
             Drag::Pressed { x: pressed, .. } if !scrub::starts(pressed, x) => return,
-            Drag::Pressed { slider, .. } => {
+            Drag::Pressed { control, .. } => {
                 // Another's typed value is kept first, as a click keeps it.
                 self.finish_typing(true, window, cx);
-                let Some(value) = self.value(slider) else { return };
-                (slider, Scrub::new(value, x, tenfold))
+                let Some(value) = self.value(control) else { return };
+                (control, Scrub::new(value, x, tenfold))
             }
-            Drag::Scrubbing { slider, scrub } => (slider, scrub),
+            Drag::Scrubbing { control, scrub } => (control, scrub),
         };
         let Some(controls) = &mut self.controls else { return };
-        let (scrub, value) = scrub.moved(x, tenfold, &slider.spec(&controls.panel));
-        controls.set_drag(Drag::Scrubbing { slider, scrub });
-        self.set(slider, value, cx);
+        let (scrub, value) = scrub.moved(x, tenfold, &control.spec(&controls.panel));
+        controls.set_drag(Drag::Scrubbing { control, scrub });
+        self.set(control, value, cx);
         self.sync_clip_only();
     }
 
@@ -424,9 +527,9 @@ impl Adjust {
         let Some(controls) = &mut self.controls else { return };
         match controls.drag {
             Drag::Idle | Drag::Track(_) => {}
-            Drag::Pressed { slider, .. } => {
+            Drag::Pressed { control, .. } => {
                 controls.set_drag(Drag::Idle);
-                self.start_typing(slider, window, cx);
+                self.start_typing(control, window, cx);
             }
             Drag::Scrubbing { .. } => {
                 controls.set_drag(Drag::Idle);
@@ -443,33 +546,42 @@ impl Adjust {
         self.tool
     }
 
-    pub fn selected(&self) -> Option<Slider> {
+    pub fn selected(&self) -> Option<Control> {
         self.selected
     }
 
-    /// The track of `slider`, while its panel is shown.
-    pub fn track(&self, slider: Slider) -> Option<&Entity<SliderState>> {
-        let controls = self.controls.as_ref()?;
-        controls.sliders.iter().find(|(s, _)| *s == slider).map(|(_, state)| state)
+    /// The track of `control`, while its panel is shown.
+    pub fn track(&self, control: impl Into<Control>) -> Option<&Entity<SliderState>> {
+        let (control, controls) = (control.into(), self.controls.as_ref()?);
+        controls.tracks.iter().find(|(c, _)| *c == control).map(|(_, state)| state)
     }
 
-    /// The field `slider`'s value is being typed into.
-    pub fn typing(&self, slider: Slider) -> Option<&Entity<InputState>> {
-        self.typing.as_ref().filter(|t| t.slider == slider).map(|t| &t.input)
+    /// The field `control`'s value is being typed into.
+    pub fn typing(&self, control: impl Into<Control>) -> Option<&Entity<InputState>> {
+        let control = control.into();
+        self.typing.as_ref().filter(|t| t.control == control).map(|t| &t.input)
     }
 
-    /// `slider`'s value in the render's value now.
-    pub fn value(&self, slider: Slider) -> Option<f64> {
+    /// `control`'s value in the render's value now.
+    pub fn value(&self, control: impl Into<Control>) -> Option<f64> {
         let (status, panel) = (self.status.as_ref()?, self.panel()?);
-        Some(slider.get(&status.value.adjustments, &panel))
+        Some(control.into().get(&status.value, &panel))
     }
 
-    /// Whether moving `slider` changes nothing now (`Slider::is_inert`).
-    pub fn is_inert(&self, slider: Slider) -> bool {
+    /// The reframe now, each change made so far in it, which the status
+    /// heard can be behind.
+    pub fn reframe(&self) -> Option<reframe::Reframe> {
+        let heard = self.status.as_ref()?;
+        let status = self.session.status().filter(|s| s.key == heard.key)?;
+        Some(status.value.reframe)
+    }
+
+    /// Whether moving `control` changes nothing now (`Slider::is_inert`).
+    pub fn is_inert(&self, control: Control) -> bool {
         let (Some(status), Some(panel)) = (self.status.as_ref(), self.panel()) else {
             return false;
         };
-        slider.is_inert(&status.value.adjustments, &panel)
+        control.slider().is_some_and(|s| s.is_inert(&status.value.adjustments, &panel))
     }
 
     /// Open Adjust on render `key`, `flattened` its paint for Before.
@@ -555,23 +667,34 @@ impl Adjust {
         cx.notify();
     }
 
-    /// What the viewer shows changed: the session draws for it next.
-    pub fn viewed(&self, shown: Shown) {
-        self.session.view(shown, 0.0);
+    /// What the viewer shows changed, on the canvas of a picture drawn at
+    /// `angle`: the session draws for it next.
+    pub fn viewed(&self, shown: Shown, angle: f64) {
+        self.session.view(shown, angle);
     }
 
     /// Tell the session what the viewer shows, for the next preview.
     fn sync_view(&self, cx: &App) {
-        if let Some(shown) = self.viewer.read(cx).shown_view() {
-            self.session.view(shown, 0.0);
+        if let Some((shown, angle)) = self.viewer.read(cx).shown_view() {
+            self.session.view(shown, angle);
         }
     }
 
-    /// `slider` moves to `value` (a change goes on until [`Self::commit`]).
-    pub fn set(&mut self, slider: Slider, value: f64, cx: &mut Context<Self>) {
-        self.selected = Some(slider);
-        self.session.set_slider(slider, value);
+    /// `control` moves to `value` (a change goes on until [`Self::commit`]),
+    /// the angle only in the crop tool.
+    pub fn set(&mut self, control: impl Into<Control>, value: f64, cx: &mut Context<Self>) {
+        let control = control.into();
+        match control {
+            Control::Slider(slider) => self.session.set_slider(slider, value),
+            Control::Angle if !self.cropping() => return,
+            Control::Angle => self.session.straighten(value),
+        }
+        self.selected = Some(control);
         cx.notify();
+    }
+
+    fn cropping(&self) -> bool {
+        matches!(self.tool, AdjustTool::Crop { .. })
     }
 
     pub fn commit(&self) {
@@ -585,17 +708,21 @@ impl Adjust {
 
     /// The selected slider `steps` steps along: one change.
     pub fn nudge(&mut self, steps: f64, cx: &mut Context<Self>) {
-        let (Some(slider), Some(panel)) = (self.selected, self.panel()) else { return };
-        let Some(now) = self.value(slider) else { return };
-        let spec = slider.spec(&panel);
-        self.set(slider, spec.snap(now + steps * spec.step), cx);
+        let (Some(control), Some(panel)) = (self.selected, self.panel()) else { return };
+        let Some(now) = self.value(control) else { return };
+        let spec = control.spec(&panel);
+        let to = now + steps * spec.step;
+        // A typed angle keeps its hundredths.
+        self.set(control, if control == Control::Angle { to } else { spec.snap(to) }, cx);
         self.commit();
     }
 
     /// The slider before or after the selected one, in panel order.
     pub fn select_next(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(panel) = self.panel() else { return };
-        let order: Vec<Slider> = panel.groups().into_iter().flat_map(|(_, s)| s).collect();
+        let angle = self.cropping().then_some(Control::Angle);
+        let sliders = panel.groups().into_iter().flat_map(|(_, s)| s).map(Control::from);
+        let order: Vec<Control> = angle.into_iter().chain(sliders).collect();
         let at = self.selected.and_then(|s| order.iter().position(|o| *o == s));
         let next = match (at, forward) {
             (None, _) => order.first(),
@@ -606,15 +733,22 @@ impl Adjust {
         cx.notify();
     }
 
-    pub fn select(&mut self, slider: Slider, cx: &mut Context<Self>) {
-        self.selected = Some(slider);
+    pub fn select(&mut self, control: impl Into<Control>, cx: &mut Context<Self>) {
+        self.selected = Some(control.into());
         cx.notify();
     }
 
-    pub fn reset(&mut self, slider: Slider, cx: &mut Context<Self>) {
-        self.selected = Some(slider);
-        self.session.reset(slider);
-        cx.notify();
+    pub fn reset(&mut self, control: Control, cx: &mut Context<Self>) {
+        match control {
+            Control::Slider(slider) => {
+                self.session.reset(slider);
+                self.select(slider, cx);
+            }
+            Control::Angle => {
+                self.set(Control::Angle, 0.0, cx);
+                self.commit();
+            }
+        }
     }
 
     pub fn reset_all(&mut self) {
@@ -651,15 +785,28 @@ impl Adjust {
         self.session.paste(copied);
     }
 
-    /// The eyedropper on (or off).
+    /// The one place the tool changes. The angle's row goes with the crop
+    /// tool: a drag of it ends, and an angle being typed is kept.
     pub fn set_tool(&mut self, tool: AdjustTool, cx: &mut Context<Self>) {
         if self.tool != tool {
             tracing::debug!(from = ?self.tool, to = ?tool, "adjust: tool");
-            self.tool = tool;
-            if !matches!(tool, AdjustTool::Crop { .. }) {
+            if self.cropping() && !matches!(tool, AdjustTool::Crop { .. }) {
                 self.typing_ratio = None;
+                if self.controls.as_ref().and_then(|c| c.drag.control()) == Some(Control::Angle) {
+                    self.end_drag();
+                }
+                self.leave_angle(true, cx);
+                self.selected = self.selected.filter(|&c| c != Control::Angle);
             }
+            self.tool = tool;
             cx.notify();
+        }
+    }
+
+    /// Done typing an angle, if one is being typed: kept or not.
+    pub fn leave_angle(&mut self, keep: bool, cx: &mut Context<Self>) {
+        if self.typing(Control::Angle).is_some() {
+            self.take_typed(keep, cx);
         }
     }
 
@@ -720,11 +867,17 @@ impl Adjust {
         self.session.eyedrop(shown);
     }
 
-    /// Start typing `slider`'s value, keeping any value being typed.
-    pub fn start_typing(&mut self, slider: Slider, window: &mut Window, cx: &mut Context<Self>) {
+    /// Start typing `control`'s value, keeping any value being typed.
+    pub fn start_typing(
+        &mut self,
+        control: impl Into<Control>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let control = control.into();
         self.finish_typing(true, window, cx);
-        let (Some(panel), Some(value)) = (self.panel(), self.value(slider)) else { return };
-        let text = slider.value_text(value, &panel, crate::words::of(cx));
+        let (Some(panel), Some(value)) = (self.panel(), self.value(control)) else { return };
+        let text = control.value_text(value, &panel, crate::words::of(cx));
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |input, cx| {
             input.set_value(text.clone(), window, cx);
@@ -739,25 +892,31 @@ impl Adjust {
                 _ => {}
             });
         window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.selected = Some(slider);
-        self.typing = Some(Typing { slider, input, shown: text, _events });
+        self.selected = Some(control);
+        self.typing = Some(Typing { control, input, shown: text, _events });
         cx.notify();
     }
 
     /// Done typing: the value read and set (`keep`), or dropped.
     pub fn finish_typing(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Typing { slider, input, shown, .. }) = self.typing.take() else { return };
+        if self.typing.is_some() {
+            self.take_typed(keep, cx);
+            // Back to the window's keys.
+            window.focus(&self.home, cx);
+        }
+    }
+
+    fn take_typed(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let Some(Typing { control, input, shown, .. }) = self.typing.take() else { return };
         cx.notify();
         let text = input.read(cx).value().to_string();
         if keep
             && text != shown
-            && let (Some(v), Some(panel)) = (slider.parse(&text), self.panel())
+            && let Some(v) = self.panel().and_then(|panel| control.parse(&text, &panel))
         {
-            self.set(slider, slider.spec(&panel).snap(v), cx);
+            self.set(control, v, cx);
             self.commit();
         }
-        // Back to the window's keys.
-        window.focus(&self.home, cx);
     }
 
     fn on_heard(&mut self, heard: Heard, window: &mut Window, cx: &mut Context<Self>) {
@@ -801,8 +960,8 @@ impl Adjust {
         match update {
             Update::Status(status) => {
                 self.sync_tracks(&status, window, cx);
-                let reframe = status.value.reframe;
-                self.viewer.update(cx, |v, cx| v.reframe_shown(reframe, cx));
+                let (reframe, pin) = (status.value.reframe, status.pin);
+                self.viewer.update(cx, |v, cx| v.reframe_shown(reframe, pin, cx));
                 self.status = Some(status);
                 self.turn_before(cx);
                 cx.notify();
@@ -834,27 +993,30 @@ impl Adjust {
     fn sync_tracks(&mut self, status: &Status, window: &mut Window, cx: &mut Context<Self>) {
         let Some(controls) = &self.controls else { return };
         let panel = controls.panel;
-        for (slider, state) in &controls.sliders {
-            if controls.drag == Drag::Track(*slider) {
+        for (control, state) in &controls.tracks {
+            if controls.drag == Drag::Track(*control) {
                 continue;
             }
-            let value = slider.get(&status.value.adjustments, &panel);
-            let at = slider.spec(&panel).position(value) as f32;
+            let value = control.get(&status.value, &panel);
+            let at = control.spec(&panel).position(value) as f32;
             if (state.read(cx).value().start() - at).abs() > TRACK_STEP / 2.0 {
                 state.update(cx, |s, cx| s.set_value(at, window, cx));
             }
         }
     }
 
-    fn on_slider(&mut self, slider: Slider, event: &SliderEvent, cx: &mut Context<Self>) {
+    fn on_slider(&mut self, control: Control, event: &SliderEvent, cx: &mut Context<Self>) {
+        if control == Control::Angle && !self.cropping() {
+            return;
+        }
         let Some(controls) = &mut self.controls else { return };
         let panel = controls.panel;
-        let spec = slider.spec(&panel);
+        let spec = control.spec(&panel);
         match event {
             SliderEvent::Change(at) => {
-                controls.set_drag(Drag::Track(slider));
+                controls.set_drag(Drag::Track(control));
                 let value = spec.snap(spec.value_at(f64::from(at.start())));
-                self.set(slider, value, cx);
+                self.set(control, value, cx);
                 self.sync_clip_only();
             }
             SliderEvent::Release(_) => {
@@ -865,20 +1027,21 @@ impl Adjust {
     }
 }
 
-/// The tracks of `panel`'s sliders, each heard by the panel.
+/// The tracks of `panel`'s sliders and the angle, each heard by the panel.
 fn controls(panel: Panel, cx: &mut Context<Adjust>) -> Controls {
-    let mut sliders = Vec::new();
+    let mut tracks = Vec::new();
     let mut subscriptions = Vec::new();
-    for slider in panel.groups().into_iter().flat_map(|(_, s)| s) {
-        let at = slider.spec(&panel).position(slider.neutral(&panel)) as f32;
+    let sliders = panel.groups().into_iter().flat_map(|(_, s)| s).map(Control::from);
+    for control in sliders.chain([Control::Angle]) {
+        let at = control.spec(&panel).position(control.neutral(&panel)) as f32;
         let state =
             cx.new(|_| SliderState::new().min(0.0).max(1.0).step(TRACK_STEP).default_value(at));
         subscriptions.push(cx.subscribe(&state, move |this, _, event: &SliderEvent, cx| {
-            this.on_slider(slider, event, cx)
+            this.on_slider(control, event, cx)
         }));
-        sliders.push((slider, state));
+        tracks.push((control, state));
     }
-    Controls { panel, sliders, drag: Drag::Idle, _subscriptions: subscriptions }
+    Controls { panel, tracks, drag: Drag::Idle, _subscriptions: subscriptions }
 }
 
 /// Copy Adjustments: `adjustments`' sliders, for any window's Paste.

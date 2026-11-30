@@ -2,9 +2,9 @@
 //! histogram in the inspector, Before held, the eyedropper, and Copy and
 //! Paste Adjustments. The session is `crate::adjust`'s.
 
+use deptheos_app::adjust::Group;
 use deptheos_app::adjust::histogram::{BINS, Histogram};
 use deptheos_app::adjust::machine::Phase;
-use deptheos_app::adjust::{Group, Slider};
 use deptheos_app::library::history::RenderId;
 use gpui::prelude::*;
 use gpui::{
@@ -24,7 +24,7 @@ use gpui_kit::component::{
 use super::AppView;
 use super::actions::*;
 use super::retouch::{ALT, key_cap, redo_tip, undo_tip};
-use crate::adjust::{Adjust, AdjustTool};
+use crate::adjust::{Adjust, AdjustTool, Control};
 use crate::r#type::TypeStyled as _;
 use crate::viewer::Tool;
 use crate::words::{Wording as _, say};
@@ -220,7 +220,6 @@ impl AppView {
     /// The inspector in Adjust: the histogram, then each group's sliders.
     pub(super) fn render_adjust_panel(
         &mut self,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let crop = self.render_crop_section(cx);
@@ -280,7 +279,7 @@ impl AppView {
             }
             let mut rows = section().child(heading);
             for slider in sliders {
-                rows = rows.child(self.slider_row(slider, window, cx));
+                rows = rows.children(self.slider_row(slider.into(), cx));
             }
             panel = panel.child(rows);
         }
@@ -315,30 +314,27 @@ impl AppView {
 
     /// One slider: its name (double-click resets it), its value (click to
     /// type one, drag to scrub it) and its track.
-    fn slider_row(
+    pub(super) fn slider_row(
         &self,
-        slider: Slider,
-        _: &mut Window,
+        control: Control,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Option<impl IntoElement + use<>> {
         let adjust = self.adjust.read(cx);
         let words = cx.wording().shared().clone();
-        let panel = adjust.panel().expect("rows are of a panel");
-        let value = adjust.value(slider).unwrap_or_else(|| slider.neutral(&panel));
-        let text = slider.value_text(value, &panel, &words);
-        let help = slider.help(&words);
-        let inert = adjust.is_inert(slider);
-        let label = slider.label(&words);
-        let selected = adjust.selected() == Some(slider);
-        let changed = !slider.is_neutral(
-            &adjust.status().map(|s| s.value.adjustments.clone()).unwrap_or_default(),
-            &panel,
-        );
-        let track = adjust.track(slider).cloned();
-        let typing = adjust.typing(slider).cloned();
+        let panel = adjust.panel()?;
+        let neutral = control.neutral(&panel);
+        let value = adjust.value(control).unwrap_or(neutral);
+        let text = control.value_text(value, &panel, &words);
+        let help = control.help(&words);
+        let inert = adjust.is_inert(control);
+        let label = control.label(&words);
+        let selected = adjust.selected() == Some(control);
+        let changed = value != neutral;
+        let track = adjust.track(control).cloned();
+        let typing = adjust.typing(control).cloned();
         let theme = cx.theme();
         let (accent, muted, fg) = (theme.primary, theme.muted_foreground, theme.foreground);
-        let id = format!("adjust-{slider:?}").to_lowercase();
+        let id = control.id();
         let track_id = id.clone();
         let value_el = match typing {
             Some(input) => div()
@@ -370,7 +366,7 @@ impl AppView {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         let x = f32::from(event.position.x);
-                        this.adjust.update(cx, |a, _| a.press_number(slider, x))
+                        this.adjust.update(cx, |a, _| a.press_number(control, x))
                     }),
                 )
                 .into_any_element(),
@@ -384,11 +380,11 @@ impl AppView {
             .child(label)
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 this.adjust.update(cx, |a, cx| match event.click_count() {
-                    2 => a.reset(slider, cx),
-                    _ => a.select(slider, cx),
+                    2 => a.reset(control, cx),
+                    _ => a.select(control, cx),
                 })
             }));
-        v_flex()
+        let row = v_flex()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
             .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
@@ -406,14 +402,15 @@ impl AppView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.adjust.update(cx, |a, cx| a.select(slider, cx))
+                    this.adjust.update(cx, |a, cx| a.select(control, cx))
                 }),
             )
             .child(h_flex().justify_between().text_xs().child(name).child(value_el))
             .children(track.map(|t| {
-                let neutral = slider.spec(&panel).position(slider.neutral(&panel)) as f32;
+                let neutral = control.spec(&panel).position(neutral) as f32;
                 centered_track(&track_id, &t, neutral, cx)
-            }))
+            }));
+        Some(row)
     }
 
     /// The keys Adjust takes, under the sliders.

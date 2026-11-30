@@ -1,6 +1,7 @@
 //! Adjust's crop tool on the desktop (ADR-136): C opens it over the
-//! picture uncropped, its handles drag the crop (`viewer/input.rs`), the
-//! panel's section picks the aspect, turns, flips and resets; Done or
+//! picture uncropped, its handles drag the crop and a drag outside it
+//! turns the picture under it (`viewer/input.rs`), the panel's section
+//! picks the aspect, straightens, turns, flips and resets; Done or
 //! Return keeps the crop, Esc puts back the reframe it opened on. Each
 //! drag is set while it moves and committed on release; each turn, flip,
 //! reset or shape is one commit.
@@ -16,7 +17,7 @@ use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 
 use super::AppView;
 use super::actions::*;
-use crate::adjust::AdjustTool;
+use crate::adjust::{AdjustTool, Control};
 use crate::prefs::{prefs, update_prefs};
 use crate::words::{Wording as _, say};
 
@@ -24,17 +25,19 @@ impl AppView {
     /// The value's reframe now, while Adjust is open on a render.
     fn reframe_now(&self, cx: &gpui::App) -> Option<Reframe> {
         self.adjusting()?;
-        Some(self.adjust.read(cx).status()?.value.reframe)
+        self.adjust.read(cx).reframe()
     }
 
-    /// `reframe` as one change, if it is one.
+    /// `reframe` as one change, if it is one, with any drag going on: one
+    /// back where it began ends too.
     fn reframe_to(&mut self, reframe: Reframe, cx: &mut Context<Self>) {
-        if self.reframe_now(cx).is_some_and(|now| now != reframe) {
+        let Some(now) = self.reframe_now(cx) else { return };
+        let adjust = self.adjust.read(cx);
+        if now != reframe {
             tracing::debug!("crop: {reframe:?}");
-            let adjust = self.adjust.read(cx);
             adjust.set_reframe(reframe);
-            adjust.commit();
         }
+        adjust.commit();
     }
 
     /// The crop tool's aspect, while it is open.
@@ -68,6 +71,7 @@ impl AppView {
     /// `false` when the tool isn't open.
     pub(super) fn cancel_crop(&mut self, cx: &mut Context<Self>) -> bool {
         let AdjustTool::Crop { opened, .. } = self.adjust.read(cx).tool() else { return false };
+        self.adjust.update(cx, |a, cx| a.leave_angle(false, cx));
         self.reframe_to(opened, cx);
         self.set_adjust_tool(AdjustTool::Sliders, cx);
         true
@@ -90,7 +94,7 @@ impl AppView {
         self.reframe_to(flipped, cx);
     }
 
-    /// Reset Crop: no crop, turn or flip.
+    /// Reset Crop: no angle, crop, turn or flip.
     pub(super) fn reset_crop(&mut self, cx: &mut Context<Self>) {
         self.reframe_to(Reframe::NONE, cx);
         if let AdjustTool::Crop { opened, .. } = self.adjust.read(cx).tool() {
@@ -132,20 +136,21 @@ impl AppView {
         cx.notify();
     }
 
-    /// A crop handle dragged: the reframe shown, a change going on.
+    /// A crop handle dragged, or the picture turned under the crop: the
+    /// reframe shown, a change going on.
     pub(super) fn crop_moved(&mut self, reframe: Reframe, cx: &mut Context<Self>) {
         if self.crop_aspect(cx).is_some() {
             self.adjust.read(cx).set_reframe(reframe);
         }
     }
 
-    /// The crop handle released: the change ends.
+    /// The crop handle or the picture released: the change ends.
     pub(super) fn crop_released(&mut self, cx: &mut Context<Self>) {
         self.adjust.read(cx).commit();
     }
 
     /// The panel's Crop section: a button opening the tool, or the tool's
-    /// aspects, turns, flips, Reset Crop and Done.
+    /// aspects, guide, angle, turns, flips, Reset Crop and Done.
     pub(super) fn render_crop_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let ctx = Some(ADJUST_KEY_CONTEXT);
         let heading =
@@ -274,7 +279,14 @@ impl AppView {
                     .tooltip_with_action(say!(cx, "adjust-crop-done-tooltip"), &CropDone, ctx)
                     .on_click(cx.listener(|this, _, _, cx| this.crop_done(cx))),
             );
-        v_flex().gap_2().child(heading).child(aspects).child(guides).child(turns).child(ends)
+        v_flex()
+            .gap_2()
+            .child(heading)
+            .child(aspects)
+            .child(guides)
+            .children(self.slider_row(Control::Angle, cx))
+            .child(turns)
+            .child(ends)
     }
 }
 

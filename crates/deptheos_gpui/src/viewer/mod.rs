@@ -19,6 +19,7 @@ mod adjusted;
 mod draw;
 mod framed;
 mod input;
+mod level;
 mod loads;
 mod transform;
 
@@ -36,6 +37,8 @@ use gpui_kit::component::spinner::Spinner;
 pub use transform::ViewTransformController;
 
 use input::Gesture;
+pub use level::MakeLevel;
+use level::{Level, Main};
 use loads::{FrameLoad, LitLoad, Loads};
 
 use crate::files::FileId;
@@ -111,8 +114,12 @@ pub enum ViewerEvent {
     MapPointer(Option<(u32, u32)>),
     /// A click (no pan) on the depth map, in result pixels.
     MapClick { x: u32, y: u32 },
-    /// In Adjust: what the viewport shows of the stored picture changed.
-    Shown(deptheos_app::adjust::preview::Shown),
+    /// In Adjust: what the viewport shows of the main picture changed, on
+    /// the canvas of the `angle` it was drawn at.
+    Shown { shown: deptheos_app::adjust::preview::Shown, angle: f64 },
+    /// A compare shows the result, which is straightened: make it without
+    /// ([`Viewer::make_level`]).
+    WantsLevel,
     /// A click with the eyedropper, in stored pixels.
     Eyedrop { x: f64, y: f64 },
     /// The crop tool's handle dragged: the reframe it makes.
@@ -215,6 +222,9 @@ pub struct Viewer {
     /// held are turned and flipped as it says (`framed.rs`).
     picture: Option<deptheos_app::reframe::Size>,
     reframe: deptheos_app::reframe::Reframe,
+    /// The reframe that keeps the canvas in place over a picture of
+    /// another angle (`adjust::machine::Status::pin`).
+    pin: deptheos_app::reframe::Reframe,
     /// How the pictures held were last framed.
     framed: framed::Framed,
     /// Compare divider, 0..1 of the viewport width.
@@ -226,8 +236,12 @@ pub struct Viewer {
     flat: Option<crate::adjust::Flat>,
     /// In Adjust: the render without its adjustments, drawn while held.
     before: Option<TiledImage>,
-    /// What the viewport last showed of the stored picture, for Adjust.
-    adjust_view: Option<deptheos_app::adjust::preview::Shown>,
+    /// What the viewport last showed of the main picture, and the angle it
+    /// was drawn at, for Adjust.
+    adjust_view: Option<(deptheos_app::adjust::preview::Shown, f64)>,
+    /// The result neither straightened nor cropped, for a compare of a
+    /// straightened one; changed only by [`Self::set_level`].
+    level: Level,
     /// The whole depth map; changed only by [`Self::set_map`].
     map: MapPicture,
     /// The map lit for a frame, drawn while `view::Light::Lit`; the previous
@@ -296,12 +310,14 @@ impl Viewer {
             stack: None,
             picture: None,
             reframe: deptheos_app::reframe::Reframe::NONE,
+            pin: deptheos_app::reframe::Reframe::NONE,
             framed: framed::Framed::default(),
             split: 0.5,
             primary: None,
             flat: None,
             before: None,
             adjust_view: None,
+            level: Level::Off,
             map: MapPicture::None,
             lit_map: None,
             secondary: None,
@@ -500,6 +516,7 @@ impl Viewer {
         }
         self.fit_map();
         self.make_map(cx);
+        self.sync_level(cx);
         self.sync_tracking();
         cx.notify();
         rest
@@ -631,7 +648,15 @@ impl Viewer {
 
     /// The canvas being painted, in place of the result, keeping the mode.
     pub fn show_canvas(&mut self, display: PresentedImage, cx: &mut Context<Self>) {
-        self.atlas.replace(&mut self.primary, Some(TiledImage::from_presented(display)));
+        self.set_primary(Some(TiledImage::from_presented(display)), cx);
+    }
+
+    /// The one place the main slot's picture changes; what was made of the
+    /// one before goes with it.
+    fn set_primary(&mut self, image: Option<TiledImage>, cx: &mut Context<Self>) {
+        self.atlas.replace(&mut self.primary, image);
+        self.set_level(Level::Off);
+        self.sync_level(cx);
         cx.notify();
     }
 
@@ -665,7 +690,7 @@ impl Viewer {
         self.set_shown(None);
         self.stack = None;
         self.on(ViewEvent::Shown { result: None, keep: false, supplied: false }, cx);
-        self.atlas.replace(&mut self.primary, None);
+        self.set_primary(None, cx);
         self.set_map(MapPicture::None);
         self.atlas.replace(&mut self.lit_map, None);
         self.drop_compare();
@@ -731,7 +756,7 @@ impl Viewer {
             .and_then(|(stack, path)| pick(stack, stack.paths.iter().position(|p| p == path)?))
             .is_some_and(|p| p.supplied);
         self.set_shown(None);
-        self.atlas.replace(&mut self.primary, display.map(TiledImage::from_presented));
+        self.set_primary(display.map(TiledImage::from_presented), cx);
         let facts =
             Facts { map: map.is_some(), lights: stack.is_some_and(|s| s.frame_map.is_some()) };
         self.set_map(match map {
@@ -760,11 +785,14 @@ impl Viewer {
     /// The labels and their comparison, when a compare source is drawn
     /// (the same test as [`Self::prepaint`]'s).
     fn drawn_labels(&self) -> Option<((Layout, bool), CompareLabels)> {
-        let main = self.primary.as_ref()?;
+        self.primary.as_ref()?;
         let compare = self.secondary.as_ref()?;
         // Retouch labels the peeked source itself.
         let comparing = self.drawn_comparing(false)?;
-        let drawn = (compare.width, compare.height) == (main.width, main.height);
+        let drawn = match self.main()? {
+            Main::Source => true,
+            main => self.picture_of(main).is_some_and(|m| m.covers_as(compare)),
+        };
         drawn.then(|| self.compare_labels.clone().map(|labels| (comparing, labels)))?
     }
 }
@@ -1053,7 +1081,7 @@ mod tests {
             |v, cx| v.set_tool(Tool::Pan, cx),
             |v, cx| {
                 let turned = Reframe { turn: Turn::Quarter, ..v.reframe_of_shown() };
-                v.reframe_shown(turned, cx)
+                v.reframe_shown(turned, turned, cx)
             },
         ];
         for change in changes {
@@ -1079,6 +1107,178 @@ mod tests {
                 .filter(|k| *k != "other")
                 .collect();
             assert_eq!(kinds, ["crop", "end"]);
+        }
+    }
+
+    const PICTURE: deptheos_app::reframe::Size =
+        deptheos_app::reframe::Size { width: 400, height: 300 };
+
+    /// The crop tool on [`PICTURE`] under `reframe`, its main picture drawn
+    /// level and 1:1 at the window's corner.
+    fn cropping_large(v: &mut Viewer, reframe: Reframe, cx: &mut Context<Viewer>) {
+        use deptheos_app::adjust::crop::Aspect;
+        let facts = Facts { map: false, lights: false };
+        v.on(ViewEvent::Shown { result: Some(facts), keep: false, supplied: false }, cx);
+        v.on(ViewEvent::Adjust(true), cx);
+        v.set_reframe(Some(PICTURE), reframe, cx);
+        v.set_tool(Tool::Crop(Aspect::Free), cx);
+        v.frame((400, 300), 0.0);
+        let pane = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(400.0), px(300.0)) };
+        v.panes = vec![(pane, pane)];
+    }
+
+    fn cropped(x: u32) -> Reframe {
+        let crop = deptheos_app::reframe::Rect { x, y: 75, width: 160, height: 150 };
+        Reframe { crop: Some(crop), ..Reframe::NONE }
+    }
+
+    /// A drag outside the crop turns the picture around the crop's center,
+    /// clockwise as the pointer goes, after a little slop; the pointer held
+    /// still keeps its angle as the value follows, whatever picture lands.
+    #[gpui::test]
+    fn a_drag_outside_the_crop_turns_the_picture(cx: &mut TestAppContext) {
+        use deptheos_app::adjust::crop::CropFrame;
+        let f = fixture(cx);
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        let start = cropped(120);
+        // The crop's center is (200, 150).
+        let frame = CropFrame::of(PICTURE, start);
+        let want = frame.rotated((380.0, 154.0), (370.0, 190.0)).unwrap();
+        assert!(want.shown_angle() > 5.0, "{want:?}");
+        f.viewer.update(cx, |v, cx| {
+            cropping_large(v, start, cx);
+            v.mouse_down(at(380.0, 150.0), MouseButton::Left, false, cx);
+            assert!(matches!(v.gesture, Gesture::RotatePress { .. }), "{:?}", v.gesture);
+            v.mouse_move(at(380.0, 152.0), true, cx);
+            assert!(matches!(v.gesture, Gesture::RotatePress { .. }), "within the slop");
+            v.mouse_move(at(380.0, 154.0), true, cx);
+            assert!(matches!(v.gesture, Gesture::Rotate { .. }), "{:?}", v.gesture);
+            v.mouse_move(at(370.0, 190.0), true, cx);
+            v.reframe_shown(want, want, cx);
+            v.frame((400, 300), 0.0);
+            v.mouse_move(at(370.0, 190.0), true, cx);
+            // The full picture of that angle lands: the view stays, and it
+            // lies off the canvas laid out.
+            let view = v.view.transform;
+            let canvas = v.framing_in(view::Pane::Crop).unwrap().held().size();
+            v.frame((canvas.width, canvas.height), want.angle);
+            assert_eq!((v.view.transform.x, v.view.transform.y), (view.x, view.y));
+            let on = v.framed.window.expect("off the canvas");
+            assert_eq!((on.size, on.clips), ((400, 300), false));
+            let (left, top) = (px(on.at.0 as f32), px(on.at.1 as f32));
+            let side = size(px(canvas.width as f32), px(canvas.height as f32));
+            v.panes[0].1 = Bounds { origin: point(left, top), size: side };
+            v.mouse_move(at(370.0, 190.0), true, cx);
+            v.mouse_up(MouseButton::Left, cx);
+            v.frame((canvas.width, canvas.height), want.angle);
+            assert_eq!(v.framed.window, None, "laid out on its own canvas once let go");
+        });
+        let turned = crops(&f);
+        assert_eq!((turned.len(), turned[0]), (3, want));
+        for turned in turned {
+            assert!((turned.angle - want.angle).abs() < 0.5, "{turned:?}, not {want:?}");
+        }
+        let ends = f.events.borrow().iter().filter(|e| **e == ViewerEvent::CropEnd).count();
+        assert_eq!(ends, 1);
+    }
+
+    /// A click outside the crop changes nothing; Space pans there; a
+    /// rotation ended under the pointer ends once, and its moves after
+    /// that do nothing.
+    #[gpui::test]
+    fn a_rotation_ends_once(cx: &mut TestAppContext) {
+        let f = fixture(cx);
+        let at = |y: f32| point(px(380.0), px(y));
+        f.viewer.update(cx, |v, cx| {
+            cropping_large(v, cropped(120), cx);
+            v.mouse_down(at(150.0), MouseButton::Left, false, cx);
+            v.mouse_up(MouseButton::Left, cx);
+            v.set_space_pan(true);
+            v.mouse_down(at(150.0), MouseButton::Left, false, cx);
+            assert_eq!(v.gesture, Gesture::Pan(MouseButton::Left));
+            v.mouse_up(MouseButton::Left, cx);
+            v.set_space_pan(false);
+            // Pressed, not yet turned: nothing to end.
+            v.mouse_down(at(150.0), MouseButton::Left, false, cx);
+            v.end_crop_drag(cx);
+            assert_eq!(v.gesture, Gesture::Spent(MouseButton::Left));
+            v.mouse_move(at(190.0), true, cx);
+            v.mouse_up(MouseButton::Left, cx);
+        });
+        assert!(f.events.borrow().is_empty(), "{:?}", f.events.borrow());
+        f.viewer.update(cx, |v, cx| {
+            cropping_large(v, cropped(120), cx);
+            v.mouse_down(at(150.0), MouseButton::Left, false, cx);
+            v.mouse_move(at(160.0), true, cx);
+            v.mouse_move(at(170.0), true, cx);
+            v.end_crop_drag(cx);
+            v.end_crop_drag(cx);
+            v.mouse_move(at(190.0), true, cx);
+            v.mouse_up(MouseButton::Left, cx);
+        });
+        let events = f.events.borrow();
+        assert!(matches!(events[..], [ViewerEvent::Crop(_), ViewerEvent::CropEnd]), "{events:?}");
+    }
+
+    /// A picture of an older angle is placed by that angle under the
+    /// result's window and in the crop tool: the pixel at the crop's center
+    /// stays there, pointers read the pixels it shows, and what is said of
+    /// the view is on its canvas.
+    #[gpui::test]
+    fn a_picture_of_an_older_angle_is_placed_by_it(cx: &mut TestAppContext) {
+        use deptheos_app::adjust::crop::CropFrame;
+        use deptheos_app::adjust::preview::Region;
+        use deptheos_app::reframe::{Flip, Turn};
+        use deptheos_app::view::Pane;
+        use deptheos_app::view::framing::Framing;
+        let f = fixture(cx);
+        for (flip, turn) in [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)] {
+            let start = CropFrame::of(PICTURE, Reframe { flip, turn, ..cropped(120) });
+            let old = start.straightened(5.0).unwrap();
+            let now = start.straightened(14.0).unwrap();
+            let held = Framing::of(PICTURE, old, Pane::Crop).held();
+            let shown = (held.size().width, held.size().height);
+            for pane in [Pane::Result, Pane::Crop] {
+                f.viewer.update(cx, |v, cx| {
+                    v.set_tool(Tool::Pan, cx);
+                    v.framed = framed::Framed::default();
+                    cropping_large(v, now, cx);
+                    if pane == Pane::Result {
+                        v.set_tool(Tool::Pan, cx);
+                    }
+                    assert_eq!(v.state.pane(), pane);
+                    v.frame(shown, old.angle);
+                    let framing = v.framed.framing.expect("of this picture");
+                    // The crop's center, on the picture held.
+                    let w = framing.window().unwrap();
+                    let center = (
+                        f64::from(w.x) + f64::from(w.width) / 2.0,
+                        f64::from(w.y) + f64::from(w.height) / 2.0,
+                    );
+                    let on = v.framed.offset_of(now.angle);
+                    let p = (center.0 + on.0, center.1 + on.1);
+                    let stored = framing.held().to_stored(center);
+                    let back = held.to_stored(p);
+                    let off = (back.0 - stored.0).abs().max((back.1 - stored.1).abs());
+                    assert!(off < 1e-6, "{pane:?} {flip:?}: {back:?}, not {stored:?}");
+                    if pane == Pane::Result {
+                        let at = v.framed.window.unwrap().at;
+                        let middle = (f64::from(w.width) / 2.0, f64::from(w.height) / 2.0);
+                        let off = (p.0 + at.0 - middle.0).abs().max((p.1 + at.1 - middle.1).abs());
+                        assert!(off < 1e-6, "the window's middle: {off}");
+                    }
+                    // Away from the center the angles show other pixels.
+                    let p = (p.0 + 40.0, p.1 - 30.0);
+                    let seen = held.to_stored(p);
+                    let want = (seen.0.floor() as u32, seen.1.floor() as u32);
+                    assert_eq!(v.stored_pixel((p.0 as f32, p.1 as f32)), Some(want));
+                    let region = Region { x: 30, y: 40, width: 50, height: 60 };
+                    let canvas = Framing::of(PICTURE, old, pane);
+                    let part = canvas.visible_on(old.angle, (30.0, 40.0), (80.0, 100.0));
+                    assert_eq!(v.canvas_region(region), part);
+                    v.on(ViewEvent::Adjust(false), cx);
+                });
+            }
         }
     }
 
@@ -1140,19 +1340,19 @@ mod tests {
             let facts = Facts { map: false, lights: false };
             v.on(ViewEvent::Shown { result: Some(facts), keep: false, supplied: false }, cx);
             v.set_reframe(Some(picture), framed(100), cx);
-            assert_eq!(v.frame((300, 400)), (150, 200), "the crop's window, turned");
+            assert_eq!(v.frame((300, 400), 0.0), (150, 200), "the crop's window, turned");
             assert!(v.is_fitted());
             v.view.zoom_at(50.0, 50.0, 1.0);
             let center = v.view.pane_center();
             let stored = |v: &Viewer| {
                 let (x, y) = v.view.screen_to_image(center.0, center.1);
-                let w = v.framed.window.unwrap();
+                let w = v.crop_window().unwrap();
                 v.to_stored((x + w.x as f32, y + w.y as f32))
             };
             let before = stored(v);
             assert!(!v.view.is_fitted());
             v.set_reframe(Some(picture), framed(120), cx);
-            v.frame((300, 400));
+            v.frame((300, 400), 0.0);
             let after = stored(v);
             assert!(
                 (before.0 - after.0).abs() < 0.5 && (before.1 - after.1).abs() < 0.5,

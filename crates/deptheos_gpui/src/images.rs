@@ -196,6 +196,18 @@ impl TiledImage {
         Self { width, height, first_level, pixels, levels, source, shown: source }
     }
 
+    /// The angle it was straightened by; 0 when it wasn't.
+    pub fn angle(&self) -> f64 {
+        self.pixels.angle()
+    }
+
+    /// Whether `other` covers the same canvas: one can be drawn in the
+    /// other's place.
+    pub fn covers_as(&self, other: &Self) -> bool {
+        let canvas = |i: &Self| (i.width, i.height, i.angle());
+        canvas(self) == canvas(other)
+    }
+
     /// Show in the atlas's space: copies, converted copies and enlarged
     /// copies made in another go, made again as painted from the pixels in
     /// the image's own space, so no change of space loses color.

@@ -2,6 +2,7 @@
 //! scrolls and pinches that change it (window coordinates).
 
 use deptheos_app::paint::Dab;
+use deptheos_app::view::Pane;
 use gpui::{Context, MouseButton, Pixels, Point, ScrollDelta};
 
 use deptheos_app::adjust::crop::{Area, CropFrame, Handle};
@@ -36,19 +37,35 @@ pub(super) enum Gesture {
         button: MouseButton,
         pane: usize,
     },
-    /// Held after its stroke or crop drag ended (the tool, or the turn or
-    /// flip, changed): inert until released.
+    /// Held after its stroke, crop drag or rotation ended (the tool, or the
+    /// turn or flip, changed, or the window's focus was lost): inert until
+    /// released.
     Spent(MouseButton),
-    /// The crop tool's `handle` dragged from shown point `at`, the crop
-    /// then `from`, now `now`; mapped through `pane` inside it or not, so
-    /// the crop follows the pointer out of the pane.
+    /// The crop tool's `handle` dragged from point `at` of the canvas, the
+    /// crop then `from`, now `now`; mapped through `pane` inside it or not,
+    /// so the crop follows the pointer out of the pane.
     Crop {
         button: MouseButton,
         pane: usize,
         handle: Handle,
-        at: (f32, f32),
+        at: (f64, f64),
         from: Area,
         now: Area,
+    },
+    /// A press outside the crop at `at`, not yet past [`CLICK_SLOP`]:
+    /// released there it does nothing; moved, it rotates.
+    RotatePress {
+        button: MouseButton,
+        pane: usize,
+        at: Point<Pixels>,
+    },
+    /// The picture turned under the crop: `frame` as the drag began, the
+    /// pointer then at `from` from the crop's center.
+    Rotate {
+        button: MouseButton,
+        pane: usize,
+        frame: CropFrame,
+        from: (f64, f64),
     },
 }
 
@@ -60,13 +77,25 @@ impl Gesture {
             Gesture::Pan(b) | Gesture::Divider(b) | Gesture::Spent(b) => Some(b),
             Gesture::Stroke { button, .. }
             | Gesture::MapPress { button, .. }
-            | Gesture::Crop { button, .. } => Some(button),
+            | Gesture::Crop { button, .. }
+            | Gesture::RotatePress { button, .. }
+            | Gesture::Rotate { button, .. } => Some(button),
         }
+    }
+
+    /// Whether it changes the reframe.
+    pub(super) fn crops(self) -> bool {
+        matches!(self, Gesture::Crop { .. } | Gesture::Rotate { .. })
     }
 }
 
+/// The middle of `area`.
+fn center(area: Area) -> (f64, f64) {
+    ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0)
+}
+
 impl Viewer {
-    /// The shown picture's point under window point `p`, through the pane
+    /// The main picture's point under window point `p`, through the pane
     /// it is in: the stored picture turned, uncropped (`framed.rs`).
     pub(super) fn image_point(&self, p: Point<Pixels>) -> Option<(f32, f32)> {
         let pane = self.pane_at(p)?;
@@ -135,12 +164,34 @@ impl Viewer {
         self.set_gesture(gesture);
     }
 
-    /// The crop tool's picture: the stored picture uncropped, turned and
-    /// flipped as the render is.
+    /// The crop tool's picture: the stored picture uncropped, straightened,
+    /// turned and flipped as the render is now.
     pub(super) fn crop_frame(&self) -> Option<CropFrame> {
-        let frame = CropFrame::of(self.picture?, self.reframe);
-        let shown = frame.shown();
-        ((shown.width, shown.height) == self.framed.shown).then_some(frame)
+        let f = self.framing_in(Pane::Crop)?;
+        Self::holds(&f, self.framed.shown, self.framed.angle)
+            .then(|| CropFrame::of(f.picture(), self.reframe))
+    }
+
+    /// Where the crop tool's canvas lies on the main picture, which can be
+    /// of an older angle.
+    pub(super) fn crop_offset(&self) -> (f64, f64) {
+        self.framing_in(Pane::Crop).map_or((0.0, 0.0), |f| f.offset_on(self.framed.angle))
+    }
+
+    /// The point of the crop tool's canvas under window point `p`, through
+    /// pane `pane`, inside it or not.
+    fn crop_point(&self, pane: usize, p: Point<Pixels>) -> Option<(f64, f64)> {
+        let (x, y) = self.image_point_in(pane, p)?;
+        let on = self.crop_offset();
+        Some((f64::from(x) - on.0, f64::from(y) - on.1))
+    }
+
+    /// Window point `p` from the crop's center, which stays in place on
+    /// screen while the picture turns.
+    fn around_crop(&self, pane: usize, p: Point<Pixels>) -> Option<(f64, f64)> {
+        let (x, y) = self.crop_point(pane, p)?;
+        let center = center(self.crop_frame()?.area());
+        Some((x - center.0, y - center.1))
     }
 
     /// The crop as the tool draws it: dragged, else the reframe's.
@@ -152,18 +203,20 @@ impl Viewer {
     }
 
     /// A press with the crop tool on one of the crop's handles, or inside
-    /// it: the drag it starts; elsewhere it pans.
+    /// it: the drag it starts; outside, one that turns the picture.
     fn crop_press(&self, position: Point<Pixels>, button: MouseButton) -> Option<Gesture> {
         if !matches!(self.tool, Tool::Crop(_)) || self.held_keys.space {
             return None;
         }
         let (frame, area) = (self.crop_frame()?, self.crop_area()?);
         let pane = self.pane_at(position)?;
-        let at = self.image_point_in(pane, position)?;
+        let at = self.crop_point(pane, position)?;
         let rect = self.panes.get(pane)?.1;
         let reach = f64::from(CROP_REACH / self.per_pixel(rect).max(f32::MIN_POSITIVE));
-        let handle = frame.handle_at(area, (f64::from(at.0), f64::from(at.1)), reach)?;
-        Some(Gesture::Crop { button, pane, handle, at, from: area, now: area })
+        Some(match frame.handle_at(area, at, reach) {
+            Some(handle) => Gesture::Crop { button, pane, handle, at, from: area, now: area },
+            None => Gesture::RotatePress { button, pane, at: position },
+        })
     }
 
     /// ⌥-click: the pixel under `position`, for the sharpest frame there. No
@@ -239,16 +292,35 @@ impl Viewer {
                 ring_moved
             }
             Gesture::Crop { button, pane, handle, at, from, .. } => {
-                let (Some(frame), Some(p)) =
-                    (self.crop_frame(), self.image_point_in(pane, position))
+                let (Some(frame), Some(p)) = (self.crop_frame(), self.crop_point(pane, position))
                 else {
                     return false;
                 };
                 let Tool::Crop(aspect) = self.tool else { return false };
-                let by = (f64::from(p.0 - at.0), f64::from(p.1 - at.1));
+                let by = (p.0 - at.0, p.1 - at.1);
                 let now = frame.drag(from, handle, by, aspect);
                 self.set_gesture(Gesture::Crop { button, pane, handle, at, from, now });
                 cx.emit(ViewerEvent::Crop(frame.reframed(now)));
+                true
+            }
+            // Measured from here, so the picture doesn't jump by the slop.
+            Gesture::RotatePress { button, pane, at } => {
+                let moved = position - at;
+                if f32::from(moved.x).hypot(f32::from(moved.y)) > CLICK_SLOP
+                    && let (Some(frame), Some(from)) =
+                        (self.crop_frame(), self.around_crop(pane, position))
+                {
+                    tracing::debug!("viewer gesture: rotate press -> rotate");
+                    self.set_gesture(Gesture::Rotate { button, pane, frame, from });
+                }
+                false
+            }
+            Gesture::Rotate { pane, frame, from, .. } => {
+                let Some(to) = self.around_crop(pane, position) else { return false };
+                let c = center(frame.area());
+                let on = |p: (f64, f64)| (c.0 + p.0, c.1 + p.1);
+                let Some(reframe) = frame.rotated(on(from), on(to)) else { return false };
+                cx.emit(ViewerEvent::Crop(reframe));
                 true
             }
             Gesture::Pan(_) => self.view.drag(x, y) || ring_moved,
@@ -256,15 +328,25 @@ impl Viewer {
         }
     }
 
-    /// A crop drag in progress ends where it is, its change committed: the
-    /// tool or the picture's turn or flip changed under it. The held
-    /// button does nothing more.
-    pub(super) fn end_crop_drag(&mut self, cx: &mut Context<Self>) {
-        if let Gesture::Crop { button, .. } = self.gesture {
-            tracing::debug!("viewer gesture: crop -> spent");
-            self.set_gesture(Gesture::Spent(button));
+    /// A crop drag or rotation in progress ends where it is, its change
+    /// committed: the tool or the picture's turn or flip changed under it,
+    /// or the window's focus was lost and its release may never be heard.
+    /// The held button does nothing more.
+    pub fn end_crop_drag(&mut self, cx: &mut Context<Self>) {
+        let changed = self.gesture.crops();
+        let (Gesture::Crop { button, .. }
+        | Gesture::RotatePress { button, .. }
+        | Gesture::Rotate { button, .. }) = self.gesture
+        else {
+            return;
+        };
+        tracing::debug!("viewer gesture: {:?} -> spent", self.gesture);
+        self.set_gesture(Gesture::Spent(button));
+        if changed {
             cx.emit(ViewerEvent::CropEnd);
         }
+        // The crop tool's view can follow the picture again.
+        cx.notify();
     }
 
     pub(super) fn mouse_up(&mut self, button: MouseButton, cx: &mut Context<Self>) -> bool {
@@ -274,7 +356,7 @@ impl Viewer {
         let gesture = self.gesture;
         match gesture {
             Gesture::Stroke { .. } => cx.emit(ViewerEvent::Paint(PaintInput::End)),
-            Gesture::Crop { .. } => cx.emit(ViewerEvent::CropEnd),
+            Gesture::Crop { .. } | Gesture::Rotate { .. } => cx.emit(ViewerEvent::CropEnd),
             Gesture::MapPress { at, .. } if self.state.now().is_map() => {
                 if let Some((x, y)) = self.pixel_at(at) {
                     cx.emit(ViewerEvent::MapClick { x, y });

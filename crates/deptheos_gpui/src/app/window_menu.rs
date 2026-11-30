@@ -125,7 +125,7 @@ impl AppView {
         let m = event.modifiers;
         let alt_alone = m.alt && !m.control && !m.shift && !m.platform && !m.function;
         let tapped = self.alt_down && !alt_alone && !m.modified();
-        let dragging = self.rail_dragging() || self.adjust.read(cx).dragging().is_some();
+        let dragging = self.rail_dragging() || self.adjust.read(cx).dragged().is_some();
         self.alt_down = alt_alone && !dragging;
         if tapped && HAS_WINDOW_MENU {
             self.toggle_window_menu(window, cx);

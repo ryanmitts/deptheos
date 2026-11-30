@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 
 use deptheos_app::ExportSpace;
 use deptheos_app::library::export::options::{self, ExportAsked, ExportResolved, ExportSource};
-use deptheos_app::library::export::{ExportFormat, strip_extension, with_extension};
+use deptheos_app::library::export::{ExportFormat, angle_note, strip_extension, with_extension};
 use deptheos_app::library::history::RenderId;
 
 use crate::app::ModalDialog;
@@ -71,6 +71,8 @@ pub struct ExportInfo {
     /// The render has an adjustment set: 16 bits are offered, a RAW
     /// render picks its space, and DNG carries only part of them.
     pub adjusted: bool,
+    /// The render's reframe: a DNG can't hold its angle.
+    pub reframe: deptheos_app::Reframe,
     /// A standard stack's profile is drawn through tables: adjusted, it is
     /// written in sRGB (ADR-133).
     pub adjusted_in_srgb: bool,
@@ -334,6 +336,7 @@ impl Render for ExportDialog {
         let muted = cx.theme().muted_foreground;
         let linear = self.info.color.is_linear();
         let color = div().text_sm().child(color_note(&w, self.format, &self.info));
+        let angle = angle_note(self.format, self.info.reframe, w.shared());
         v_flex()
             .w_full()
             .gap_4()
@@ -346,6 +349,7 @@ impl Render for ExportDialog {
                         .gap_1()
                         .child(h_flex().child(self.render_formats(cx)))
                         .child(note(format_note(&w, self.format), muted))
+                        .children(angle.map(|text| note(text, muted)))
                         .when(!linear, |el| el.child(note(say!(w, "export-no-dng"), muted))),
                 ),
             )
@@ -653,6 +657,7 @@ mod tests {
             color,
             sixteen_bit_source,
             adjusted,
+            reframe: deptheos_app::Reframe::NONE,
             adjusted_in_srgb: false,
             base_name: "canon1-1".into(),
             frames_dir: Some(std::env::temp_dir()),

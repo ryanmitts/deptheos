@@ -371,11 +371,14 @@ impl AppView {
                 engine.set_camera_profile(prefs(cx).camera_profile);
             }),
             // A key released while another window had focus never arrives:
-            // space-pan, hold-for-source and a slider's drag end with the
-            // focus.
+            // space-pan, hold-for-source, the crop tool's drag and a
+            // slider's end with the focus.
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if !window.is_window_active() {
-                    this.viewer.update(cx, |v, cx| v.release_keys(cx));
+                    this.viewer.update(cx, |v, cx| {
+                        v.release_keys(cx);
+                        v.end_crop_drag(cx);
+                    });
                     this.adjust.update(cx, |a, cx| a.lose_focus(window, cx));
                 }
             }),
@@ -649,7 +652,13 @@ impl AppView {
             ViewerEvent::PickAt { x, y } => self.pick_sharpest(*x, *y, window, cx),
             ViewerEvent::MapPointer(at) => self.point_at_map(*at, cx),
             ViewerEvent::MapClick { x, y } => self.click_map(*x, *y, window, cx),
-            ViewerEvent::Shown(shown) => self.adjust.read(cx).viewed(*shown),
+            ViewerEvent::Shown { shown, angle } => self.adjust.read(cx).viewed(*shown, *angle),
+            ViewerEvent::WantsLevel => {
+                if let Some((stack, render)) = self.result_doc(cx) {
+                    let make = self.renders.read(cx).level(stack, render);
+                    self.viewer.update(cx, |v, cx| v.make_level(make, cx));
+                }
+            }
             ViewerEvent::Eyedrop { x, y } => {
                 let at = (*x, *y);
                 self.adjust.update(cx, |a, cx| a.eyedrop(at, cx));
@@ -933,7 +942,7 @@ impl AppView {
         let bar_shown = welcome.is_none() && self.view_bar_shown(cx);
         self.viewer.update(cx, |v, _| v.set_fit_bottom_inset(if bar_shown { 58.0 } else { 0.0 }));
         let info_over_photo = self.render_info_over_photo(cx);
-        let inspector = self.render_inspector(now, window, cx);
+        let inspector = self.render_inspector(now, cx);
         div()
             .flex_1()
             .min_h_0()

@@ -374,7 +374,7 @@ impl Viewer {
                 self.atlas.replace(&mut self.secondary, Some(TiledImage::from_presented(image)));
             }
             (Ok(image), Loaded::Plain) => {
-                self.atlas.replace(&mut self.primary, Some(TiledImage::from_presented(image)));
+                self.set_primary(Some(TiledImage::from_presented(image)), cx);
                 self.set_map(MapPicture::None);
                 self.drop_compare();
             }

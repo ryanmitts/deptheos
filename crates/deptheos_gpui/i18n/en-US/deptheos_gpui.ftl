@@ -364,7 +364,7 @@ shortcut-adjust-before = See Before
 shortcut-adjust-clipping = Show Clipping on the Photo
 shortcut-adjust-clip-only = Exposure, Whites or Blacks: show only what clips
 shortcut-adjust-eyedropper = White balance eyedropper
-shortcut-adjust-crop = Crop, turn and flip / Keep the crop
+shortcut-adjust-crop = Crop, straighten, turn and flip / Keep the crop
 # Return while cropping.
 shortcut-adjust-crop-done = Keep the crop
 shortcut-adjust-aspect-swap = Swap the crop's width and height
@@ -1954,7 +1954,7 @@ adjust-key-clipping = show clipping on the photo
 adjust-key-clip-only = held while dragging Exposure, Whites or Blacks, show only what clips
 adjust-key-eyedropper = white balance eyedropper
 adjust-key-done = Done Adjusting
-adjust-key-crop = crop, turn and flip
+adjust-key-crop = crop, straighten, turn and flip
 adjust-key-turn = turn left or right
 adjust-key-aspect-swap = swap the crop's width and height
 # The guide: the lines drawn over the crop to compose by.
@@ -1964,7 +1964,7 @@ adjust-key-crop-cancel = put the crop back as it was
 # The panel's Crop section.
 adjust-crop = Crop
 adjust-crop-open = Crop
-adjust-crop-tooltip = Crop, turn and flip the photo
+adjust-crop-tooltip = Crop, straighten, turn and flip the photo
 adjust-aspect-original = Original
 adjust-aspect-free = Free
 # An aspect ratio; $width and $height: its sides, as text ("4", "5").

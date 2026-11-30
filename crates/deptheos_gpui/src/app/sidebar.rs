@@ -59,7 +59,6 @@ impl AppView {
     pub(crate) fn render_inspector(
         &mut self,
         now: &Snapshot,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let painting = self.is_retouching();
@@ -67,7 +66,7 @@ impl AppView {
         let settings = if painting {
             self.render_paint_panel(cx).into_any_element()
         } else if adjusting {
-            self.render_adjust_panel(window, cx).into_any_element()
+            self.render_adjust_panel(cx).into_any_element()
         } else {
             self.params.clone().into_any_element()
         };

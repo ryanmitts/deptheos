@@ -49,7 +49,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 
 use crate::AppIcon;
 use crate::stacking::Stacking;
-use crate::viewer::OtherStack;
+use crate::viewer::{MakeLevel, OtherStack};
 use crate::words::{DesktopWords, Wording as _, say};
 use crate::work;
 use deptheos_app::library::thumbnails::PER_READ;
@@ -913,6 +913,13 @@ impl Renders {
             );
             Ok((stack, saved))
         })
+    }
+
+    /// Makes `render` of `stack` as a compare shows it, with its paint and
+    /// saved sliders but not straightened or cropped.
+    pub fn level(&self, stack: Arc<CompletedStack>, render: RenderId) -> MakeLevel {
+        let (engine, store) = (self.engine.clone(), self.store.clone());
+        Arc::new(move || engine.compared_result(&store, &render, &stack))
     }
 
     pub fn take_opened(&mut self) -> Option<OpenedRender> {

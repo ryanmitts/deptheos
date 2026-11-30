@@ -58,7 +58,7 @@ impl Viewer {
         if self.state.adjusting().is_none() {
             return;
         }
-        self.atlas.replace(&mut self.primary, Some(TiledImage::from_presented(picture)));
+        self.set_primary(Some(TiledImage::from_presented(picture)), cx);
         if let Some(old) = std::mem::replace(&mut self.flat, marks) {
             self.atlas.let_go(old.image);
         }
@@ -81,8 +81,7 @@ impl Viewer {
     /// The result drawn under its saved value as Adjust left, in place of
     /// the one shown.
     pub fn show_drawn(&mut self, picture: PresentedImage, cx: &mut Context<Self>) {
-        self.atlas.replace(&mut self.primary, Some(TiledImage::from_presented(picture)));
-        cx.notify();
+        self.set_primary(Some(TiledImage::from_presented(picture)), cx);
     }
 
     /// The render without its adjustments, drawn while Before is held;
@@ -126,39 +125,41 @@ impl Viewer {
         self.primary.as_ref().map(TiledImage::identity)
     }
 
-    /// What the viewport last showed of the stored picture, in stored
-    /// pixels.
-    pub fn shown_view(&self) -> Option<Shown> {
+    /// What the viewport last showed of the main picture, on the canvas of
+    /// the angle it was drawn at, and that angle.
+    pub fn shown_view(&self) -> Option<(Shown, f64)> {
         self.adjust_view
     }
 
-    /// The flat picture's rect, `rect` being where the whole picture lies;
-    /// it covers the turned picture's pixels.
+    /// The flat picture's rect, `rect` being where the main picture lies;
+    /// it covers pixels of its own angle's canvas.
     pub(super) fn flat_rect(&self, flat: &Flat, rect: Bounds<Pixels>) -> Bounds<Pixels> {
         let per = self.per_pixel(rect);
+        let on = self.framed.offset_of(flat.angle);
         let Region { x, y, width, height } = flat.covers;
+        let (x, y) = ((f64::from(x) + on.0) as f32, (f64::from(y) + on.1) as f32);
         Bounds {
-            origin: point(rect.origin.x + px(x as f32 * per), rect.origin.y + px(y as f32 * per)),
+            origin: point(rect.origin.x + px(x * per), rect.origin.y + px(y * per)),
             size: size(px(width as f32 * per), px(height as f32 * per)),
         }
     }
 
     /// After a layout: what pane `clip` shows of the picture at `rect`,
-    /// told to the app when it changed in Adjust.
+    /// told to the app when it changed in Adjust. A picture turned another
+    /// way than the reframe now says nothing.
     pub(super) fn sync_adjust_view(
         &mut self,
         clip: Bounds<Pixels>,
         rect: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let angle = self.framed.angle;
         let shown = shown_of(clip, rect, self.framed.shown, self.view.device_scale())
-            .map(|s| Shown { visible: self.stored_region(s.visible), ..s });
-        if shown.is_none() || shown == self.adjust_view {
-            return;
-        }
-        self.adjust_view = shown;
-        if let (Some(shown), Some(_)) = (shown, self.state.adjusting()) {
-            cx.emit(ViewerEvent::Shown(shown));
+            .and_then(|s| Some(Shown { visible: self.canvas_region(s.visible)?, ..s }));
+        let Some(shown) = shown.filter(|&s| self.adjust_view != Some((s, angle))) else { return };
+        self.adjust_view = Some((shown, angle));
+        if self.state.adjusting().is_some() {
+            cx.emit(ViewerEvent::Shown { shown, angle });
         }
     }
 }

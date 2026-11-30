@@ -95,6 +95,7 @@ impl AppView {
             sixteen_bit_source: stack.has_sixteen_bit(),
             // Read off this thread as the sheet opens.
             adjusted: false,
+            reframe: deptheos_app::Reframe::NONE,
             adjusted_in_srgb: stack.profile().is_some_and(deptheos_app::adjusted_in_srgb),
             frames_dir: stack.paths.first().and_then(|p| p.parent()).map(Path::to_path_buf),
             last_dir,
@@ -126,15 +127,18 @@ impl AppView {
         };
         let Some(id) = render else { return self.open_export_dialog(of, info, window, cx) };
         self.renders.update(cx, |r, cx| r.request_thumbnails(vec![id.clone()], cx));
-        // Whether it is adjusted decides what the sheet offers: read after
-        // the render's pending writes, off this thread.
+        // Whether it is adjusted or straightened decides what the sheet
+        // offers and says: read after the render's pending writes, off this
+        // thread.
         let history = self.renders.read(cx).store().clone();
         let shown = Some(id.clone());
         cx.spawn_in(window, async move |this, cx| {
             let read = crate::work::interactive("export-adjusted", move || {
-                history.adjustments_to_export(&id).map(|a| !a.adjustments.is_neutral())
+                let saved = history.adjustments_to_export(&id);
+                saved.map(|a| (!a.adjustments.is_neutral(), a.reframe))
             });
-            let adjusted = read.await.ok().and_then(Result::ok).unwrap_or(false);
+            let neither = (false, deptheos_app::Reframe::NONE);
+            let (adjusted, reframe) = read.await.ok().and_then(Result::ok).unwrap_or(neither);
             this.update_in(cx, |this, window, cx| {
                 // Opened only while it is still what was asked for.
                 let current = match &of {
@@ -144,7 +148,8 @@ impl AppView {
                     ExportOf::Render { .. } => true,
                 };
                 if current && matches!(this.sheet, Sheet::None) {
-                    this.open_export_dialog(of, ExportInfo { adjusted, ..info }, window, cx);
+                    let info = ExportInfo { adjusted, reframe, ..info };
+                    this.open_export_dialog(of, info, window, cx);
                 }
             })
             .ok();

@@ -16,9 +16,8 @@ use deptheos_app::adjust::crop::{Area, Guide, Handle};
 
 use super::input::{CROP_REACH, Gesture};
 use super::transform::{PANE_GAP, SplitLayout, split_pane};
-use deptheos_app::view::{Light, Mode};
 
-use super::{Layout, Tool, Viewer};
+use super::{Layout, Main, Tool, Viewer};
 use crate::images::{TileDraw, TiledImage};
 
 /// Half-width of the strip that grabs the compare divider.
@@ -61,9 +60,11 @@ pub(super) struct Frame {
     /// The crop tool's crop, its handles and guide drawn: the pane, the
     /// crop, the guide.
     handles: Option<(Bounds<Pixels>, Bounds<Pixels>, Guide)>,
-    /// The crop's edges and corners, each with its resize cursor.
+    /// The crop tool's cursors, the last hovered winning: a hand outside
+    /// the crop, where a drag turns the picture (there is no rotate
+    /// cursor), an arrow inside, then each edge's and corner's.
     crop_grabs: Vec<(Hitbox, CursorStyle)>,
-    /// The resize cursor of the crop handle being dragged.
+    /// The cursor of the crop drag or rotation going on.
     crop_dragging: Option<CursorStyle>,
 }
 
@@ -135,9 +136,10 @@ impl Viewer {
         if matches!(self.tool, Tool::Crop(_))
             && let (Some(&(clip, rect)), Some(area)) = (self.panes.last(), self.crop_area())
         {
-            let per = self.per_pixel(rect);
+            let (per, on) = (self.per_pixel(rect), self.crop_offset());
             let at = |x: f64, y: f64| {
-                point(rect.origin.x + px(x as f32 * per), rect.origin.y + px(y as f32 * per))
+                let (x, y) = ((x + on.0) as f32, (y + on.1) as f32);
+                point(rect.origin.x + px(x * per), rect.origin.y + px(y * per))
             };
             let mark = Bounds::from_corners(at(area.left, area.top), at(area.right, area.bottom));
             frame.marks = vec![(
@@ -147,11 +149,22 @@ impl Viewer {
             frame.handles = Some((clip, mark, crate::prefs::prefs(cx).crop.guide));
             match self.gesture {
                 Gesture::Crop { handle, .. } => frame.crop_dragging = resize_cursor(handle),
-                _ if !self.held_keys.space => {
-                    frame.crop_grabs = crop_grabs(clip, mark)
-                        .into_iter()
-                        .map(|(b, style)| (window.insert_hitbox(b, HitboxBehavior::Normal), style))
-                        .collect();
+                Gesture::RotatePress { .. } | Gesture::Rotate { .. } => {
+                    frame.crop_dragging = Some(CursorStyle::ClosedHand)
+                }
+                Gesture::Idle if !self.held_keys.space => {
+                    // Outside the crop a drag turns the picture.
+                    let area = |b: Bounds<Pixels>, window: &mut Window| {
+                        window.insert_hitbox(b, HitboxBehavior::Normal)
+                    };
+                    frame.crop_grabs.push((area(clip, window), CursorStyle::OpenHand));
+                    let inside = mark.intersect(&clip);
+                    if inside.size.width > px(0.0) && inside.size.height > px(0.0) {
+                        frame.crop_grabs.push((area(inside, window), CursorStyle::Arrow));
+                    }
+                    for (b, style) in crop_grabs(clip, mark) {
+                        frame.crop_grabs.push((area(b, window), style));
+                    }
                 }
                 _ => {}
             }
@@ -166,10 +179,11 @@ impl Viewer {
             self.place_rings(&mut frame);
             self.place_preview(&mut frame);
         }
-        let Self { primary, map, lit_map, secondary, before, atlas, .. } = self;
+        let Self { primary, level, map, lit_map, secondary, before, atlas, .. } = self;
         atlas.evict(
             [
                 primary.as_mut(),
+                level.image_mut(),
                 map.image_mut(),
                 lit_map.as_mut(),
                 secondary.as_mut(),
@@ -205,9 +219,10 @@ impl Viewer {
                     }
                 };
                 let taken = this.update(cx, |this, cx| {
-                    let Self { primary, map, lit_map, secondary, before, .. } = this;
+                    let Self { primary, level, map, lit_map, secondary, before, .. } = this;
                     let taken = [
                         primary.as_mut(),
+                        level.image_mut(),
                         map.image_mut(),
                         lit_map.as_mut(),
                         secondary.as_mut(),
@@ -231,53 +246,33 @@ impl Viewer {
     /// The panes and their tiles, into `frame`.
     fn layout(&mut self, bounds: Bounds<Pixels>, window: &mut Window, frame: &mut Frame) {
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let map_shown = match self.state.now() {
-            Mode::Map { light: Light::Lit { .. }, .. } => Some(true),
-            Mode::Map { light: Light::Whole | Light::Marked { .. }, .. } => Some(false),
-            Mode::Result | Mode::Frame { .. } | Mode::Compare(_) => None,
-        };
         // A lone frame or peeked paint source flickers on its source side.
         // The Paint tool never swaps: the canvas stays the last pane, where
         // `place_preview` looks.
         let drawn = self.drawn_comparing(true);
         let layout = drawn.map(|(layout, _)| layout);
         let swapped = drawn.is_some_and(|(_, swapped)| swapped) && self.tool != Tool::Paint;
-        let before_held = self.holding_before() && self.before.is_some();
-        // The map can't be on without one ([`Viewer::toggle_map`]); the
-        // result stands in while its picture is remade (`MapPicture::Off`).
-        let main_size = |image: Option<&TiledImage>| image.map(|i| (i.width, i.height));
-        let shown = match map_shown {
-            Some(true) if self.lit_map.is_some() => main_size(self.lit_map.as_ref()),
-            Some(_) if self.map.image().is_some() => main_size(self.map.image()),
-            Some(_) => main_size(self.primary.as_ref()),
-            None if before_held => main_size(self.before.as_ref()),
-            None if self.primary.is_some() => main_size(self.primary.as_ref()),
-            None => main_size(self.map.image()),
-        };
-        let Some(shown) = shown else { return };
+        let Some(which) = self.main() else { return };
+        let Some(image) = self.picture_of(which) else { return };
+        let (shown, angle) = ((image.width, image.height), image.angle());
         // The framing, the crop's window and the view's image size; the
         // view keeps its place when only the framing changed.
-        self.frame(shown);
-        let crop_window = self.framed.window;
+        self.frame(shown, angle);
+        let on_image = self.framed.window;
         let full = self.framed.shown;
-        let Self { primary, map, lit_map, secondary, before, atlas, view, split, .. } = self;
-        let main = match map_shown {
-            Some(true) if lit_map.is_some() => lit_map.as_mut(),
-            Some(_) if map.image_mut().is_some() => map.image_mut(),
-            Some(_) => primary.as_mut(),
-            None if before_held => before.as_mut(),
-            None if primary.is_some() => primary.as_mut(),
-            None => map.image_mut(),
+        let Self { primary, level, map, lit_map, secondary, before, atlas, view, split, .. } = self;
+        let (main, other) = match which {
+            Main::Result => (primary.as_mut(), secondary.as_mut()),
+            Main::Level => (level.image_mut(), secondary.as_mut()),
+            Main::Source => (secondary.as_mut(), None),
+            Main::Before => (before.as_mut(), secondary.as_mut()),
+            Main::Map => (map.image_mut(), secondary.as_mut()),
+            Main::LitMap => (lit_map.as_mut(), secondary.as_mut()),
         };
         let Some(main) = main else { return };
-        // A compare source is drawn into the result's rect, so another size
-        // would stretch: draw the result alone.
-        let compare = match layout {
-            Some(_) => {
-                secondary.as_mut().filter(|c| (c.width, c.height) == (main.width, main.height))
-            }
-            None => None,
-        };
+        // A compare source is drawn into the main picture's rect, so one of
+        // another canvas would stretch: draw the main picture alone.
+        let compare = other.filter(|c| layout.is_some() && c.covers_as(main));
         // Panes follow what is drawn: an unloaded source lays out as one pane.
         view.set_split(match (layout, compare.is_some()) {
             (Some(Layout::SideBySide), true) => SplitLayout::Horizontal,
@@ -292,18 +287,19 @@ impl Viewer {
                 origin: point(pane.origin.x + px(ix), pane.origin.y + px(iy)),
                 size: size(px(iw), px(ih)),
             };
-            // The result's crop is a window over the whole picture.
-            let (clip, rect) = match crop_window {
+            // The result's crop is a window over the whole picture, and a
+            // picture of another angle lies off the crop tool's canvas.
+            let (clip, rect) = match on_image {
                 Some(w) => {
-                    let per = iw / w.width.max(1) as f32;
+                    let per = iw / w.size.0.max(1) as f32;
                     let whole = Bounds {
                         origin: point(
-                            rect.origin.x - px(w.x as f32 * per),
-                            rect.origin.y - px(w.y as f32 * per),
+                            rect.origin.x + px(w.at.0 as f32 * per),
+                            rect.origin.y + px(w.at.1 as f32 * per),
                         ),
                         size: size(px(full.0 as f32 * per), px(full.1 as f32 * per)),
                     };
-                    (clip.intersect(&rect), whole)
+                    (if w.clips { clip.intersect(&rect) } else { clip }, whole)
                 }
                 None => (clip, rect),
             };
@@ -391,9 +387,11 @@ impl Viewer {
         let Some(canvas) = frame.draws.last() else { return };
         let (clip, rect) = (canvas.clip, canvas.rect);
         let device_scale = self.view.device_scale();
-        let image = self.framed.shown;
+        let (image, angle) = (self.framed.shown, self.framed.angle);
         let Self { secondary, atlas, ring, .. } = self;
-        let Some(source) = secondary.as_mut().filter(|s| (s.width, s.height) == image) else {
+        let Some(source) =
+            secondary.as_mut().filter(|s| (s.width, s.height) == image && s.angle() == angle)
+        else {
             return;
         };
         let scale = f32::from(rect.size.width) / image.0.max(1) as f32;

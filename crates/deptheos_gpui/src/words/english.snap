@@ -441,7 +441,7 @@ shortcut-adjust-clip-only
 shortcut-adjust-eyedropper
     White balance eyedropper
 shortcut-adjust-crop
-    Crop, turn and flip / Keep the crop
+    Crop, straighten, turn and flip / Keep the crop
 shortcut-adjust-crop-done
     Keep the crop
 shortcut-adjust-aspect-swap
@@ -2195,7 +2195,7 @@ adjust-key-eyedropper
 adjust-key-done
     Done Adjusting
 adjust-key-crop
-    crop, turn and flip
+    crop, straighten, turn and flip
 adjust-key-turn
     turn left or right
 adjust-key-aspect-swap
@@ -2211,7 +2211,7 @@ adjust-crop
 adjust-crop-open
     Crop
 adjust-crop-tooltip
-    Crop, turn and flip the photo
+    Crop, straighten, turn and flip the photo
 adjust-aspect-original
     Original
 adjust-aspect-free

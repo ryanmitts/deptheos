@@ -175,6 +175,12 @@ impl Framing {
         Some(self.pin.tilt(self.picture).to_stored(center))
     }
 
+    /// The picture held from when the angle was `angle`: its whole canvas
+    /// where the pane straightens, else [`Self::held`].
+    pub fn held_at(&self, angle: f64) -> Drawn {
+        if self.pane.straightened() { self.canvas_at(angle) } else { self.held() }
+    }
+
     /// The whole canvas at `angle`, turned and flipped as this one is.
     fn canvas_at(&self, angle: f64) -> Drawn {
         Reframe { angle, ..self.reframe }.drawn_canvas(self.picture)
@@ -185,10 +191,7 @@ impl Framing {
     /// what the app tells Adjust's session with `held`, the angle it was
     /// drawn at. `None` when none of it is shown.
     pub fn visible_on(&self, held: f64, from: (f64, f64), to: (f64, f64)) -> Option<Region> {
-        let canvas = match self.pane.straightened() {
-            true => self.canvas_at(held),
-            false => self.held(),
-        };
+        let canvas = self.held_at(held);
         span(canvas.rect(), canvas.to_canvas(from), canvas.to_canvas(to))
     }
 
@@ -217,8 +220,7 @@ impl Framing {
     /// angle was `held`, its whole canvas: what a pointer is over, even
     /// when the angle has moved on. `None` off the picture.
     pub fn stored_pixel_on(&self, held: f64, p: (f64, f64)) -> Option<(u32, u32)> {
-        let canvas = if self.pane.straightened() { self.canvas_at(held) } else { self.held() };
-        self.pixel_of(canvas, p)
+        self.pixel_of(self.held_at(held), p)
     }
 
     fn pixel_of(&self, drawn: Drawn, p: (f64, f64)) -> Option<(u32, u32)> {

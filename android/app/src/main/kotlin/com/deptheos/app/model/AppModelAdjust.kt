@@ -5,6 +5,7 @@ import com.deptheos.app.R
 import com.deptheos.app.ui.viewer.PanePicture
 import kotlinx.coroutines.CancellationException
 import uniffi.deptheos_ffi.Pane
+import uniffi.deptheos_ffi.PaneFraming
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.ViewEvent
 
@@ -111,10 +112,9 @@ fun AppModel.cropWindow(picture: PanePicture): IntRect? {
     if (viewer.pane != Pane.RESULT) return null
     val result = photo.shown?.result ?: return null
     val reframe = shownReframe ?: return null
-    if (reframe.crop == null) return null
-    return AdjustModel.framing(result, reframe).use { framing ->
-        val shown = framing.size()
-        if (shown.x.toInt() != picture.size.width || shown.y.toInt() != picture.size.height) return@use null
-        framing.cropMark()?.let { IntRect(it.x.toInt(), it.y.toInt(), (it.x + it.width).toInt(), (it.y + it.height).toInt()) }
+    return PaneFraming(result.width(), result.height(), reframe, Pane.RESULT).use { framing ->
+        val held = framing.held()
+        if (held.x.toInt() != picture.size.width || held.y.toInt() != picture.size.height) return@use null
+        framing.window()?.let { IntRect(it.x.toInt(), it.y.toInt(), (it.x + it.width).toInt(), (it.y + it.height).toInt()) }
     }
 }

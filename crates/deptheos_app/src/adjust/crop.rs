@@ -1,16 +1,16 @@
-//! The crop tool's geometry (ADR-136): the crop as drawn over the
-//! uncropped picture (turned and flipped as the render is), its handles,
-//! a drag on one under an aspect, and the crop stored from it. Pure, so
-//! both apps drag alike.
+//! The crop tool's geometry (ADR-136): the crop as drawn over the canvas
+//! (turned and flipped as the render is), its handles, a drag on one under
+//! an aspect, the crop stored from it, and the crop kept as the angle
+//! changes. Pure, so every app drags alike.
 
 use deptheos_render::Reframe;
-use deptheos_render::reframe::{Rect, Size};
+use deptheos_render::reframe::{MAX_ANGLE, Rect, Size, Tilt};
 
 use crate::view::Pane;
 use crate::view::framing::Framing;
 use crate::words::{Words, say};
 
-/// The smallest crop side, in stored pixels.
+/// The smallest crop side, in canvas pixels.
 pub const MIN_SIDE: f64 = 16.0;
 
 /// A typed side's scale: three decimals are kept.
@@ -266,7 +266,7 @@ impl Handle {
     }
 }
 
-/// A rectangle on the uncropped picture as shown, in its pixels.
+/// A rectangle on the canvas as shown, in its pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
     pub left: f64,
@@ -289,8 +289,18 @@ impl Area {
     }
 }
 
-/// The crop tool's picture: a `picture`-sized stored picture under
-/// `reframe`'s turn and flip, uncropped.
+/// The degrees angles are kept to.
+const ANGLE_PLACES: f64 = 100.0;
+
+/// How far past a whole pixel still rounds to it: the mapping's rounding.
+const EPSILON: f64 = 1e-6;
+
+/// How many times a drag's way to the picture's tilted edge is halved:
+/// well under a thousandth of a pixel.
+const HALVINGS: u32 = 40;
+
+/// The crop tool's picture: the canvas of a `picture`-sized stored picture
+/// under `reframe`, turned and flipped, uncropped.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CropFrame {
     framing: Framing,
@@ -299,18 +309,163 @@ pub struct CropFrame {
 
 impl CropFrame {
     pub fn of(picture: Size, reframe: Reframe) -> Self {
-        Self { framing: Framing::of(picture, reframe, Pane::Uncropped), reframe }
+        let framing = Framing::of(picture, reframe, Pane::Crop);
+        Self { framing, reframe: framing.reframe() }
     }
 
-    /// The uncropped picture's size as shown.
+    /// The canvas's size as shown.
     pub fn shown(&self) -> Size {
         self.framing.size()
     }
 
-    /// The crop as drawn: the whole picture when there is none.
+    /// `aspect`'s width over height; `None` for Free.
+    fn ratio(&self, aspect: Aspect) -> Option<f64> {
+        let own = self.reframe.oriented().drawn_canvas(self.framing.picture()).size();
+        aspect.ratio(own)
+    }
+
+    fn tilt(&self) -> Tilt {
+        self.reframe.tilt(self.framing.picture())
+    }
+
+    fn is_tilted(&self) -> bool {
+        self.reframe.angle != 0.0
+    }
+
+    /// `area` on the canvas: its least corner and its greatest.
+    fn on_canvas(&self, area: Area) -> ((f64, f64), (f64, f64)) {
+        let canvas = self.framing.held();
+        let a = canvas.to_canvas((area.left, area.top));
+        let b = canvas.to_canvas((area.right, area.bottom));
+        ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)))
+    }
+
+    /// Whether `area`, on the canvas, is on the picture.
+    fn holds(&self, area: Area) -> bool {
+        let (least, greatest) = self.on_canvas(area);
+        !self.is_tilted() || self.tilt().holds(least, greatest)
+    }
+
+    /// `area` moved the least that puts it on the picture, sliding along
+    /// its tilted edges; shrunk first when it can't fit.
+    fn onto(&self, area: Area) -> Area {
+        let (tilt, picture) = (self.tilt(), self.framing.picture());
+        let (a, b) = self.on_canvas(area);
+        let (w, h) = (f64::from(picture.width), f64::from(picture.height));
+        let (across, down) = tilt.extent(b.0 - a.0, b.1 - a.1);
+        let scale = (w / across).min(h / down).min(1.0);
+        let at = tilt.to_stored(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
+        let kept = |v: f64, side: f64, taken: f64| v.min(side - taken / 2.0).max(taken / 2.0);
+        let center = (kept(at.0, w, across * scale), kept(at.1, h, down * scale));
+        let center = self.framing.to_shown(center);
+        let (w, h) = (area.width() * scale, area.height() * scale);
+        let (left, top) = (center.0 - w / 2.0, center.1 - h / 2.0);
+        Area { left, top, right: left + w, bottom: top + h }
+    }
+
+    /// As far from `from`, on the picture, to `to` as stays on it: what is
+    /// on the picture has no hollows, so the way leaves it once.
+    fn toward(&self, from: Area, to: Area) -> Area {
+        if self.holds(to) {
+            return to;
+        }
+        let between = |t: f64| {
+            let mix = |a: f64, b: f64| a + (b - a) * t;
+            Area {
+                left: mix(from.left, to.left),
+                top: mix(from.top, to.top),
+                right: mix(from.right, to.right),
+                bottom: mix(from.bottom, to.bottom),
+            }
+        };
+        let (mut on, mut off) = (0.0, 1.0);
+        for _ in 0..HALVINGS {
+            let t = (on + off) / 2.0;
+            if self.holds(between(t)) { on = t } else { off = t }
+        }
+        between(on)
+    }
+
+    /// The least a side now `now` long may be dragged to in a picture
+    /// `whole` long: at an angle a pixel more than [`MIN_SIDE`], which
+    /// rounding inward may take, unless it is already less.
+    fn least(&self, now: f64, whole: f64) -> f64 {
+        let spare = if self.is_tilted() { 1.0 } else { 0.0 };
+        (MIN_SIDE + spare).min(now.max(MIN_SIDE)).min(whole)
+    }
+
+    /// The reframe, as it was when a change of angle began, at `angle` as
+    /// the person sees it (held to the range, to a hundredth of a degree).
+    /// The stored point under the crop's center stays there while the crop
+    /// shrinks, in its shape, until it fits; it moves only to keep
+    /// [`MIN_SIDE`]. No crop stays none, the largest that fits. The angle
+    /// it began at gives it back as it was. `None` when no crop of the
+    /// minimum fits, or `angle` isn't a number.
+    pub fn straightened(&self, angle: f64) -> Option<Reframe> {
+        if angle.is_nan() {
+            return None;
+        }
+        let angle = (angle * ANGLE_PLACES).round() / ANGLE_PLACES;
+        let angle = self.reframe.stored_angle(angle.clamp(-MAX_ANGLE, MAX_ANGLE));
+        if angle == self.reframe.angle {
+            return Some(self.reframe);
+        }
+        let picture = self.framing.picture();
+        let turned = Reframe { angle, crop: None, ..self.reframe };
+        let tilt = turned.tilt(picture);
+        let (pw, ph) = (f64::from(picture.width), f64::from(picture.height));
+        let Some(crop) = self.reframe.crop else {
+            let kept = turned.window(picture).ok()?;
+            let (w, h) = (f64::from(kept.width), f64::from(kept.height));
+            return (w >= MIN_SIDE.min(pw) && h >= MIN_SIDE.min(ph)).then_some(turned);
+        };
+        let (w, h) = (f64::from(crop.width), f64::from(crop.height));
+        let center = (f64::from(crop.x) + w / 2.0, f64::from(crop.y) + h / 2.0);
+        let pivot = self.tilt().to_stored(center);
+        let (across, down) = tilt.extent(w, h);
+        let around =
+            (2.0 * pivot.0.min(pw - pivot.0) / across).min(2.0 * pivot.1.min(ph - pivot.1) / down);
+        // A pixel over the minimum where there is one, for rounding.
+        let floor = |side: f64| (MIN_SIDE + 1.0).min(side) / side;
+        let least = floor(w).max(floor(h));
+        let most = (pw / across).min(ph / down).min(1.0);
+        if most < least {
+            return None;
+        }
+        let scale = around.min(1.0).max(least);
+        let half = (across * scale / 2.0, down * scale / 2.0);
+        let held = |v: f64, side: f64, half: f64| v.min(side - half).max(half);
+        let center = tilt.to_canvas((held(pivot.0, pw, half.0), held(pivot.1, ph, half.1)));
+        let (hw, hh) = (w * scale / 2.0, h * scale / 2.0);
+        let least = (center.0 - hw, center.1 - hh);
+        let rect = if scale == 1.0 {
+            placed(&tilt, least, crop)
+                .or_else(|| inward(&tilt, least, (center.0 + hw, center.1 + hh)))
+        } else {
+            inward(&tilt, least, (center.0 + hw, center.1 + hh))
+        }?;
+        let enough = |now: u32, was: f64| f64::from(now) >= MIN_SIDE.min(was);
+        (enough(rect.width, w) && enough(rect.height, h))
+            .then_some(Reframe { crop: Some(rect), ..turned })
+    }
+
+    /// [`Self::straightened`] by a drag outside the crop from shown point
+    /// `from` to `to`, on this frame: the picture turns as the pointer
+    /// goes around the crop's center.
+    pub fn rotated(&self, from: (f64, f64), to: (f64, f64)) -> Option<Reframe> {
+        let area = self.area();
+        let center = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
+        let way = |p: (f64, f64)| (p.1 - center.1).atan2(p.0 - center.0).to_degrees();
+        // The short way around.
+        let by = (way(to) - way(from) + 180.0).rem_euclid(360.0) - 180.0;
+        self.straightened(self.reframe.shown_angle() + by)
+    }
+
+    /// The crop as drawn: with none, the whole picture, or at an angle the
+    /// largest that fits.
     pub fn area(&self) -> Area {
         let shown = self.shown();
-        match self.framing.crop_mark() {
+        match self.framing.window() {
             Some(m) => Area {
                 left: f64::from(m.x),
                 top: f64::from(m.y),
@@ -348,8 +503,26 @@ impl CropFrame {
 
     /// `from` dragged by `handle` through `by` shown pixels, kept on the
     /// picture, at least [`MIN_SIDE`] (or the picture's side), and of
-    /// `aspect`'s shape.
+    /// `aspect`'s shape. At an angle it stops at the tilted edges: moved,
+    /// or of any shape, it slides along them.
     pub fn drag(&self, from: Area, handle: Handle, by: (f64, f64), aspect: Aspect) -> Area {
+        let to = self.drag_on_canvas(from, handle, by, aspect);
+        if self.holds(to) {
+            return to;
+        }
+        if handle == Handle::Inside {
+            return self.onto(to);
+        }
+        let reached = self.toward(from, to);
+        if self.ratio(aspect).is_some() {
+            return reached;
+        }
+        let across = self.toward(reached, Area { left: to.left, right: to.right, ..reached });
+        self.toward(across, Area { top: to.top, bottom: to.bottom, ..across })
+    }
+
+    /// [`Self::drag`] within the canvas alone.
+    fn drag_on_canvas(&self, from: Area, handle: Handle, by: (f64, f64), aspect: Aspect) -> Area {
         let whole = Area::whole(self.shown());
         // `v` within `lo..=hi`, `lo` winning when they cross.
         let within = |v: f64, lo: f64, hi: f64| v.min(hi).max(lo);
@@ -363,7 +536,8 @@ impl CropFrame {
                 bottom: from.bottom + dy,
             };
         }
-        let (min_w, min_h) = (MIN_SIDE.min(whole.width()), MIN_SIDE.min(whole.height()));
+        let (min_w, min_h) =
+            (self.least(from.width(), whole.width()), self.least(from.height(), whole.height()));
         let [l, t, r, b] = handle.edges();
         let mut a = from;
         if l {
@@ -385,7 +559,7 @@ impl CropFrame {
         if t || b {
             (a.top, a.bottom) = widened(a.top, a.bottom, min_h, (whole.top, whole.bottom), !t);
         }
-        let Some(ratio) = aspect.ratio(self.shown()) else { return a };
+        let Some(ratio) = self.ratio(aspect) else { return a };
         // The edge dragged leads; the other side follows, anchored at the
         // opposite corner or edge's middle, shrunk to fit the picture.
         let (mut w, mut h) = (a.width(), a.height());
@@ -448,30 +622,41 @@ impl CropFrame {
     /// `area` to it, as far as the picture has room, and moves onto the
     /// picture.
     pub fn shaped(&self, area: Area, aspect: Aspect) -> Area {
-        let Some(ratio) = aspect.ratio(self.shown()) else { return area };
+        let Some(ratio) = self.ratio(aspect) else { return area };
         let whole = Area::whole(self.shown());
         let (w, h) = (area.width(), area.height());
         let (w, h) = if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) };
-        let least =
-            (MIN_SIDE.min(whole.width()) / w).max(MIN_SIDE.min(whole.height()) / h).max(1.0);
+        let least = (self.least(f64::INFINITY, whole.width()) / w)
+            .max(self.least(f64::INFINITY, whole.height()) / h)
+            .max(1.0);
         let most = (whole.width() / w).min(whole.height() / h).max(1.0);
         let scale = least.min(most);
         let (w, h) = (w * scale, h * scale);
         let left = ((area.left + area.right - w) / 2.0).min(whole.right - w).max(whole.left);
         let top = ((area.top + area.bottom - h) / 2.0).min(whole.bottom - h).max(whole.top);
-        Area { left, top, right: left + w, bottom: top + h }
+        let shaped = Area { left, top, right: left + w, bottom: top + h };
+        if self.holds(shaped) { shaped } else { self.onto(shaped) }
     }
 
-    /// The reframe with `area` as its crop, in whole stored pixels; `None`
-    /// for the whole picture.
+    /// The reframe with `area` as its crop, in whole canvas pixels, at an
+    /// angle rounded inward; no crop for the whole picture, or at an angle
+    /// for the largest that fits.
     pub fn reframed(&self, area: Area) -> Reframe {
+        let (least, greatest) = self.on_canvas(area);
+        if self.is_tilted() {
+            let tilt = self.tilt();
+            return match inward(&tilt, least, greatest) {
+                Some(rect) => {
+                    Reframe { crop: (rect != tilt.largest()).then_some(rect), ..self.reframe }
+                }
+                None => self.reframe,
+            };
+        }
         let picture = self.framing.picture();
-        let corners =
-            [(area.left, area.top), (area.right, area.bottom)].map(|p| self.framing.to_stored(p));
-        let x0 = corners[0].0.min(corners[1].0).round().clamp(0.0, f64::from(picture.width));
-        let x1 = corners[0].0.max(corners[1].0).round().clamp(0.0, f64::from(picture.width));
-        let y0 = corners[0].1.min(corners[1].1).round().clamp(0.0, f64::from(picture.height));
-        let y1 = corners[0].1.max(corners[1].1).round().clamp(0.0, f64::from(picture.height));
+        let x0 = least.0.round().clamp(0.0, f64::from(picture.width));
+        let x1 = greatest.0.round().clamp(0.0, f64::from(picture.width));
+        let y0 = least.1.round().clamp(0.0, f64::from(picture.height));
+        let y1 = greatest.1.round().clamp(0.0, f64::from(picture.height));
         let crop =
             Rect { x: x0 as u32, y: y0 as u32, width: (x1 - x0) as u32, height: (y1 - y0) as u32 };
         let whole = crop == Rect { x: 0, y: 0, width: picture.width, height: picture.height };
@@ -480,6 +665,36 @@ impl CropFrame {
             ..self.reframe
         }
     }
+}
+
+/// The whole-pixel canvas rectangle on the picture inside `least` to
+/// `greatest`. A side that rounds under [`MIN_SIDE`] gets a pixel back at
+/// the end where it stays on the picture; `None` when neither end does.
+fn inward(tilt: &Tilt, least: (f64, f64), greatest: (f64, f64)) -> Option<Rect> {
+    let span = |lo: f64, hi: f64| {
+        let start = (lo - EPSILON).ceil().max(0.0);
+        let len = ((hi + EPSILON).floor() - start).max(0.0);
+        let (start, len) = (start as u32, len as u32);
+        let short = f64::from(len) < MIN_SIDE.min((hi - lo + EPSILON).floor());
+        let ends = [(start, len + 1), (start.saturating_sub(1), len + 1)];
+        if short { ends } else { [(start, len); 2] }
+    };
+    let (xs, ys) = (span(least.0, greatest.0), span(least.1, greatest.1));
+    xs.into_iter()
+        .flat_map(|x| ys.map(|y| Rect { x: x.0, y: y.0, width: x.1, height: y.1 }))
+        .find(|&rect| tilt.holds_crop(rect))
+}
+
+/// `crop`'s size on the picture, its top left as near canvas point `at`
+/// as whole pixels and the picture's edges let it be, within 2 pixels.
+fn placed(tilt: &Tilt, at: (f64, f64), crop: Rect) -> Option<Rect> {
+    let steps = |v: f64| (-2..=2).map(move |d| v.round() + f64::from(d)).filter(|v| *v >= 0.0);
+    let off = |&(x, y): &(f64, f64)| (x - at.0).hypot(y - at.1);
+    steps(at.0)
+        .flat_map(|x| steps(at.1).map(move |y| (x, y)))
+        .filter(|&(x, y)| tilt.holds_crop(Rect { x: x as u32, y: y as u32, ..crop }))
+        .min_by(|a, b| off(a).total_cmp(&off(b)))
+        .map(|(x, y)| Rect { x: x as u32, y: y as u32, ..crop })
 }
 
 /// The span `lo..hi` grown to at least `min` inside `bounds` (at least
@@ -678,6 +893,210 @@ mod tests {
         let a = Area { left: 100.0, top: 100.0, right: 200.0, bottom: 200.0 };
         let wide = frame.shaped(a, Aspect::Ratio(4, 1));
         assert_eq!(wide, Area { left: 100.0, top: 137.5, right: 200.0, bottom: 162.5 });
+    }
+
+    const ANGLES: [f64; 9] = [-45.0, -20.0, -3.3, -0.01, 0.0, 0.5, 7.0, 31.0, 45.0];
+    const PICTURES: [Size; 4] = [
+        PICTURE,
+        Size { width: 301, height: 733 },
+        Size { width: 8256, height: 5504 },
+        Size { width: 60, height: 57 },
+    ];
+
+    /// Crops of a picture: none, its middle, a corner, an edge, a sliver
+    /// and the smallest.
+    fn crops(p: Size) -> Vec<Option<Rect>> {
+        let (w, h) = (p.width, p.height);
+        let rect = |x, y, width, height| Some(Rect { x, y, width, height });
+        vec![
+            None,
+            rect(w / 4, h / 4, w / 2, h / 2),
+            rect(0, 0, w / 3, h / 3),
+            rect(w - w / 2, h / 5, w / 2, h / 3),
+            rect(1, h / 2, w - 2, 16),
+            rect(w / 2, h / 2, 16, 16),
+            rect(w - 16, h - 16, 16, 16),
+        ]
+    }
+
+    /// Every flip and turn of every crop of every picture.
+    fn starts() -> impl Iterator<Item = (Size, Reframe)> {
+        PICTURES.into_iter().flat_map(|picture| {
+            crops(picture).into_iter().flat_map(move |crop| {
+                every().into_iter().map(move |of| (picture, Reframe { crop, ..of }))
+            })
+        })
+    }
+
+    /// Asserts `reframe` is on `picture` with sides at least the minimum.
+    fn fits(picture: Size, reframe: Reframe, case: &str) -> Rect {
+        let w = reframe.window(picture).unwrap_or_else(|o| panic!("{case}: {o:?}"));
+        assert!(w.width >= 16 && w.height >= 16, "{case}: {w:?}");
+        w
+    }
+
+    /// At any angle the crop is on the picture, in its shape, no larger,
+    /// around the same stored point; from any angle the way back is exact.
+    #[test]
+    fn a_crop_fits_every_angle_and_comes_back() {
+        for (picture, start) in starts() {
+            let frame = CropFrame::of(picture, start);
+            for shown in ANGLES {
+                let case = format!("{picture:?} {start:?} at {shown}");
+                let Some(to) = frame.straightened(shown) else {
+                    // Only where the minimum has no room.
+                    assert!(picture.width == 60 || start.crop.is_some_and(|c| c.height == 16));
+                    continue;
+                };
+                assert_eq!(to.shown_angle(), shown, "{case}");
+                assert_eq!((to.flip, to.turn), (start.flip, start.turn));
+                let kept = fits(picture, to, &case);
+                let Some(crop) = start.crop else {
+                    assert_eq!(to.crop, None, "{case}");
+                    continue;
+                };
+                assert!(kept.width <= crop.width && kept.height <= crop.height, "{case}");
+                let (w, h) = (f64::from(crop.width), f64::from(crop.height));
+                let scale = (f64::from(kept.width) / w).max(f64::from(kept.height) / h);
+                let off = (f64::from(kept.width) - w * scale)
+                    .abs()
+                    .max((f64::from(kept.height) - h * scale).abs());
+                assert!(off <= 2.0 + 2.0 * (w / h).max(h / w), "{case}: {kept:?}");
+                // Where the crop had room to shrink, its center stays.
+                if kept.width > 18 && kept.height > 18 {
+                    let center = |r: Rect| {
+                        let (x, y) = (f64::from(r.x), f64::from(r.y));
+                        (x + f64::from(r.width) / 2.0, y + f64::from(r.height) / 2.0)
+                    };
+                    let was = start.tilt(picture).to_stored(center(crop));
+                    let now = to.tilt(picture).to_stored(center(kept));
+                    let moved = (now.0 - was.0).hypot(now.1 - was.1);
+                    assert!(moved < 3.0, "{case}: {moved}");
+                }
+                // Within one gesture the start is kept, and so is the way
+                // back from where the next one begins.
+                assert_eq!(frame.straightened(start.shown_angle()), Some(start));
+                let next = CropFrame::of(picture, to);
+                assert_eq!(next.reframed(next.area()).window(picture), Ok(kept), "{case}");
+                assert_eq!(next.straightened(shown), Some(to));
+            }
+        }
+    }
+
+    #[test]
+    fn an_angle_is_held_to_its_range_and_a_hundredth_or_refused() {
+        let frame = CropFrame::of(PICTURE, Reframe::NONE);
+        let at = |angle| frame.straightened(angle).map(|r| r.angle);
+        assert_eq!(at(90.0), Some(45.0));
+        assert_eq!(at(f64::NEG_INFINITY), Some(-45.0));
+        assert_eq!(at(1.23456), Some(1.23));
+        assert_eq!(at(f64::NAN), None);
+        assert!(at(-0.001).unwrap().is_sign_positive(), "not -0");
+        let flipped = Reframe { flip: Flip::Horizontal, ..Reframe::NONE };
+        let shown = CropFrame::of(PICTURE, flipped).straightened(10.0).unwrap();
+        assert_eq!((shown.angle, shown.shown_angle()), (-10.0, 10.0));
+        // A strip as tall as the minimum has no crop of it at 45 degrees.
+        let strip = CropFrame::of(Size { width: 400, height: 16 }, Reframe::NONE);
+        assert_eq!(strip.straightened(45.0), None);
+    }
+
+    /// A drag at an angle leaves the crop on the picture, kept in whole
+    /// pixels no smaller than the minimum, and no drag changes nothing.
+    #[test]
+    fn a_drag_at_an_angle_stops_at_the_tilted_edges() {
+        for (picture, start) in starts() {
+            for shown in [-20.0, 0.5, 45.0] {
+                let Some(tilted) = CropFrame::of(picture, start).straightened(shown) else {
+                    continue;
+                };
+                let frame = CropFrame::of(picture, tilted);
+                for aspect in ASPECTS {
+                    let from = match aspect {
+                        Aspect::Free => frame.area(),
+                        _ => frame.shaped(frame.area(), aspect),
+                    };
+                    assert!(frame.holds(from), "{tilted:?} {aspect:?}: {from:?}");
+                    for handle in HANDLES {
+                        for by in DRAGS {
+                            let case =
+                                format!("{picture:?} {tilted:?} {aspect:?} {handle:?} {by:?}");
+                            let to = frame.drag(from, handle, by, aspect);
+                            assert!(frame.holds(to), "{case}: {to:?}");
+                            if handle == Handle::Inside {
+                                assert!((to.width() - from.width()).abs() < 1e-6, "{case}");
+                            }
+                            fits(picture, frame.reframed(to), &case);
+                        }
+                    }
+                }
+                let area = frame.area();
+                let still = frame.drag(area, Handle::Top, (0.0, 0.0), Aspect::Free);
+                assert_eq!(frame.reframed(still).window(picture), tilted.window(picture));
+            }
+        }
+    }
+
+    /// Rounding never grows a crop, but for the pixel the minimum needs.
+    #[test]
+    fn a_tilted_crop_rounds_inward() {
+        let tilted = CropFrame::of(PICTURE, Reframe::NONE).straightened(12.0).unwrap();
+        let frame = CropFrame::of(PICTURE, tilted);
+        let middle = frame.area();
+        let area = Area {
+            left: middle.left + 20.3,
+            top: middle.top + 20.9,
+            right: middle.right - 20.2,
+            bottom: middle.bottom - 20.1,
+        };
+        let kept = CropFrame::of(PICTURE, frame.reframed(area)).area();
+        assert!(kept.left >= area.left && kept.top >= area.top, "{kept:?}");
+        assert!(kept.right <= area.right && kept.bottom <= area.bottom, "{kept:?}");
+    }
+
+    /// A crop dragged against a tilted edge slides along it.
+    #[test]
+    fn a_crop_slides_along_a_tilted_edge() {
+        let crop = Some(Rect { x: 180, y: 150, width: 60, height: 40 });
+        let frame = CropFrame::of(PICTURE, Reframe { angle: 20.0, crop, ..Reframe::NONE });
+        let area = frame.area();
+        let up = frame.drag(area, Handle::Inside, (0.0, -500.0), Aspect::Free);
+        assert!(up.top < area.top - 50.0 && (up.left - area.left).abs() > 10.0, "{up:?}");
+        let corner = frame.drag(area, Handle::TopLeft, (-500.0, -500.0), Aspect::Free);
+        let straight = frame.toward(area, Area { left: 0.0, top: 0.0, ..area });
+        assert!(corner.width() * corner.height() >= straight.width() * straight.height());
+    }
+
+    /// A drag around the crop's center turns the picture with the pointer
+    /// as seen, at every flip and turn and from any angle.
+    #[test]
+    fn a_drag_around_the_crop_turns_the_picture_with_it() {
+        for of in every() {
+            for shown in [0.0, 10.0] {
+                let start = CropFrame::of(PICTURE, of).straightened(shown).unwrap();
+                let frame = CropFrame::of(PICTURE, start);
+                let area = frame.area();
+                let (cx, cy) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
+                let at = |degrees: f64| {
+                    let (s, c) = degrees.to_radians().sin_cos();
+                    (cx + 300.0 * c, cy + 300.0 * s)
+                };
+                for (from, by) in [(0.0, 5.0), (175.0, 12.0), (-170.0, -15.0), (90.0, 0.0)] {
+                    let to = frame.rotated(at(from), at(from + by)).unwrap();
+                    let off = (to.shown_angle() - (shown + by)).abs();
+                    assert!(off < 1e-9, "{of:?} {shown} {from} {by}: {}", to.shown_angle());
+                }
+                assert_eq!(frame.rotated(at(30.0), at(30.0)), Some(start));
+                assert!(frame.rotated((cx, cy), (cx, cy)).is_some(), "at the center");
+            }
+        }
+    }
+
+    /// Original is the picture's shape, not its canvas's.
+    #[test]
+    fn original_is_the_pictures_shape_at_an_angle() {
+        let frame = CropFrame::of(PICTURE, Reframe { angle: 30.0, ..Reframe::NONE });
+        let shaped = frame.shaped(frame.area(), Aspect::Original);
+        assert!((shaped.width() / shaped.height() - 4.0 / 3.0).abs() < 1e-9);
     }
 
     #[test]

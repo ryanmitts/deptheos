@@ -402,7 +402,7 @@ impl Adjusting {
         match (self.hold, self.tool) {
             (Hold::Before, _) => Pane::Stored,
             (Hold::Released, Tool::Sliders) => Pane::Result,
-            (Hold::Released, Tool::Crop) => Pane::Uncropped,
+            (Hold::Released, Tool::Crop) => Pane::Crop,
         }
     }
 }
@@ -1730,10 +1730,10 @@ mod tests {
                 Pane::Result,
             ),
             (
-                "the crop tool: uncropped",
+                "the crop tool: the whole canvas",
                 vec![Event::Tool(Tool::Crop)],
                 adjusting(Tool::Crop, Settled, Released),
-                Pane::Uncropped,
+                Pane::Crop,
             ),
             (
                 "the sliders again: reframed",

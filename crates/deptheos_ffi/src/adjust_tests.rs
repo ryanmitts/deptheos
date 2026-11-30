@@ -354,7 +354,7 @@ fn adjust_views_and_panes_through_the_bindings() {
     assert!(view.on(ViewEvent::Previewed).adjust.unwrap().preview);
     assert_eq!(view.on(ViewEvent::HoldBefore { held: true }).pane, Pane::Stored);
     view.on(ViewEvent::HoldBefore { held: false });
-    assert_eq!(view.on(ViewEvent::Tool { tool: Tool::Crop }).pane, Pane::Uncropped);
+    assert_eq!(view.on(ViewEvent::Tool { tool: Tool::Crop }).pane, Pane::Crop);
     assert!(view.on(ViewEvent::Adjust { on: false }).adjust.is_none());
 
     let reframe = Reframe {
@@ -368,6 +368,12 @@ fn adjust_views_and_panes_through_the_bindings() {
     assert_eq!(result.size(), PicturePixel { x: 12, y: 20 });
     assert_eq!(uncropped.size(), PicturePixel { x: 30, y: 40 });
     assert!(result.crop_mark().is_none() && uncropped.crop_mark().is_some());
+    let tool = PaneFraming::new(40, 30, reframe, Pane::Crop);
+    assert_eq!((tool.held(), result.held()), (uncropped.size(), uncropped.size()));
+    assert!(tool.window().is_some() && tool.window() == result.window());
+    let zero = PicturePoint { x: 0.0, y: 0.0 };
+    let seen = tool.visible_on(0.0, zero, PicturePoint { x: 30.0, y: 10.0 });
+    assert_eq!(seen.map(|r| (r.x, r.y, r.width, r.height)), Some((30, 0, 10, 30)));
     let p = PicturePoint { x: 3.5, y: 7.5 };
     let back = result.to_shown(result.to_stored(p));
     assert!((back.x - p.x).abs() < 1e-9 && (back.y - p.y).abs() < 1e-9);

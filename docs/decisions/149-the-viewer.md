@@ -36,7 +36,7 @@ Only a frame map answers which frame supplied each pixel — what the apps call 
 ### Retouch, Adjust, and reframing
 
 - **Retouch and Adjust are view modes.** Retouch's depth map lights the active paint source and tapping picks that frame. Adjust overlays the flat drag preview on the settled picture and supports holding to view the unadjusted render (ADR-138, ADR-153).
-- **Each view draws one pane** (reframed result, uncropped comparison or crop overlay with crop marked, Retouch canvas in stored pixels, or stored frame/map). Quarter-turns and flips apply on the CPU at hand-off so panes never rotate per frame; cropping stays in each app. Pointers map back to stored coordinates, and switching cropped/uncropped panes preserves the point under the pointer.
+- **Each view draws one pane** (reframed result, the crop tool's whole canvas, uncropped comparison with the crop marked, Retouch canvas in stored pixels, or stored frame/map). Only the result and the crop tool are straightened; the result is a window on the canvas the crop tool shows (`Framing::held`, `Framing::window`). Elsewhere the crop's mark is its four corners, tilted at an angle. As the angle moves, a new canvas lies on the picture held before it with the stored point under the crop's center in place (`Framing::offset_on`), so the view stays and the picture turns under the box. Quarter-turns and flips apply on the CPU at hand-off so panes never rotate per frame; cropping stays in each app. Pointers map back to stored coordinates, and switching cropped/uncropped panes preserves the point under the pointer.
 
 ## Alternatives considered
 

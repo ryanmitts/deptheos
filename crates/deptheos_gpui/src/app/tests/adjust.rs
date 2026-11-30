@@ -744,7 +744,7 @@ fn the_crop_tool_drags_turns_and_cancels(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "c");
     assert_eq!(tool(cx), AdjustTool::Crop { opened: Reframe::NONE, aspect: Aspect::Original });
     let viewer = app.read_with(cx, |app, _| app.viewer.clone());
-    assert_eq!(viewer.read_with(cx, |v, _| v.pane()), Pane::Uncropped);
+    assert_eq!(viewer.read_with(cx, |v, _| v.pane()), Pane::Crop);
 
     // The bottom right corner, dragged up and left.
     let mut vcx = drawn(cx, window);

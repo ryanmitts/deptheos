@@ -1,12 +1,14 @@
 //! How a pane shows the stored picture under a render's reframe (ADR-149):
-//! the result reframed, every other view turned and flipped as the result
-//! is but uncropped, the crop marked where it applies. Pointers map back
-//! to stored pixels through it, so Sharpest Frame, paint and the frame map
-//! stay in stored coordinates, and switching between the two keeps the
+//! the result reframed, the crop tool the whole canvas it is turned on,
+//! every other view turned and flipped as the result is but neither
+//! straightened nor cropped, the crop marked where it applies. Pointers
+//! map back to stored pixels through it, so Sharpest Frame, paint and the
+//! frame map stay in stored coordinates, and switching panes keeps the
 //! stored point under the pointer.
 
 use deptheos_render::Reframe;
-use deptheos_render::reframe::{Rect, Size};
+use deptheos_render::dng_render::Region;
+use deptheos_render::reframe::{Drawn, Rect, Size};
 
 use crate::runs::session::CompletedStack;
 
@@ -15,25 +17,29 @@ use crate::runs::session::CompletedStack;
 pub enum Pane {
     /// The result in the viewer or Adjust: adjusted and reframed.
     Result,
-    /// The result in Adjust's crop tool, or either side of a compare:
-    /// adjusted, uncropped, the crop marked.
+    /// The result in Adjust's crop tool: adjusted, straightened and
+    /// uncropped, so at an angle its corners are empty.
+    Crop,
+    /// Either side of a compare: adjusted, neither straightened nor
+    /// cropped, the crop marked.
     Uncropped,
     /// Retouch's canvas: the stored picture with paint, no adjustments,
-    /// uncropped, the crop marked.
+    /// neither straightened nor cropped, the crop marked.
     Retouch,
-    /// A source frame or the depth map: the stored picture, uncropped.
+    /// A source frame or the depth map: the stored picture, neither
+    /// straightened nor cropped.
     Stored,
 }
 
 impl Pane {
     /// Whether it draws the render's adjustments.
     pub fn adjusted(self) -> bool {
-        matches!(self, Self::Result | Self::Uncropped)
+        matches!(self, Self::Result | Self::Crop | Self::Uncropped)
     }
 
-    /// Whether the crop is drawn as a window rather than marked.
-    fn cropped(self) -> bool {
-        self == Self::Result
+    /// Whether its picture is straightened.
+    pub fn straightened(self) -> bool {
+        matches!(self, Self::Result | Self::Crop)
     }
 
     /// Whether the crop is marked over it.
@@ -74,24 +80,100 @@ impl Framing {
         self.picture
     }
 
-    /// What is applied at the hand-off: the crop only for the result.
-    pub fn drawn(&self) -> Reframe {
-        if self.pane.cropped() { self.reframe } else { self.reframe.oriented() }
+    /// The reframe shown: none of its crop and angle if they don't fit the
+    /// picture.
+    pub fn reframe(&self) -> Reframe {
+        self.reframe
+    }
+
+    /// The picture handed over that the pane draws from: the canvas for
+    /// the result and the crop tool, else the stored picture, turned and
+    /// flipped. The apps show the result as a window on it.
+    pub fn held(&self) -> Drawn {
+        let reframe = if self.pane.straightened() { self.reframe } else { self.reframe.oriented() };
+        reframe.drawn_canvas(self.picture)
+    }
+
+    /// What the pane shows: the crop alone for the result, else all of
+    /// [`Self::held`].
+    pub fn drawn(&self) -> Drawn {
+        match self.reframe.drawn(self.picture) {
+            Ok(drawn) if self.pane == Pane::Result => drawn,
+            _ => self.held(),
+        }
     }
 
     /// The size shown.
     pub fn size(&self) -> Size {
-        self.drawn().output_size(self.picture).unwrap_or(self.picture)
+        self.drawn().size()
     }
 
     /// The stored point under shown point `p` (continuous coordinates).
     pub fn to_stored(&self, p: (f64, f64)) -> (f64, f64) {
-        self.drawn().to_stored(self.picture, p).unwrap_or(p)
+        self.drawn().to_stored(p)
     }
 
     /// The shown point over stored point `p`.
     pub fn to_shown(&self, p: (f64, f64)) -> (f64, f64) {
-        self.drawn().to_output(self.picture, p).unwrap_or(p)
+        self.drawn().to_drawn(p)
+    }
+
+    /// The crop's corners on the canvas, with no crop the whole of what is
+    /// kept; `None` when that is the whole picture.
+    fn crop(&self) -> Option<Rect> {
+        let kept = self.reframe.window(self.picture).ok()?;
+        (self.reframe.crop.is_some() || self.reframe.angle != 0.0).then_some(kept)
+    }
+
+    /// The crop in [`Self::held`]'s pixels, in the result and the crop
+    /// tool; `None` when it is all of it.
+    pub fn window(&self) -> Option<Rect> {
+        let crop = self.crop().filter(|_| self.pane.straightened())?;
+        let [a, _, b, _] = corners(crop).map(|p| self.held().of_canvas(p));
+        let (x, y) = (a.0.min(b.0) as u32, a.1.min(b.1) as u32);
+        let (width, height) = ((a.0 - b.0).abs() as u32, (a.1 - b.1).abs() as u32);
+        Some(Rect { x, y, width, height })
+    }
+
+    /// Where this canvas's top left lies on a picture held from when the
+    /// angle was `held`, with the stored point under the crop's center in
+    /// the same place on both: as the angle moves, the picture turns
+    /// around the crop's center and the view stays. Zero at the same angle.
+    pub fn offset_on(&self, held: f64) -> (f64, f64) {
+        if !self.pane.straightened() || held == self.reframe.angle {
+            return (0.0, 0.0);
+        }
+        let Ok(kept) = self.reframe.window(self.picture) else { return (0.0, 0.0) };
+        let center = (
+            f64::from(kept.x) + f64::from(kept.width) / 2.0,
+            f64::from(kept.y) + f64::from(kept.height) / 2.0,
+        );
+        let pivot = self.reframe.tilt(self.picture).to_stored(center);
+        let on = Reframe { angle: held, ..self.reframe }.drawn_canvas(self.picture);
+        let (at, on) = (self.held().to_drawn(pivot), on.to_drawn(pivot));
+        (on.0 - at.0, on.1 - at.1)
+    }
+
+    /// The part of the canvas shown through the rectangle from `from` to
+    /// `to` of a picture held from when the angle was `held`
+    /// ([`Self::offset_on`]), not yet turned or flipped: what the preview
+    /// draws. `None` when none of it is.
+    pub fn visible_on(&self, held: f64, from: (f64, f64), to: (f64, f64)) -> Option<Region> {
+        let (dx, dy) = self.offset_on(held);
+        let canvas = self.held();
+        let (a, b) = (
+            canvas.to_canvas((from.0 - dx, from.1 - dy)),
+            canvas.to_canvas((to.0 - dx, to.1 - dy)),
+        );
+        let span = |a: f64, b: f64, side: u32| {
+            let lo = a.min(b).floor().clamp(0.0, f64::from(side));
+            let hi = a.max(b).ceil().clamp(0.0, f64::from(side));
+            (hi > lo).then_some((lo as u32, (hi - lo) as u32))
+        };
+        let Rect { width, height, .. } = canvas.rect();
+        let (x, width) = span(a.0, b.0, width)?;
+        let (y, height) = span(a.1, b.1, height)?;
+        Some(Region { x, y, width, height })
     }
 
     /// The stored pixel under shown point `p`, if `p` is on the picture.
@@ -111,15 +193,13 @@ impl Framing {
         inside.then_some((x as u32, y as u32))
     }
 
-    /// The crop marked over the picture, in shown coordinates (left, top,
-    /// width, height); `None` where it isn't marked or there is none.
-    pub fn crop_mark(&self) -> Option<Rect> {
-        let crop = self.reframe.crop.filter(|_| self.pane.marks_crop())?;
-        let corners = [(crop.x, crop.y), (crop.x + crop.width, crop.y + crop.height)]
-            .map(|(x, y)| self.to_shown((f64::from(x), f64::from(y))));
-        let (x0, x1) = (corners[0].0.min(corners[1].0), corners[0].0.max(corners[1].0));
-        let (y0, y1) = (corners[0].1.min(corners[1].1), corners[0].1.max(corners[1].1));
-        Some(Rect { x: x0 as u32, y: y0 as u32, width: (x1 - x0) as u32, height: (y1 - y0) as u32 })
+    /// The crop marked over the picture: its corners in shown coordinates,
+    /// in order around it, tilted at an angle. `None` where it isn't
+    /// marked or is the whole picture.
+    pub fn crop_mark(&self) -> Option<[(f64, f64); 4]> {
+        let crop = self.crop().filter(|_| self.pane.marks_crop())?;
+        let tilt = self.reframe.tilt(self.picture);
+        Some(corners(crop).map(|p| self.to_shown(tilt.to_stored(p))))
     }
 
     /// The frame with the largest share of the stored pixel under shown
@@ -128,6 +208,13 @@ impl Framing {
         let (x, y) = self.stored_pixel(p)?;
         stack.frame_at(x, y)
     }
+}
+
+/// `r`'s corners, clockwise from its top left.
+fn corners(r: Rect) -> [(f64, f64); 4] {
+    let (x0, y0) = (f64::from(r.x), f64::from(r.y));
+    let (x1, y1) = (x0 + f64::from(r.width), y0 + f64::from(r.height));
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 }
 
 /// Where a pane's picture sits on screen: screen pixels per shown pixel,
@@ -168,39 +255,157 @@ mod tests {
     #[test]
     fn each_pane_draws_its_part_of_the_reframe() {
         let rows = [
-            // pane, adjusted, size, crop marked
-            (Pane::Result, true, (12, 20), None),
-            (Pane::Uncropped, true, (30, 40), Some(())),
-            (Pane::Retouch, false, (30, 40), Some(())),
-            (Pane::Stored, false, (30, 40), None),
+            // pane, adjusted, size, crop marked, crop a window
+            (Pane::Result, true, (12, 20), false, true),
+            (Pane::Crop, true, (30, 40), false, true),
+            (Pane::Uncropped, true, (30, 40), true, false),
+            (Pane::Retouch, false, (30, 40), true, false),
+            (Pane::Stored, false, (30, 40), false, false),
         ];
-        for (pane, adjusted, (w, h), marked) in rows {
+        for (pane, adjusted, (w, h), marked, window) in rows {
             let f = Framing::of(PICTURE, TURNED, pane);
             assert_eq!(pane.adjusted(), adjusted, "{pane:?}");
             assert_eq!(f.size(), Size { width: w, height: h }, "{pane:?}");
-            assert_eq!(f.crop_mark().map(|_| ()), marked, "{pane:?}");
-            assert_eq!(f.drawn().turn, Turn::Quarter, "{pane:?}: turned in every view");
-            assert_eq!(f.drawn().flip, Flip::Horizontal, "{pane:?}: flipped in every view");
+            assert_eq!(f.held().size(), Size { width: 30, height: 40 }, "{pane:?}");
+            assert_eq!(f.crop_mark().is_some(), marked, "{pane:?}");
+            assert_eq!(f.window().is_some(), window, "{pane:?}");
         }
+        let window = Framing::of(PICTURE, TURNED, Pane::Result).window().unwrap();
+        assert_eq!((window.width, window.height), (12, 20), "turned a quarter");
+        let whole = Framing::of(PICTURE, TURNED.oriented(), Pane::Crop);
+        assert_eq!((whole.window(), whole.crop_mark()), (None, None));
     }
 
     #[test]
     fn the_crop_mark_covers_the_crop_turned() {
-        let f = Framing::of(PICTURE, TURNED, Pane::Uncropped);
-        let mark = f.crop_mark().unwrap();
-        assert_eq!((mark.width, mark.height), (12, 20), "turned a quarter");
-        // Every corner of the mark maps back onto the crop's.
-        let back = |x: u32, y: u32| f.to_stored((f64::from(x), f64::from(y)));
-        let (a, b) = (back(mark.x, mark.y), back(mark.x + mark.width, mark.y + mark.height));
-        let xs = (a.0.min(b.0), a.0.max(b.0));
-        let ys = (a.1.min(b.1), a.1.max(b.1));
-        assert_eq!(xs, (10.0, 30.0));
-        assert_eq!(ys, (5.0, 17.0));
+        for angle in [0.0, 10.0] {
+            let crop = Rect { x: 18, y: 14, width: 8, height: 6 };
+            let reframe = Reframe { angle, crop: Some(crop), ..TURNED };
+            for pane in [Pane::Uncropped, Pane::Retouch] {
+                let f = Framing::of(PICTURE, reframe, pane);
+                let mark = f.crop_mark().unwrap();
+                for (at, corner) in mark.into_iter().zip(corners(crop)) {
+                    let back = reframe.tilt(PICTURE).to_canvas(f.to_stored(at));
+                    let off = (back.0 - corner.0).abs().max((back.1 - corner.1).abs());
+                    assert!(off < 1e-9, "{pane:?} {angle}: {back:?}, not {corner:?}");
+                }
+            }
+        }
+        // At an angle with no crop, what is kept is marked.
+        let tilted = Reframe { angle: 10.0, ..Reframe::NONE };
+        assert!(Framing::of(PICTURE, tilted, Pane::Retouch).crop_mark().is_some());
+    }
+
+    const EVERY: [Pane; 5] =
+        [Pane::Result, Pane::Crop, Pane::Uncropped, Pane::Retouch, Pane::Stored];
+
+    /// Every flip and turn of `reframe`.
+    fn oriented(reframe: Reframe) -> impl Iterator<Item = Reframe> {
+        [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters].into_iter().flat_map(
+            move |turn| {
+                [Flip::None, Flip::Horizontal].map(|flip| Reframe { flip, turn, ..reframe })
+            },
+        )
+    }
+
+    const LARGE: Size = Size { width: 400, height: 300 };
+
+    /// At an angle, every stored pixel shown on a pane maps back to itself
+    /// from where it is shown, only the two straightened panes being
+    /// tilted, the crop tool's corners empty.
+    #[test]
+    fn a_pointer_maps_back_at_an_angle_on_every_pane() {
+        let crop = Some(Rect { x: 130, y: 140, width: 150, height: 90 });
+        for (angle, crop) in [(-31.5, None), (7.25, None), (7.25, crop), (-31.5, crop)] {
+            for reframe in oriented(Reframe { angle, crop, ..Reframe::NONE }) {
+                reframe.window(LARGE).expect("on the picture");
+                for pane in EVERY {
+                    let f = Framing::of(LARGE, reframe, pane);
+                    let size = f.size();
+                    for (x, y) in [(0.02, 0.5), (0.5, 0.5), (0.3, 0.8), (0.97, 0.45)] {
+                        let p = (
+                            (f64::from(size.width) * x).floor() + 0.5,
+                            (f64::from(size.height) * y).floor() + 0.5,
+                        );
+                        let stored = f.to_stored(p);
+                        let back = f.to_shown(stored);
+                        let off = (back.0 - p.0).abs().max((back.1 - p.1).abs());
+                        assert!(off < 1e-9, "{pane:?} {reframe:?} {p:?}: {back:?}");
+                        match f.stored_pixel(p) {
+                            Some(pixel) => {
+                                let floor = (stored.0.floor() as u32, stored.1.floor() as u32);
+                                assert_eq!(pixel, floor, "{pane:?} {reframe:?}");
+                            }
+                            None => assert_eq!(pane, Pane::Crop, "{reframe:?} {p:?}"),
+                        }
+                    }
+                    let corner = f.stored_pixel((0.5, 0.5));
+                    assert_eq!(corner.is_none(), pane == Pane::Crop, "{pane:?} {reframe:?}");
+                    let flat = Framing::of(LARGE, reframe.oriented(), pane);
+                    if !pane.straightened() {
+                        assert_eq!((f.size(), f.drawn()), (flat.size(), flat.drawn()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The result is its window on the canvas the crop tool shows whole.
+    #[test]
+    fn the_result_is_its_window_on_the_canvas() {
+        for angle in [0.0, 12.0] {
+            let crop = Some(Rect { x: 130, y: 120, width: 150, height: 90 });
+            for reframe in oriented(Reframe { angle, crop, ..Reframe::NONE }) {
+                let result = Framing::of(LARGE, reframe, Pane::Result);
+                let tool = Framing::of(LARGE, reframe, Pane::Crop);
+                let w = result.window().unwrap();
+                assert_eq!(Some(w), tool.window());
+                assert_eq!(result.held(), tool.held());
+                assert_eq!(result.size(), Size { width: w.width, height: w.height });
+                let p = (31.5, 17.25);
+                let (a, b) = (
+                    result.to_stored(p),
+                    tool.to_stored((p.0 + f64::from(w.x), p.1 + f64::from(w.y))),
+                );
+                assert!((a.0 - b.0).abs().max((a.1 - b.1).abs()) < 1e-9, "{reframe:?}");
+            }
+        }
+    }
+
+    /// On a picture held from another angle, the stored point under the
+    /// crop's center stays where it was, and what shows there maps onto
+    /// the canvas.
+    #[test]
+    fn a_canvas_lies_on_one_held_from_another_angle_around_the_crop() {
+        let crop = Rect { x: 170, y: 150, width: 100, height: 60 };
+        for reframe in oriented(Reframe { angle: 9.0, crop: Some(crop), ..Reframe::NONE }) {
+            let f = Framing::of(LARGE, reframe, Pane::Crop);
+            assert_eq!(f.offset_on(9.0), (0.0, 0.0));
+            let canvas = f.held().rect();
+            let size = f.size();
+            let all = (f64::from(size.width), f64::from(size.height));
+            let whole = Region::whole(canvas.width, canvas.height);
+            assert_eq!(f.visible_on(9.0, (-5.0, -5.0), (all.0 + 5.0, all.1)), Some(whole));
+            assert_eq!(f.visible_on(9.0, (-5.0, 0.0), (-1.0, 4.0)), None);
+            for held in [0.0, 4.0, -20.0] {
+                let (dx, dy) = f.offset_on(held);
+                let pivot = reframe.tilt(LARGE).to_stored((220.0, 180.0));
+                let old =
+                    Framing::of(LARGE, Reframe { angle: held, crop: None, ..reframe }, Pane::Crop);
+                let (at, was) = (f.to_shown(pivot), old.to_shown(pivot));
+                let off = (at.0 + dx - was.0).abs().max((at.1 + dy - was.1).abs());
+                assert!(off < 1e-9, "{reframe:?} from {held}");
+                let seen = f.visible_on(held, (dx, dy), (dx + all.0, dy + all.1)).unwrap();
+                assert!(seen.width >= whole.width - 1 && seen.height >= whole.height - 1);
+            }
+        }
+        let stored = Framing::of(LARGE, Reframe { angle: 9.0, ..Reframe::NONE }, Pane::Stored);
+        assert_eq!(stored.offset_on(0.0), (0.0, 0.0), "not straightened");
     }
 
     #[test]
     fn a_pointer_maps_back_to_its_stored_pixel() {
-        for pane in [Pane::Result, Pane::Uncropped, Pane::Retouch, Pane::Stored] {
+        for pane in EVERY {
             let f = Framing::of(PICTURE, TURNED, pane);
             let size = f.size();
             for y in 0..size.height {

@@ -9,7 +9,7 @@ use deptheos_app::engine::present::PixelRect;
 use deptheos_app::reframe::{Rect, Reframe, Size};
 use deptheos_app::view::Pane;
 use deptheos_app::view::framing::{Framing, Placement};
-use gpui::{Bounds, Context, Pixels, point, px, size};
+use gpui::{Bounds, Context, Pixels, Point, point, px};
 
 use super::{MapPicture, Shown, Viewer};
 
@@ -29,7 +29,8 @@ impl Viewer {
     /// The held pictures' pixels to stored ones.
     fn uncropped(&self) -> Option<Framing> {
         let f = self.framed.framing?;
-        Some(Framing::of(f.picture(), self.reframe, Pane::Stored))
+        let pane = if f.pane().straightened() { Pane::Crop } else { Pane::Stored };
+        Some(Framing::of(f.picture(), self.reframe, pane))
     }
 
     /// The render shown is `picture` stored pixels under `reframe`; the
@@ -73,12 +74,10 @@ impl Viewer {
     pub(super) fn frame(&mut self, shown: (u32, u32)) -> (u32, u32) {
         let pane = self.state.pane();
         let framing = self.picture.map(|p| Framing::of(p, self.reframe, pane)).filter(|f| {
-            let s = Framing::of(f.picture(), self.reframe, Pane::Stored).size();
+            let s = f.held().size();
             (s.width, s.height) == shown
         });
-        let window = framing
-            .filter(|f| f.pane() == Pane::Result)
-            .and_then(|f| Framing::of(f.picture(), self.reframe, Pane::Uncropped).crop_mark());
+        let window = framing.filter(|f| f.pane() == Pane::Result).and_then(|f| f.window());
         let to = window.map_or(shown, |w| (w.width, w.height));
         let from = self.framed;
         self.framed = Framed { shown, framing, window };
@@ -106,22 +105,14 @@ impl Viewer {
         to
     }
 
-    /// The crop marked over a pane whose whole picture lies at `rect`.
-    pub(super) fn crop_mark(&self, rect: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    /// The corners of the crop marked over a pane whose whole picture lies
+    /// at `rect`.
+    pub(super) fn crop_mark(&self, rect: Bounds<Pixels>) -> Option<[Point<Pixels>; 4]> {
         let mark = self.framed.framing?.crop_mark()?;
-        Some(self.shown_rect(rect, mark))
-    }
-
-    /// Shown rect `r` on screen, the whole picture lying at `rect`.
-    pub(super) fn shown_rect(&self, rect: Bounds<Pixels>, r: Rect) -> Bounds<Pixels> {
         let per = self.per_pixel(rect);
-        Bounds {
-            origin: point(
-                rect.origin.x + px(r.x as f32 * per),
-                rect.origin.y + px(r.y as f32 * per),
-            ),
-            size: size(px(r.width as f32 * per), px(r.height as f32 * per)),
-        }
+        Some(mark.map(|(x, y)| {
+            point(rect.origin.x + px(x as f32 * per), rect.origin.y + px(y as f32 * per))
+        }))
     }
 
     /// Logical pixels per shown pixel of a whole picture at `rect`.

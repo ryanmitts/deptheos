@@ -122,20 +122,20 @@ extension AppModel {
     /// `picture`, a turned and flipped picture of the result shown,
     /// showing only its crop where the pane is the result.
     func windowed(_ picture: PanePicture) -> PanePicture {
-        guard resultPane == .result, let window = cropMark(fitting: picture.size) else { return picture }
+        guard resultPane == .result, let window = cropWindow(fitting: picture.size) else { return picture }
         return picture.windowed(window)
     }
 
-    /// The crop over the uncropped picture as shown, in its pixels, if
-    /// there is one and the picture is that size (one drawn under another
-    /// turn shows whole until the next lands).
-    func cropMark(fitting size: CGSize) -> CGRect? {
-        guard let result, let reframe = shownReframe, reframe.crop != nil else { return nil }
+    /// The crop on the held picture, in its pixels, if there is one and the
+    /// picture is that size (one drawn under another turn shows whole until
+    /// the next lands).
+    private func cropWindow(fitting size: CGSize) -> CGRect? {
+        guard let result, let reframe = shownReframe else { return nil }
         let stored = result.stack.storedSize
-        let framing = PaneFraming(width: stored.width, height: stored.height, reframe: reframe, pane: .uncropped)
-        let shown = framing.size()
-        guard CGFloat(shown.x) == size.width, CGFloat(shown.y) == size.height, let mark = framing.cropMark()
+        let framing = PaneFraming(width: stored.width, height: stored.height, reframe: reframe, pane: .result)
+        let held = framing.held()
+        guard CGFloat(held.x) == size.width, CGFloat(held.y) == size.height, let window = framing.window()
         else { return nil }
-        return CGRect(x: Int(mark.x), y: Int(mark.y), width: Int(mark.width), height: Int(mark.height))
+        return CGRect(x: Int(window.x), y: Int(window.y), width: Int(window.width), height: Int(window.height))
     }
 }

@@ -55,8 +55,9 @@ pub(super) struct Frame {
     preview: Option<Preview>,
     /// Adjust's flat picture or marks: its pane, where it lies, its image.
     flat: Option<(Bounds<Pixels>, Bounds<Pixels>, Arc<RenderImage>)>,
-    /// The crop marked over each pane that marks it: the pane, the crop.
-    marks: Vec<(Bounds<Pixels>, Bounds<Pixels>)>,
+    /// The crop marked over each pane that marks it: the pane, the crop's
+    /// corners in order around it.
+    marks: Vec<(Bounds<Pixels>, [Point<Pixels>; 4])>,
     /// The crop tool's crop, its handles and guide drawn: the pane, the
     /// crop, the guide.
     handles: Option<(Bounds<Pixels>, Bounds<Pixels>, Guide)>,
@@ -139,7 +140,10 @@ impl Viewer {
                 point(rect.origin.x + px(x as f32 * per), rect.origin.y + px(y as f32 * per))
             };
             let mark = Bounds::from_corners(at(area.left, area.top), at(area.right, area.bottom));
-            frame.marks = vec![(clip, mark)];
+            frame.marks = vec![(
+                clip,
+                [mark.origin, mark.top_right(), mark.bottom_right(), mark.bottom_left()],
+            )];
             frame.handles = Some((clip, mark, crate::prefs::prefs(cx).crop.guide));
             match self.gesture {
                 Gesture::Crop { handle, .. } => frame.crop_dragging = resize_cursor(handle),
@@ -693,10 +697,38 @@ fn sides<'a, T>(swapped: bool, main: &'a mut T, other: &'a mut T) -> (&'a mut T,
     if swapped { (main, other) } else { (other, main) }
 }
 
-/// The crop over a pane: the picture outside it dimmed, its edge drawn.
-fn paint_crop_mark(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pixels>) {
+/// The rectangle `corners` go around, if its sides are upright.
+fn upright(corners: [Point<Pixels>; 4]) -> Option<Bounds<Pixels>> {
+    let [a, b, c, d] = corners;
+    let near = |p: Pixels, q: Pixels| f32::from(p - q).abs() < 0.01;
+    let wide = near(a.y, b.y) && near(b.x, c.x) && near(c.y, d.y) && near(d.x, a.x);
+    let tall = near(a.x, b.x) && near(b.y, c.y) && near(c.x, d.x) && near(d.y, a.y);
+    (wide || tall).then(|| Bounds::from_corners(a.min(&c), a.max(&c)))
+}
+
+/// The crop over a pane: the picture outside `corners` dimmed, its edge
+/// drawn.
+fn paint_crop_mark(window: &mut Window, clip: Bounds<Pixels>, corners: [Point<Pixels>; 4]) {
     let shade: Hsla = gpui::opaque_grey(0.0, 0.55);
     let edge: Hsla = gpui::opaque_grey(1.0, 0.85);
+    let Some(mark) = upright(corners) else {
+        // Filled between the two: a path's inner outline is a hole.
+        let mut outside = PathBuilder::fill();
+        let pane = [clip.origin, clip.top_right(), clip.bottom_right(), clip.bottom_left()];
+        outside.add_polygon(&pane, true);
+        outside.add_polygon(&corners, true);
+        let mut outline = PathBuilder::stroke(px(1.0));
+        outline.add_polygon(&corners, true);
+        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+            for (path, color) in [(outside, shade), (outline, edge)] {
+                match path.build() {
+                    Ok(path) => window.paint_path(path, color),
+                    Err(e) => tracing::warn!("the crop's mark wasn't painted: {e}"),
+                }
+            }
+        });
+        return;
+    };
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         let (l, t, r, b) = (mark.origin.x, mark.origin.y, mark.right(), mark.bottom());
         let (cl, ct, cr, cb) = (clip.origin.x, clip.origin.y, clip.right(), clip.bottom());

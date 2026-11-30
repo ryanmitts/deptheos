@@ -76,7 +76,8 @@ pub enum Flip {
     Horizontal,
 }
 
-/// A rectangle of the stored picture, in its pixels.
+/// A rectangle of the canvas the stored picture is turned on (at angle 0
+/// the stored picture), in its pixels.
 #[uniffi::remote(Record)]
 pub struct Rect {
     pub x: u32,
@@ -100,6 +101,7 @@ pub struct Reframe {
 #[uniffi::remote(Enum)]
 pub enum Pane {
     Result,
+    Crop,
     Uncropped,
     Retouch,
     Stored,
@@ -826,9 +828,9 @@ impl From<Placement> for PicturePlacement {
 }
 
 /// How a pane shows a render's stored picture under its reframe
-/// (`deptheos_app::view::Framing`): the result reframed, every other view
-/// turned and flipped but uncropped, the crop marked where it applies.
-/// Pointers map back to stored pixels through it.
+/// (`deptheos_app::view::Framing`): the result reframed, the crop tool its
+/// whole canvas, every other view turned and flipped alone, the crop
+/// marked where it applies. Pointers map back to stored pixels through it.
 #[derive(uniffi::Object)]
 pub struct PaneFraming {
     framing: Framing,
@@ -843,9 +845,36 @@ impl PaneFraming {
         Arc::new(Self { framing: Framing::of(Size { width, height }, reframe, pane) })
     }
 
-    /// What the hand-off applies: the crop only for the result.
-    pub fn drawn(&self) -> Reframe {
-        self.framing.drawn()
+    /// The size of the picture handed over that the pane draws from: the
+    /// canvas's for the result and the crop tool.
+    pub fn held(&self) -> PicturePixel {
+        let Size { width, height } = self.framing.held().size();
+        PicturePixel { x: width, y: height }
+    }
+
+    /// The crop in the result's and the crop tool's held picture, in its
+    /// pixels; `None` when it is all of it.
+    pub fn window(&self) -> Option<Rect> {
+        self.framing.window()
+    }
+
+    /// Where this canvas's top left lies on a picture held from when the
+    /// angle was `angle`, the crop's center in the same place.
+    pub fn offset_on(&self, angle: f64) -> PicturePoint {
+        let (x, y) = self.framing.offset_on(angle);
+        PicturePoint { x, y }
+    }
+
+    /// What [`crate::AdjustSession::view`] is told of the part from `from`
+    /// to `to` of a picture held from when the angle was `angle`; `None`
+    /// when it shows none of the canvas.
+    pub fn visible_on(
+        &self,
+        angle: f64,
+        from: PicturePoint,
+        to: PicturePoint,
+    ) -> Option<PictureRegion> {
+        self.framing.visible_on(angle, (from.x, from.y), (to.x, to.y)).map(Into::into)
     }
 
     /// The size shown.
@@ -872,9 +901,11 @@ impl PaneFraming {
         Some(PicturePixel { x, y })
     }
 
-    /// The crop marked, in shown pixels; `None` where it isn't marked.
-    pub fn crop_mark(&self) -> Option<Rect> {
-        self.framing.crop_mark()
+    /// The marked crop's four corners, in shown pixels and in order around
+    /// it; `None` where it isn't marked.
+    pub fn crop_mark(&self) -> Option<Vec<PicturePoint>> {
+        let mark = self.framing.crop_mark()?;
+        Some(mark.map(|(x, y)| PicturePoint { x, y }).to_vec())
     }
 
     /// The frame sharpest under shown point `p` of `result` (Sharpest

@@ -179,6 +179,7 @@ enum PaintCanvas::Failed { message: String }
 enum PaintCanvas::Opening
 enum PaintCanvas::Ready
 enum Pane
+enum Pane::Crop
 enum Pane::Result
 enum Pane::Retouch
 enum Pane::Stored
@@ -461,7 +462,9 @@ method CropFrame.area() -> CropArea
 method CropFrame.drag(from: CropArea, handle: CropHandle, dx: f64, dy: f64, aspect: CropAspect) -> CropArea
 method CropFrame.handle_at(area: CropArea, x: f64, y: f64, reach: f64) -> Option<CropHandle>
 method CropFrame.reframed(area: CropArea) -> Reframe
+method CropFrame.rotated(from: PicturePoint, to: PicturePoint) -> Option<Reframe>
 method CropFrame.shaped(area: CropArea, aspect: CropAspect) -> CropArea
+method CropFrame.straightened(angle: f64) -> Option<Reframe>
 method Engine.adjust_session(observer: Arc<AdjustObserver>, display_side: u32) -> Arc<AdjustSession>
 method Engine.batch_ended() async -> Vec<FailureInfo> throws EngineError
 method Engine.bookmarked_count() -> u32
@@ -544,14 +547,17 @@ method PaintSession.tiles(request: Arc<Request>, asked: Vec<TileAsk>) async -> V
 method PaintSession.undo()
 method PaintSession.use_brush()
 method PaintSession.use_frames()
-method PaneFraming.crop_mark() -> Option<Rect>
-method PaneFraming.drawn() -> Reframe
+method PaneFraming.crop_mark() -> Option<Vec<PicturePoint>>
 method PaneFraming.frame_at(result: Arc<StackResult>, p: PicturePoint) -> Option<PathBuf>
+method PaneFraming.held() -> PicturePixel
 method PaneFraming.keeping(placement: PicturePlacement, to: Arc<PaneFraming>, screen: PicturePoint) -> PicturePlacement
+method PaneFraming.offset_on(angle: f64) -> PicturePoint
 method PaneFraming.size() -> PicturePixel
 method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
 method PaneFraming.to_shown(p: PicturePoint) -> PicturePoint
 method PaneFraming.to_stored(p: PicturePoint) -> PicturePoint
+method PaneFraming.visible_on(angle: f64, from: PicturePoint, to: PicturePoint) -> Option<PictureRegion>
+method PaneFraming.window() -> Option<Rect>
 method Picture.levels() -> Vec<PictureLevel>
 method Picture.size() -> PictureSize
 method Picture.tiles(request: Arc<Request>, asked: Vec<TileAsk>) async -> Vec<TileFetched> throws EngineError

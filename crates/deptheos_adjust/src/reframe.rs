@@ -85,8 +85,9 @@ impl Tilt {
         Self { picture, angle, sin, cos }
     }
 
-    /// The sides of the box around a `w`×`h` rectangle turned.
-    fn extent(&self, w: f64, h: f64) -> (f64, f64) {
+    /// The sides of the box around a `w`×`h` rectangle turned: the same
+    /// turned either way, so also of a canvas rectangle on the picture.
+    pub fn extent(&self, w: f64, h: f64) -> (f64, f64) {
         let (s, c) = (self.sin.abs(), self.cos);
         (w * c + h * s, w * s + h * c)
     }
@@ -280,36 +281,31 @@ impl Reframe {
         }
     }
 
-    /// The size drawn from a `picture`-sized stored picture.
-    pub fn output_size(&self, picture: Size) -> Result<Size, OutsidePicture> {
-        let w = self.window(picture)?;
-        Ok(match self.turn {
-            Turn::None | Turn::Half => Size { width: w.width, height: w.height },
-            Turn::Quarter | Turn::ThreeQuarters => Size { width: w.height, height: w.width },
-        })
+    /// The window of a `picture`-sized stored picture as drawn.
+    pub fn drawn(&self, picture: Size) -> Result<Drawn, OutsidePicture> {
+        Ok(self.drawn_rect(picture, self.window(picture)?))
     }
 
-    /// The stored point under output point `(x, y)`, both continuous (a
-    /// pixel's center is at its index plus a half).
-    pub fn to_stored(
-        &self,
-        picture: Size,
-        (x, y): (f64, f64),
-    ) -> Result<(f64, f64), OutsidePicture> {
-        let w = self.window(picture)?;
-        let (cw, ch) = (f64::from(w.width), f64::from(w.height));
-        // Undo the turn, into the flipped window.
-        let (fx, fy) = match self.turn {
-            Turn::None => (x, y),
-            Turn::Quarter => (y, ch - x),
-            Turn::Half => (cw - x, ch - y),
-            Turn::ThreeQuarters => (cw - y, x),
-        };
-        let wx = match self.flip {
-            Flip::None => fx,
-            Flip::Horizontal => cw - fx,
-        };
-        Ok(self.tilt(picture).to_stored((wx + f64::from(w.x), fy + f64::from(w.y))))
+    /// The whole canvas of a `picture`-sized stored picture as drawn, its
+    /// corners empty at an angle.
+    pub fn drawn_canvas(&self, picture: Size) -> Drawn {
+        let Size { width, height } = self.tilt(picture).canvas();
+        self.drawn_rect(picture, Rect { x: 0, y: 0, width, height })
+    }
+
+    fn drawn_rect(&self, picture: Size, rect: Rect) -> Drawn {
+        Drawn { tilt: self.tilt(picture), rect, flip: self.flip, turn: self.turn }
+    }
+
+    /// The size drawn from a `picture`-sized stored picture.
+    pub fn output_size(&self, picture: Size) -> Result<Size, OutsidePicture> {
+        Ok(self.drawn(picture)?.size())
+    }
+
+    /// The stored point under output point `p`, both continuous (a pixel's
+    /// center is at its index plus a half).
+    pub fn to_stored(&self, picture: Size, p: (f64, f64)) -> Result<(f64, f64), OutsidePicture> {
+        Ok(self.drawn(picture)?.to_stored(p))
     }
 
     /// The output point over point `stored`: the inverse of
@@ -319,20 +315,7 @@ impl Reframe {
         picture: Size,
         stored: (f64, f64),
     ) -> Result<(f64, f64), OutsidePicture> {
-        let w = self.window(picture)?;
-        let (x, y) = self.tilt(picture).to_canvas(stored);
-        let (cw, ch) = (f64::from(w.width), f64::from(w.height));
-        let (wx, wy) = (x - f64::from(w.x), y - f64::from(w.y));
-        let fx = match self.flip {
-            Flip::None => wx,
-            Flip::Horizontal => cw - wx,
-        };
-        Ok(match self.turn {
-            Turn::None => (fx, wy),
-            Turn::Quarter => (ch - wy, fx),
-            Turn::Half => (cw - fx, ch - wy),
-            Turn::ThreeQuarters => (wy, cw - fx),
-        })
+        Ok(self.drawn(picture)?.to_drawn(stored))
     }
 
     /// The whole-pixel copy that draws a `picture`-sized stored picture;
@@ -362,6 +345,78 @@ impl Reframe {
             (Flip::Horizontal, Turn::Quarter) => 7,
             (Flip::None, Turn::ThreeQuarters) => 8,
         }
+    }
+}
+
+/// A rectangle of the canvas as drawn: flipped, then turned. Points are
+/// continuous, a pixel's center at its index plus a half.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawn {
+    tilt: Tilt,
+    rect: Rect,
+    flip: Flip,
+    turn: Turn,
+}
+
+impl Drawn {
+    /// The rectangle of the canvas.
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// The size drawn.
+    pub fn size(&self) -> Size {
+        let Rect { width, height, .. } = self.rect;
+        match self.turn {
+            Turn::None | Turn::Half => Size { width, height },
+            Turn::Quarter | Turn::ThreeQuarters => Size { width: height, height: width },
+        }
+    }
+
+    /// The canvas point under drawn point `(x, y)`.
+    pub fn to_canvas(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let w = self.rect;
+        let (cw, ch) = (f64::from(w.width), f64::from(w.height));
+        // Undo the turn, into the flipped window.
+        let (fx, fy) = match self.turn {
+            Turn::None => (x, y),
+            Turn::Quarter => (y, ch - x),
+            Turn::Half => (cw - x, ch - y),
+            Turn::ThreeQuarters => (cw - y, x),
+        };
+        let wx = match self.flip {
+            Flip::None => fx,
+            Flip::Horizontal => cw - fx,
+        };
+        (wx + f64::from(w.x), fy + f64::from(w.y))
+    }
+
+    /// The drawn point over canvas point `(x, y)`: the inverse of
+    /// [`Self::to_canvas`].
+    pub fn of_canvas(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let w = self.rect;
+        let (cw, ch) = (f64::from(w.width), f64::from(w.height));
+        let (wx, wy) = (x - f64::from(w.x), y - f64::from(w.y));
+        let fx = match self.flip {
+            Flip::None => wx,
+            Flip::Horizontal => cw - wx,
+        };
+        match self.turn {
+            Turn::None => (fx, wy),
+            Turn::Quarter => (ch - wy, fx),
+            Turn::Half => (cw - fx, ch - wy),
+            Turn::ThreeQuarters => (wy, cw - fx),
+        }
+    }
+
+    /// The stored point under drawn point `p`.
+    pub fn to_stored(&self, p: (f64, f64)) -> (f64, f64) {
+        self.tilt.to_stored(self.to_canvas(p))
+    }
+
+    /// The drawn point over point `stored`.
+    pub fn to_drawn(&self, stored: (f64, f64)) -> (f64, f64) {
+        self.of_canvas(self.tilt.to_canvas(stored))
     }
 }
 

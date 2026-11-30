@@ -9,6 +9,8 @@ use deptheos_app::adjust::crop::{self, Area, Guide};
 use deptheos_render::Reframe;
 use deptheos_render::reframe::Size;
 
+use crate::PicturePoint;
+
 /// The crop's shape (`deptheos_app::adjust::crop::Aspect`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum CropAspect {
@@ -122,7 +124,7 @@ impl From<CropHandle> for crop::Handle {
     }
 }
 
-/// A rectangle on the uncropped picture as shown, in its pixels.
+/// A rectangle on the canvas as shown, in its pixels.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct CropArea {
     pub left: f64,
@@ -143,8 +145,8 @@ impl From<CropArea> for Area {
     }
 }
 
-/// The crop tool's picture: a stored picture under a reframe's turn and
-/// flip, uncropped (`deptheos_app::adjust::crop::CropFrame`).
+/// The crop tool's picture: the canvas of a stored picture under a
+/// reframe, turned and flipped, uncropped (`deptheos_app::adjust::crop::CropFrame`).
 #[derive(uniffi::Object)]
 pub struct CropFrame {
     frame: crop::CropFrame,
@@ -183,6 +185,18 @@ impl CropFrame {
     /// The largest of `aspect`'s shape inside `area`, centered.
     pub fn shaped(&self, area: CropArea, aspect: CropAspect) -> CropArea {
         self.frame.shaped(area.into(), aspect.into()).into()
+    }
+
+    /// The frame's reframe, as a change of angle began, at `angle` degrees
+    /// as shown, its crop kept on the picture; `None` when none fits.
+    pub fn straightened(&self, angle: f64) -> Option<Reframe> {
+        self.frame.straightened(angle)
+    }
+
+    /// [`Self::straightened`] by a drag outside the crop, around its
+    /// center, between two shown points of the frame as it began.
+    pub fn rotated(&self, from: PicturePoint, to: PicturePoint) -> Option<Reframe> {
+        self.frame.rotated((from.x, from.y), (to.x, to.y))
     }
 
     /// The reframe that keeps `area`.

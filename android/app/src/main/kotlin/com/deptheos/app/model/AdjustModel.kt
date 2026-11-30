@@ -49,8 +49,16 @@ import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
 
-/** A drag's picture over the settled one, and the shown pixels it covers (turned and flipped, uncropped). */
-data class AdjustOverlay(val bitmap: Bitmap, val covers: IntRect)
+/** A picture over the settled one, and the shown pixels it covers (turned and flipped, uncropped). */
+data class AdjustOverlay(val shows: Shows, val bitmap: Bitmap, val covers: IntRect) {
+    enum class Shows {
+        /** A drag's preview, or the view on screen as it settles. */
+        PREVIEW,
+
+        /** The clipping overlay's marks, clear but where the picture clips. */
+        MARKS,
+    }
+}
 
 /** Before, asked under a turn and flip. */
 data class BeforeAsked(override val ticket: Ticket, val turn: Turn, val flip: Flip) : LoadRequest
@@ -70,7 +78,9 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  * Before is a `Latest`:
  *
  *     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
- *     overlay: none ──a tick, or the view on screen──▶ shown ──settled, away or a critical shed──▶ none
+ *     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
+ *              none ◀──the clipping overlay off or on──▶ marks
+ *              any ──away or a critical shed──▶ none
  *     eyedropping: off ──the eyedropper──▶ on ──a pick, the eyedropper again, Crop──▶ off
  *     notice: none ──the session's notice──▶ shown ──its time up──▶ none
  */
@@ -155,6 +165,13 @@ class AdjustModel(private val app: AppModel) {
     val value: AdjustValue? get() = open?.status?.value
     val before: PanePicture? get() = open?.before?.shown?.picture
 
+    /** The clipping overlay is on. */
+    val clippingShown: Boolean get() = status?.clippingShown == true
+
+    /** What is drawn over the settled picture: a preview while the view shows one, else the clipping overlay's marks. */
+    fun overlay(previewing: Boolean): AdjustOverlay? =
+        open?.overlay?.takeIf { (it.shows == AdjustOverlay.Shows.PREVIEW) == previewing }
+
     /** `change` to what is open, letting go of the overlay and Before it no longer holds. */
     private fun whileOpen(change: (AdjustOpen) -> AdjustOpen) {
         val was = open ?: return
@@ -200,25 +217,28 @@ class AdjustModel(private val app: AppModel) {
         when (report) {
             AdjustReport.State -> refresh()
             is AdjustReport.Preview -> {
-                val asked = open?.number ?: return report.preview.destroy()
-                val copied = try {
-                    previews.copy(report.preview)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    stateLog.error { "adjust: a preview couldn't be read: ${e.message}" }
-                    null
-                }
-                val bitmap = copied ?: return
-                // Still the open it was read for, and still in front.
-                if (open?.number != asked || session?.status()?.phase is AdjustPhase.Away) return previews.retire(bitmap)
-                whileOpen { it.copy(overlay = AdjustOverlay(bitmap, report.covers), histogram = report.histogram) }
+                val overlay = read(report.preview, AdjustOverlay.Shows.PREVIEW) ?: return
+                whileOpen { it.copy(overlay = overlay, histogram = report.histogram) }
                 app.viewer.on(ViewEvent.Previewed)
             }
+            is AdjustReport.Marked -> {
+                val marks = report.marks?.let { read(it, AdjustOverlay.Shows.MARKS) ?: return }
+                // A preview over the settled picture stays.
+                if (open?.overlay?.shows == AdjustOverlay.Shows.PREVIEW) {
+                    marks?.let { previews.retire(it.bitmap) }
+                    return
+                }
+                whileOpen { it.copy(overlay = marks) }
+            }
             is AdjustReport.Settled -> {
-                if (open?.render != report.render) return report.picture.destroy()
+                val asked = open?.number
+                val marks = report.marks?.let { read(it, AdjustOverlay.Shows.MARKS) }
+                if (open?.render != report.render || open?.number != asked) {
+                    marks?.let { previews.retire(it.bitmap) }
+                    return report.picture.destroy()
+                }
                 val pane = PanePicture.of(Pictured(report.picture, report.image))
-                whileOpen { it.copy(histogram = report.histogram, overlay = null) }
+                whileOpen { it.copy(histogram = report.histogram, overlay = marks) }
                 if (pane != null) app.adjustSettled(report.render, pane)
                 app.viewer.on(ViewEvent.Settled)
             }
@@ -230,6 +250,31 @@ class AdjustModel(private val app: AppModel) {
             }
             is AdjustReport.Notice -> notice = report.message
         }
+    }
+
+    /** `preview` as a bitmap, let go of; `null` if it can't be read, or once Adjust left or went away meanwhile. */
+    private suspend fun read(preview: AdjustPreview, shows: AdjustOverlay.Shows): AdjustOverlay? {
+        val asked = open?.number
+        if (asked == null) {
+            preview.destroy()
+            return null
+        }
+        val c = preview.covers()
+        val covers = IntRect(c.x.toInt(), c.y.toInt(), (c.x + c.width).toInt(), (c.y + c.height).toInt())
+        val bitmap = try {
+            previews.copy(preview, clear = shows == AdjustOverlay.Shows.MARKS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            stateLog.error { "adjust: a preview couldn't be read: ${e.message}" }
+            null
+        } ?: return null
+        // Still the open it was read for, and still in front.
+        if (open?.number != asked || session?.status()?.phase is AdjustPhase.Away) {
+            previews.retire(bitmap)
+            return null
+        }
+        return AdjustOverlay(shows, bitmap, covers)
     }
 
     /** The session's status, Before drawn again on a turn or flip. */
@@ -294,6 +339,9 @@ class AdjustModel(private val app: AppModel) {
     fun resetAll() = session?.resetAll()
     fun paste(copied: AdjustValue) = session?.paste(copied)
     fun retry() = session?.retry()
+
+    /** The clipping overlay on or off. */
+    fun toggleClipping() = session?.toggleClipping()
 
     /** White balance from the stored pixel under `x`, `y` (fractions of the uncropped picture as shown, `size`). */
     fun eyedrop(x: Float, y: Float, size: IntSize): Boolean {
@@ -377,7 +425,7 @@ class AdjustModel(private val app: AppModel) {
 
     // ------------------------------------------------------------ away and back
 
-    /** To the background: a drag ends and keeps its write; the GPU copies and the preview go until `back`. */
+    /** To the background: a drag ends and keeps its write; the GPU copies and what is over the photo go until `back`. */
     fun away() {
         session?.away()
         whileOpen { it.copy(overlay = null) }
@@ -424,9 +472,15 @@ class AdjustModel(private val app: AppModel) {
 private sealed interface AdjustReport {
     /** Only that it changed: the model reads the status then. */
     data object State : AdjustReport
-    class Preview(val preview: AdjustPreview, val covers: IntRect, val histogram: AdjustHistogram) : AdjustReport
-    class Settled(val render: String, val image: DisplayImage, val picture: Picture, val histogram: AdjustHistogram) :
-        AdjustReport
+    class Preview(val preview: AdjustPreview, val histogram: AdjustHistogram) : AdjustReport
+    class Settled(
+        val render: String,
+        val image: DisplayImage,
+        val picture: Picture,
+        val histogram: AdjustHistogram,
+        val marks: AdjustPreview?,
+    ) : AdjustReport
+    class Marked(val marks: AdjustPreview?) : AdjustReport
     class Counted(val render: String, val histogram: AdjustHistogram) : AdjustReport
     class Closed(val render: String, val redraw: Boolean) : AdjustReport
     class Rewritten(val render: String) : AdjustReport
@@ -435,8 +489,9 @@ private sealed interface AdjustReport {
 
 /**
  * The session's updates, on the engine's threads, queued in order for the
- * main thread. A preview queued behind another still waiting replaces it,
- * which is let go of, so a slow screen doesn't hold buffers back.
+ * main thread. A preview queued behind another still waiting, or marks
+ * behind marks, replace it, which is let go of, so a slow screen doesn't
+ * hold buffers back.
  */
 private class AdjustReports : AdjustObserver {
     private val queue = ArrayDeque<AdjustReport>()
@@ -451,6 +506,9 @@ private class AdjustReports : AdjustObserver {
             if (report is AdjustReport.Preview && last is AdjustReport.Preview) {
                 queue.pollLast()
                 last.preview.destroy()
+            } else if (report is AdjustReport.Marked && last is AdjustReport.Marked) {
+                queue.pollLast()
+                last.marks?.destroy()
             }
             queue.addLast(report)
         }
@@ -459,18 +517,19 @@ private class AdjustReports : AdjustObserver {
 
     override fun stateChanged() = send(AdjustReport.State)
 
-    override fun previewed(preview: AdjustPreview, histogram: AdjustHistogram) = overlay(preview, histogram)
+    override fun previewed(preview: AdjustPreview, histogram: AdjustHistogram) = send(AdjustReport.Preview(preview, histogram))
 
-    override fun onScreen(preview: AdjustPreview, histogram: AdjustHistogram) = overlay(preview, histogram)
+    override fun onScreen(preview: AdjustPreview, histogram: AdjustHistogram) = send(AdjustReport.Preview(preview, histogram))
 
-    private fun overlay(preview: AdjustPreview, histogram: AdjustHistogram) {
-        val c = preview.covers()
-        val covers = IntRect(c.x.toInt(), c.y.toInt(), (c.x + c.width).toInt(), (c.y + c.height).toInt())
-        send(AdjustReport.Preview(preview, covers, histogram))
-    }
+    override fun settled(
+        renderId: String,
+        image: DisplayImage,
+        picture: Picture,
+        histogram: AdjustHistogram,
+        marks: AdjustPreview?,
+    ) = send(AdjustReport.Settled(renderId, image, picture, histogram, marks))
 
-    override fun settled(renderId: String, image: DisplayImage, picture: Picture, histogram: AdjustHistogram) =
-        send(AdjustReport.Settled(renderId, image, picture, histogram))
+    override fun marked(marks: AdjustPreview?) = send(AdjustReport.Marked(marks))
 
     override fun counted(renderId: String, histogram: AdjustHistogram) = send(AdjustReport.Counted(renderId, histogram))
 

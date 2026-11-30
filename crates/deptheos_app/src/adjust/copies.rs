@@ -9,8 +9,8 @@ use deptheos_core::io;
 use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::dng_render::{
-    Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, PlanesKey, PreparedRender,
-    REDUCED_FORMAT, Region, Source, TILE, reduced_size,
+    ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, PlanesKey,
+    PreparedRender, REDUCED_FORMAT, Region, Source, TILE, reduced_size,
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
@@ -18,6 +18,7 @@ use deptheos_render::reframe::{Rect, Size};
 use image::RgbImage;
 
 use super::histogram::{Histogram, SMALL_LONG, scaled_window};
+use super::marks::{self, ClipView};
 use super::preview::{Draft, FlatPicture, FlatSlot, Shown, Tier, fit_size, read_flat};
 use crate::engine::Engine;
 use crate::engine::generation::Generation;
@@ -140,17 +141,111 @@ impl GpuCopies {
         draft: Draft,
         slot: &FlatSlot,
     ) -> Result<FlatPicture> {
-        let ctx = engine.gpu();
-        let frame = self.frame();
-        let picture = match Tier::of(shown.zoom) {
-            Tier::Fit => self.draw_fit(engine, constants, shown.zoom, draft, slot),
-            Tier::Region => {
-                let region = within(shown.visible, frame);
-                self.draw_region(engine, constants, region, draft, slot)
-            }
-        };
-        ctx.check().map_err(deptheos_core::CoreError::from)?;
+        let (output, size, covers) = self.draw_shown(engine, constants, shown, draft);
+        let picture = read_flat(engine.gpu(), &output, size, covers, constants.output(), slot);
+        engine.gpu().check().map_err(deptheos_core::CoreError::from)?;
         picture
+    }
+
+    /// [`Self::draw_preview`] with clipping shown as `clips` says, found in
+    /// a draw through `counted`, the sRGB constants the histogram counts:
+    /// the same draw when they are `constants`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_clipped(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        counted: &Constants,
+        shown: Shown,
+        draft: Draft,
+        clips: ClipView,
+        slot: &FlatSlot,
+    ) -> Result<FlatPicture> {
+        let (ctx, space) = (engine.gpu(), constants.output());
+        let find = |texture: &wgpu::Texture, [w, h]: [u32; 2], test| {
+            let found = engine.color().clip_bits(ctx, texture, Region::whole(w, h), test);
+            found.map_err(|e| Error::Core(e.into()))
+        };
+        match clips {
+            ClipView::Off => self.draw_preview(engine, constants, shown, draft, slot),
+            ClipView::Only { end, .. } => {
+                let (output, size, covers) = self.draw_shown(engine, counted, shown, draft);
+                let bits = find(&output, size, end.test())?;
+                Ok(marks::only(end, &bits, covers, space, slot))
+            }
+            ClipView::Overlay => {
+                let (mut output, size, covers) = self.draw_shown(engine, constants, shown, draft);
+                let mut picture = read_flat(ctx, &output, size, covers, space, slot)?;
+                if counted != constants {
+                    // The first goes back to the pool for the second.
+                    drop(output);
+                    output = self.draw_shown(engine, counted, shown, draft).0;
+                }
+                match find(&output, size, ClipTest::Either) {
+                    Ok(bits) => marks::paint(&bits, &mut picture),
+                    Err(e) => {
+                        slot.give_back(picture);
+                        return Err(e);
+                    }
+                }
+                Ok(picture)
+            }
+        }
+    }
+
+    /// The overlay's layer for `shown` over the settled picture, found in
+    /// the settled view's own draw through `counted`, in `space`: what
+    /// shows until [`Self::find_marks`] has looked at every pixel.
+    pub(crate) fn quick_layer(
+        &mut self,
+        engine: &Engine,
+        counted: &Constants,
+        shown: Shown,
+        space: OutputSpace,
+        slot: &FlatSlot,
+    ) -> Result<FlatPicture> {
+        let (output, size, covers) = self.draw_shown(engine, counted, shown, Draft::Settled);
+        let whole = Region::whole(size[0], size[1]);
+        let bits = engine.color().clip_bits(engine.gpu(), &output, whole, ClipTest::Either);
+        let bits = bits.map_err(|e| Error::Core(e.into()))?;
+        let at = match Tier::of(shown.zoom) {
+            Tier::Fit => size,
+            Tier::Region => marks::shrunk(size, shown.zoom),
+        };
+        Ok(marks::overlay(&bits, whole, at, covers, space, slot))
+    }
+
+    /// The clipped pixels of `full`, a full redraw of the picture through
+    /// the sRGB constants the histogram counts.
+    pub fn find_marks(engine: &Engine, full: &wgpu::Texture) -> Result<ClipBits> {
+        let whole = Region::whole(full.width(), full.height());
+        let bits = engine.color().clip_bits(engine.gpu(), full, whole, ClipTest::Either);
+        bits.map_err(|e| Error::Core(e.into()))
+    }
+
+    /// The draw of `shown` as its tier draws it, its size and the part of
+    /// the stored picture it covers.
+    fn draw_shown(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        shown: Shown,
+        draft: Draft,
+    ) -> (PooledTexture, [u32; 2], Region) {
+        let [w, h] = self.frame();
+        match Tier::of(shown.zoom) {
+            Tier::Fit => {
+                let reduced = [self.reduced.width(), self.reduced.height()];
+                let size = fit_size(w, h, shown.zoom, reduced);
+                let output = self.draw_fitted(engine, constants, size, draft, Fit::Shown);
+                (output, size, Region::whole(w, h))
+            }
+            Tier::Region => {
+                let region = within(shown.visible, [w, h]);
+                let output = self.region_texture(engine, constants, region, draft);
+                (output, [region.width, region.height], region)
+            }
+        }
     }
 
     /// The histogram of the picture through `constants` under `crop`
@@ -218,20 +313,6 @@ impl GpuCopies {
         Ok(RgbImage::from_raw(out.width, out.height, pixels).expect("rows of its size"))
     }
 
-    fn draw_fit(
-        &mut self,
-        engine: &Engine,
-        constants: &Constants,
-        zoom: f32,
-        draft: Draft,
-        slot: &FlatSlot,
-    ) -> Result<FlatPicture> {
-        let [w, h] = self.frame();
-        let size = fit_size(w, h, zoom, [self.reduced.width(), self.reduced.height()]);
-        let output = self.draw_fitted(engine, constants, size, draft, Fit::Shown);
-        read_flat(engine.gpu(), &output, size, Region::whole(w, h), constants.output(), slot)
-    }
-
     /// The whole picture through `constants` at `size`, from the reduced
     /// copy, without Texture and Sharpening, into `which` copies.
     fn draw_fitted(
@@ -272,19 +353,6 @@ impl GpuCopies {
             Fit::Shown => &mut self.fit,
             Fit::Small => &mut self.small,
         }
-    }
-
-    fn draw_region(
-        &mut self,
-        engine: &Engine,
-        constants: &Constants,
-        region: Region,
-        draft: Draft,
-        slot: &FlatSlot,
-    ) -> Result<FlatPicture> {
-        let output = self.region_texture(engine, constants, region, draft);
-        let size = [region.width, region.height];
-        read_flat(engine.gpu(), &output, size, region, constants.output(), slot)
     }
 
     /// `region` of the picture through `constants` at full size, every
@@ -460,7 +528,7 @@ fn color_output(engine: &Engine, width: u32, height: u32) -> PooledTexture {
 }
 
 /// `region` within a `frame`-sized picture, at least one pixel.
-fn within(region: Region, [w, h]: [u32; 2]) -> Region {
+pub(super) fn within(region: Region, [w, h]: [u32; 2]) -> Region {
     let x = region.x.min(w - 1);
     let y = region.y.min(h - 1);
     let width = region.width.clamp(1, w - x);
@@ -505,9 +573,13 @@ pub struct RenderMemory {
     pub strip: u64,
     /// The stack's pixels, RGB u16 (CPU).
     pub pixels: u64,
-    /// The two flat pictures of the preview's slot, the largest region's
-    /// (CPU).
+    /// The two flat pictures of the preview's slot, the largest region's,
+    /// which the overlay's layers are made in too (CPU).
     pub flat: u64,
+    /// The overlay's marks of the settled picture (CPU): found once a
+    /// redraw's strips are done and let go before the next, so never held
+    /// with a strip.
+    pub marks: u64,
     /// The frame map, u16 (CPU).
     pub frame_map: u64,
     /// The display's levels, 8-bit RGBA with its halves, two during a swap
@@ -546,6 +618,7 @@ impl RenderMemory {
             strip,
             pixels: 6 * n,
             flat: 2 * 4 * region.max(fitted),
+            marks: ClipBits::bytes(width, height),
             frame_map: 2 * n,
             display: 2 * (4 * n * 4 / 3),
             turning: 4 * n,
@@ -562,18 +635,18 @@ impl RenderMemory {
 
     /// What Adjust adds to the app's memory at its height, beyond the
     /// stack's pixels, frame map and display it already holds: the GPU's
-    /// share, a strip's values read back, the preview's flat pictures, the
+    /// share, a strip's values read back or the marks, the preview's flat pictures, the
     /// second display of a swap and the picture it is turned from. On iOS,
     /// where the GPU's memory is the app's, an open is refused unless this
     /// fits what is left.
     pub fn added(&self) -> u64 {
-        self.gpu() + self.strip / 2 + self.flat + self.display / 2 + self.turning
+        self.gpu() + (self.strip / 2).max(self.marks) + self.flat + self.display / 2 + self.turning
     }
 
     /// The CPU's share at the same moment.
     pub fn cpu(&self) -> u64 {
         self.planes
-            + self.strip / 2
+            + (self.strip / 2).max(self.marks)
             + self.pixels
             + self.flat
             + self.frame_map

@@ -371,10 +371,12 @@ impl AppView {
                 engine.set_camera_profile(prefs(cx).camera_profile);
             }),
             // A key released while another window had focus never arrives:
-            // space-pan and hold-for-source end with the focus.
+            // space-pan, hold-for-source and a slider's drag end with the
+            // focus.
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if !window.is_window_active() {
                     this.viewer.update(cx, |v, cx| v.release_keys(cx));
+                    this.adjust.update(cx, |a, _| a.end_drag());
                 }
             }),
             // Remembered for the next launch.
@@ -854,6 +856,8 @@ impl Render for AppView {
                     this.alt_tap(event, window, cx);
                     // Option (Alt) during a drag on the rail steps it.
                     this.rail_modifiers(event.modifiers.alt, window, cx);
+                    // During a drag of an Adjust slider, it shows what clips.
+                    this.with_adjust(cx, |a, _| a.set_alt(event.modifiers.alt));
                 },
             ))
             .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| this.alt_spoiled()))

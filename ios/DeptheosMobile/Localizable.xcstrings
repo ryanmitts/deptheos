@@ -1207,6 +1207,9 @@
     "Circuit Board" : {
       "comment" : "Item of the Try a Sample Stack menu: the sample stack of a circuit board. Its stack is named Circuit Board, untranslated, as a folder is."
     },
+    "Clipped" : {
+      "comment" : "VoiceOver value of a clipping light that is lit."
+    },
     "Close" : {
       "comment" : "VoiceOver label of the camera screen's close button."
     },
@@ -2015,8 +2018,14 @@
     "Hide Sliders" : {
       "comment" : "Adjust portrait drawer: collapses the sliders to show more of the photo."
     },
+    "Hides clipping on the photo" : {
+      "comment" : "VoiceOver hint on a clipping light while the clipping overlay is on."
+    },
     "Hides this notice" : {
       "comment" : "VoiceOver hint of the notice over the photo: a tap hides it."
+    },
+    "Highlight Clipping" : {
+      "comment" : "VoiceOver label of the histogram's right light, which turns the clipping overlay on or off."
     },
     "Highlights clipped" : {
       "comment" : "VoiceOver value of Adjust's histogram."
@@ -2257,6 +2266,9 @@
     },
     "not aligned" : {
       "comment" : "After the label of a frame compared with the result: it couldn't be lined up with the result.\nNew Batch: in the line of settings every stack uses ('Pyramid · S4 · not aligned'). Lowercase."
+    },
+    "Not clipped" : {
+      "comment" : "VoiceOver value of a clipping light that is off."
     },
     "Not connected" : {
       "comment" : "Under a frame's name in the list: the drive or server it is on isn't connected."
@@ -2641,6 +2653,9 @@
     "Settings" : {
       "comment" : "The Library's gear button, and the title of the sheet it opens: the app's options."
     },
+    "Shadow Clipping" : {
+      "comment" : "VoiceOver label of the histogram's left light, which turns the clipping overlay on or off."
+    },
     "Shadows and highlights clipped" : {
       "comment" : "VoiceOver value of Adjust's histogram."
     },
@@ -2694,6 +2709,9 @@
     },
     "Showing what it is compared with" : {
       "comment" : "VoiceOver value of Flip in Flicker: the frame or render is shown in place of the result."
+    },
+    "Shows clipping on the photo" : {
+      "comment" : "VoiceOver hint on a clipping light while the clipping overlay is off."
     },
     "Shows every stack" : {
       "comment" : "VoiceOver hint of the back button to the Library."

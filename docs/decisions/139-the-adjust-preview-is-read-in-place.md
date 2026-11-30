@@ -23,6 +23,7 @@ The copy alone is past the budget, and it grows with the screen.
 - **The app reads a preview's pixels where the engine holds them.** `AdjustPreview` gives their address and length (`pixels_address`, `byte_count`) and no copy of them. The buffer is the `FlatPicture`'s, moved into the preview as the session hands it over. Nothing writes it while the preview lives: it goes back to the session's `FlatSlot` only in the preview's drop.
 - **The image holds the preview.** `AdjustPreview.makeCGImage` makes a `CGDataProvider` over the pixels whose info is the preview, retained, and whose release lets go of it. CoreGraphics and Core Animation call the release only once nothing reads the pixels, so the buffer is never reused under an image on screen, and is given back as soon as the next tick's picture replaces it.
 - **A preview names its colors** (`ScreenSpace`: sRGB or Display P3), and its image is tagged from it.
+- **The clipping overlay's marks cross the same way** (ADR-177), but their alpha counts: iOS's image is premultiplied rather than opaque, and Android sets `hasAlpha` on the pooled bitmap for each copy.
 - **Everything else still crosses as bytes.** A settled picture is one per drag, and the viewer's base and tiles are made off the main thread (ADR-164), so their copies are off the drag's path.
 
 ### On Android, one copy into a reused bitmap

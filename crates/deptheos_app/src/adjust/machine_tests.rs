@@ -2,6 +2,7 @@
 //! matter in it, and the rule that a result counts only while current.
 
 use super::*;
+use crate::adjust::marks::Resting;
 use deptheos_render::Adjustments;
 
 fn key(n: u64) -> RenderId {
@@ -30,7 +31,7 @@ fn previews(actions: &[Action]) -> Vec<(RequestId, f64)> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::DrawPreview { id, value } => Some((*id, value.adjustments.exposure)),
+            Action::DrawPreview { id, value, .. } => Some((*id, value.adjustments.exposure)),
             _ => None,
         })
         .collect()
@@ -40,7 +41,7 @@ fn fulls(actions: &[Action]) -> Vec<(RequestId, f64)> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::DrawFull { id, value } => Some((*id, value.adjustments.exposure)),
+            Action::DrawFull { id, value, .. } => Some((*id, value.adjustments.exposure)),
             _ => None,
         })
         .collect()
@@ -600,4 +601,185 @@ fn a_full_picture_is_wanted_while_settled_on_or_left_on() {
     assert!(m.wants_full(last) && !m.is_settling(last), "leaving: no view on screen");
     m.on(Event::Open { key: key(2), value: RenderAdjustments::NONE });
     assert!(!m.wants_full(last), "another render opened");
+}
+
+fn marking(actions: &[Action]) -> Vec<RequestId> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::DrawMarks { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How the first preview drawn shows clipping.
+fn drawn_as(actions: &[Action]) -> Option<ClipView> {
+    actions.iter().find_map(|a| match a {
+        Action::DrawPreview { clips, .. } => Some(*clips),
+        _ => None,
+    })
+}
+
+/// Whether the first full picture drawn finds the overlay's marks.
+fn full_marks(actions: &[Action]) -> Option<bool> {
+    actions.iter().find_map(|a| match a {
+        Action::DrawFull { marks, .. } => Some(*marks),
+        _ => None,
+    })
+}
+
+fn clips(m: &Machine) -> ClipView {
+    m.status().unwrap().clips
+}
+
+/// [`ready`], its histogram in.
+fn idle(n: u64, value: RenderAdjustments) -> Machine {
+    let mut m = Machine::new();
+    let upload = uploads(&m.on(Event::Open { key: key(n), value }))[0];
+    let count = counts(&m.on(Event::ReducedReady(upload)))[0];
+    m.on(Event::Counted(count));
+    m
+}
+
+const ONLY_HIGHLIGHTS: ClipView = ClipView::Only { end: End::Highlights, then: Resting::Off };
+
+#[test]
+fn the_overlay_at_rest_finds_its_marks_and_takes_them_off() {
+    let mut m = idle(1, at(0.5));
+    let a = m.on(Event::ToggleClipping);
+    let [id] = marking(&a)[..] else { panic!("{a:?}") };
+    assert!(previews(&a).is_empty() && fulls(&a).is_empty() && writes(&a).is_empty(), "{a:?}");
+    assert_eq!(clips(&m), ClipView::Overlay);
+    assert!(m.is_marking(id));
+    // Off and on again: only the latest marks show.
+    assert!(m.on(Event::ToggleClipping).contains(&Action::ClearMarks));
+    assert!(!m.is_marking(id));
+    let [again] = marking(&m.on(Event::ToggleClipping))[..] else { panic!() };
+    assert!(shown(&m.on(Event::Marked(id))).is_empty(), "stale");
+    assert_eq!(shown(&m.on(Event::Marked(again))), [again]);
+    let a = m.on(Event::ToggleClipping);
+    assert!(a.contains(&Action::ClearMarks) && marking(&a).is_empty(), "{a:?}");
+    // A failure leaves Adjust ready, the overlay on.
+    let id = marking(&m.on(Event::ToggleClipping))[0];
+    assert!(m.on(Event::MarkFailed(id)).is_empty());
+    assert_eq!((phase(&m), clips(&m)), (Some(Phase::Ready), ClipView::Overlay));
+    assert_eq!(m.status().unwrap().undo, 0, "nothing to undo");
+}
+
+#[test]
+fn the_overlay_turned_on_while_the_histogram_counts_waits_for_it() {
+    let mut m = Machine::new();
+    let upload = uploads(&m.on(Event::Open { key: key(1), value: at(0.5) }))[0];
+    let count = counts(&m.on(Event::ReducedReady(upload)))[0];
+    assert!(marking(&m.on(Event::ToggleClipping)).is_empty());
+    let a = m.on(Event::Counted(count));
+    assert_eq!((shown(&a), marking(&a).len()), (vec![count], 1));
+}
+
+#[test]
+fn the_overlay_follows_a_drag_and_its_settle() {
+    let mut m = idle(1, RenderAdjustments::NONE);
+    let mark = marking(&m.on(Event::ToggleClipping))[0];
+    let a = m.on(Event::Set(at(1.0)));
+    assert_eq!(drawn_as(&a), Some(ClipView::Overlay));
+    assert!(shown(&m.on(Event::Marked(mark))).is_empty(), "stale");
+    m.on(Event::PreviewDrawn(previews(&a)[0].0));
+    // Off and on over a preview held still: it is drawn again each time.
+    let a = m.on(Event::ToggleClipping);
+    assert_eq!(drawn_as(&a), Some(ClipView::Off));
+    let tick = previews(&a)[0].0;
+    assert!(previews(&m.on(Event::ToggleClipping)).is_empty(), "one in flight");
+    let a = m.on(Event::PreviewDrawn(tick));
+    assert_eq!(drawn_as(&a), Some(ClipView::Overlay));
+    m.on(Event::PreviewDrawn(previews(&a)[0].0));
+    let a = m.on(Event::Commit);
+    assert_eq!(full_marks(&a), Some(true));
+    let a = m.on(Event::FullDrawn(fulls(&a)[0].0));
+    assert!(marking(&a).is_empty(), "found with the full picture: {a:?}");
+    assert_eq!(m.status().unwrap().undo, 1);
+}
+
+#[test]
+fn the_overlay_turned_on_while_settling_draws_a_preview_then_settles_again() {
+    let mut m = idle(1, RenderAdjustments::NONE);
+    let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
+    m.on(Event::Commit);
+    let a = m.on(Event::PreviewDrawn(tick));
+    assert_eq!(full_marks(&a), Some(false));
+    let first = fulls(&a)[0].0;
+    let a = m.on(Event::ToggleClipping);
+    assert_eq!(drawn_as(&a), Some(ClipView::Overlay));
+    assert!(shown(&m.on(Event::FullDrawn(first))).is_empty(), "stale");
+    let a = m.on(Event::PreviewDrawn(previews(&a)[0].0));
+    assert_eq!((full_marks(&a), fulls(&a)[0].1), (Some(true), 1.0));
+    m.on(Event::FullDrawn(fulls(&a)[0].0));
+    assert_eq!(m.status().unwrap().undo, 1, "one change");
+}
+
+#[test]
+fn a_clip_only_view_draws_at_once_and_ends_with_the_change() {
+    let mut m = idle(1, RenderAdjustments::NONE);
+    // Before the value moves.
+    let a = m.on(Event::ClipOnly(Some(End::Highlights)));
+    assert_eq!(drawn_as(&a), Some(ONLY_HIGHLIGHTS));
+    let first = previews(&a)[0].0;
+    assert!(m.on(Event::ClipOnly(Some(End::Highlights))).is_empty(), "no change");
+    assert!(previews(&m.on(Event::Set(at(1.0)))).is_empty(), "one in flight");
+    let a = m.on(Event::PreviewDrawn(first));
+    assert_eq!((shown(&a), drawn_as(&a)), (vec![first], Some(ONLY_HIGHLIGHTS)));
+    // Let go while it draws: it isn't shown, and the picture is next.
+    let second = previews(&a)[0].0;
+    m.on(Event::ClipOnly(None));
+    let a = m.on(Event::PreviewDrawn(second));
+    assert!(shown(&a).is_empty(), "{a:?}");
+    assert_eq!(drawn_as(&a), Some(ClipView::Off));
+    m.on(Event::PreviewDrawn(previews(&a)[0].0));
+    // Held still, then pressed again: drawn with no set.
+    let a = m.on(Event::ClipOnly(Some(End::Shadows)));
+    m.on(Event::PreviewDrawn(previews(&a)[0].0));
+    let a = m.on(Event::Commit);
+    assert_eq!((clips(&m), fulls(&a).len(), writes(&a).len()), (ClipView::Off, 1, 1));
+    assert_eq!(m.status().unwrap().undo, 1);
+}
+
+#[test]
+fn a_clip_only_view_rests_on_the_overlay_and_needs_adjust_ready() {
+    let mut m = idle(1, RenderAdjustments::NONE);
+    m.on(Event::ToggleClipping);
+    let a = m.on(Event::ClipOnly(Some(End::Shadows)));
+    assert!(a.contains(&Action::ClearMarks), "the marks aren't over it: {a:?}");
+    let tick = previews(&a)[0].0;
+    m.on(Event::PreviewDrawn(tick));
+    // Toggled twice under it: nothing is drawn.
+    for _ in 0..2 {
+        let a = m.on(Event::ToggleClipping);
+        assert!(previews(&a).is_empty() && marking(&a).is_empty(), "{a:?}");
+    }
+    let a = m.on(Event::Undo);
+    assert_eq!(drawn_as(&a), Some(ClipView::Overlay), "nothing to undo, the picture back");
+    assert_eq!(clips(&m), ClipView::Overlay);
+
+    m.on(Event::ClipOnly(Some(End::Shadows)));
+    m.on(Event::Away);
+    assert_eq!(clips(&m), ClipView::Overlay, "ends when Adjust isn't ready");
+    m.on(Event::ClipOnly(Some(End::Shadows)));
+    assert_eq!(clips(&m), ClipView::Overlay, "and doesn't start");
+}
+
+#[test]
+fn the_overlay_lasts_across_renders_and_leaving_finds_no_marks() {
+    let mut m = idle(1, RenderAdjustments::NONE);
+    m.on(Event::ToggleClipping);
+    m.on(Event::Set(at(1.0)));
+    let a = m.on(Event::Leave);
+    assert_eq!(full_marks(&a), Some(false));
+    assert!(m.on(Event::ToggleClipping).is_empty(), "only in Adjust");
+    let (write, full) = (writes(&a)[0].0, fulls(&a)[0].0);
+    m.on(Event::Written { key: key(1), id: write });
+    m.on(Event::FullDrawn(full));
+    let upload = uploads(&m.on(Event::Open { key: key(2), value: at(0.5) }))[0];
+    assert_eq!(clips(&m), ClipView::Overlay);
+    let count = counts(&m.on(Event::ReducedReady(upload)))[0];
+    assert_eq!(marking(&m.on(Event::Counted(count))).len(), 1);
 }

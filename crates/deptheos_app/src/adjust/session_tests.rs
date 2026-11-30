@@ -26,6 +26,8 @@ struct Heard {
     changed: Condvar,
     on_screen: Mutex<Option<(deptheos_render::dng_render::Region, u32, Vec<u8>)>>,
     settled: Mutex<Option<crate::engine::present::CpuImage>>,
+    histogram: Mutex<Option<Histogram>>,
+    marks: Mutex<Option<FlatPicture>>,
 }
 
 impl Observer for Heard {
@@ -41,13 +43,23 @@ impl Observer for Heard {
                     Some((picture.covers, picture.width, picture.pixels));
                 line
             }
-            Update::Settled { picture, histogram, .. } => {
+            Update::Marks(marks) => {
+                let line = match &marks {
+                    Some(m) => format!("marks {}x{} at {:?}", m.width, m.height, m.covers),
+                    None => "marks off".into(),
+                };
+                *crate::lock(&self.marks) = marks;
+                line
+            }
+            Update::Settled { picture, histogram, marks, .. } => {
                 let line = format!(
                     "settled {}x{} {}",
                     picture.width(),
                     picture.height(),
                     histogram.pixels
                 );
+                *crate::lock(&self.histogram) = Some(histogram);
+                *crate::lock(&self.marks) = marks;
                 if picture.first_level == 0 {
                     *crate::lock(&self.settled) = Some(picture.levels[0].assemble());
                 }
@@ -321,4 +333,80 @@ fn an_open_left_or_closed_while_read_doesnt_open() {
         assert_eq!(session.adjusting(), None, "close {close}");
         assert!(crate::lock(&heard.log).is_empty(), "{:?}", crate::lock(&heard.log));
     }
+}
+
+/// The overlay's layer over the settled picture: found when it is turned
+/// on at rest, made again as the view moves, turned as the picture is, and
+/// taken off. The settled picture, its histogram, what is saved, the
+/// thumbnail and an export are the same with it on.
+#[test]
+fn the_overlay_is_only_a_layer_over_the_settled_picture() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let turned = Reframe { turn: deptheos_render::reframe::Turn::Quarter, ..Reframe::NONE };
+    let run = |overlay: bool| {
+        let library = made([65535, 65535, 65535]);
+        let (session, heard) = start(engine.clone(), &library);
+        session.open(library.key.clone(), library.stack.clone());
+        let at = heard.wait_for(0, "histogram");
+        let visible = Region { x: 40, y: 8, width: 48, height: 32 };
+        session.view(Shown { zoom: 2.0, visible });
+        let mut at = at;
+        if overlay {
+            session.toggle_clipping();
+            at = heard.wait_for(at, "marks 48x32");
+            wait_until(|| crate::lock(&session.inner.core).kept.is_some());
+            let visible = Region { x: 50, y: 4, width: 40, height: 30 };
+            session.view(Shown { zoom: 2.0, visible });
+            at = heard.wait_for(at, "marks 40x30");
+        }
+        session.set_reframe(turned);
+        session.set_slider(Slider::Whites, 50.0);
+        session.commit();
+        let at = heard.wait_for(at, "settled 64x96");
+        let marks = crate::lock(&heard.marks).take();
+        assert_eq!(marks.is_some(), overlay);
+        let clipping = crate::lock(&heard.histogram).as_ref().unwrap().clipping;
+        assert!(clipping.highlights_clipped() && !clipping.shadows_clipped());
+        if let Some(marks) = marks {
+            // The spot is at (70, 20) stored: at (43, 70) once turned.
+            assert_eq!((marks.width, marks.height), (marks.covers.width, marks.covers.height));
+            let mark = |x: u32, y: u32| {
+                let (x, y) = (x - marks.covers.x, y - marks.covers.y);
+                let i = ((y * marks.width + x) * 4) as usize;
+                [0, 1, 2, 3].map(|c| marks.pixels[i + c])
+            };
+            assert_eq!(mark(43, 70), crate::engine::present::display_pixel([255, 0, 0]));
+            assert_eq!(mark(marks.covers.x, marks.covers.y), [0; 4], "clear");
+            session.toggle_clipping();
+            heard.wait_for(at, "marks off");
+            assert!(crate::lock(&session.inner.core).kept.is_none());
+            session.toggle_clipping();
+        }
+        wait_until(|| saved(&library).reframe == turned);
+        let saved = saved(&library);
+        let export = Look::saved(&library.stack, &saved).constants();
+        let picture = crate::lock(&heard.settled).take().unwrap().pixels;
+        let histogram = crate::lock(&heard.histogram).take().unwrap();
+        session.leave();
+        let at = heard.wait_for(at, "closed");
+        heard.wait_for(at, "rewritten");
+        let folder = library.history.render_path(&library.key);
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|f| f.extension().is_some_and(|e| e == "jpg" || e == "png" || e == "webp"))
+            .map(|f| {
+                let name = f.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read(f).unwrap())
+            })
+            .collect();
+        files.sort();
+        assert!(!files.is_empty(), "a thumbnail");
+        (picture, histogram, saved, export, files)
+    };
+    let (off, on) = (run(false), run(true));
+    assert!(off.0 == on.0, "the settled picture");
+    assert!(off.1 == on.1, "the histogram and its clipping");
+    assert!(off.2 == on.2 && off.3 == on.3, "what is saved, and what an export draws with");
+    assert!(off.4 == on.4, "the thumbnail");
 }

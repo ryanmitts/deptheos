@@ -53,7 +53,7 @@ pub(super) struct Frame {
     /// hardness, clip.
     rings: Vec<(Point<Pixels>, f32, f32, Bounds<Pixels>)>,
     preview: Option<Preview>,
-    /// Adjust's flat picture: its pane, where it lies, its image.
+    /// Adjust's flat picture or marks: its pane, where it lies, its image.
     flat: Option<(Bounds<Pixels>, Bounds<Pixels>, Arc<RenderImage>)>,
     /// The crop marked over each pane that marks it: the pane, the crop.
     marks: Vec<(Bounds<Pixels>, Bounds<Pixels>)>,
@@ -443,7 +443,7 @@ impl Viewer {
                         false,
                     );
                     if let Err(e) = painted {
-                        tracing::warn!("the adjust preview wasn't painted: {e}");
+                        tracing::warn!("adjust's flat picture wasn't painted: {e}");
                     }
                 });
             }

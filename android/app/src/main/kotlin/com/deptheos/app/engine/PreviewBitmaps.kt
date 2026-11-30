@@ -9,7 +9,7 @@ import uniffi.deptheos_ffi.AdjustPreview
 import uniffi.deptheos_ffi.ScreenSpace
 
 /**
- * Adjust's drag previews as bitmaps (ADR-139): each preview's pixels are
+ * Adjust's drag previews and clipping marks as bitmaps (ADR-139): each preview's pixels are
  * copied once, from where the engine holds them, into a bitmap of this
  * pool, and the preview is let go of at once, so its buffer is back in the
  * session's slot before the next tick. A bitmap replaced on screen comes
@@ -21,8 +21,12 @@ class PreviewBitmaps {
     private val free = ArrayList<Bitmap>()
     private var open = true
 
-    /** `preview`'s pixels in a bitmap of the pool, the preview let go of; `null` if it has none. */
-    suspend fun copy(preview: AdjustPreview): Bitmap? {
+    /**
+     * `preview`'s pixels in a bitmap of the pool, the preview let go of;
+     * `null` if it has none. `clear`: its alpha counts, as the clipping
+     * marks' does (premultiplied).
+     */
+    suspend fun copy(preview: AdjustPreview, clear: Boolean): Bitmap? {
         val (width, height) = preview.width().toInt() to preview.height().toInt()
         val address = preview.pixelsAddress()
         val bytes = preview.byteCount().toLong()
@@ -31,6 +35,7 @@ class PreviewBitmaps {
             return null
         }
         val bitmap = take(width, height, preview.space())
+        bitmap.setHasAlpha(clear)
         try {
             // The engine's 8-bit RGBA is a bitmap's own order: one copy, read in place.
             Blocking.run { bitmap.copyPixelsFromBuffer(Pointer(address.toLong()).getByteBuffer(0, bytes)) }

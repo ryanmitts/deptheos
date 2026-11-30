@@ -332,6 +332,112 @@ fn the_preview_is_flat_and_the_settle_replaces_the_tiles(cx: &mut TestAppContext
     wait_until(cx, "the settle", |cx| !flat(cx) && tiles(cx) != settled);
 }
 
+/// J and either light turn the overlay on and off, with nothing to undo.
+/// Its marks aren't drawn over Before, and go as Adjust is left.
+#[gpui::test]
+fn j_and_the_lights_toggle_the_overlay(cx: &mut TestAppContext) {
+    use crate::adjust::FlatShows;
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    let on =
+        |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.adjust.read(cx).clipping_shown());
+    let marks = |cx: &mut TestAppContext| {
+        viewer.read_with(cx, |v, _| v.flat().is_some_and(|f| f.shows == FlatShows::Marks))
+    };
+    cx.simulate_keystrokes(window, "j");
+    wait_until(cx, "the overlay", |cx| on(cx) && marks(cx));
+    act(cx, window, &app, |app, _, cx| app.hold_before(true, cx));
+    assert!(!marks(cx), "not over Before");
+    act(cx, window, &app, |app, _, cx| app.hold_before(false, cx));
+    assert!(marks(cx));
+    click(cx, window, "adjust-highlights-clipped");
+    wait_until(cx, "the overlay off", |cx| !on(cx) && !marks(cx));
+    click(cx, window, "adjust-shadows-clipped");
+    wait_until(cx, "the overlay on again", |cx| on(cx) && marks(cx));
+    assert_eq!(steps(cx, &app), [0, 0]);
+    cx.simulate_keystrokes(window, "escape");
+    wait_until(cx, "Adjust left", |cx| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).session().adjusting().is_none())
+    });
+    assert!(!marks(cx), "gone with Adjust");
+}
+
+/// Option during a drag of Whites shows only what clips, from its press to
+/// its release or the drag's; on Contrast it does nothing. A drag whose
+/// release is lost to another window ends, one change, and no ≡ menu
+/// follows Option let go.
+#[gpui::test]
+fn option_in_a_drag_shows_only_what_clips(cx: &mut TestAppContext) {
+    use deptheos_app::adjust::{ClipView, End, Resting};
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let clips = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).session().status().unwrap().clips)
+    };
+    let highlights = ClipView::Only { end: End::Highlights, then: Resting::Off };
+    let (none, alt) = (gpui::Modifiers::none(), gpui::Modifiers::alt());
+    let track = |cx: &mut TestAppContext, row: &'static str, f: f32| {
+        let row = drawn(cx, window).debug_bounds(row).expect("its row");
+        gpui::point(row.left() + row.size.width * f, row.bottom() - px(6.0))
+    };
+    let press = |cx: &mut TestAppContext, at, modifiers| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_down(
+            at,
+            MouseButton::Left,
+            modifiers,
+        )
+    };
+    let release = |cx: &mut TestAppContext, at, modifiers| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_up(
+            at,
+            MouseButton::Left,
+            modifiers,
+        )
+    };
+    let modifiers = |cx: &mut TestAppContext, modifiers| {
+        VisualTestContext::from_window(window, cx).simulate_modifiers_change(modifiers)
+    };
+
+    // Down, up and down again in one drag, then the drag let go first.
+    let at = track(cx, "adjust-whites", 0.7);
+    modifiers(cx, alt);
+    assert_eq!(clips(cx), ClipView::Off, "no drag");
+    modifiers(cx, none);
+    press(cx, at, none);
+    assert_eq!(clips(cx), ClipView::Off);
+    modifiers(cx, alt);
+    assert_eq!(clips(cx), highlights);
+    modifiers(cx, none);
+    assert_eq!(clips(cx), ClipView::Off);
+    modifiers(cx, alt);
+    assert_eq!(clips(cx), highlights);
+    assert!(app.read_with(cx, |app, _| !app.alt_down), "Option let go opens no menu");
+    release(cx, at, alt);
+    assert_eq!(clips(cx), ClipView::Off);
+    modifiers(cx, none);
+    wait_until(cx, "one change", |cx| steps(cx, &app) == [1, 0]);
+
+    // Pressed with Option down.
+    let at = track(cx, "adjust-blacks", 0.3);
+    modifiers(cx, alt);
+    press(cx, at, alt);
+    assert_eq!(clips(cx), ClipView::Only { end: End::Shadows, then: Resting::Off });
+    release(cx, at, alt);
+    let at = track(cx, "adjust-contrast", 0.7);
+    press(cx, at, alt);
+    assert_eq!(clips(cx), ClipView::Off, "Contrast has no such view");
+    release(cx, at, alt);
+    modifiers(cx, none);
+    wait_until(cx, "three changes", |cx| steps(cx, &app) == [3, 0]);
+
+    // The window loses focus mid-drag.
+    let at = track(cx, "adjust-exposure", 0.7);
+    press(cx, at, alt);
+    assert_eq!(clips(cx), highlights);
+    act(cx, window, &app, |app, _, cx| app.adjust.update(cx, |a, _| a.end_drag()));
+    assert_eq!(clips(cx), ClipView::Off);
+    wait_until(cx, "the drag ended", |cx| steps(cx, &app) == [4, 0]);
+}
+
 /// Copy Adjustments on one render and Paste Adjustments on another, in
 /// Adjust and outside it.
 #[gpui::test]

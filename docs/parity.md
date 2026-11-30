@@ -15,6 +15,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Recently Deleted | `gpui/src/renders/library_deleted.rs` | `Views/RecentlyDeletedView.swift` | `ui/RecentlyDeletedScreen.kt` | ADR-103 | — |
 | Retouch | `gpui/src/app/retouch.rs` | `Views/RetouchDeck.swift` | `ui/retouch/RetouchScreen.kt` | ADR-103 | `web/src/pages/docs/retouching/` |
 | Adjust | `gpui/src/adjust.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustScreen.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustDeck.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
 | Crop, turn and flip | `gpui/src/app/cropping.rs` | `Views/AdjustCropDeck.swift` | `ui/adjust/AdjustCropDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | Export: format, quality, bit depth, color space | `gpui/src/export_dialog.rs` | `Views/ExportSheet.swift` | `ui/ExportSheet.kt` | `cli/src/args.rs` | `web/src/pages/docs/export/` |
 | Compare: split, side by side, flicker | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/compare/` |

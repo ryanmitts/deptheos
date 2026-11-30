@@ -22,6 +22,9 @@ impl AppView {
             .on_action(cx.listener(|this, _: &LeaveAdjust, _, cx| this.leave_adjust(cx)))
             .on_action(cx.listener(|this, _: &HoldBefore, _, cx| this.hold_before(true, cx)))
             .on_action(cx.listener(|this, _: &Eyedropper, _, cx| this.toggle_eyedropper(cx)))
+            .on_action(cx.listener(|this, _: &ToggleClipping, _, cx| {
+                this.with_adjust(cx, |a, _| a.toggle_clipping())
+            }))
             .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| this.toggle_crop(cx)))
             .on_action(cx.listener(|this, _: &CropDone, _, cx| this.crop_done(cx)))
             .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))

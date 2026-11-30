@@ -50,6 +50,8 @@ This covers every string a person can read in the desktop app, the iPhone and iP
 | Batch dialog | Where a batch is set up (desktop) | Batch window | iOS: "the Batch sheet", title "New Batch". |
 | paint mode | The state in which a render is retouched | retouch mode, edit mode | Lowercase. Title bar: "Retouching #4". |
 | Adjust | The mode in which a render's adjustments are set; it opens on a saved render, and not while retouching | Edit, Develop, Edit mode | "Adjust" for the command, "adjust" for the act. Not "edit": Edited is the working version's. |
+| clipping overlay | Adjust's marks on the photo where it clips: highlights red, shadows blue | zebra, blinkies, warning | The docs' name; on screen it is "clipping on the photo" ("Show Clipping on the Photo"). Turned on and off by the histogram's clipping lights, or J. |
+| clipping lights | The marks in the histogram's corners, lit when shadows or highlights clip | warnings, triangles, indicators | VoiceOver and TalkBack: "Shadow Clipping", "Highlight Clipping". |
 | GPU | What stacking runs on | graphics card, video card, adapter, device (in the apps) | The website may say "graphics card" where it first explains it. |
 
 ### Methods and their settings

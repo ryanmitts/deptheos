@@ -361,6 +361,8 @@ shortcut-adjust-nudge-ten = Move the slider ten steps
 # Beside Double-click: on a slider's name.
 shortcut-adjust-reset = On a slider's name: reset the slider
 shortcut-adjust-before = See Before
+shortcut-adjust-clipping = Show Clipping on the Photo
+shortcut-adjust-clip-only = Exposure, Whites or Blacks: show only what clips
 shortcut-adjust-eyedropper = White balance eyedropper
 shortcut-adjust-crop = Crop, turn and flip / Keep the crop
 # Return while cropping.
@@ -1930,13 +1932,24 @@ adjust-opening = Opening the render…
 adjust-away = Adjust picks up where it was when you're back
 adjust-retry = Try Again
 adjust-eyedropper-tooltip = White balance eyedropper: click something neutral gray in the photo
-# The histogram's corner marks.
+# The histogram's corner lights' tooltips, over what a click on one does.
 adjust-shadows-clipped = Shadows clipped: some pixels show at black
 adjust-highlights-clipped = Highlights clipped: some pixels show at white
+# The lights' names for a screen reader, and whether each one's end clips.
+adjust-shadow-clipping = Shadow Clipping
+adjust-highlight-clipping = Highlight Clipping
+adjust-clipping-clipped = Clipped
+adjust-clipping-not-clipped = Not clipped
+# What a click on either light does, under its tooltip.
+adjust-clipping-show = Click to show clipping on the photo
+adjust-clipping-hide = Click to hide clipping on the photo
 adjust-reset-hint = Double-click a slider's name to reset it; click its value to type one.
 adjust-key-slider = previous or next slider
 adjust-key-nudge = move the slider; with Shift, ten steps
 adjust-key-before = held, see Before
+adjust-key-clipping = show clipping on the photo
+# The key is Option, Alt on Windows and Linux.
+adjust-key-clip-only = held while dragging Exposure, Whites or Blacks, show only what clips
 adjust-key-eyedropper = white balance eyedropper
 adjust-key-done = Done Adjusting
 adjust-key-crop = crop, turn and flip

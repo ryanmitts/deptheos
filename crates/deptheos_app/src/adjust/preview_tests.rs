@@ -11,6 +11,7 @@ use deptheos_render::{Adjustments, Draw, Reframe, Sharpening, Vignette, WhiteBal
 use super::*;
 use crate::adjust::histogram::{Counted, Histogram};
 use crate::adjust::preview::{Draft, FlatPicture, FlatSlot, HOT_FIT_LONG, Shown, read_flat};
+use crate::engine::present::{display_pixel, rgb_of_display};
 use crate::runs::session::StackColor;
 
 const SIZE: [u32; 2] = [900, 600];
@@ -600,4 +601,218 @@ fn a_hot_device_draws_fit_ticks_smaller_and_leaves_regions_alone() {
     assert_eq!(small.hot(8256, 5504), small, "already smaller");
     let region = Shown { zoom: 1.0, visible: Region { x: 0, y: 0, width: 2560, height: 1600 } };
     assert_eq!(region.hot(8256, 5504), region);
+}
+
+/// A mid gray with patches at each end, in one channel alone, and single
+/// clipped pixels.
+fn clipping_scene() -> Vec<u16> {
+    let patches: [([u32; 4], [u16; 3]); 6] = [
+        ([100, 100, 60, 40], [65535; 3]),
+        ([300, 100, 60, 40], [0; 3]),
+        ([500, 100, 60, 40], [65535, 9000, 9000]),
+        ([700, 100, 60, 40], [40000, 40000, 0]),
+        ([450, 301, 1, 1], [65535; 3]),
+        ([451, 420, 1, 1], [0; 3]),
+    ];
+    let mut pixels = Vec::new();
+    for y in 0..SIZE[1] {
+        for x in 0..SIZE[0] {
+            let patch = patches.iter().find(|([px, py, w, h], _)| {
+                (*px..px + w).contains(&x) && (*py..py + h).contains(&y)
+            });
+            pixels.extend(patch.map_or([24000; 3], |(_, rgb)| *rgb));
+        }
+    }
+    pixels
+}
+
+fn srgb_constants(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
+    Look::adjusting(stack, adjustments, Reframe::NONE).in_srgb().constants().unwrap()
+}
+
+fn clipped_at_both_ends() -> Adjustments {
+    Adjustments { whites: 80.0, blacks: -80.0, ..Adjustments::NEUTRAL }
+}
+
+/// The marks are the pixels the histogram's clipping counts, whole and
+/// under a crop, on both kinds of stack: each end, and each channel.
+#[test]
+fn the_marks_are_the_pixels_the_clipping_counts() {
+    use crate::adjust::histogram::clipping;
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let crops = [None, Some(Rect { x: 483, y: 90, width: 301, height: 77 })];
+    for (kind, stack) in stacks(dir.path(), clipping_scene()) {
+        let mut copies =
+            GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+        let drawn = copies.draw_full(&engine, &srgb_constants(&stack, &clipped_at_both_ends()));
+        for crop in crops {
+            let r = match crop {
+                Some(c) => Region { x: c.x, y: c.y, width: c.width, height: c.height },
+                None => Region::whole(SIZE[0], SIZE[1]),
+            };
+            let find = |test| engine.color().clip_bits(engine.gpu(), &drawn, r, test).unwrap();
+            let either = find(ClipTest::Either);
+            let (low, high) = (find(ClipTest::Shadows), find(ClipTest::Highlights));
+            let (mut shadows, mut highlights, mut one_channel) = ([0u64; 3], [0u64; 3], 0);
+            for y in 0..r.height {
+                for x in 0..r.width {
+                    let (l, h) = (low.at(x, y), high.at(x, y));
+                    for c in 0..3 {
+                        shadows[c] += u64::from(l >> c & 1);
+                        highlights[c] += u64::from(h >> c & 1);
+                    }
+                    one_channel += u32::from(l.count_ones() == 1 || h.count_ones() == 1);
+                    let mark = if h != 0 { ClipBits::HIGHLIGHT } else { 0 }
+                        | if l != 0 { ClipBits::SHADOW } else { 0 };
+                    assert_eq!(either.at(x, y), mark, "{kind} {crop:?} ({x}, {y})");
+                }
+            }
+            let counted = clipping(&engine, &drawn, crop).unwrap();
+            assert_eq!((shadows, highlights), (counted.shadows, counted.highlights), "{kind}");
+            assert!(counted.shadows_clipped() && counted.highlights_clipped(), "{kind} {crop:?}");
+            assert!(one_channel > 0, "{kind} {crop:?}: a channel clips alone");
+        }
+        // The histogram's own count of the draw, on the CPU, is the same.
+        let whole = Region::whole(SIZE[0], SIZE[1]);
+        let rgb = read_rgb8(&engine, &drawn, whole).unwrap();
+        let histogram = Histogram::count(rgb.chunks(SIZE[0] as usize * 3));
+        let counted = clipping(&engine, &drawn, None).unwrap();
+        assert_eq!(histogram.clipping.shadows, counted.shadows, "{kind}");
+        assert_eq!(histogram.clipping.highlights, counted.highlights, "{kind}");
+    }
+}
+
+/// Off draws the preview bit for bit; the overlay is that preview but for
+/// its marks; a clip-only view is its channels. A drag's region and the
+/// settled picture's layer mark the same pixels, and the histogram doesn't
+/// change.
+#[test]
+fn each_clip_view_draws_over_the_same_picture() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let visible = Region { x: 290, y: 90, width: 480, height: 340 };
+    let only = |end| ClipView::Only { end, then: marks::Resting::Off };
+    for (kind, stack) in stacks(dir.path(), clipping_scene()) {
+        let constants = srgb_constants(&stack, &clipped_at_both_ends());
+        let mut copies =
+            GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+        let slot = FlatSlot::default();
+        let before = copies.histogram(&engine, &constants, None, Draft::Tick).unwrap();
+        for shown in [Shown { zoom: 0.4, visible }, Shown { zoom: 1.0, visible }] {
+            let mut draw = |clips| {
+                copies
+                    .draw_clipped(&engine, &constants, &constants, shown, Draft::Tick, clips, &slot)
+                    .unwrap()
+            };
+            let (off, over) = (draw(ClipView::Off), draw(ClipView::Overlay));
+            let (high, low) = (draw(only(marks::End::Highlights)), draw(only(marks::End::Shadows)));
+            let plain =
+                copies.draw_preview(&engine, &constants, shown, Draft::Tick, &slot).unwrap();
+            assert!(off.pixels == plain.pixels, "{kind} {}", shown.zoom);
+            let at = |p: &FlatPicture, i: usize| [0, 1, 2, 3].map(|c| p.pixels[i * 4 + c]);
+            let (mut red, mut blue) = (0, 0);
+            for i in 0..(off.width * off.height) as usize {
+                let rgb = rgb_of_display(at(&off, i));
+                let clips = |v: u8| rgb.contains(&v);
+                let want = if clips(255) {
+                    red += 1;
+                    display_pixel([255, 0, 0])
+                } else if clips(0) {
+                    blue += 1;
+                    display_pixel([0, 0, 255])
+                } else {
+                    at(&off, i)
+                };
+                assert_eq!(at(&over, i), want, "{kind} {} {i}", shown.zoom);
+                let highs = display_pixel(rgb.map(|v| if v == 255 { 255 } else { 0 }));
+                let lows = display_pixel(rgb.map(|v| if v == 0 { 0 } else { 255 }));
+                assert_eq!((at(&high, i), at(&low, i)), (highs, lows), "{kind} {i}");
+            }
+            assert!(red > 0 && blue > 0, "{kind} {}: {red} red, {blue} blue", shown.zoom);
+        }
+        // At 100% the settled layer has exactly the drag's marks.
+        let shown = Shown { zoom: 1.0, visible };
+        let drag = copies
+            .draw_clipped(
+                &engine,
+                &constants,
+                &constants,
+                shown,
+                Draft::Tick,
+                ClipView::Overlay,
+                &slot,
+            )
+            .unwrap();
+        let plain = copies.draw_preview(&engine, &constants, shown, Draft::Tick, &slot).unwrap();
+        let bits = GpuCopies::find_marks(&engine, &copies.draw_full(&engine, &constants)).unwrap();
+        let found = marks::Marks {
+            bits,
+            space: constants.output(),
+            orient: crate::engine::orient::Orient::of(
+                Reframe::NONE,
+                Size { width: SIZE[0], height: SIZE[1] },
+            ),
+        };
+        let layer = found.layer(found.placed(shown), &slot);
+        assert_eq!((layer.covers, layer.width), (visible, visible.width), "{kind}");
+        let pairs = layer.pixels.as_chunks::<4>().0.iter().zip(plain.pixels.as_chunks::<4>().0);
+        let composed: Vec<u8> =
+            pairs.flat_map(|(mark, under)| if mark[3] == 0 { *under } else { *mark }).collect();
+        assert!(composed == drag.pixels, "{kind}: the layer over the picture is the drag's");
+        // At fit, pixels a pixel wide are still marked.
+        let fit = found.placed(Shown { zoom: 0.1, visible });
+        let layer = found.layer(fit, &slot);
+        let marked = |x: u32, y: u32| {
+            let i = ((y * layer.height / SIZE[1]) * layer.width + x * layer.width / SIZE[0]) * 4;
+            layer.pixels[i as usize + 3] != 0
+        };
+        assert!(marked(450, 301) && marked(451, 420) && !marked(50, 500), "{kind}");
+        let after = copies.histogram(&engine, &constants, None, Draft::Tick).unwrap();
+        assert!(before == after, "{kind}: the histogram");
+    }
+}
+
+/// On a Display P3 screen the marks are still the sRGB draw's, and only
+/// they change the P3 picture.
+#[test]
+fn a_p3_picture_is_marked_where_srgb_clips() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // Every mix of red and green over a little blue: saturated colors.
+    let ramp = (0..SIZE[1]).flat_map(|y| {
+        (0..SIZE[0]).flat_map(move |x| {
+            [(x * 65_000 / SIZE[0]) as u16, (y * 65_000 / SIZE[1]) as u16, 4_000]
+        })
+    });
+    let stack = linear(dir.path(), ramp.collect());
+    let adjustments = Adjustments { saturation: 40.0, ..Adjustments::NEUTRAL };
+    let p3 = Look::redrawn(&stack, &adjustments, Reframe::NONE, OutputSpace::DisplayP3);
+    let (p3, srgb) = (p3.constants().unwrap(), srgb_constants(&stack, &adjustments));
+    assert!(p3 != srgb);
+    let mut copies = GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+    let slot = FlatSlot::default();
+    let shown = Shown { zoom: 1.0, visible: Region::whole(SIZE[0], SIZE[1]) };
+    let mut draw = |c: &Constants, clips| {
+        copies.draw_clipped(&engine, c, &srgb, shown, Draft::Tick, clips, &slot).unwrap()
+    };
+    let (plain, over) = (draw(&p3, ClipView::Off), draw(&p3, ClipView::Overlay));
+    let counted = draw(&srgb, ClipView::Off);
+    assert_eq!(over.space, OutputSpace::DisplayP3);
+    let mut differs = 0;
+    for i in (0..plain.pixels.len()).step_by(4) {
+        let at = |p: &FlatPicture| [0, 1, 2, 3].map(|c| p.pixels[i + c]);
+        let (srgb, wide) = (rgb_of_display(at(&counted)), rgb_of_display(at(&plain)));
+        let want = if srgb.contains(&255) {
+            display_pixel([255, 0, 0])
+        } else if srgb.contains(&0) {
+            display_pixel([0, 0, 255])
+        } else {
+            at(&plain)
+        };
+        assert_eq!(at(&over), want, "{}", i / 4);
+        let clips = |rgb: [u8; 3]| rgb.contains(&255) || rgb.contains(&0);
+        differs += u32::from(clips(srgb) != clips(wide));
+    }
+    assert!(differs > 0, "some pixels clip in sRGB alone");
 }

@@ -114,7 +114,8 @@ impl AppView {
 
     /// Alt tapped alone opens ≡, as on Windows. A key or press meanwhile
     /// voids the tap ([`Self::render_tap_guard`]): Alt-click in Retouch picks
-    /// the sharpest frame, and Alt during a rail drag steps it.
+    /// the sharpest frame, Alt during a rail drag steps it, and during an
+    /// Adjust slider's it shows what clips.
     pub(super) fn alt_tap(
         &mut self,
         event: &ModifiersChangedEvent,
@@ -124,7 +125,8 @@ impl AppView {
         let m = event.modifiers;
         let alt_alone = m.alt && !m.control && !m.shift && !m.platform && !m.function;
         let tapped = self.alt_down && !alt_alone && !m.modified();
-        self.alt_down = alt_alone && !self.rail_dragging();
+        let dragging = self.rail_dragging() || self.adjust.read(cx).dragging().is_some();
+        self.alt_down = alt_alone && !dragging;
         if tapped && HAS_WINDOW_MENU {
             self.toggle_window_menu(window, cx);
         }

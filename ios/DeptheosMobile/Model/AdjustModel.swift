@@ -6,8 +6,16 @@ import Observation
 /// Each lifecycle transition, one line.
 private let stateLog = AppLog(category: "state")
 
-/// A drag's picture over the settled one, and the shown pixels it covers.
+/// A picture over the settled one, and the shown pixels it covers.
 struct AdjustOverlay {
+    nonisolated enum Shows {
+        /// A drag's preview, or the view on screen as it settles.
+        case preview
+        /// The clipping overlay's marks, clear but where the picture clips.
+        case marks
+    }
+
+    let shows: Shows
     let image: CGImage
     /// In the shown picture's pixels: turned and flipped, uncropped.
     let covers: CGRect
@@ -44,7 +52,9 @@ final class AdjustModel {
     /// tells; Before is a `Latest`:
     ///
     ///     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
-    ///     overlay: none ──a tick, or the view on screen──▶ shown ──settled, away or a critical shed──▶ none
+    ///     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
+    ///              none ◀──the clipping overlay off or on──▶ marks
+    ///              any ──away or a critical shed──▶ none
     struct Open {
         let renderID: String
         let result: StackResult
@@ -85,7 +95,14 @@ final class AdjustModel {
     var status: AdjustStatus? { adjusting?.status }
     var panel: AdjustPanel? { adjusting?.panel }
     var histogram: AdjustHistogram? { adjusting?.histogram }
-    var overlay: AdjustOverlay? { adjusting?.overlay }
+    /// What is drawn over the settled picture: a preview while the view
+    /// shows one (`previewing`), else the clipping overlay's marks.
+    func overlay(previewing: Bool) -> AdjustOverlay? {
+        adjusting?.overlay.flatMap { ($0.shows == .preview) == previewing ? $0 : nil }
+    }
+
+    /// The clipping overlay is on.
+    var clippingShown: Bool { adjusting?.status?.clippingShown == true }
     var before: PanePicture? { adjusting?.before.shown?.picture }
     var value: AdjustValue? { adjusting?.status?.value }
 
@@ -124,14 +141,18 @@ final class AdjustModel {
                 $0.histogram = histogram
             }
             app?.view(.previewed)
-        case .settled(let id, let image, let picture, let histogram):
+        case .settled(let id, let image, let picture, let histogram, let marks):
             guard adjusting?.renderID == id else { return }
             whileOpen {
                 $0.histogram = histogram
-                $0.overlay = nil
+                $0.overlay = marks
             }
             if let image { onSettled?(id, image, picture) }
             app?.view(.settled)
+        case .marked(let marks):
+            // A preview over the settled picture stays.
+            guard let open = adjusting, open.overlay?.shows != .preview else { return }
+            whileOpen { $0.overlay = marks }
         case .counted(let id, let histogram):
             guard adjusting?.renderID == id else { return }
             whileOpen { $0.histogram = histogram }
@@ -205,6 +226,8 @@ final class AdjustModel {
     func resetAll() { session?.resetAll() }
     func paste(_ copied: AdjustValue) { session?.paste(copied: copied) }
     func retry() { session?.retry() }
+    /// The clipping overlay on or off.
+    func toggleClipping() { session?.toggleClipping() }
 
     /// White balance from stored pixel `pixel`, at its center.
     func eyedrop(at pixel: PicturePixel) {
@@ -273,7 +296,7 @@ final class AdjustModel {
     // MARK: Leaving and coming back
 
     /// To the background: a drag ends and keeps its write; the GPU copies
-    /// and the preview over the photo go until `back`.
+    /// and what is over the photo go until `back`.
     func away() {
         session?.away()
         dropOverlay()
@@ -293,13 +316,14 @@ final class AdjustModel {
         }
     }
 
-    /// A critical shed drops the preview over the photo too.
+    /// A critical shed drops what is over the photo too.
     func shed(_ level: MemoryShed) {
         session?.shed(level: level)
         if level == .critical { dropOverlay() }
     }
 
-    /// The preview's pixels freed; the settled picture shows under it.
+    /// The overlay's pixels freed; the settled picture shows under it. The
+    /// engine makes the marks again once back.
     private func dropOverlay() {
         guard adjusting?.overlay != nil else { return }
         stateLog.debug("adjust: overlay shown -> none")
@@ -330,7 +354,8 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
         case state
         case preview(AdjustOverlay, AdjustHistogram)
         /// `nil` image: one that can't be drawn.
-        case settled(String, CGImage?, Picture, AdjustHistogram)
+        case settled(String, CGImage?, Picture, AdjustHistogram, AdjustOverlay?)
+        case marked(AdjustOverlay?)
         case counted(String, AdjustHistogram)
         case closed(String, Bool)
         case rewritten(String)
@@ -355,15 +380,27 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
     }
 
     private func overlay(_ preview: AdjustPreview, _ histogram: AdjustHistogram) {
-        guard let image = preview.makeCGImage() else { return }
-        let c = preview.covers()
-        let covers = CGRect(x: Int(c.x), y: Int(c.y), width: Int(c.width), height: Int(c.height))
-        continuation.yield(.preview(AdjustOverlay(image: image, covers: covers), histogram))
+        guard let overlay = made(preview, .preview) else { return }
+        continuation.yield(.preview(overlay, histogram))
     }
 
-    func settled(renderId: String, image: DisplayImage, picture: Picture, histogram: AdjustHistogram) {
-        let made = image.makeCGImage().map(AppModel.preparedForDisplay)
-        continuation.yield(.settled(renderId, made, picture, histogram))
+    private func made(_ preview: AdjustPreview, _ shows: AdjustOverlay.Shows) -> AdjustOverlay? {
+        guard let image = preview.makeCGImage(clear: shows == .marks) else { return nil }
+        let c = preview.covers()
+        let covers = CGRect(x: Int(c.x), y: Int(c.y), width: Int(c.width), height: Int(c.height))
+        return AdjustOverlay(shows: shows, image: image, covers: covers)
+    }
+
+    func settled(
+        renderId: String, image: DisplayImage, picture: Picture, histogram: AdjustHistogram, marks: AdjustPreview?
+    ) {
+        let display = image.makeCGImage().map(AppModel.preparedForDisplay)
+        let over = marks.flatMap { made($0, .marks) }
+        continuation.yield(.settled(renderId, display, picture, histogram, over))
+    }
+
+    func marked(marks: AdjustPreview?) {
+        continuation.yield(.marked(marks.flatMap { made($0, .marks) }))
     }
 
     func counted(renderId: String, histogram: AdjustHistogram) {

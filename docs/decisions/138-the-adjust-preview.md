@@ -36,7 +36,7 @@ The viewer's mip levels average display-encoded values, whereas averaging linear
 ### Vignette, histogram and thumbnails
 
 - **Vignette:** Fit-tier draws scale the reframe rectangle to the reduced copy; region-tier draws run in frame coordinates unchanged.
-- **Histogram and clipping:** The histogram renders a separate 512 px draw from the reduced copy under the crop in the engine for all apps, keeping it zoom-independent without forcing fit-tier resamples. Exact clipping flags are recounted on the GPU over every full-resolution pixel under the crop at settle, reading back only six counts.
+- **Histogram and clipping:** The histogram renders a separate 512 px draw from the reduced copy under the crop in the engine for all apps, keeping it zoom-independent without forcing fit-tier resamples. Exact clipping flags are recounted on the GPU over every full-resolution pixel under the crop at settle, reading back only six counts. The clipping overlay and the view of only what clips (ADR-177) use the same test, on the same sRGB draw.
 - **Thumbnails:** Drawn from the reduced copy (without Texture and Sharpening) sized for the reframed window, then windowed, flipped and turned on the CPU in sRGB (falling back to full-size source for very small crops).
 
 ### Two-stage settle

@@ -357,7 +357,7 @@ struct ZoomableImage: UIViewRepresentable {
     /// At fractions of the picture: `true` when it did something, else the
     /// tap toggles the controls.
     var onImageTap: ((CGPoint) -> Bool)?
-    /// Adjust's drag picture over the part it covers.
+    /// Adjust's drag picture, or its clipping marks, over the part covered.
     var adjustOverlay: AdjustOverlay?
     /// As it changes: screen pixels per picture pixel, and the part of the
     /// picture in sight, in its pixels (Adjust's next preview).
@@ -424,7 +424,7 @@ final class ZoomingScrollView: TiledZoomView {
         didSet { hold.isEnabled = onHold != nil }
     }
     var onView: ((CGFloat, CGRect) -> Void)?
-    /// Adjust's drag picture, over the tiles and the cover.
+    /// Adjust's drag picture or clipping marks, over the tiles and the cover.
     private let overlayLayer = CALayer()
     /// Adjust's crop tool, over everything.
     private let cropMark = CropMarkView()

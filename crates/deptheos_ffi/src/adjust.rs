@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use deptheos_app::Engine as AppEngine;
 use deptheos_app::adjust::preview::{FlatPicture, Shown};
-use deptheos_app::adjust::{Clipping, Counted, Group, Histogram, Panel, Slider, Update};
+use deptheos_app::adjust::{Clipping, Counted, Group, Histogram, Panel, Resting, Slider, Update};
 use deptheos_app::engine::work::Lane;
 use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::adjustments::rules::StackKind;
@@ -270,6 +270,8 @@ pub struct AdjustStatus {
     pub value: Arc<AdjustValue>,
     pub undo: u32,
     pub redo: u32,
+    /// The clipping overlay is on ([`AdjustSession::toggle_clipping`]).
+    pub clipping_shown: bool,
 }
 
 /// A histogram of the picture under its crop, the same at any zoom
@@ -334,6 +336,10 @@ impl From<Region> for PictureRegion {
 /// ([`Self::pixels_address`], ADR-139) for as long as it holds it; its buffer
 /// then goes back to the session for the next tick, so let go of each once
 /// it is replaced on screen.
+///
+/// The overlay's marks ([`AdjustObserver::marked`]) are one too, opaque
+/// where the picture clips and clear elsewhere (alpha 255 or 0, the clear
+/// pixels all zero).
 #[derive(uniffi::Object)]
 pub struct AdjustPreview {
     session: Arc<deptheos_app::adjust::AdjustSession>,
@@ -415,14 +421,20 @@ pub trait AdjustObserver: Send + Sync {
     fn on_screen(&self, preview: Arc<AdjustPreview>, histogram: AdjustHistogram);
     /// The whole picture of `render_id` under its value, as `image` at
     /// most the display side and `picture` at every size, the clipping
-    /// counted over every pixel: in place of the display and every preview.
+    /// counted over every pixel: in place of the display and every preview,
+    /// with `marks` over it as [`Self::marked`] says.
     fn settled(
         &self,
         render_id: String,
         image: DisplayImage,
         picture: Arc<Picture>,
         histogram: AdjustHistogram,
+        marks: Option<Arc<AdjustPreview>>,
     );
+    /// The clipping overlay's marks over the settled picture, in place of
+    /// those before; `None` takes them off, as a preview does. Never shown
+    /// over Before, nor kept past Adjust.
+    fn marked(&self, marks: Option<Arc<AdjustPreview>>);
     /// The histogram of `render_id` as opened, its whole picture already
     /// on screen; clipping counted on the small draw.
     fn counted(&self, render_id: String, histogram: AdjustHistogram);
@@ -458,11 +470,17 @@ impl deptheos_app::adjust::Observer for Forward {
                     self.observer.on_screen(AdjustPreview::of(&s, picture), (&histogram).into());
                 }
             }
-            Update::Settled { key, picture, histogram } => {
+            Update::Settled { key, picture, histogram, marks } => {
+                let marks = session.zip(marks).map(|(s, marks)| AdjustPreview::of(&s, marks));
                 if let Some(image) = level_image(&picture, self.side) {
                     let id = key.as_str().to_string();
-                    self.observer.settled(id, image, Picture::of(picture), (&histogram).into());
+                    let picture = Picture::of(picture);
+                    self.observer.settled(id, image, picture, (&histogram).into(), marks);
                 }
+            }
+            Update::Marks(marks) => {
+                let marks = session.zip(marks).map(|(s, marks)| AdjustPreview::of(&s, marks));
+                self.observer.marked(marks);
             }
             Update::Histogram { key, histogram } => {
                 self.observer.counted(key.as_str().to_string(), (&histogram).into())
@@ -537,6 +555,7 @@ impl AdjustSession {
             value: AdjustValue::of(&self.engine, status.value, panel),
             undo: status.undo as u32,
             redo: status.redo as u32,
+            clipping_shown: status.clips.resting() == Resting::Overlay,
         })
     }
 
@@ -563,7 +582,7 @@ impl AdjustSession {
 
     /// What the viewer shows: `zoom` screen pixels per stored pixel, over
     /// `visible` of the stored picture. Said as it changes, for the next
-    /// preview.
+    /// preview and the overlay's marks.
     pub fn view(&self, zoom: f32, visible: PictureRegion) {
         let PictureRegion { x, y, width, height } = visible;
         self.session.view(Shown { zoom, visible: Region { x, y, width, height } });
@@ -592,6 +611,12 @@ impl AdjustSession {
 
     pub fn redo(&self) {
         self.session.redo();
+    }
+
+    /// The clipping overlay on or off, for the launch: never saved
+    /// ([`AdjustStatus::clipping_shown`]).
+    pub fn toggle_clipping(&self) {
+        self.session.toggle_clipping();
     }
 
     /// Every slider to neutral, the reframe kept: one change.

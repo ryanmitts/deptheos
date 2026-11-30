@@ -91,6 +91,7 @@ of a record, cites only records in this folder.
 - [174](174-frames-open-through-one-route.md) Every read of a frame opens it through one route, which Android takes over with a descriptor of the frame's document
 - [175](175-android-release-build.md) An Android release is shrunk by R8, carries the engine's release build, and is signed with an upload key kept outside the repository for Play App Signing
 - [176](176-a-burst-is-stacked-as-it-is-shot.md) A burst can be stacked as it is shot, with Pyramid, in the order shot; its frames stay on disk
+- [177](177-clipping-is-shown-on-the-photo.md) Clipping is shown on the photo by the pixels the clipping lights count: painted into a drag's previews, and a layer over the settled picture
 
 ## Earlier records
 

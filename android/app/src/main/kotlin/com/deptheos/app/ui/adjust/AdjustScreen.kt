@@ -127,7 +127,7 @@ fun AdjustScreen(model: AppModel) {
                         AdjustPhoto(model, Modifier.fillMaxSize())
                         if (!column && adjust.histogramShown && adjustView?.tool != Tool.CROP && !holdingBefore) {
                             adjust.open?.histogram?.let {
-                                AdjustHistogram(it, Modifier.align(Alignment.TopEnd).padding(12.dp).size(132.dp, 48.dp))
+                                AdjustHistogram(model, it, Modifier.align(Alignment.TopEnd).padding(12.dp).size(132.dp, 48.dp))
                             }
                         }
                         if (holdingBefore) {

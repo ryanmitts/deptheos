@@ -410,6 +410,7 @@ method AdjustSession.set_slider(slider: Slider, value: f64)
 method AdjustSession.shed(level: MemoryShed)
 method AdjustSession.status() -> Option<AdjustStatus>
 method AdjustSession.stored_changed()
+method AdjustSession.toggle_clipping()
 method AdjustSession.undo()
 method AdjustSession.view(zoom: f32, visible: PictureRegion)
 method AdjustTickProbe.pixels() -> Vec<u8>
@@ -657,6 +658,7 @@ record AdjustSliderInfo.min: f64
 record AdjustSliderInfo.slider: Slider
 record AdjustSliderInfo.step: f64
 record AdjustStatus
+record AdjustStatus.clipping_shown: bool
 record AdjustStatus.phase: AdjustPhase
 record AdjustStatus.redo: u32
 record AdjustStatus.render_id: String
@@ -1087,11 +1089,12 @@ record WorkingInfo.settings: Option<StackSettings>
 record WorkingInfo.stack: String
 trait method AdjustObserver.closed(render_id: String, redraw: bool)
 trait method AdjustObserver.counted(render_id: String, histogram: AdjustHistogram)
+trait method AdjustObserver.marked(marks: Option<Arc<AdjustPreview>>)
 trait method AdjustObserver.notice(message: String)
 trait method AdjustObserver.on_screen(preview: Arc<AdjustPreview>, histogram: AdjustHistogram)
 trait method AdjustObserver.previewed(preview: Arc<AdjustPreview>, histogram: AdjustHistogram)
 trait method AdjustObserver.rewritten(render_id: String)
-trait method AdjustObserver.settled(render_id: String, image: DisplayImage, picture: Arc<Picture>, histogram: AdjustHistogram)
+trait method AdjustObserver.settled(render_id: String, image: DisplayImage, picture: Arc<Picture>, histogram: AdjustHistogram, marks: Option<Arc<AdjustPreview>>)
 trait method AdjustObserver.state_changed()
 trait method BenchObserver.progress(update: BenchUpdate)
 trait method FrameDecoder.open_frame(path: PathBuf) -> Arc<OpenedFrame> throws EngineError

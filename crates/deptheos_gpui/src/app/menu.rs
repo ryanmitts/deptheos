@@ -78,6 +78,8 @@ fn shortcuts(w: &DesktopWords) -> Vec<(String, Vec<(String, String)>)> {
                 (keys("⇧← / ⇧→"), say!(w, "shortcut-adjust-nudge-ten")),
                 (say!(w, "shortcut-double-click"), say!(w, "shortcut-adjust-reset")),
                 (say!(w, "shortcut-key-held", key = "\\"), say!(w, "shortcut-adjust-before")),
+                (keys("J"), say!(w, "shortcut-adjust-clipping")),
+                (say!(w, "shortcut-key-drag", key = ALT), say!(w, "shortcut-adjust-clip-only")),
                 (keys("W"), say!(w, "shortcut-adjust-eyedropper")),
                 (keys("C"), say!(w, "shortcut-adjust-crop")),
                 (keys("↩"), say!(w, "shortcut-adjust-crop-done")),

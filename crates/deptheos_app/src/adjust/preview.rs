@@ -142,7 +142,7 @@ pub struct FlatSlot {
 
 impl FlatSlot {
     /// A buffer of `len` bytes: a handed-back one when it holds that many.
-    fn take(&self, len: usize) -> Vec<u8> {
+    pub(crate) fn take(&self, len: usize) -> Vec<u8> {
         let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = free.iter().position(|b| b.capacity() >= len) {
             let mut buffer = free.swap_remove(i);

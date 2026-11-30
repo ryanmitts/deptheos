@@ -8,6 +8,7 @@ use deptheos_dng::Temperature;
 use deptheos_render::slider::{self, SliderSpec};
 use deptheos_render::{Adjustments, WhiteBalance};
 
+use super::marks::End;
 use crate::library::adjustments::rules::StackKind;
 use crate::runs::session::{CompletedStack, StackColor};
 use crate::words::{Words, say};
@@ -313,6 +314,15 @@ impl Slider {
         }
     }
 
+    /// The end its clip-only view shows; `None` if it has none.
+    pub fn clip_end(self) -> Option<End> {
+        match self {
+            Self::Exposure | Self::Whites => Some(End::Highlights),
+            Self::Blacks => Some(End::Shadows),
+            _ => None,
+        }
+    }
+
     fn shown(self, panel: &Panel) -> Shown {
         match self {
             Self::Exposure => Shown::Stops,
@@ -415,6 +425,18 @@ mod tests {
     };
     const STANDARD: Panel = Panel { kind: StackKind::Standard, color: true, as_shot: None };
     const GRAY: Panel = Panel { kind: StackKind::Standard, color: false, as_shot: None };
+
+    #[test]
+    fn three_sliders_have_a_clip_only_view() {
+        for slider in Slider::ALL {
+            let end = match slider {
+                Slider::Exposure | Slider::Whites => Some(End::Highlights),
+                Slider::Blacks => Some(End::Shadows),
+                _ => None,
+            };
+            assert_eq!(slider.clip_end(), end, "{slider:?}");
+        }
+    }
 
     #[test]
     fn every_slider_shows_in_one_group_and_color_ones_only_with_color() {

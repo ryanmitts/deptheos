@@ -10,7 +10,7 @@ use glam::{Mat3, UVec4, Vec4};
 use deptheos_core::pack::{QUANTIZE_MODULE, threshold_bind_group};
 use deptheos_core::pipelines::COLOR_MODULE;
 
-pub use clip::Clipped;
+pub use clip::{ClipBits, ClipTest, Clipped};
 pub use deptheos_dng::{HueSatMap, RenderParams};
 pub use draw::{GridPlanes, KeptPlanes, NeighborStage, Region, Source, TILE};
 pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};

@@ -10,7 +10,7 @@ use deptheos_app::adjust::crop::Aspect;
 use deptheos_app::adjust::histogram::Histogram;
 use deptheos_app::adjust::machine::{Phase, Status};
 use deptheos_app::adjust::preview::{FlatPicture, Region, Shown};
-use deptheos_app::adjust::{AdjustSession, Observer, Panel, Slider, Update};
+use deptheos_app::adjust::{AdjustSession, Observer, Panel, Resting, Slider, Update};
 use deptheos_app::engine::orient::Orient;
 use deptheos_app::library::history::History;
 use deptheos_app::paint::Flattened;
@@ -61,13 +61,35 @@ pub struct Flat {
     pub image: Arc<RenderImage>,
     pub covers: Region,
     pub space: deptheos_app::ScreenSpace,
+    pub shows: FlatShows,
+}
+
+/// What a [`Flat`] is, over the settled picture's tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlatShows {
+    /// A drag's preview, or the view on screen as it settles: in the
+    /// tiles' place.
+    Preview,
+    /// The clipping overlay's marks, clear but where the picture clips.
+    Marks,
 }
 
 /// The session's updates, a flat picture's pixels copied for GPUI on the
 /// session's thread so the UI thread allocates nothing per tick.
 enum Heard {
     Update(Update),
-    Flat { flat: Flat, picture: FlatPicture, histogram: Histogram },
+    Flat {
+        flat: Flat,
+        picture: FlatPicture,
+        histogram: Histogram,
+    },
+    Settled {
+        key: RenderId,
+        picture: PresentedImage,
+        histogram: Histogram,
+        marks: Option<(Flat, FlatPicture)>,
+    },
+    Marks(Option<(Flat, FlatPicture)>),
 }
 
 struct ToUi(mpsc::UnboundedSender<Heard>);
@@ -76,8 +98,12 @@ impl Observer for ToUi {
     fn update(&self, update: Update) {
         let heard = match update {
             Update::Preview { picture, histogram } | Update::OnScreen { picture, histogram } => {
-                flat(picture, histogram)
+                Heard::Flat { flat: flat(&picture, FlatShows::Preview), picture, histogram }
             }
+            Update::Settled { key, picture, histogram, marks } => {
+                Heard::Settled { key, picture, histogram, marks: marks.map(marks_flat) }
+            }
+            Update::Marks(marks) => Heard::Marks(marks.map(marks_flat)),
             update => Heard::Update(update),
         };
         let _ = self.0.unbounded_send(heard);
@@ -86,7 +112,7 @@ impl Observer for ToUi {
 
 /// `picture` as a GPUI image in the window's space; its buffer goes back
 /// to the session from the UI thread.
-fn flat(picture: FlatPicture, histogram: Histogram) -> Heard {
+fn flat(picture: &FlatPicture, shows: FlatShows) -> Flat {
     let mut pixels = picture.pixels.clone();
     let space = crate::color::shown();
     let drawn = deptheos_app::ScreenSpace::of(picture.space);
@@ -94,8 +120,11 @@ fn flat(picture: FlatPicture, histogram: Histogram) -> Heard {
     let buffer = RgbaImage::from_raw(picture.width, picture.height, pixels)
         .unwrap_or_else(|| RgbaImage::new(picture.width.max(1), picture.height.max(1)));
     let image = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
-    let flat = Flat { image, covers: picture.covers, space };
-    Heard::Flat { flat, picture, histogram }
+    Flat { image, covers: picture.covers, space, shows }
+}
+
+fn marks_flat(marks: FlatPicture) -> (Flat, FlatPicture) {
+    (flat(&marks, FlatShows::Marks), marks)
 }
 
 /// Which tool a click on the photo is, in Adjust.
@@ -150,6 +179,8 @@ pub struct Adjust {
     status: Option<Status>,
     histogram: Option<Histogram>,
     controls: Option<Controls>,
+    /// Option (Alt on Windows and Linux) is down.
+    alt: bool,
     /// The slider the arrow keys move: the last one touched.
     selected: Option<Slider>,
     typing: Option<Typing>,
@@ -194,6 +225,7 @@ impl Adjust {
             status: None,
             histogram: None,
             controls: None,
+            alt: false,
             selected: None,
             typing: None,
             tool: AdjustTool::Sliders,
@@ -217,6 +249,43 @@ impl Adjust {
 
     pub fn histogram(&self) -> Option<&Histogram> {
         self.histogram.as_ref()
+    }
+
+    /// Whether the clipping overlay is on.
+    pub fn clipping_shown(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.clips.resting() == Resting::Overlay)
+    }
+
+    /// The clipping overlay on or off.
+    pub fn toggle_clipping(&mut self) {
+        self.session.toggle_clipping();
+    }
+
+    /// Option went down or up: what a drag of Whites, Blacks or Exposure
+    /// shows follows it.
+    pub fn set_alt(&mut self, alt: bool) {
+        self.alt = alt;
+        self.sync_clip_only();
+    }
+
+    /// Only what clips while Option is down in a drag of a slider that has
+    /// that view; else the photo.
+    fn sync_clip_only(&self) {
+        let slider = self.dragging().filter(|_| self.alt);
+        self.session.clip_only(slider.and_then(Slider::clip_end));
+    }
+
+    /// The slider dragged.
+    pub fn dragging(&self) -> Option<Slider> {
+        self.controls.as_ref().and_then(|c| c.dragging)
+    }
+
+    /// End a drag whose release went elsewhere: the window lost focus.
+    pub fn end_drag(&mut self) {
+        self.alt = false;
+        if self.controls.as_mut().is_some_and(|c| c.dragging.take().is_some()) {
+            self.commit();
+        }
     }
 
     pub fn panel(&self) -> Option<Panel> {
@@ -504,8 +573,31 @@ impl Adjust {
                 }
                 cx.notify();
             }
+            Heard::Settled { key, picture, histogram, marks } => {
+                let marks = marks.map(|m| self.taken(m));
+                if self.controls.is_none() {
+                    // Drawn as Adjust left: the result under its saved value.
+                    cx.emit(AdjustEvent::Drawn { key, picture: Some(picture).into() });
+                } else if self.status.as_ref().is_some_and(|s| s.key == key) {
+                    self.histogram = Some(histogram);
+                    self.viewer.update(cx, |v, cx| v.settle(picture, marks, cx));
+                }
+                cx.notify();
+            }
+            Heard::Marks(marks) => {
+                let marks = marks.map(|m| self.taken(m));
+                if self.controls.is_some() {
+                    self.viewer.update(cx, |v, cx| v.show_marks(marks, cx));
+                }
+            }
             Heard::Update(update) => self.on_update(update, window, cx),
         }
+    }
+
+    /// The marks to show, the session's buffer handed back.
+    fn taken(&self, (flat, picture): (Flat, FlatPicture)) -> Flat {
+        self.session.give_back(picture);
+        flat
     }
 
     fn on_update(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
@@ -516,16 +608,6 @@ impl Adjust {
                 self.viewer.update(cx, |v, cx| v.reframe_shown(reframe, cx));
                 self.status = Some(status);
                 self.turn_before(cx);
-                cx.notify();
-            }
-            Update::Settled { key, picture, histogram } => {
-                if self.controls.is_none() {
-                    // Drawn as Adjust left: the result under its saved value.
-                    cx.emit(AdjustEvent::Drawn { key, picture: Some(picture).into() });
-                } else if self.status.as_ref().is_some_and(|s| s.key == key) {
-                    self.histogram = Some(histogram);
-                    self.viewer.update(cx, |v, cx| v.settle(picture, cx));
-                }
                 cx.notify();
             }
             Update::Histogram { key, histogram } => {
@@ -542,10 +624,11 @@ impl Adjust {
             }
             Update::Rewritten(key) => cx.emit(AdjustEvent::Rewritten(key)),
             Update::Notice(text) => cx.emit(AdjustEvent::Notice(text)),
-            // Turned into `Heard::Flat` on the session's thread.
-            Update::Preview { picture, .. } | Update::OnScreen { picture, .. } => {
-                self.session.give_back(picture)
-            }
+            // Each its own `Heard`, made on the session's thread.
+            Update::Preview { .. }
+            | Update::OnScreen { .. }
+            | Update::Settled { .. }
+            | Update::Marks(_) => {}
         }
     }
 
@@ -574,6 +657,7 @@ impl Adjust {
                 controls.dragging = Some(slider);
                 let value = spec.snap(spec.value_at(f64::from(at.start())));
                 self.set(slider, value, cx);
+                self.sync_clip_only();
             }
             SliderEvent::Release(_) => {
                 controls.dragging = None;

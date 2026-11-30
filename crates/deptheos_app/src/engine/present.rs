@@ -562,7 +562,7 @@ pub(crate) fn display_pixel(rgb: [u8; 3]) -> [u8; 4] {
 }
 
 /// A display pixel's red, green and blue: [`display_pixel`] undone.
-fn rgb_of_display(pixel: [u8; 4]) -> [u8; 3] {
+pub(crate) fn rgb_of_display(pixel: [u8; 4]) -> [u8; 3] {
     DISPLAY_RGB.map(|i| pixel[i])
 }
 

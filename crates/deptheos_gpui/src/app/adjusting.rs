@@ -8,8 +8,8 @@ use deptheos_app::adjust::{Group, Slider};
 use deptheos_app::library::history::RenderId;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, Hsla, MouseButton, Pixels, SharedString, Window,
-    canvas, div, fill, point, px, relative, size,
+    App, Bounds, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels,
+    SharedString, WeakEntity, Window, canvas, div, fill, point, px, relative, size,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,7 +22,7 @@ use gpui_kit::component::{
 
 use super::AppView;
 use super::actions::*;
-use super::retouch::{key_cap, redo_tip, undo_tip};
+use super::retouch::{ALT, key_cap, redo_tip, undo_tip};
 use crate::adjust::{Adjust, AdjustTool};
 use crate::r#type::TypeStyled as _;
 use crate::viewer::Tool;
@@ -223,11 +223,13 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let crop = self.render_crop_section(cx);
+        let this = cx.entity().downgrade();
         let adjust = self.adjust.read(cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.sidebar_border);
         let section = move || v_flex().gap_2().pb_3().border_b_1().border_color(border);
-        let mut panel = v_flex().gap_3().child(section().child(histogram(adjust.histogram(), cx)));
+        let shown = histogram(adjust.histogram(), adjust.clipping_shown(), this, cx);
+        let mut panel = v_flex().gap_3().child(section().child(shown));
         let phase = adjust.status().map(|s| s.phase.clone());
         if let Some(note) = match &phase {
             None | Some(Phase::Opening) => Some(say!(cx, "adjust-opening")),
@@ -364,6 +366,11 @@ impl AppView {
             .when(inert, |el| el.opacity(0.5))
             .border_l_2()
             .border_color(if selected { accent } else { gpui::transparent_black() })
+            // Before the thumb takes the press: a drag may start with
+            // Option down.
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.adjust.update(cx, |a, _| a.set_alt(event.modifiers.alt))
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -393,6 +400,8 @@ impl AppView {
                 (&["↑", "↓"], say!(cx, "adjust-key-slider")),
                 (&["←", "→"], say!(cx, "adjust-key-nudge")),
                 (&["\\"], say!(cx, "adjust-key-before")),
+                (&["J"], say!(cx, "adjust-key-clipping")),
+                (&[ALT], say!(cx, "adjust-key-clip-only")),
                 (&["W"], say!(cx, "adjust-key-eyedropper")),
                 (&["C"], say!(cx, "adjust-key-crop")),
                 (&["⌘[", "⌘]"], say!(cx, "adjust-key-turn")),
@@ -547,25 +556,61 @@ fn centered_track(
 
 /// The histogram of the picture shown: red, green and blue over the luma,
 /// a corner lit for each end clipped: filled in the text color, so it shows
-/// in either theme, and an empty outline when not.
-fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<> {
+/// in either theme, and an empty outline when not. A click on either turns
+/// the clipping overlay on or off; both are ringed while it is on
+/// (`overlay`).
+fn histogram(
+    histogram: Option<&Histogram>,
+    overlay: bool,
+    app: WeakEntity<AppView>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let (bg, border, muted, lit) =
-        (theme.secondary, theme.border, theme.muted_foreground, theme.foreground);
+    let (bg, border, muted, lit, ring) =
+        (theme.secondary, theme.border, theme.muted_foreground, theme.foreground, theme.primary);
     let clipping =
         histogram.map(|h| (h.clipping.shadows_clipped(), h.clipping.highlights_clipped()));
     let (shadows, highlights) = clipping.unwrap_or((false, false));
     let drawn = histogram.map(Histogram::heights);
-    let corner = |id: &'static str, on: bool, tip: String| {
+    let hint = match overlay {
+        true => say!(cx, "adjust-clipping-hide"),
+        false => say!(cx, "adjust-clipping-show"),
+    };
+    let corner = |id: &'static str, on: bool, label: String, tip: String| {
+        let clipped = match on {
+            true => say!(cx, "adjust-clipping-clipped"),
+            false => say!(cx, "adjust-clipping-not-clipped"),
+        };
+        let (app, tip) = (app.clone(), format!("{tip}\n{hint}"));
         div()
             .id(id)
             .debug_selector(move || id.into())
-            .size(px(8.0))
-            .rounded(px(2.0))
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .aria_value(clipped)
+            .aria_description(hint.clone())
+            .aria_toggled(overlay.into())
+            .p(px(4.0))
+            .rounded(px(4.0))
             .border_1()
-            .border_color(if on { lit } else { muted })
-            .when(on, |el| el.bg(lit))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .border_color(if overlay { ring } else { gpui::transparent_black() })
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(8.0))
+                    .rounded(px(2.0))
+                    .border_1()
+                    .border_color(if on { lit } else { muted })
+                    .when(on, |el| el.bg(lit)),
+            )
+            .on_click(move |_, _, cx| {
+                app.update(cx, |this, cx| this.with_adjust(cx, |a, _| a.toggle_clipping())).ok();
+            })
+            .tooltip(move |window, cx| {
+                Tooltip::new(tip.clone())
+                    .action(&ToggleClipping, Some(ADJUST_KEY_CONTEXT))
+                    .build(window, cx)
+            })
     };
     v_flex()
         .gap_1()
@@ -575,11 +620,13 @@ fn histogram(histogram: Option<&Histogram>, cx: &App) -> impl IntoElement + use<
                 .child(corner(
                     "adjust-shadows-clipped",
                     shadows,
+                    say!(cx, "adjust-shadow-clipping"),
                     say!(cx, "adjust-shadows-clipped"),
                 ))
                 .child(corner(
                     "adjust-highlights-clipped",
                     highlights,
+                    say!(cx, "adjust-highlight-clipping"),
                     say!(cx, "adjust-highlights-clipped"),
                 )),
         )

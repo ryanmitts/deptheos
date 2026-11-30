@@ -58,8 +58,22 @@ impl AdjustObserver for Heard {
     fn on_screen(&self, preview: Arc<AdjustPreview>, _: AdjustHistogram) {
         self.push(format!("on screen {}x{}", preview.width(), preview.height()));
     }
-    fn settled(&self, _: String, image: DisplayImage, _: Arc<Picture>, h: AdjustHistogram) {
-        self.push(format!("settled {}x{} full {}", image.width, image.height, h.counted_full));
+    fn settled(
+        &self,
+        _: String,
+        image: DisplayImage,
+        _: Arc<Picture>,
+        h: AdjustHistogram,
+        marks: Option<Arc<AdjustPreview>>,
+    ) {
+        let (w, h, full) = (image.width, image.height, h.counted_full);
+        self.push(format!("settled {w}x{h} full {full} marks {}", marks.is_some()));
+    }
+    fn marked(&self, marks: Option<Arc<AdjustPreview>>) {
+        self.push(match marks {
+            Some(m) => format!("marks {}x{}", m.width(), m.height()),
+            None => "marks off".into(),
+        });
     }
     fn counted(&self, _: String, h: AdjustHistogram) {
         self.push(format!("counted {}", h.pixels));
@@ -91,6 +105,16 @@ fn engine(dir: &Path) -> Option<Arc<Engine>> {
 
 /// A render of a gray with a warm spot, saved as iOS saves one.
 fn saved(engine: &Arc<Engine>, dir: &Path, stack_id: &str) -> (Arc<StackResult>, RenderInfo) {
+    saved_with(engine, dir, stack_id, [30000, 24000, 18000])
+}
+
+/// [`saved`] with a spot of that color.
+fn saved_with(
+    engine: &Arc<Engine>,
+    dir: &Path,
+    stack_id: &str,
+    spot: [u16; 3],
+) -> (Arc<StackResult>, RenderInfo) {
     let frames: Vec<PathBuf> = ["a.png", "b.png"].map(|n| dir.join(n)).to_vec();
     for frame in &frames {
         std::fs::write(frame, b"frame").unwrap();
@@ -99,7 +123,7 @@ fn saved(engine: &Arc<Engine>, dir: &Path, stack_id: &str) -> (Arc<StackResult>,
     for y in 0..H {
         for x in 0..W {
             let near = x.abs_diff(70) <= 4 && y.abs_diff(20) <= 4;
-            pixels.extend(if near { [30000, 24000, 18000] } else { [24000; 3] });
+            pixels.extend(if near { spot } else { [24000; 3] });
         }
     }
     let stack = CompletedStack {
@@ -233,6 +257,50 @@ fn a_render_adjusted_through_the_bindings() {
     session.set_slider(Slider::Contrast, 30.0);
     now(engine.clone().delete_renders(vec![render.id.clone()], None)).unwrap();
     assert_eq!(session.adjusting(), None);
+}
+
+/// The clipping overlay is on in the status and over the settled picture,
+/// and changes nothing written: the value, the undo steps or the export.
+#[test]
+fn the_clipping_overlay_is_in_no_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(engine) = engine(dir.path()) else { return };
+    let mut exports = Vec::new();
+    for overlay in [false, true] {
+        let id = crate::new_stack_id();
+        let (result, render) = saved_with(&engine, dir.path(), &id, [65535; 3]);
+        let heard = Arc::new(Heard::default());
+        let session = engine.adjust_session(heard.clone(), 64);
+        session.open(result, render.id.clone()).unwrap();
+        while session.status().is_none_or(|s| s.phase != AdjustPhase::Ready) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!session.status().unwrap().clipping_shown, "off at launch");
+        if overlay {
+            session.toggle_clipping();
+            heard.wait_for(0, "marks ");
+            assert!(session.status().unwrap().clipping_shown);
+            assert_eq!(session.status().unwrap().undo, 0);
+        }
+        let at = crate::lock(&heard.log).len();
+        session.set_slider(Slider::Whites, 100.0);
+        session.commit();
+        let want = format!("settled 64x43 full true marks {overlay}");
+        let at = heard.wait_for(at, &want);
+        assert_eq!(session.status().unwrap().undo, 1);
+        session.leave();
+        heard.wait_for(at, "closed");
+        let loaded =
+            now(engine.clone().load_render(crate::tests::req(), render.id.clone())).unwrap();
+        let preferences = crate::default_preferences().export;
+        let tiff = deptheos_app::library::export::ExportFormat::Tiff;
+        let name = format!("overlay-{overlay}");
+        let out = dir.path().to_path_buf();
+        let path = now(loaded.export(crate::tests::req(), out, name, tiff, preferences)).unwrap();
+        exports.push(image::open(path).unwrap().into_rgb16().into_raw());
+    }
+    assert!(exports[0].contains(&u16::MAX), "a spot clips");
+    assert!(exports[0] == exports[1], "the same pixels with the overlay on");
 }
 
 /// The view's Adjust states and each pane's pointer mapping.

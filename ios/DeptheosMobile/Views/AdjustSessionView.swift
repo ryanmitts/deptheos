@@ -47,7 +47,6 @@ struct AdjustSessionView: View {
                                 AdjustHistogramView(histogram: histogram)
                                     .frame(width: 132, height: 48)
                                     .padding(12)
-                                    .allowsHitTesting(false)
                             }
                             if model.adjustView?.before == true {
                                 Text(LocalizedStringResource("Before", comment: "Adjust: held, the photo shows without its adjustments."))
@@ -111,6 +110,12 @@ struct AdjustSessionView: View {
                         .opacity(0)
                         .accessibilityHidden(true)
                 }
+                // The lights' key, with the histogram shown or not.
+                Button("", action: adjust.toggleClipping)
+                    .keyboardShortcut("j", modifiers: [])
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -122,7 +127,7 @@ struct AdjustSessionView: View {
     }
 
     /// The picture shown: Before while held, else the result with a drag's
-    /// preview over it.
+    /// preview or the clipping marks over it.
     @ViewBuilder
     private var photo: some View {
         let holding = model.adjustView?.before == true
@@ -130,7 +135,7 @@ struct AdjustSessionView: View {
             ZoomableImage(
                 picture: picture, keepsFrame: true, fitRequest: model.fitRequest,
                 onImageTap: eyedropping ? { point in pickWhite(at: point, in: picture.size) } : nil,
-                adjustOverlay: holding || model.adjustView?.preview != true ? nil : adjust.overlay,
+                adjustOverlay: holding ? nil : adjust.overlay(previewing: model.adjustView?.preview == true),
                 onView: { zoom, visible in adjust.viewChanged(zoom: zoom, visible: visible) },
                 crop: holding ? nil : cropTool(for: picture.size))
                 .accessibilityPhoto(.app(model.adjustTitle))
@@ -713,8 +718,11 @@ struct AdjustSliderRow: View {
 }
 
 /// The histogram of the picture under its crop: luminance filled, the
-/// channels over it, and a mark at each end that clips.
+/// channels over it, and a light in each corner, lit when its end clips.
+/// A tap on either light turns the clipping overlay on or off; touches
+/// elsewhere go through to the photo.
 struct AdjustHistogramView: View {
+    @Environment(AppModel.self) private var model
     let histogram: AdjustHistogram
 
     var body: some View {
@@ -735,18 +743,53 @@ struct AdjustHistogramView: View {
             for (heights, color) in [(histogram.red, Color.red), (histogram.green, .green), (histogram.blue, .blue)] {
                 context.stroke(path(heights), with: .color(color.opacity(0.7)), lineWidth: 1)
             }
-            let mark = CGSize(width: 8, height: 8)
-            if histogram.shadowsClipped {
-                context.fill(Path(CGRect(origin: .zero, size: mark)), with: .color(.cyan))
-            }
-            if histogram.highlightsClipped {
-                context.fill(Path(CGRect(origin: CGPoint(x: size.width - mark.width, y: 0), size: mark)), with: .color(.orange))
-            }
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.3)))
+        .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(Text(LocalizedStringResource("Histogram", comment: "VoiceOver label of Adjust's histogram.")))
         .accessibilityValue(Text(clippingText))
+        .overlay(alignment: .topLeading) {
+            light(
+                lit: histogram.shadowsClipped ? .cyan : nil, corner: .topLeading, identifier: "adjust-shadows-clipped",
+                label: LocalizedStringResource("Shadow Clipping", comment: "VoiceOver label of the histogram's left light, which turns the clipping overlay on or off."))
+        }
+        .overlay(alignment: .topTrailing) {
+            light(
+                lit: histogram.highlightsClipped ? .orange : nil, corner: .topTrailing, identifier: "adjust-highlights-clipped",
+                label: LocalizedStringResource("Highlight Clipping", comment: "VoiceOver label of the histogram's right light, which turns the clipping overlay on or off."))
+        }
+    }
+
+    /// One light, in a finger's room; ringed while the overlay is on.
+    private func light(
+        lit: Color?, corner: Alignment, identifier: String, label: LocalizedStringResource
+    ) -> some View {
+        let shown = model.adjust.clippingShown
+        return Button(action: model.adjust.toggleClipping) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(lit ?? .clear)
+                .strokeBorder(lit ?? .white.opacity(0.5), lineWidth: 1)
+                .frame(width: 8, height: 8)
+                .padding(3)
+                .overlay {
+                    if shown { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white, lineWidth: 1) }
+                }
+                .frame(width: 44, height: 44, alignment: corner)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(
+            lit == nil
+                ? LocalizedStringResource("Not clipped", comment: "VoiceOver value of a clipping light that is off.")
+                : LocalizedStringResource("Clipped", comment: "VoiceOver value of a clipping light that is lit.")))
+        .accessibilityHint(Text(
+            shown
+                ? LocalizedStringResource("Hides clipping on the photo", comment: "VoiceOver hint on a clipping light while the clipping overlay is on.")
+                : LocalizedStringResource("Shows clipping on the photo", comment: "VoiceOver hint on a clipping light while the clipping overlay is off.")))
+        .accessibilityAddTraits(shown ? [.isToggle, .isSelected] : .isToggle)
+        .accessibilityIdentifier(identifier)
     }
 
     private var clippingText: LocalizedStringResource {

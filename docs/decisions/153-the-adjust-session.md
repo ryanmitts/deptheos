@@ -13,13 +13,14 @@ Adjust modifies a render's sliders and reframe (ADR-136, ADR-137) without alteri
 ### One pure state machine
 
 - **`adjust::Machine` is one per app.** Each front end's session feeds it events and runs the returned actions in order. It performs no I/O, holds no pixels, and keeps no clock, so its table tests specify the behavior.
-- **Its lifecycle is one enum** (ADR-143): `closed`, `opening` (uploading the reduced copy), `ready`, `away` (open with GPU copies freed while backgrounded or under memory pressure), `failed`, and `leaving` (draining the last write or full-size settle). While `ready`, draw state tracks `idle`, `counting` (initial histogram), `scrubbing` (preview in flight), `scrubbed` (preview on screen), and `settling` (full picture drawing).
+- **Its lifecycle is one enum** (ADR-143): `closed`, `opening` (uploading the reduced copy), `ready`, `away` (open with GPU copies freed while backgrounded or under memory pressure), `failed`, and `leaving` (draining the last write or full-size settle). While `ready`, draw state tracks `idle`, `counting` (initial histogram), `scrubbing` (preview in flight), `scrubbed` (preview on screen), `settling` (full picture drawing), and `marking` (finding what clips, with the clipping overlay on).
 - **Every request carries an ID** (copy upload, preview, full picture, write). Stale results are dropped (ADR-143).
 
 ### Set then commit, one preview in flight
 
 - **`Set` updates the displayed value; `Commit` ends the change.** Drags send repeated sets then one commit on release; discrete edits (arrow keys, typed values, eyedropper, crop, paste, reset) send one set and one commit. Every control writes and undoes identically without the machine knowing which control spoke.
 - **A commit that changed the value writes once and records one undo step** through the store thread (ADR-152); a no-op commit does neither. No write happens per drag tick.
+- **How clipping is shown is the machine's too** (`ClipView`, ADR-177): kept for the launch, never written, and no undo step. A view of only what clips ends with the change.
 - **At most one preview is in flight.** A `Set` during a preview queues only the newest value and runs when that preview lands. A `Commit` waits for any in-flight preview before requesting the full-size settle, keeping rapid edits (such as a held arrow key) responsive. A `Set` during a settle starts a preview and invalidates the settle.
 
 ### Undo, writes, leaving, and memory

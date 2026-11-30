@@ -33,6 +33,11 @@ import Param from "../../../components/Param.astro";
         clipped); a single bright pixel is enough. The histogram is of the whole picture under the Crop, so it
         stays the same as you zoom and move around.
       </p>
+      <p>
+        Click either mark, or press J, to show clipping on the photo: clipped highlights in red, clipped shadows
+        in blue. Do it again to hide it. It stays on from render to render until you quit, and it's never part of
+        the picture: exports and thumbnails don't have it. On iPhone, iPad and Android, tap either mark.
+      </p>
     </div>
   </section>
 
@@ -89,6 +94,11 @@ import Param from "../../../components/Param.astro";
         slider's value to type one, then press Return, or Esc to keep the old value. Double-click a slider's
         name to set it back where it started; <em>Reset All</em>, at the bottom of the inspector, sets every
         slider back and leaves the Crop.
+      </p>
+      <p>
+        Hold Option (Alt on Windows and Linux) while you drag Exposure, Whites or Blacks to see only what
+        clips. Exposure and Whites show black, with each clipped color where it clips. Blacks shows white, with
+        the crushed colors taken out of it.
       </p>
       <p>
         While you drag, the picture follows at the size shown. Zoomed out, Texture and Sharpening wait until
@@ -216,6 +226,8 @@ import Param from "../../../components/Param.astro";
           <tr><th scope="row"><kbd>↑</kbd>, <kbd>↓</kbd></th><td>The previous or next slider.</td></tr>
           <tr><th scope="row"><kbd>←</kbd>, <kbd>→</kbd></th><td>Move the slider a step; with <kbd>⇧</kbd>, ten.</td></tr>
           <tr><th scope="row"><kbd>\</kbd> (held)</th><td>See Before.</td></tr>
+          <tr><th scope="row"><kbd>J</kbd></th><td>Show or hide clipping on the photo.</td></tr>
+          <tr><th scope="row"><kbd>⌥</kbd> (held in a drag)</th><td>Exposure, Whites or Blacks: show only what clips.</td></tr>
           <tr><th scope="row"><kbd>W</kbd></th><td>The white balance eyedropper.</td></tr>
           <tr><th scope="row"><kbd>C</kbd></th><td>Crop, turn and flip.</td></tr>
           <tr><th scope="row"><kbd>⌘[</kbd>, <kbd>⌘]</kbd></th><td>Turn left or right.</td></tr>

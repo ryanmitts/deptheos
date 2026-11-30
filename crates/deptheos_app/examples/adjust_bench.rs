@@ -1,6 +1,8 @@
 //! Times Adjust at 45 MP against its budgets (ADR-138, ADR-114): a preview
 //! tick at each tier, the histogram, and the full redraw a drag settles
-//! on, median and 95th percentile, and the open render's GPU memory.
+//! on, each with the clipping overlay off and on (and on a Display P3
+//! screen, where it needs a second draw), median and 95th percentile, and
+//! the open render's GPU memory.
 //!
 //! `cargo run --release -p deptheos_app --features examples --example adjust_bench -- [RAW]`
 //!
@@ -10,11 +12,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use deptheos_app::adjust::GpuCopies;
 use deptheos_app::adjust::copies::{GPU_BUDGET_45MP, VIEWPORT};
 use deptheos_app::adjust::histogram::clipping;
 use deptheos_app::adjust::preview::{Draft, FlatSlot, SETTLE_BUDGET, Shown, Tier};
+use deptheos_app::adjust::{ClipView, End, GpuCopies, Resting};
 use deptheos_app::engine::generation::Generation;
+use deptheos_app::engine::present::{ScreenSpace, set_screen};
 use deptheos_app::{CompletedStack, Engine, Look, Platform, StackColor, Words};
 use deptheos_render::dng_render::{Constants, Region};
 use deptheos_render::{Adjustments, Reframe, Sharpening};
@@ -62,6 +65,12 @@ fn constants(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
     Look::adjusting(stack, adjustments, Reframe::NONE).constants().expect("drawn on the GPU")
 }
 
+/// [`constants`] in sRGB, which clipping is found in.
+fn counted(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
+    let look = Look::adjusting(stack, adjustments, Reframe::NONE).in_srgb();
+    look.constants().expect("drawn on the GPU")
+}
+
 fn wait(engine: &Engine) {
     let _ = engine.gpu().device.poll(wgpu::PollType::wait_indefinitely());
 }
@@ -82,7 +91,7 @@ fn row(name: &str, ms: &mut [f64], budget: Option<Duration>) {
         }
         None => format!("{:>6} {}", "—", ""),
     };
-    println!("{name:<40} {median:>8.1} {p95:>8.1} {verdict}");
+    println!("{name:<54} {median:>8.1} {p95:>8.1} {verdict}");
 }
 
 /// Each tick a little more exposure over `base`, so no draw is a repeat.
@@ -122,7 +131,7 @@ fn main() {
     let region = Shown { zoom: 1.0, visible };
     let slot = FlatSlot::default();
 
-    println!("{:<40} {:>8} {:>8} {:>6}", "(ms)", "median", "p95", "budget");
+    println!("{:<54} {:>8} {:>8} {:>6}", "(ms)", "median", "p95", "budget");
     let ticks = [
         ("tick at fit, per pixel", fit, &per_pixel, false),
         ("tick at fit, Highlights Shadows Clarity", fit, &local, false),
@@ -146,6 +155,36 @@ fn main() {
         }
         row(name, &mut ms, Some(Tier::of(shown.zoom).budget(fine_detail)));
     }
+
+    // The same ticks with clipping shown.
+    let only = ClipView::Only { end: End::Highlights, then: Resting::Off };
+    let views = [
+        ("overlay", ClipView::Overlay, ScreenSpace::Srgb),
+        ("overlay, P3", ClipView::Overlay, ScreenSpace::DisplayP3),
+        ("clip-only", only, ScreenSpace::Srgb),
+    ];
+    for (view, clips, space) in views {
+        set_screen(space);
+        for (name, shown, base, fine_detail) in ticks {
+            let first = constants(&stack, base);
+            let picture = copies.draw_preview(&engine, &first, shown, Draft::Settled, &slot);
+            slot.give_back(picture.expect("a draw"));
+            let mut ms = Vec::new();
+            for i in 0..TICKS {
+                let value = nudged(base, i + 1);
+                let (c, srgb) = (constants(&stack, &value), counted(&stack, &value));
+                let start = Instant::now();
+                let picture = copies
+                    .draw_clipped(&engine, &c, &srgb, shown, Draft::Tick, clips, &slot)
+                    .expect("a tick");
+                ms.push(start.elapsed().as_secs_f64() * 1e3);
+                slot.give_back(picture);
+            }
+            let budget = Tier::of(shown.zoom).budget(fine_detail);
+            row(&format!("{name} ({view})"), &mut ms, Some(budget));
+        }
+    }
+    set_screen(ScreenSpace::Srgb);
 
     for (name, base) in [("histogram, per pixel", &per_pixel), ("histogram, local tone", &local)] {
         let mut ms = Vec::new();
@@ -194,6 +233,15 @@ fn main() {
         }
         row(name, &mut ms, Some(SETTLE_BUDGET));
     }
+    let mut ms = Vec::new();
+    for i in 0..REDRAWS {
+        let texture = copies.draw_full(&engine, &constants(&stack, &nudged(&per_pixel, i + 1)));
+        wait(&engine);
+        let start = Instant::now();
+        GpuCopies::find_marks(&engine, &texture).expect("marks found");
+        ms.push(start.elapsed().as_secs_f64() * 1e3);
+    }
+    row("the overlay adds to a full redraw", &mut ms, None);
 
     let memory = copies.memory();
     let (gpu, budget) = (memory.gpu() >> 20, GPU_BUDGET_45MP >> 20);

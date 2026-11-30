@@ -1,14 +1,31 @@
-// Counts the pixels of a drawn picture's window whose channels show as
-// 8-bit 0 or 255, per channel: the clipping the histogram flags, from
-// every pixel, so a highlight a pixel wide counts (ADR-138).
+// Clipping: the channels of a drawn picture that show as 8-bit 0 or 255
+// (`ends`). `clip` counts a window's pixels per channel: what the
+// histogram flags, from every pixel, so a highlight a pixel wide counts
+// (ADR-138). `mark` says which pixels they are (ADR-177).
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> counts: array<atomic<u32>, 6>;
 @group(0) @binding(2) var<uniform> window: vec4u;
+// `mark`'s: four bits a pixel, eight pixels a word, lowest first.
+@group(0) @binding(1) var<storage, read_write> marks: array<u32>;
+// Its `ClipTest`.
+@group(0) @binding(3) var<uniform> kind: vec4u;
 
 // u16 codes that round to 8-bit 0 and 255 (`io::u16_to_u8`).
 const BLACK: u32 = 128u;
 const WHITE: u32 = 65407u;
+
+struct Ends {
+    shadows: vec3<bool>,
+    highlights: vec3<bool>,
+}
+
+// The clipped channels of the picture's pixel at `at`.
+fn ends(at: vec2u) -> Ends {
+    let v = textureLoad(picture, vec2i(at), 0).rgb;
+    let code = vec3u(clamp(v, vec3f(0.0), vec3f(1.0)) * 65535.0 + 0.5);
+    return Ends(code <= vec3u(BLACK), code >= vec3u(WHITE));
+}
 
 var<workgroup> local: array<atomic<u32>, 6>;
 
@@ -19,13 +36,12 @@ fn clip(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     }
     workgroupBarrier();
     if (id.x < window.z && id.y < window.w) {
-        let v = textureLoad(picture, vec2i(window.xy + id.xy), 0).rgb;
-        let code = vec3u(clamp(v, vec3f(0.0), vec3f(1.0)) * 65535.0 + 0.5);
+        let e = ends(window.xy + id.xy);
         for (var c = 0u; c < 3u; c++) {
-            if (code[c] <= BLACK) {
+            if (e.shadows[c]) {
                 atomicAdd(&local[c], 1u);
             }
-            if (code[c] >= WHITE) {
+            if (e.highlights[c]) {
                 atomicAdd(&local[3u + c], 1u);
             }
         }
@@ -37,4 +53,31 @@ fn clip(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
             atomicAdd(&counts[i], n);
         }
     }
+}
+
+@compute @workgroup_size(16, 16)
+fn mark(@builtin(global_invocation_id) id: vec3u) {
+    let stride = (window.z + 7u) / 8u;
+    if (id.x >= stride || id.y >= window.w) {
+        return;
+    }
+    let first = id.x * 8u;
+    var word = 0u;
+    for (var i = 0u; i < min(8u, window.z - first); i++) {
+        let e = ends(window.xy + vec2u(first + i, id.y));
+        var bits: u32;
+        switch kind.x {
+            case 0u: {
+                bits = select(0u, 1u, any(e.highlights)) | select(0u, 2u, any(e.shadows));
+            }
+            case 1u: {
+                bits = dot(vec3u(e.shadows), vec3u(1u, 2u, 4u));
+            }
+            default: {
+                bits = dot(vec3u(e.highlights), vec3u(1u, 2u, 4u));
+            }
+        }
+        word |= bits << (4u * i);
+    }
+    marks[id.y * stride + id.x] = word;
 }

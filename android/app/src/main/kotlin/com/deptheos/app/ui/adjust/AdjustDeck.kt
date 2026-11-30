@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,9 +55,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -121,7 +122,7 @@ internal fun AdjustDeck(model: AppModel) {
         if (model.viewer.adjustView?.tool == Tool.CROP) {
             AdjustCropDeck(model, enabled = ready)
         } else if (panel != null && value != null) {
-            adjust.open?.histogram?.let { AdjustHistogram(it, Modifier.fillMaxWidth().height(80.dp)) }
+            adjust.open?.histogram?.let { AdjustHistogram(model, it, Modifier.fillMaxWidth().height(80.dp)) }
             for (info in panel.groups) {
                 Text(info.label, style = MaterialTheme.typography.titleSmall)
                 for (each in info.sliders) SliderRow(model, each, value, ready)
@@ -611,9 +612,13 @@ private val TRACK_INSIDE_CORNER = 2.dp
 private val THUMB_GAP = 8.dp
 private val TICK_SIZE = 4.dp
 
-/** The histogram of the picture under its crop: luminance filled, the channels over it, and a mark at each end that clips. */
+/**
+ * The histogram of the picture under its crop: luminance filled, the
+ * channels over it, and a light in each corner, lit when its end clips. A
+ * tap on either light turns the clipping overlay on or off.
+ */
 @Composable
-internal fun AdjustHistogram(histogram: AdjustHistogram, modifier: Modifier) {
+internal fun AdjustHistogram(model: AppModel, histogram: AdjustHistogram, modifier: Modifier) {
     val label = stringResource(R.string.adjust_histogram)
     val clipping = stringResource(
         when {
@@ -623,26 +628,64 @@ internal fun AdjustHistogram(histogram: AdjustHistogram, modifier: Modifier) {
             else -> R.string.adjust_clipped_none
         },
     )
-    Canvas(
+    Box(modifier.background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(6.dp))) {
+        Canvas(Modifier.matchParentSize().semantics { contentDescription = label; stateDescription = clipping }) {
+            curves(histogram)
+        }
+        ClippingLight(
+            model,
+            Color.Cyan.takeIf { histogram.shadowsClipped },
+            stringResource(R.string.adjust_shadow_clipping),
+            Alignment.TopStart,
+            Modifier.align(Alignment.TopStart),
+        )
+        ClippingLight(
+            model,
+            Color(0xFFFF9500).takeIf { histogram.highlightsClipped },
+            stringResource(R.string.adjust_highlight_clipping),
+            Alignment.TopEnd,
+            Modifier.align(Alignment.TopEnd),
+        )
+    }
+}
+
+private fun DrawScope.curves(histogram: AdjustHistogram) {
+    fun path(of: List<Float>): Path = Path().apply {
+        moveTo(0f, size.height)
+        val last = (of.size - 1).coerceAtLeast(1)
+        of.forEachIndexed { i, tall ->
+            lineTo(size.width * i / last, size.height * (1 - tall))
+        }
+        lineTo(size.width, size.height)
+        close()
+    }
+    drawPath(path(histogram.luminance), Color.White.copy(alpha = 0.25f))
+    for ((channel, color) in listOf(histogram.red to Color.Red, histogram.green to Color.Green, histogram.blue to Color.Blue)) {
+        drawPath(path(channel), color.copy(alpha = 0.7f), style = Stroke(width = 1.dp.toPx()))
+    }
+}
+
+/** One light, `lit` in its color or an outline, in a finger's room; ringed while the clipping overlay is on. */
+@Composable
+private fun ClippingLight(model: AppModel, lit: Color?, label: String, corner: Alignment, modifier: Modifier) {
+    val shown = model.adjust.clippingShown
+    val state = stringResource(if (lit == null) R.string.adjust_light_off else R.string.adjust_light_lit)
+    val overlay = stringResource(if (shown) R.string.adjust_overlay_on else R.string.adjust_overlay_off)
+    Box(
         modifier
-            .background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
-            .semantics { contentDescription = label; stateDescription = clipping },
+            .size(48.dp)
+            .toggleable(value = shown, role = Role.Switch) { model.adjust.toggleClipping() }
+            .semantics { contentDescription = label; stateDescription = "$state, $overlay" },
+        contentAlignment = corner,
     ) {
-        fun path(of: List<Float>): Path = Path().apply {
-            moveTo(0f, size.height)
-            val last = (of.size - 1).coerceAtLeast(1)
-            of.forEachIndexed { i, tall ->
-                lineTo(size.width * i / last, size.height * (1 - tall))
-            }
-            lineTo(size.width, size.height)
-            close()
-        }
-        drawPath(path(histogram.luminance), Color.White.copy(alpha = 0.25f))
-        for ((channel, color) in listOf(histogram.red to Color.Red, histogram.green to Color.Green, histogram.blue to Color.Blue)) {
-            drawPath(path(channel), color.copy(alpha = 0.7f), style = Stroke(width = 1.dp.toPx()))
-        }
-        val mark = Size(8.dp.toPx(), 8.dp.toPx())
-        if (histogram.shadowsClipped) drawRect(Color.Cyan, Offset.Zero, mark)
-        if (histogram.highlightsClipped) drawRect(Color(0xFFFF9500), Offset(size.width - mark.width, 0f), mark)
+        val ring = RoundedCornerShape(4.dp)
+        Box(
+            Modifier
+                .border(1.dp, if (shown) Color.White else Color.Transparent, ring)
+                .padding(3.dp)
+                .size(8.dp)
+                .background(lit ?: Color.Transparent, RoundedCornerShape(2.dp))
+                .border(1.dp, lit ?: Color.White.copy(alpha = 0.5f), RoundedCornerShape(2.dp)),
+        )
     }
 }

@@ -9,7 +9,7 @@ use deptheos_app::view::{Hold, Picture};
 use gpui::{Bounds, Context, Pixels, point, px, size};
 
 use super::{ViewEvent, Viewer, ViewerEvent};
-use crate::adjust::Flat;
+use crate::adjust::{Flat, FlatShows};
 use crate::images::TiledImage;
 
 impl Viewer {
@@ -45,16 +45,29 @@ impl Viewer {
     }
 
     /// The full picture under the value settled: the tiles, in place of
-    /// the flat picture.
-    pub fn settle(&mut self, picture: PresentedImage, cx: &mut Context<Self>) {
+    /// the flat picture, with the clipping overlay's `marks` over them.
+    pub fn settle(&mut self, picture: PresentedImage, marks: Option<Flat>, cx: &mut Context<Self>) {
         if self.state.adjusting().is_none() {
             return;
         }
         self.atlas.replace(&mut self.primary, Some(TiledImage::from_presented(picture)));
-        if let Some(old) = self.flat.take() {
+        if let Some(old) = std::mem::replace(&mut self.flat, marks) {
             self.atlas.let_go(old.image);
         }
         self.on(ViewEvent::Settled, cx);
+    }
+
+    /// The clipping overlay's marks over the settled picture, or none; a
+    /// preview over it stays.
+    pub fn show_marks(&mut self, marks: Option<Flat>, cx: &mut Context<Self>) {
+        let preview = self.flat.as_ref().is_some_and(|f| f.shows == FlatShows::Preview);
+        if self.state.adjusting().is_none() || preview {
+            return;
+        }
+        if let Some(old) = std::mem::replace(&mut self.flat, marks) {
+            self.atlas.let_go(old.image);
+        }
+        cx.notify();
     }
 
     /// The result drawn under its saved value as Adjust left, in place of
@@ -90,12 +103,12 @@ impl Viewer {
         self.before.is_some()
     }
 
-    /// The flat picture drawn now, if any.
+    /// The flat picture or the marks drawn now, if any: never over Before.
     pub fn flat(&self) -> Option<&Flat> {
-        self.flat.as_ref().filter(|_| {
-            self.state
-                .adjusting()
-                .is_some_and(|a| a.picture == Picture::Preview && a.hold == Hold::Released)
+        let adjusting = self.state.adjusting().filter(|a| a.hold == Hold::Released)?;
+        self.flat.as_ref().filter(|flat| match flat.shows {
+            FlatShows::Preview => adjusting.picture == Picture::Preview,
+            FlatShows::Marks => adjusting.picture == Picture::Settled,
         })
     }
 

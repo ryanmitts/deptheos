@@ -108,8 +108,9 @@ extension DisplayImage {
 extension AdjustPreview {
     /// Its pixels as an image read where the engine holds them (ADR-139):
     /// the image keeps this preview alive, and its release lets go, which
-    /// gives the buffer back to the session for a later tick.
-    nonisolated func makeCGImage() -> CGImage? {
+    /// gives the buffer back to the session for a later tick. `clear`: its
+    /// alpha counts, as the clipping overlay's marks' does (premultiplied).
+    nonisolated func makeCGImage(clear: Bool) -> CGImage? {
         let address = pixelsAddress()
         let bytes = Int(byteCount())
         guard width() > 0, height() > 0, bytes == Int(width()) * Int(height()) * 4,
@@ -126,8 +127,9 @@ extension AdjustPreview {
             return nil
         }
         guard let space = space().cgColorSpace else { return nil }
+        let alpha: CGImageAlphaInfo = clear ? .premultipliedFirst : .noneSkipFirst
         let info = CGBitmapInfo(
-            rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
+            rawValue: alpha.rawValue
                 | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(
             width: Int(width()), height: Int(height()),

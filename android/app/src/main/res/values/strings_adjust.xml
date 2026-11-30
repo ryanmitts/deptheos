@@ -60,6 +60,18 @@
     <string name="adjust_clipped_highlights">Highlights clipped</string>
     <!-- TalkBack value of Adjust's histogram. -->
     <string name="adjust_clipped_none">Nothing clipped</string>
+    <!-- TalkBack label of the histogram's left light, which turns the clipping overlay on or off. -->
+    <string name="adjust_shadow_clipping">Shadow Clipping</string>
+    <!-- TalkBack label of the histogram's right light, which turns the clipping overlay on or off. -->
+    <string name="adjust_highlight_clipping">Highlight Clipping</string>
+    <!-- TalkBack state of a clipping light that is lit, before the overlay's state. -->
+    <string name="adjust_light_lit">Clipped</string>
+    <!-- TalkBack state of a clipping light that is off, before the overlay's state. -->
+    <string name="adjust_light_off">Not clipped</string>
+    <!-- TalkBack state of a clipping light after the light's own: the clipping overlay is on. -->
+    <string name="adjust_overlay_on">shown on the photo</string>
+    <!-- TalkBack state of a clipping light after the light's own: the clipping overlay is off. -->
+    <string name="adjust_overlay_off">not shown on the photo</string>
 
     <!-- Adjust's Crop tool: the crop keeps the photo's own shape. -->
     <string name="adjust_crop_original">Original</string>

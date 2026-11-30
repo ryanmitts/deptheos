@@ -42,7 +42,7 @@ import uniffi.deptheos_ffi.Tool
 
 /**
  * The picture shown in Adjust: Before while held, else the result under
- * its crop with a drag's preview over it; in the crop tool the whole
+ * its crop with a drag's preview or the clipping marks over it; in the crop tool the whole
  * picture with the crop drawn on it, its handles dragged (ADR-171). Every
  * crop rule is the engine's (`CropFrame`); this only draws its answer.
  */
@@ -52,7 +52,7 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
     val view = model.viewer.adjustView
     val holding = view?.before == true
     val picture = (if (holding) adjust.before else null) ?: model.photo.shown?.picture ?: return
-    val overlay = adjust.open?.overlay?.takeIf { !holding && view?.preview == true }
+    val overlay = if (holding) null else adjust.overlay(previewing = view?.preview == true)
     val framed = if (!holding && view?.tool == Tool.CROP) cropFramed(model, picture) else null
     // One frame while the result and reframe stay, closed once replaced or gone.
     val frame = remember(framed) { framed?.let { (result, reframe) -> CropFrame(result.width(), result.height(), reframe) } }
@@ -147,7 +147,7 @@ private class CropDrag(
     }
 }
 
-/** The preview over the picture, at the shown pixels it covers. */
+/** The preview or the clipping marks over the picture, at the shown pixels it covers. */
 private fun drawOverlay(canvas: Canvas, overlay: AdjustOverlay, placement: Placement) {
     val c = overlay.covers
     val dst = RectF(

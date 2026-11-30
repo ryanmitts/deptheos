@@ -27,7 +27,8 @@ use super::copies::{GpuCopies, RenderMemory};
 use super::eyedropper::eyedrop;
 use super::histogram::{self, Histogram};
 use super::machine::{Action, AdjustClosed, Event, Machine, Phase, Report, RequestId, Status};
-use super::preview::{Draft, FlatPicture, FlatSlot, Shown};
+use super::marks::{ClipView, End, Marks};
+use super::preview::{Draft, FlatPicture, FlatSlot, Region, Shown};
 use super::sliders::{Panel, Slider};
 use crate::engine::orient::Orient;
 use crate::engine::present::ToDisplay;
@@ -50,7 +51,8 @@ pub enum Update {
     /// Where Adjust stands; once per change.
     Status(Status),
     /// A tick of the drag preview: shown over the settled picture until
-    /// the next. Its pixels go back with [`AdjustSession::give_back`].
+    /// the next, its clipping shown as [`Status::clips`] says. Its pixels
+    /// go back with [`AdjustSession::give_back`].
     Preview { picture: FlatPicture, histogram: Histogram },
     /// The settled picture of the view on screen, ahead of the full one:
     /// shown in place of the preview. At fit it is drawn from the reduced
@@ -60,8 +62,20 @@ pub enum Update {
     OnScreen { picture: FlatPicture, histogram: Histogram },
     /// The full picture of render `key` under its value, with the
     /// histogram's clipping counted over every pixel: in place of the
-    /// viewer's display and every preview.
-    Settled { key: RenderId, picture: PresentedImage, histogram: Histogram },
+    /// viewer's display and every preview. `marks` are the overlay's, over
+    /// it as [`Update::Marks`] are.
+    Settled {
+        key: RenderId,
+        picture: PresentedImage,
+        histogram: Histogram,
+        marks: Option<FlatPicture>,
+    },
+    /// The overlay's marks over the settled picture, in place of those
+    /// before; `None` takes them off. Clear but where the picture clips:
+    /// drawn over it only while no preview is, and never over Before. A
+    /// preview takes them off too. Their pixels go back with
+    /// [`AdjustSession::give_back`].
+    Marks(Option<FlatPicture>),
     /// The histogram of render `key` as opened, its full picture already
     /// on screen; clipping counted on the small draw.
     Histogram { key: RenderId, histogram: Histogram },
@@ -79,8 +93,25 @@ pub enum Update {
 /// A drawing waiting for the machine's [`Action::Show`].
 enum Drawn {
     Preview { picture: FlatPicture, histogram: Histogram },
-    Settled { key: RenderId, picture: PresentedImage, histogram: Histogram },
+    Settled { key: RenderId, picture: PresentedImage, histogram: Histogram, laid: Option<Laid> },
     Histogram { key: RenderId, histogram: Histogram },
+    Marks(Laid),
+}
+
+/// Where a layer of marks goes: the stored pixels it covers and its size.
+type Placed = (Region, [u32; 2]);
+
+/// The settled picture's marks, kept while they are over it, and where
+/// the layer last asked for goes.
+struct Kept {
+    marks: Arc<Marks>,
+    placed: Placed,
+}
+
+/// Marks found, and their layer for the view.
+struct Laid {
+    kept: Kept,
+    layer: FlatPicture,
 }
 
 /// What a value of a render draws with: `shown` on screen, in the
@@ -136,12 +167,24 @@ struct Core {
     /// on close.
     changed: HashSet<RenderId>,
     shown: Option<Shown>,
+    /// Let go before any draw of a picture.
+    kept: Option<Kept>,
+    /// The latest layer of `kept` asked for; a change drops it.
+    layers: u64,
     /// The latest upload and its copies' epoch, until freed.
     upload: Option<(RequestId, u64)>,
     epoch: u64,
     drawn: HashMap<RequestId, Drawn>,
     writes: HashMap<RenderId, Writes>,
     eyedrops: u64,
+}
+
+impl Core {
+    /// Let go of the marks kept; a layer of them being made is stale.
+    fn let_go_of_marks(&mut self) {
+        self.kept = None;
+        self.layers += 1;
+    }
 }
 
 #[derive(Default)]
@@ -190,6 +233,8 @@ impl AdjustSession {
                 stacks: HashMap::new(),
                 changed: HashSet::new(),
                 shown: None,
+                kept: None,
+                layers: 0,
                 upload: None,
                 epoch: 0,
                 drawn: HashMap::new(),
@@ -250,9 +295,23 @@ impl AdjustSession {
         });
     }
 
-    /// What the viewer shows, for the next preview.
+    /// What the viewer shows, for the next preview and the overlay's
+    /// marks.
     pub fn view(&self, shown: Shown) {
-        crate::lock(&self.inner.core).shown = Some(shown);
+        let mut core = crate::lock(&self.inner.core);
+        core.shown = Some(shown);
+        self.inner.lay(&mut core);
+    }
+
+    /// The clipping overlay on or off ([`Status::clips`]).
+    pub fn toggle_clipping(&self) {
+        self.inner.on(Event::ToggleClipping);
+    }
+
+    /// Show only what clips at `end`, during a drag, until `None` or the
+    /// change ends.
+    pub fn clip_only(&self, end: Option<End>) {
+        self.inner.on(Event::ClipOnly(end));
     }
 
     /// The value shown moves; a change goes on until [`Self::commit`].
@@ -380,7 +439,7 @@ impl AdjustSession {
         self.inner.on(Event::StoredChanged);
     }
 
-    /// A preview's pixels, replaced on screen, for the next tick.
+    /// A preview's or the marks' pixels, replaced on screen, for the next tick.
     pub fn give_back(&self, picture: FlatPicture) {
         self.inner.slot.give_back(picture);
     }
@@ -533,20 +592,32 @@ impl Inner {
                 self.upload(id, core.epoch, open);
             }
             Action::FreeGpu => {
+                core.let_go_of_marks();
                 core.upload = None;
                 self.free(core.epoch);
             }
             Action::TrimPreview => self.trim(),
-            Action::DrawPreview { id, value } => {
+            Action::DrawPreview { id, value, clips } => {
+                core.let_go_of_marks();
                 let Some(open) = core.current.clone() else { return };
                 let shown = core.shown.unwrap_or_else(|| whole(&open.stack));
-                self.draw(id, open, value, shown);
+                self.draw(id, open, value, shown, clips);
             }
-            Action::DrawFull { id, value } => {
+            Action::DrawFull { id, value, marks } => {
+                core.let_go_of_marks();
                 let Some(open) = core.current.clone() else { return };
                 // Leaving, the view on screen is not shown.
                 let shown = core.shown.filter(|_| core.machine.is_settling(id));
-                self.settle(id, open, value, shown);
+                self.settle(id, open, value, shown, marks);
+            }
+            Action::DrawMarks { id, value } => {
+                core.let_go_of_marks();
+                let Some(open) = core.current.clone() else { return };
+                self.mark(id, open, value);
+            }
+            Action::ClearMarks => {
+                core.let_go_of_marks();
+                updates.push(Update::Marks(None));
             }
             Action::CountHistogram { id, value } => {
                 let Some(open) = core.current.clone() else { return };
@@ -556,8 +627,14 @@ impl Inner {
                 Some(Drawn::Preview { picture, histogram }) => {
                     updates.push(Update::Preview { picture, histogram })
                 }
-                Some(Drawn::Settled { key, picture, histogram }) => {
-                    updates.push(Update::Settled { key, picture, histogram })
+                Some(Drawn::Settled { key, picture, histogram, laid }) => {
+                    let marks = laid.and_then(|laid| self.keep(core, laid));
+                    updates.push(Update::Settled { key, picture, histogram, marks })
+                }
+                Some(Drawn::Marks(laid)) => {
+                    if let Some(layer) = self.keep(core, laid) {
+                        updates.push(Update::Marks(Some(layer)));
+                    }
                 }
                 Some(Drawn::Histogram { key, histogram }) => {
                     updates.push(Update::Histogram { key, histogram })
@@ -585,7 +662,7 @@ impl Inner {
                     }
                 });
             }
-            Action::Report(Report::Status(status)) => updates.push(Update::Status(status)),
+            Action::Report(Report::Status(status)) => updates.push(Update::Status(*status)),
             Action::Report(Report::WriteFailed { why, .. }) => updates.push(Update::Notice(why)),
             Action::Report(Report::Closed { key, redraw }) => {
                 core.writes.remove(&key);
@@ -742,8 +819,162 @@ impl Inner {
             .detach();
     }
 
-    /// Draw a preview tick of `value` of `open` at `shown` on the pool.
-    fn draw(&self, id: RequestId, open: Opened, value: RenderAdjustments, shown: Shown) {
+    /// Keep `laid`'s marks, for the next views' layers, and return its
+    /// layer to show; neither if the overlay is off by now.
+    fn keep(&self, core: &mut Core, Laid { kept, layer }: Laid) -> Option<FlatPicture> {
+        if core.machine.clips() != ClipView::Overlay {
+            self.slot.give_back(layer);
+            return None;
+        }
+        core.let_go_of_marks();
+        core.kept = Some(kept);
+        // The view may have moved since.
+        self.lay(core);
+        Some(layer)
+    }
+
+    /// Let go of drawing `id` if it wasn't shown: it is stale.
+    fn discard(&self, core: &mut Core, id: RequestId) {
+        match core.drawn.remove(&id) {
+            Some(Drawn::Preview { picture, .. }) => self.slot.give_back(picture),
+            Some(Drawn::Settled { laid: Some(laid), .. } | Drawn::Marks(laid)) => {
+                self.slot.give_back(laid.layer)
+            }
+            _ => {}
+        }
+    }
+
+    /// Make the kept marks' layer for the view on the pool, unless it goes
+    /// where the last one does. It shows if it is still the latest.
+    fn lay(&self, core: &mut Core) {
+        let (Some(kept), Some(shown)) = (core.kept.as_mut(), core.shown) else { return };
+        let placed = kept.marks.placed(shown);
+        if placed == kept.placed {
+            return;
+        }
+        kept.placed = placed;
+        let marks = Arc::downgrade(&kept.marks);
+        core.layers += 1;
+        let (token, me) = (core.layers, self.me.clone());
+        work::pool()
+            .run(Lane::Interactive, Key::of("adjust-layer", token), work::root(), move || {
+                let Some(inner) = me.upgrade() else { return };
+                if crate::lock(&inner.core).layers != token {
+                    return;
+                }
+                let Some(marks) = marks.upgrade() else { return };
+                let layer = marks.layer(placed, &inner.slot);
+                drop(marks);
+                inner.show_layer(layer, |core| core.layers == token);
+            })
+            .detach();
+    }
+
+    /// Show `layer` if `current`, queued under the lock so no newer update
+    /// goes before it.
+    fn show_layer(&self, layer: FlatPicture, current: impl FnOnce(&Core) -> bool) {
+        let core = crate::lock(&self.core);
+        if current(&core) {
+            crate::lock(&self.outbox).queue.push_back(Update::Marks(Some(layer)));
+            drop(core);
+            self.deliver();
+        } else {
+            drop(core);
+            tracing::debug!("adjust: a stale layer of marks dropped");
+            self.slot.give_back(layer);
+        }
+    }
+
+    /// `marks` with their layer for the view as it is now.
+    fn laid(&self, open: &Opened, marks: Marks) -> Laid {
+        let shown = crate::lock(&self.core).shown.unwrap_or_else(|| whole(&open.stack));
+        let placed = marks.placed(shown);
+        let layer = marks.layer(placed, &self.slot);
+        Laid { kept: Kept { marks: Arc::new(marks), placed }, layer }
+    }
+
+    /// Find marks `id` over the full picture of `value` of `open` on the
+    /// pool, those of the view first, from its own draw.
+    fn mark(&self, id: RequestId, open: Opened, value: RenderAdjustments) {
+        let me = self.me.clone();
+        work::pool()
+            .run(Lane::Interactive, Key::of("adjust-marks", id), work::root(), move || {
+                let Some(inner) = me.upgrade() else { return };
+                let found = match inner.marks(id, &open, &value) {
+                    Ok(None) => return tracing::debug!("adjust: stale marks not found"),
+                    Ok(Some(laid)) => Ok(laid),
+                    Err(e) => Err(e),
+                };
+                let mut updates = Vec::new();
+                {
+                    let mut core = crate::lock(&inner.core);
+                    let event = match found {
+                        Ok(laid) => {
+                            core.drawn.insert(id, Drawn::Marks(laid));
+                            Event::Marked(id)
+                        }
+                        Err(e) => {
+                            tracing::warn!("adjust: {}'s marks not found: {e}", open.key.as_str());
+                            Event::MarkFailed(id)
+                        }
+                    };
+                    inner.feed(&mut core, event, &mut updates);
+                    inner.discard(&mut core, id);
+                    crate::lock(&inner.outbox).queue.extend(updates);
+                }
+                inner.changed.notify_all();
+                inner.deliver();
+            })
+            .detach();
+    }
+
+    /// Marks `id`, the view's own shown on the way; `None` once the machine
+    /// no longer wants them.
+    fn marks(
+        &self,
+        id: RequestId,
+        open: &Opened,
+        value: &RenderAdjustments,
+    ) -> crate::Result<Option<Laid>> {
+        let engine = &self.engine;
+        let orient = Self::orient(open, value);
+        let shown = {
+            let core = crate::lock(&self.core);
+            if !core.machine.is_marking(id) {
+                return Ok(None);
+            }
+            core.shown.unwrap_or_else(|| whole(&open.stack))
+        };
+        let quick = {
+            let mut gpu = crate::lock(&self.copies);
+            let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
+            let space = drawing.shown.output();
+            copies.quick_layer(engine, &drawing.counted, shown, space, &self.slot)?
+        };
+        let quick = quick.oriented(&orient, &self.slot);
+        self.show_layer(quick, |core| core.machine.is_marking(id));
+        if !crate::lock(&self.core).machine.is_marking(id) {
+            return Ok(None);
+        }
+        let marks = {
+            let mut gpu = crate::lock(&self.copies);
+            let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
+            let bits = GpuCopies::find_marks(engine, &copies.draw_full(engine, &drawing.counted))?;
+            Marks { bits, space: drawing.shown.output(), orient }
+        };
+        Ok(Some(self.laid(open, marks)))
+    }
+
+    /// Draw a preview tick of `value` of `open` at `shown` on the pool, its
+    /// clipping shown as `clips` says.
+    fn draw(
+        &self,
+        id: RequestId,
+        open: Opened,
+        value: RenderAdjustments,
+        shown: Shown,
+        clips: ClipView,
+    ) {
         let me = self.me.clone();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-draw", id), work::root(), move || {
@@ -752,7 +983,7 @@ impl Inner {
                     true => shown.hot(open.stack.width, open.stack.height),
                     false => shown,
                 };
-                let drawn = inner.drawing_shown(&open, &value, shown, Draft::Tick);
+                let drawn = inner.drawing_shown(&open, &value, shown, Draft::Tick, clips);
                 let mut updates = Vec::new();
                 {
                     let mut core = crate::lock(&inner.core);
@@ -768,10 +999,7 @@ impl Inner {
                         }
                     };
                     inner.feed(&mut core, event, &mut updates);
-                    // Not shown: stale.
-                    if let Some(Drawn::Preview { picture, .. }) = core.drawn.remove(&id) {
-                        inner.slot.give_back(picture);
-                    }
+                    inner.discard(&mut core, id);
                     crate::lock(&inner.outbox).queue.extend(updates);
                 }
                 inner.changed.notify_all();
@@ -783,16 +1011,23 @@ impl Inner {
     /// Draw full picture `id` on the pool, the view on screen first
     /// ([`Update::OnScreen`], while `id` is still the one settled on), so
     /// the screen settles within its budget though the whole takes longer
-    /// (ADR-138).
-    fn settle(&self, id: RequestId, open: Opened, value: RenderAdjustments, shown: Option<Shown>) {
+    /// (ADR-138). With `marks`, both have the overlay's.
+    fn settle(
+        &self,
+        id: RequestId,
+        open: Opened,
+        value: RenderAdjustments,
+        shown: Option<Shown>,
+        marks: bool,
+    ) {
         let me = self.me.clone();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-settle", id), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
                 if let Some(shown) = shown {
-                    inner.on_screen(id, &open, &value, shown);
+                    inner.on_screen(id, &open, &value, shown, marks);
                 }
-                let drawn = match inner.drawing(id, &open, &value) {
+                let drawn = match inner.drawing(id, &open, &value, marks) {
                     Ok(None) => return tracing::debug!("adjust: a stale full picture not drawn"),
                     Ok(Some(drawn)) => Ok(drawn),
                     Err(e) => Err(e),
@@ -812,7 +1047,7 @@ impl Inner {
                         }
                     };
                     inner.feed(&mut core, event, &mut updates);
-                    core.drawn.remove(&id);
+                    inner.discard(&mut core, id);
                     crate::lock(&inner.outbox).queue.extend(updates);
                 }
                 inner.changed.notify_all();
@@ -868,11 +1103,19 @@ impl Inner {
 
     /// The settled picture of `shown`, handed over at once if full picture
     /// `id` is still the one settled on; a failure waits for the full draw.
-    fn on_screen(&self, id: RequestId, open: &Opened, value: &RenderAdjustments, shown: Shown) {
+    fn on_screen(
+        &self,
+        id: RequestId,
+        open: &Opened,
+        value: &RenderAdjustments,
+        shown: Shown,
+        marks: bool,
+    ) {
         if !crate::lock(&self.core).machine.is_settling(id) {
             return;
         }
-        let drawn = self.drawing_shown(open, value, shown, Draft::Settled);
+        let clips = if marks { ClipView::Overlay } else { ClipView::Off };
+        let drawn = self.drawing_shown(open, value, shown, Draft::Settled, clips);
         let (picture, histogram) = match drawn {
             Ok(drawn) => drawn,
             Err(e) => {
@@ -897,12 +1140,14 @@ impl Inner {
     /// every pixel; `None` once the machine no longer wants it. On a
     /// Display P3 screen the clipping is counted over a second full draw,
     /// in sRGB. The copies' lock is let go between the two, so a preview
-    /// tick can draw.
+    /// tick can draw. With `marks`, the overlay's are found in the draw
+    /// the clipping is counted over.
     fn drawing(
         &self,
         id: RequestId,
         open: &Opened,
         value: &RenderAdjustments,
+        marks: bool,
     ) -> crate::Result<Option<Drawn>> {
         let engine = &self.engine;
         let crop = value.reframe.crop;
@@ -910,46 +1155,58 @@ impl Inner {
         if !wanted() {
             return Ok(None);
         }
-        let (picture, clipping) = {
+        let count = |full: &wgpu::Texture| -> crate::Result<_> {
+            let clipping = histogram::clipping(engine, full, crop)?;
+            let bits = if marks { Some(GpuCopies::find_marks(engine, full)?) } else { None };
+            Ok((clipping, bits))
+        };
+        let (picture, counted) = {
             let mut gpu = crate::lock(&self.copies);
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
             let full = copies.draw_full(engine, &drawing.shown);
             let picture = engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?;
-            let clipping = match drawing.counted == drawing.shown {
-                true => Some(histogram::clipping(engine, &full, crop)?),
+            let counted = match drawing.counted == drawing.shown {
+                true => Some(count(&full)?),
                 false => None,
             };
-            (picture, clipping)
+            (picture, counted)
         };
-        if clipping.is_none() && !wanted() {
+        if counted.is_none() && !wanted() {
             return Ok(None);
         }
         let mut gpu = crate::lock(&self.copies);
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
-        let clipping = match clipping {
-            Some(clipping) => clipping,
-            None => histogram::clipping(engine, &copies.draw_full(engine, &drawing.counted), crop)?,
+        let (clipping, bits) = match counted {
+            Some(counted) => counted,
+            None => count(&copies.draw_full(engine, &drawing.counted))?,
         };
-        let picture = Self::orient(open, value).presented(picture);
+        let orient = Self::orient(open, value);
+        let picture = orient.presented(picture);
         let histogram = copies
             .histogram(engine, &drawing.counted, crop, Draft::Settled)?
             .with_clipping(clipping);
-        Ok(Some(Drawn::Settled { key: open.key.clone(), picture, histogram }))
+        let space = drawing.shown.output();
+        drop(gpu);
+        let laid = bits.map(|bits| self.laid(open, Marks { bits, space, orient }));
+        Ok(Some(Drawn::Settled { key: open.key.clone(), picture, histogram, laid }))
     }
 
     /// `value` of `open` drawn for `shown` as one flat picture, with the
-    /// small draw's histogram.
+    /// small draw's histogram, its clipping shown as `clips` says.
     fn drawing_shown(
         &self,
         open: &Opened,
         value: &RenderAdjustments,
         shown: Shown,
         draft: Draft,
+        clips: ClipView,
     ) -> crate::Result<(FlatPicture, Histogram)> {
         let engine = &self.engine;
         let mut gpu = crate::lock(&self.copies);
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
-        let picture = copies.draw_preview(engine, &drawing.shown, shown, draft, &self.slot)?;
+        let Drawing { shown: constants, counted } = &drawing;
+        let picture =
+            copies.draw_clipped(engine, constants, counted, shown, draft, clips, &self.slot)?;
         let picture = picture.oriented(&Self::orient(open, value), &self.slot);
         let histogram = copies.histogram(engine, &drawing.counted, value.reframe.crop, draft)?;
         Ok((picture, histogram))

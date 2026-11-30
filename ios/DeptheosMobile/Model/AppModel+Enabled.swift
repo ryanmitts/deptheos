@@ -33,7 +33,9 @@ extension AppModel {
         let stacks = Set(history.renders.map(\.stack) + history.failures.map(\.stack) + libraryUnstacked.map(\.stack))
         let library: LibraryRead =
             history.read == .read
-            ? .read(stacks: UInt32(stacks.count), renders: UInt32(history.renders.count)) : .unread
+            ? .read(
+                stacks: UInt32(stacks.count), renders: UInt32(history.renders.count),
+                unreadable: history.unreadable.items) : .unread
         return AppNow(
             shown: shown, run: run, opening: openingKind, mode: workMode,
             adding: adding.waits || sampleCopy != .idle, covered: presented != .none, library: library)

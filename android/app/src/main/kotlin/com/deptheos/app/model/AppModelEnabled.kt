@@ -40,6 +40,7 @@ val AppModel.now: AppNow
             stacks = (history.renders.map { it.stack } + history.failures.map { it.stack } + history.unstacked.map { it.stack })
                 .toSet().size.toUInt(),
             renders = history.renders.size.toUInt(),
+            unreadable = history.unreadable.items,
         ),
     )
 

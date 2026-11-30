@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use deptheos_app::library::history::{
-    self, Failure, History, Render as Saved, RenderId, StackId, StoreError,
+    self, Failure, History, Render as Saved, RenderId, StackId, StoreError, Unreadable,
 };
 use deptheos_app::library::stacks::{self, Compared, Showing, StackInfo, Working, stack_name};
 use deptheos_app::{CompletedStack, CpuImage, Engine, PresentedStack};
@@ -283,6 +283,8 @@ pub struct Renders {
     /// Each render's bytes on disk as last read ([`Self::refresh_stacks`]);
     /// none for one saved since.
     sizes: HashMap<RenderId, u64>,
+    /// What the Library holds but can't list, read with the sizes.
+    unreadable: Unreadable,
     /// Batch stacks that failed, oldest first.
     failures: Vec<Failure>,
     /// The stacks with a name or a kept working version.
@@ -414,6 +416,7 @@ impl Renders {
             store,
             renders: Vec::new(),
             sizes: HashMap::new(),
+            unreadable: Unreadable::default(),
             failures: Vec::new(),
             stacks: HashMap::new(),
             stacks_read: None,
@@ -612,10 +615,10 @@ impl Renders {
         Some(deptheos_app::words::units::size_text(total, w.shared()))
     }
 
-    /// What Delete Library frees, "1.2 GB", Recently Deleted included;
-    /// `None` until all is measured.
+    /// What Delete Library frees, "1.2 GB", Recently Deleted and what
+    /// can't be read included; `None` until all is measured.
     pub fn library_size_text(&self, w: &DesktopWords) -> Option<String> {
-        let mut total = self.trash?.1;
+        let mut total = self.trash?.1 + self.unreadable.bytes;
         for render in &self.renders {
             total += self.sizes.get(&render.id)?;
         }
@@ -639,6 +642,11 @@ impl Renders {
     /// Recently Deleted's record count and bytes, as last read.
     pub fn trash(&self) -> Option<(usize, u64)> {
         self.trash
+    }
+
+    /// What the Library holds but can't list, as last read.
+    pub fn unreadable(&self) -> Unreadable {
+        self.unreadable
     }
 
     /// Counts the changes to Recently Deleted landed so far.
@@ -690,15 +698,18 @@ impl Renders {
                 work::Key::kind("library-stacks"),
                 work::root(),
                 move || {
-                    store.stacks().map(|stacks| (stacks, store.render_sizes(), trash_of(&store)))
+                    store.stacks().map(|stacks| {
+                        (stacks, store.render_sizes(), store.unreadable(), trash_of(&store))
+                    })
                 },
             )
             .await;
             match read {
-                Ok((stacks, sizes, trash)) => {
+                Ok((stacks, sizes, unreadable, trash)) => {
                     this.update(cx, |this, cx| {
                         this.stacks = stacks;
                         this.sizes = sizes;
+                        this.unreadable = unreadable;
                         this.trash = trash;
                         cx.notify();
                     })

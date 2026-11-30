@@ -957,6 +957,12 @@ delete-library-message-in = { $stacks ->
     [one] 1 render
    *[other] { $renders } renders
 } in "{ $folder }" are deleted, with their retouching, any failed stacks, the working version and everything in Recently Deleted. Your frames and exported files are left alone. This can't be undone.
+# Added when the Library holds renders, failed stacks or stack files it
+# can't read. $items: how many.
+delete-library-unreadable = { $items ->
+    [one] 1 item that can't be read is deleted too.
+   *[other] { $items } items that can't be read are deleted too.
+}
 # The confirmation's button.
 delete-library-button = Delete Library
 # What Delete Library frees. $size: the space, formatted ("4 MB").

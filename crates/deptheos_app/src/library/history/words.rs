@@ -165,12 +165,14 @@ pub fn delete_library_button(words: &Words) -> String {
     say!(words, "delete-library-button")
 }
 
-/// What Delete Library takes and leaves; `folder` where the app names it
-/// (the desktop), `frees` once measured ([`History::render_sizes`]).
+/// What Delete Library takes and leaves; `unreadable` is how many items the
+/// Library can't read ([`History::unreadable`]), `folder` where the app names
+/// it (the desktop), `frees` once measured ([`History::render_sizes`]).
 pub fn delete_library_message(
     words: &Words,
     stacks: usize,
     renders: usize,
+    unreadable: usize,
     folder: Option<&str>,
     frees: Option<&str>,
 ) -> String {
@@ -185,6 +187,9 @@ pub fn delete_library_message(
         None => say!(words, "delete-library-message", stacks = stacks, renders = renders),
     };
     let mut sentences = vec![what];
+    if unreadable > 0 {
+        sentences.push(say!(words, "delete-library-unreadable", items = unreadable));
+    }
     if let Some(size) = frees {
         sentences.push(say!(words, "delete-frees", size = size));
     }
@@ -228,11 +233,16 @@ mod tests {
     fn delete_library_says_what_goes() {
         let w = &Words::english(crate::Platform::Desktop);
         assert_eq!(
-            delete_library_message(w, 2, 1, Some("/Users/me/Deptheos"), Some("4 MB")),
+            delete_library_message(w, 2, 1, 0, Some("/Users/me/Deptheos"), Some("4 MB")),
             "2 stacks and 1 render in \"/Users/me/Deptheos\" are deleted, with their retouching, \
              any failed stacks, the working version and everything in Recently Deleted. Your \
              frames and exported files are left alone. This can't be undone. This frees 4 MB."
         );
-        assert!(delete_library_message(w, 2, 0, None, None).starts_with("2 stacks and no renders"));
+        assert!(
+            delete_library_message(w, 2, 0, 0, None, None).starts_with("2 stacks and no renders")
+        );
+        assert!(delete_library_message(w, 2, 1, 6, None, Some("4 MB")).ends_with(
+            "This can't be undone. 6 items that can't be read are deleted too. This frees 4 MB."
+        ));
     }
 }

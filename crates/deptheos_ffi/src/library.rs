@@ -50,6 +50,13 @@ pub fn new_batch(plan: BatchPlan) -> Batch {
     Batch::new(BatchLabel { split: plan.split, skipped: u64::from(plan.skipped) })
 }
 
+/// What the Library holds but can't list, and its bytes.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct UnreadableInfo {
+    pub items: u32,
+    pub bytes: u64,
+}
+
 /// A render in the history.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct RenderInfo {

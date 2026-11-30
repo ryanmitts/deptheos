@@ -664,6 +664,7 @@ impl Renders {
                 this.forget(&ids, window, cx);
                 this.stacks.clear();
                 this.sizes.clear();
+                this.unreadable = Default::default();
                 cx.emit(RendersEvent::LibraryDeleted);
             },
             window,

@@ -33,6 +33,8 @@ final class HistoryModel {
     /// Bytes on disk per render, as `refresh` last measured; none for one
     /// saved since.
     private(set) var sizes: [String: UInt64] = [:]
+    /// What the Library holds but can't list.
+    private(set) var unreadable = UnreadableInfo(items: 0, bytes: 0)
     /// Batch stacks that failed, oldest first, to load and try again.
     var failures: [FailureInfo] = [] {
         didSet { revision &+= 1 }
@@ -121,6 +123,7 @@ final class HistoryModel {
 
     private func measure() async {
         if let measured = await app.ask({ try await $0.renderSizes(request: $1) }) { sizes = measured }
+        if let found = await app.ask({ try await $0.unreadable(request: $1) }) { unreadable = found }
     }
 
     func refreshDeleted() async {
@@ -183,6 +186,7 @@ final class HistoryModel {
         unstacked = []
         deleted = []
         sizes = [:]
+        unreadable = UnreadableInfo(items: 0, bytes: 0)
         shownFailure = nil
         apply(thumbs.cleared())
     }

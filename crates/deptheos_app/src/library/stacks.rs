@@ -691,24 +691,6 @@ impl History {
         self.put_away(doomed, &closed)
     }
 
-    /// Delete a stack for good, as [`History::delete_library`] does, not
-    /// kept in Recently Deleted.
-    pub(crate) fn remove_stack(
-        &self,
-        stack: &StackId,
-        renders: &[RenderId],
-        failures: &[RenderId],
-        _closed: PaintClosed,
-    ) -> Result<()> {
-        // Its file goes whole below, so nothing of it is rebased first.
-        self.delete_render_dirs(renders)?;
-        self.delete_failures(failures)?;
-        self.edit_stack_file(stack, |f| {
-            *f = StackFile::default();
-            true
-        })
-    }
-
     /// Put a stack's file back from Recently Deleted, `from`, merging into
     /// one made since: its name where none, the higher last number, the
     /// current kept working version first. A damaged one is set aside

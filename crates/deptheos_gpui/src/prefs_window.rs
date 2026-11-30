@@ -448,7 +448,9 @@ fn delete_library_button(cx: &App) -> impl IntoElement + use<> {
 /// it holds and frees (none until all is measured); the main window deletes
 /// it. Cancel is the default, so Return deletes nothing.
 fn ask_delete_library(window: &mut Window, cx: &mut App) {
-    let library_delete::Deletable::Ready { stacks, renders } = library_delete::deletable(cx) else {
+    let library_delete::Deletable::Ready { stacks, renders, unreadable } =
+        library_delete::deletable(cx)
+    else {
         return;
     };
     let Some(view) = library_delete::main_view(cx) else { return };
@@ -457,8 +459,14 @@ fn ask_delete_library(window: &mut Window, cx: &mut App) {
     let size = renders_of.library_size_text(cx.wording());
     let w = crate::words::of(cx);
     let title = history::delete_library_title(w);
-    let description =
-        history::delete_library_message(w, stacks, renders, Some(&folder), size.as_deref());
+    let description = history::delete_library_message(
+        w,
+        stacks,
+        renders,
+        unreadable,
+        Some(&folder),
+        size.as_deref(),
+    );
     let delete = history::delete_library_button(w);
     let confirm = |_: &mut Window, cx: &mut App| library_delete::delete_library(cx);
     crate::form::ask_destructive(title, description, delete, confirm, window, cx);

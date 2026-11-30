@@ -1061,7 +1061,7 @@ fn show_frames_in_finder_finds_a_stacks_frames(cx: &mut TestAppContext) {
 
 /// Delete Library works once it has content and nothing runs, leaving the
 /// window as at first launch: blank Library, empty stack, nothing open, the
-/// store empty including unlisted renders.
+/// store empty, what it can't read included.
 #[gpui::test]
 fn deleting_the_library_leaves_a_first_launch(cx: &mut TestAppContext) {
     use crate::app::library_delete::{self, Deletable};
@@ -1079,13 +1079,17 @@ fn deleting_the_library_leaves_a_first_launch(cx: &mut TestAppContext) {
     wait_until(cx, "the compare", |cx| {
         app.read_with(cx, |app, cx| !app.viewer.read(cx).is_loading())
     });
-    // A render the listing can't read stays.
+    // A render the listing can't read is counted and goes.
     let unreadable = root.join("Renders").join(format!("{:032x}", 7));
     std::fs::create_dir_all(&unreadable).unwrap();
     std::fs::write(unreadable.join("render.json"), "not json").unwrap();
+    act(cx, window, &app, |app, _, cx| app.renders.update(cx, |r, cx| r.refresh_stacks(cx)));
+    wait_until(cx, "the count", |cx| {
+        app.read_with(cx, |app, cx| app.renders.read(cx).unreadable().items == 1)
+    });
     assert_eq!(
         cx.update(|cx| library_delete::deletable(cx)),
-        Deletable::Ready { stacks: 1, renders: 2 }
+        Deletable::Ready { stacks: 1, renders: 2, unreadable: 1 }
     );
     // Not while Settings names another folder: that one opens next time.
     let other = dir.path().join("other");
@@ -1118,8 +1122,7 @@ fn deleting_the_library_leaves_a_first_launch(cx: &mut TestAppContext) {
     });
     assert_eq!(cx.update(|cx| library_delete::deletable(cx)), Deletable::Empty);
     let left: Vec<_> = std::fs::read_dir(root.join("Renders")).unwrap().flatten().collect();
-    assert_eq!(left.len(), 1, "only the render the listing can't read");
-    assert!(unreadable.join("render.json").exists());
+    assert!(left.is_empty(), "nothing is left");
     assert!(paths.iter().all(|p| p.exists()), "the frames stay");
 }
 

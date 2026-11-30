@@ -43,7 +43,12 @@ pub enum WorkMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryRead {
     Unread,
-    Read { stacks: u32, renders: u32 },
+    /// `unreadable`: what it holds but can't list.
+    Read {
+        stacks: u32,
+        renders: u32,
+        unreadable: u32,
+    },
 }
 
 /// What an app holds that decides what is enabled.
@@ -71,6 +76,7 @@ pub enum LibraryDeletable {
     Ready {
         stacks: u32,
         renders: u32,
+        unreadable: u32,
     },
 }
 
@@ -100,9 +106,11 @@ pub fn enabled(now: &AppNow) -> Enabled {
     let busy = now.busy();
     let delete_library = match now.library {
         LibraryRead::Unread => LibraryDeletable::Unread,
-        LibraryRead::Read { stacks: 0, .. } => LibraryDeletable::Empty,
+        LibraryRead::Read { stacks: 0, unreadable: 0, .. } => LibraryDeletable::Empty,
         LibraryRead::Read { .. } if busy || !viewing => LibraryDeletable::Busy,
-        LibraryRead::Read { stacks, renders } => LibraryDeletable::Ready { stacks, renders },
+        LibraryRead::Read { stacks, renders, unreadable } => {
+            LibraryDeletable::Ready { stacks, renders, unreadable }
+        }
     };
     Enabled {
         export: landed
@@ -119,8 +127,9 @@ pub fn enabled(now: &AppNow) -> Enabled {
 mod tests {
     use super::*;
 
-    const READ: LibraryRead = LibraryRead::Read { stacks: 3, renders: 5 };
-    const READY: LibraryDeletable = LibraryDeletable::Ready { stacks: 3, renders: 5 };
+    const READ: LibraryRead = LibraryRead::Read { stacks: 3, renders: 5, unreadable: 1 };
+    const READY: LibraryDeletable =
+        LibraryDeletable::Ready { stacks: 3, renders: 5, unreadable: 1 };
 
     /// A landed render, viewing, nothing else.
     const IDLE: AppNow = AppNow {
@@ -187,14 +196,30 @@ mod tests {
             ),
             (
                 "the Library empty",
-                AppNow { library: LibraryRead::Read { stacks: 0, renders: 0 }, ..IDLE },
+                AppNow {
+                    library: LibraryRead::Read { stacks: 0, renders: 0, unreadable: 0 },
+                    ..IDLE
+                },
                 (true, true, true, Empty),
+            ),
+            (
+                "only what can't be read",
+                AppNow {
+                    library: LibraryRead::Read { stacks: 0, renders: 0, unreadable: 6 },
+                    ..IDLE
+                },
+                (
+                    true,
+                    true,
+                    true,
+                    LibraryDeletable::Ready { stacks: 0, renders: 0, unreadable: 6 },
+                ),
             ),
             (
                 "the Library empty while stacking",
                 AppNow {
                     run: RunState::Stacking,
-                    library: LibraryRead::Read { stacks: 0, renders: 0 },
+                    library: LibraryRead::Read { stacks: 0, renders: 0, unreadable: 0 },
                     ..IDLE
                 },
                 (false, false, false, Empty),

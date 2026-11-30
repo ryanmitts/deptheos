@@ -371,6 +371,14 @@ impl FailureFile {
     }
 }
 
+/// What the Library holds that the listing can't read
+/// ([`History::unreadable`]), and its size on disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unreadable {
+    pub items: usize,
+    pub bytes: u64,
+}
+
 /// The history on disk. Clones share the root, the roots ([`Frames`]) and
 /// the lock, which goes with the last clone.
 #[derive(Clone, Debug)]
@@ -884,50 +892,62 @@ impl History {
             .collect()
     }
 
-    /// Delete the whole Library for good, as a first launch finds it: every
-    /// stack it lists, `list.json` and its set-aside copies, and Recently
-    /// Deleted. What the listing can't read, others' files, the frames,
-    /// exports and preferences stay. Every stack is tried; the first error
-    /// is returned. `_closed` is every render's paint closed first
-    /// ([`Self::close_all_paint`]).
-    pub fn delete_library(&self, _closed: PaintClosed) -> Result<()> {
-        let renders = self.list()?;
-        let failures = self.failures()?;
-        let named = self.stacks()?;
-        let mut stacks: Vec<&StackId> = renders
-            .iter()
-            .map(|r| &r.stack)
-            .chain(failures.iter().map(|f| &f.stack))
-            .chain(named.keys())
+    /// What the listing skips: the renders, failed stacks and stack files
+    /// that can't be read, which [`Self::delete_library`] deletes too.
+    pub fn unreadable(&self) -> Unreadable {
+        let mut paths: Vec<PathBuf> = self
+            .render_dirs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(id, _)| self.render(id).is_err())
+            .map(|(_, dir)| dir)
             .collect();
-        stacks.sort();
-        stacks.dedup();
-        let mut failed: Vec<StoreError> = Vec::new();
+        let failures = json_files_by_id(&self.failed_dir(), RenderId::parse).unwrap_or_default();
+        if let Ok(read) = self.read_failures() {
+            let unread = failures.into_iter().filter(|(id, _)| read.iter().all(|f| f.id != *id));
+            paths.extend(unread.map(|(_, path)| path));
+        }
+        let stacks = json_files_by_id(&self.stacks_dir(), StackId::parse).unwrap_or_default();
+        if let Ok(read) = self.stacks() {
+            let unread = stacks.into_iter().filter(|(id, _)| !read.contains_key(id));
+            paths.extend(unread.map(|(_, path)| path));
+        }
+        Unreadable { items: paths.len(), bytes: paths.iter().map(|p| tree_size(p)).sum() }
+    }
+
+    /// Delete the whole Library for good, as a first launch finds it: every
+    /// render, failed stack and stack file, found by its id so what can't be
+    /// read goes too, `list.json`, the files set aside, and Recently
+    /// Deleted. Others' files, the frames, exports and preferences stay.
+    /// Everything is tried; the first error is returned. `_closed` is every
+    /// render's paint closed first ([`Self::close_all_paint`]).
+    pub fn delete_library(&self, _closed: PaintClosed) -> Result<()> {
+        let mut first = None;
         let mut note = |removed: Result<()>| {
             if let Err(e) = removed {
                 tracing::warn!("couldn't delete part of the Library: {e}");
-                failed.push(e);
+                first.get_or_insert(e);
             }
         };
-        for stack in stacks {
-            let of = |s: &StackId| s == stack;
-            let renders: Vec<RenderId> =
-                renders.iter().filter(|r| of(&r.stack)).map(|r| r.id.clone()).collect();
-            let failures: Vec<RenderId> =
-                failures.iter().filter(|f| of(&f.stack)).map(|f| f.id.clone()).collect();
-            // Closed above, with every render's.
-            note(self.remove_stack(
-                stack,
-                &renders,
-                &failures,
-                PaintClosed { _adjust: AdjustClosed::none_open() },
-            ));
+        match self.render_dirs() {
+            Ok(dirs) => dirs.iter().for_each(|(_, dir)| note(remove_render_dir(dir))),
+            Err(e) => note(Err(e)),
         }
-        for path in self.working_files().into_iter().chain(self.stack_files_set_aside()) {
-            note(remove_if_present(&path));
+        let mut files = self.working_files();
+        files.extend(self.stack_files_set_aside());
+        match json_files_by_id(&self.failed_dir(), RenderId::parse) {
+            Ok(failures) => files.extend(failures.into_iter().map(|(_, path)| path)),
+            Err(e) => note(Err(e)),
+        }
+        match json_files_by_id(&self.stacks_dir(), StackId::parse) {
+            Ok(stacks) => files.extend(stacks.into_iter().map(|(_, path)| path)),
+            Err(e) => note(Err(e)),
+        }
+        {
+            let _one_at_a_time = crate::fsutil::one_edit_at_a_time();
+            files.iter().for_each(|path| note(remove_if_present(path)));
         }
         note(self.empty_deleted());
-        let first = failed.into_iter().next();
         match &first {
             None => tracing::info!("deleted the Library at {}", self.root.display()),
             Some(_) => {
@@ -954,13 +974,6 @@ impl History {
         let ids: Vec<RenderId> =
             renders.filter_map(|e| e.file_name().to_str().and_then(RenderId::parse)).collect();
         self.close_paint(&ids)
-    }
-
-    pub(crate) fn delete_render_dirs(&self, ids: &[RenderId]) -> Result<()> {
-        for id in ids {
-            remove_render_dir(&self.render_path(id))?;
-        }
-        Ok(())
     }
 
     /// Keep a failed batch stack under its run; `of` is the stack it was to
@@ -1091,6 +1104,26 @@ impl History {
     /// A render's directory, where its paint lives.
     pub fn render_path(&self, id: &RenderId) -> PathBuf {
         self.renders_dir().join(id.as_str())
+    }
+
+    /// The folders of renders, read or not; none when there is no folder of
+    /// them.
+    fn render_dirs(&self) -> Result<Vec<(RenderId, PathBuf)>> {
+        let dir = self.renders_dir();
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(StoreError::Io { path: dir, source: e }),
+        };
+        let mut dirs = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(io_error(&dir))?.path();
+            let id = path.file_name().and_then(|n| n.to_str()).and_then(RenderId::parse);
+            if let Some(id) = id.filter(|_| path.is_dir()) {
+                dirs.push((id, path));
+            }
+        }
+        Ok(dirs)
     }
 
     pub(crate) fn renders_dir(&self) -> PathBuf {

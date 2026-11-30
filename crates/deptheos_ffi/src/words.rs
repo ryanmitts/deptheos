@@ -232,14 +232,17 @@ impl Words {
         history::empty_deleted_failed(&self.words)
     }
 
-    /// What Delete Library asks, of `stacks` and `renders`
+    /// What Delete Library asks, of `stacks`, `renders` and what can't be
+    /// read (`Engine::unreadable`)
     /// (`history::delete_library_title`, `delete_library_message`,
     /// `delete_library_button`); `frees` is the renders' total
-    /// (`Engine::render_sizes`), formatted, once all are measured.
+    /// (`Engine::render_sizes`) with what can't be read, formatted, once
+    /// all are measured.
     pub fn delete_library_question(
         &self,
         stacks: u32,
         renders: u32,
+        unreadable: u32,
         frees: Option<String>,
     ) -> DeleteLibraryQuestion {
         let w = &self.words;
@@ -249,6 +252,7 @@ impl Words {
                 w,
                 stacks as usize,
                 renders as usize,
+                unreadable as usize,
                 None,
                 frees.as_deref(),
             ),

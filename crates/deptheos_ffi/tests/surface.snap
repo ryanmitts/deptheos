@@ -124,14 +124,14 @@ enum Guide::Thirds
 enum LibraryDeletable
 enum LibraryDeletable::Busy
 enum LibraryDeletable::Empty
-enum LibraryDeletable::Ready { stacks: u32, renders: u32 }
+enum LibraryDeletable::Ready { stacks: u32, renders: u32, unreadable: u32 }
 enum LibraryDeletable::Unread
 enum LibraryFilter
 enum LibraryFilter::All
 enum LibraryFilter::Failed
 enum LibraryFilter::Starred
 enum LibraryRead
-enum LibraryRead::Read { stacks: u32, renders: u32 }
+enum LibraryRead::Read { stacks: u32, renders: u32, unreadable: u32 }
 enum LibraryRead::Unread
 enum LibraryRun
 enum LibraryRun::Batch { batch: Batch, tiles: Vec<LibraryTile>, started_ms: i64, failed: u32 }
@@ -525,6 +525,7 @@ method Engine.showings(request: Arc<Request>, working: WorkingInfo, shown: Optio
 method Engine.stack(paths: Vec<PathBuf>, order: FrameOrder, settings: StackSettings, alignment: AlignmentPreferences, live_side: u32, request: Arc<Request>, observer: Arc<StackObserver>) async -> Arc<StackResult> throws EngineError
 method Engine.switch_stack(outgoing: WorkingInfo, to: String, fallback: Option<WorkingInfo>) async -> Option<WorkingInfo> throws EngineError
 method Engine.take_copy(folder: PathBuf, copy: PathBuf) async -> Vec<FolderMove> throws EngineError
+method Engine.unreadable(request: Arc<Request>) async -> UnreadableInfo throws EngineError
 method Engine.words() -> Arc<Words>
 method Engine.working_of_render(request: Arc<Request>, id: String) async -> WorkingInfo throws EngineError
 method Engine.written(timeout_ms: u32) async -> bool throws EngineError
@@ -611,7 +612,7 @@ method Words.algorithm_summary(algorithm: Algorithm) -> String
 method Words.align_method_label(method: AlignMode) -> String
 method Words.batch_label(batch: Batch) -> String
 method Words.crop_guide_label(guide: Guide) -> String
-method Words.delete_library_question(stacks: u32, renders: u32, frees: Option<String>) -> DeleteLibraryQuestion
+method Words.delete_library_question(stacks: u32, renders: u32, unreadable: u32, frees: Option<String>) -> DeleteLibraryQuestion
 method Words.deleted_days_left(item: DeletedInfo) -> String
 method Words.deleted_footer() -> String
 method Words.deleted_notice(items: Vec<DeletedInfo>) -> String
@@ -1123,6 +1124,9 @@ record TileAsk.level: u32
 record TileAsk.stand_in: bool
 record TileAsk.tx: u32
 record TileAsk.ty: u32
+record UnreadableInfo
+record UnreadableInfo.bytes: u64
+record UnreadableInfo.items: u32
 record UnstackedInfo
 record UnstackedInfo.frames: u32
 record UnstackedInfo.name: Option<String>

@@ -150,13 +150,13 @@ struct DeleteLibrarySection: View {
     }
 
     /// With what the Library holds and frees: its renders once all are
-    /// measured, and Recently Deleted, which goes too.
+    /// measured, and Recently Deleted and what can't be read, which go too.
     private func ask() {
-        guard canAsk, case .ready(let stacks, let renders) = model.libraryDeletable else { return }
+        guard canAsk, case .ready(let stacks, let renders, let unreadable) = model.libraryDeletable else { return }
         let frees = model.history.sizeBytes(model.history.renders.map(\.id))
-            .map { AppModel.size(Int64(clamping: $0 + model.history.deletedBytes)) }
+            .map { AppModel.size(Int64(clamping: $0 + model.history.deletedBytes + model.history.unreadable.bytes)) }
         let asked = AppWords.words.deleteLibraryQuestion(
-            stacks: stacks, renders: renders, frees: frees)
+            stacks: stacks, renders: renders, unreadable: unreadable, frees: frees)
         deleting = .asking(Question(title: asked.title, message: asked.message, button: asked.button))
     }
 

@@ -20,6 +20,7 @@ import uniffi.deptheos_ffi.RenderInfo
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.ThumbnailAction
 import uniffi.deptheos_ffi.ThumbnailPolicy
+import uniffi.deptheos_ffi.UnreadableInfo
 import uniffi.deptheos_ffi.UnstackedInfo
 import uniffi.deptheos_ffi.unstarredOf
 
@@ -64,6 +65,10 @@ class HistoryModel(private val app: AppModel) {
 
     /** Bytes on disk per render, as `refresh` last measured. */
     var sizes: Map<String, ULong> by mutableStateOf(emptyMap())
+        private set
+
+    /** What the Library holds but can't list. */
+    var unreadable: UnreadableInfo by mutableStateOf(UnreadableInfo(0u, 0uL))
         private set
 
     /** Counts each change of `renders` and `failures`, for what is derived from them. */
@@ -154,6 +159,7 @@ class HistoryModel(private val app: AppModel) {
 
     private suspend fun measure() {
         app.ask { engine, request -> engine.renderSizes(request) }?.let { sizes = it }
+        app.ask { engine, request -> engine.unreadable(request) }?.let { unreadable = it }
     }
 
     /**
@@ -206,6 +212,7 @@ class HistoryModel(private val app: AppModel) {
         unstacked = emptyList()
         deleted = emptyList()
         sizes = emptyMap()
+        unreadable = UnreadableInfo(0u, 0uL)
         apply(thumbs.cleared())
     }
 

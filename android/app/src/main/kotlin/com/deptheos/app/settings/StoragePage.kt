@@ -151,13 +151,14 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
     /** Whether Delete Library… can run now, in the engine's rules (`AppModel.enabled`). */
     val deletable: LibraryDeletable get() = model.enabled.deleteLibrary
 
-    /** With what the Library holds and frees: its renders once all are measured, and Recently Deleted, which goes too. */
+    /** With what the Library holds and frees: its renders once all are measured, and Recently Deleted and what can't be read, which go too. */
     fun ask() {
         val ready = deletable as? LibraryDeletable.Ready ?: return
         if (deleting != DeleteLibrary.Idle) return
         val counted = usage as? Usage.Counted
-        val frees = counted?.renders?.let { size(it + (counted.deleted ?: 0)) }
-        val asked = words.deleteLibraryQuestion(ready.stacks, ready.renders, frees)
+        val unreadable = model.history.unreadable.bytes.toLong()
+        val frees = counted?.renders?.let { size(it + (counted.deleted ?: 0) + unreadable) }
+        val asked = words.deleteLibraryQuestion(ready.stacks, ready.renders, ready.unreadable, frees)
         setDeleting(DeleteLibrary.Asking(Question(asked.title, asked.message, asked.button)))
     }
 

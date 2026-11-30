@@ -51,8 +51,8 @@ pub(crate) enum Deletable {
     Writing,
     /// A delete is running.
     Deleting,
-    /// It can be: what it holds.
-    Ready { stacks: usize, renders: usize },
+    /// It can be: what it holds, and how much of it can't be read.
+    Ready { stacks: usize, renders: usize, unreadable: usize },
 }
 
 impl Deletable {
@@ -111,11 +111,13 @@ impl AppView {
         if self.files_being_written(cx) {
             return Deletable::Writing;
         }
-        // Recently Deleted alone is something to delete too.
+        // Recently Deleted or what can't be read alone is something to
+        // delete too.
         let trash = renders.trash().map_or(0, |(records, _)| records);
+        let unreadable = renders.unreadable().items;
         match (self.library.read(cx).stack_count(cx), renders.renders().len()) {
-            (0, 0) if trash == 0 => Deletable::Empty,
-            (stacks, renders) => Deletable::Ready { stacks, renders },
+            (0, 0) if trash == 0 && unreadable == 0 => Deletable::Empty,
+            (stacks, renders) => Deletable::Ready { stacks, renders, unreadable },
         }
     }
 

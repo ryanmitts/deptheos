@@ -1026,6 +1026,14 @@ delete-library-message-in (renders=2, stacks=2)
     2 stacks and 2 renders in "<folder>" are deleted, with their retouching, any failed stacks, the working version and everything in Recently Deleted. Your frames and exported files are left alone. This can't be undone.
 delete-library-message-in (renders=1000, stacks=1000)
     1000 stacks and 1000 renders in "<folder>" are deleted, with their retouching, any failed stacks, the working version and everything in Recently Deleted. Your frames and exported files are left alone. This can't be undone.
+delete-library-unreadable (items=0)
+    0 items that can't be read are deleted too.
+delete-library-unreadable (items=1)
+    1 item that can't be read is deleted too.
+delete-library-unreadable (items=2)
+    2 items that can't be read are deleted too.
+delete-library-unreadable (items=1000)
+    1000 items that can't be read are deleted too.
 delete-library-button
     Delete Library
 delete-frees

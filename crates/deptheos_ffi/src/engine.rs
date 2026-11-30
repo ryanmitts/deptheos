@@ -21,9 +21,9 @@ use crate::request::{Ask, on_pool, on_store, on_thread};
 use crate::{
     DeletedInfo, DisplayImage, EngineError, FailureInfo, FrameDecoder, HostAdapter, Records,
     RenderInfo, RendersDeleted, Request, Result, SetupSectionInfo, ShowingInfo, ShowingKind,
-    ShowingsInfo, StackObserver, StackProgress, StackResult, StackSettings, Told, UnstackedInfo,
-    Words, WorkingInfo, deleted_ids, level_image, logging, render_id, render_ids, rgb_to_display,
-    stack_id, stack_options,
+    ShowingsInfo, StackObserver, StackProgress, StackResult, StackSettings, Told, UnreadableInfo,
+    UnstackedInfo, Words, WorkingInfo, deleted_ids, level_image, logging, render_id, render_ids,
+    rgb_to_display, stack_id, stack_options,
 };
 
 /// The engine: one headless GPU context (Metal through wgpu) and the
@@ -451,10 +451,10 @@ impl Engine {
         .await
     }
 
-    /// Delete the whole Library as listed (`History::delete_library`): every
-    /// stack with its renders and retouching, failures, name and working
-    /// version, and the saved working version. What the listing doesn't
-    /// know stays; frames, Imports copies and exports aren't touched. The
+    /// Delete the whole Library (`History::delete_library`): every stack
+    /// with its renders and retouching, failures, name and working version,
+    /// what can't be read, and the saved working version. Others' files,
+    /// frames, Imports copies and exports aren't touched. The
     /// working version on screen is the app's to replace, the paint
     /// worker's renders its to forget. One stopping part way says why once
     /// the rest is gone: relist to see what is left.
@@ -538,6 +538,15 @@ impl Engine {
         self.pool(&request, Lane::Background, Ask::Own("render-sizes"), |e| {
             let sizes = e.history.render_sizes();
             Ok(sizes.into_iter().map(|(id, bytes)| (id.as_str().to_string(), bytes)).collect())
+        })
+        .await
+    }
+
+    /// What the Library holds but can't list (`History::unreadable`).
+    pub async fn unreadable(self: Arc<Self>, request: Arc<Request>) -> Result<UnreadableInfo> {
+        self.pool(&request, Lane::Background, Ask::Own("library-unreadable"), |e| {
+            let found = e.history.unreadable();
+            Ok(UnreadableInfo { items: found.items as u32, bytes: found.bytes })
         })
         .await
     }

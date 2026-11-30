@@ -410,11 +410,24 @@ fn deleting_the_library_deletes_what_it_lists() {
     history.save_failure("Ant", &listed, &settings, &StackId::new(), &run, "no").unwrap();
     history.write_working(&Working::of_render(&render)).unwrap();
     std::fs::write(root.join("list.unreadable-1.json"), "{").unwrap();
-    // What the listing doesn't know.
+    // What the listing can't read goes too; what isn't the Library's stays.
     let renders = root.join("Renders");
     let unreadable = renders.join(format!("{:032x}", 2));
     std::fs::create_dir_all(&unreadable).unwrap();
     std::fs::write(unreadable.join("render.json"), vec![b'x'; 1000]).unwrap();
+    let older = renders.join(format!("{:032x}", 3));
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("render.json"), r#"{"schema": 4}"#).unwrap();
+    let failure = root.join("Failed").join(format!("{:032x}.json", 4));
+    std::fs::write(&failure, "{").unwrap();
+    let damaged = root.join("Stacks").join(format!("{:032x}.json", 5));
+    std::fs::write(&damaged, "{").unwrap();
+    let unreadable = [unreadable, older, failure, damaged];
+    let skipped = history.unreadable();
+    assert_eq!(skipped.items, unreadable.len());
+    assert!(skipped.bytes > 1000, "{skipped:?}");
+    let mine = renders.join("Mine");
+    std::fs::create_dir_all(&mine).unwrap();
     let foreign = root.join("Stacks").join("Mine");
     std::fs::create_dir_all(&foreign).unwrap();
     std::fs::write(foreign.join("notes.txt"), "not the Library's").unwrap();
@@ -429,7 +442,9 @@ fn deleting_the_library_deletes_what_it_lists() {
     assert!(!root.join("list.json").exists());
     assert!(!root.join("list.unreadable-1.json").exists());
     assert!(foreign.join("notes.txt").exists(), "a folder of someone else's in Stacks stays");
-    assert!(unreadable.join("render.json").exists(), "a render the listing can't read stays");
+    assert!(unreadable.iter().all(|path| !path.exists()), "what can't be read goes");
+    assert_eq!(history.unreadable(), Default::default());
+    assert!(mine.exists(), "a folder of someone else's in Renders stays");
     assert!(root.join("mine.txt").exists(), "the rest of the root stays");
     assert!(listed.iter().all(|f| f.exists()), "the frames stay");
     // As a first launch: an empty working version, numbering from #1.

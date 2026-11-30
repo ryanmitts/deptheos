@@ -47,7 +47,12 @@ pub enum WorkMode {
 #[uniffi::remote(Enum)]
 pub enum LibraryRead {
     Unread,
-    Read { stacks: u32, renders: u32 },
+    /// `unreadable`: what it holds but can't list.
+    Read {
+        stacks: u32,
+        renders: u32,
+        unreadable: u32,
+    },
 }
 
 /// What an app holds that decides what is enabled.
@@ -75,6 +80,7 @@ pub enum LibraryDeletable {
     Ready {
         stacks: u32,
         renders: u32,
+        unreadable: u32,
     },
 }
 

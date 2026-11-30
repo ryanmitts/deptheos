@@ -624,7 +624,7 @@ fn a_canceled_full_draw_keeps_nothing() {
     assert!(after.pixels == clean.pixels);
     let shown = Shown { zoom: 0.25, visible: Region::whole(SIZE[0], SIZE[1]) };
     let slot = FlatSlot::default();
-    let mut fit = |copies: &mut GpuCopies| {
+    let fit = |copies: &mut GpuCopies| {
         copies.draw_preview(&engine, &drawn, shown, Draft::Settled, &slot).unwrap().pixels
     };
     assert!(fit(&mut copies) == fit(&mut fresh));

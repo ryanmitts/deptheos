@@ -570,6 +570,7 @@ fn the_library_is_deleted_through_the_bindings() {
     let shown = save(&engine, &listed, &listed, &new_stack_id());
     save(&engine, &listed, &listed[..2], &new_stack_id());
 
+    assert_eq!(now(engine.clone().unreadable(req())).unwrap().items, 0);
     now(engine.clone().delete_library()).unwrap();
     assert!(now(engine.clone().list_renders(req())).unwrap().is_empty());
     assert!(now(engine.clone().list_failures(req())).unwrap().is_empty());
@@ -578,11 +579,14 @@ fn the_library_is_deleted_through_the_bindings() {
     assert!(now(engine.clone().load_render(req(), shown.id)).is_err(), "a render deleted is gone");
 
     let words = Words::new("en".into());
-    let question = words.delete_library_question(2, 2, Some("4 MB".into()));
+    let question = words.delete_library_question(2, 2, 1, Some("4 MB".into()));
     assert_eq!(question.title, "Delete the Library?");
     let message = question.message;
     assert!(message.starts_with("2 stacks and 2 renders are deleted"), "{message}");
-    assert!(message.ends_with("This frees 4 MB."), "{message}");
+    assert!(
+        message.ends_with("1 item that can't be read is deleted too. This frees 4 MB."),
+        "{message}"
+    );
 }
 
 /// Recently Deleted: a deleted render returns its record, worded for the

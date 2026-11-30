@@ -16,6 +16,7 @@ pub mod orient;
 pub mod present;
 pub(crate) mod preview;
 pub mod store;
+pub(crate) mod straightened;
 pub mod work;
 
 #[cfg(test)]
@@ -105,7 +106,8 @@ struct Colored {
 }
 
 /// A finished stack with its display and half-size map ready to show,
-/// both turned and flipped by `reframe`, its saved one ([`Orient`]).
+/// both turned and flipped by `reframe`, its saved one ([`Orient`]), the
+/// display straightened too ([`Engine::present_result`]).
 pub struct PresentedStack {
     pub stack: CompletedStack,
     pub display: Option<PresentedImage>,
@@ -429,6 +431,52 @@ impl Engine {
         self.present(&colored.texture, &colored.to)
     }
 
+    /// `pixels` shown in `look` as the result is handed over: straightened
+    /// onto its whole canvas, flipped and turned. The crop is the app's
+    /// window on it (`view::Framing`).
+    pub fn present_result(&self, look: Look<'_>, pixels: &[u16]) -> Result<PresentedImage> {
+        let stack = look.stack();
+        let picture = Size { width: stack.width, height: stack.height };
+        let reframe = straightened::shown(look.reframe(), picture);
+        if reframe.angle == 0.0 {
+            return Ok(Orient::of(reframe, picture).presented(self.present_pixels(look, pixels)?));
+        }
+        self.show_straightened(look, pixels, reframe, straightened::canvas(reframe, picture))
+    }
+
+    /// `pixels` shown in `look`, `window` of the canvas `reframe`'s angle
+    /// turns them on, flipped and turned.
+    pub(crate) fn show_straightened(
+        &self,
+        look: Look<'_>,
+        pixels: &[u16],
+        reframe: Reframe,
+        window: deptheos_render::reframe::Rect,
+    ) -> Result<PresentedImage> {
+        let (width, height) = (look.stack().width, look.stack().height);
+        let draw = look.resolve();
+        let stored = match &draw {
+            Draw::Rendered(constants) => self.upload_for(constants, pixels, width, height)?,
+            Draw::Stored { .. } => self.upload_rgb16(pixels, width, height)?,
+        };
+        let Colored { texture, to } = self.colored(stored, draw);
+        let limit = memory::limit();
+        straightened::present(self, &texture, &to, reframe, window, limit)
+    }
+
+    /// A drawn whole picture as [`Self::present_result`] hands it over,
+    /// the texture let go before it is turned.
+    fn show_result(&self, colored: Colored, reframe: Reframe) -> Result<PresentedImage> {
+        let Colored { texture, to } = &colored;
+        let picture = Size { width: texture.width(), height: texture.height() };
+        let reframe = straightened::shown(reframe, picture);
+        if reframe.angle == 0.0 {
+            return Ok(Orient::of(reframe, picture).presented(self.show(colored)?));
+        }
+        let window = straightened::canvas(reframe, picture);
+        straightened::present(self, texture, to, reframe, window, memory::limit())
+    }
+
     /// Runs a stack on the calling thread. With [`SessionOptions::live_map`],
     /// `on_live_map` gets the frame map so far
     /// ([`crate::runs::stacker::Stacker::render_live`]), `live_side` on its
@@ -676,17 +724,54 @@ impl Engine {
         Ok(self.presented(stack, saved, display))
     }
 
-    /// The display alone of `stack` under what it was saved with, turned
-    /// and flipped as [`Self::present_saved`] hands it over: a display made
-    /// again after the app let go of it.
+    /// The display alone of `stack` under what it was saved with, as
+    /// [`Self::present_saved`] hands it over: a display made again after
+    /// the app let go of it.
     pub fn present_display(
         &self,
         stack: &CompletedStack,
         saved: &RenderAdjustments,
     ) -> Result<PresentedImage> {
-        let display = self.present_pixels(Look::shown_saved(stack, saved), &stack.pixels)?;
-        let orient = Orient::of(saved.reframe, Size { width: stack.width, height: stack.height });
-        Ok(orient.presented(display))
+        self.present_result(Look::shown_saved(stack, saved), &stack.pixels)
+    }
+
+    /// The result beside what it is compared with: `pixels` (`stack`'s own
+    /// or painted) under what it was saved with, turned and flipped but
+    /// not straightened. Without an angle it is the result's own display.
+    pub fn present_compared(
+        &self,
+        stack: &CompletedStack,
+        saved: &RenderAdjustments,
+        pixels: &[u16],
+    ) -> Result<PresentedImage> {
+        let display = self.present_pixels(Look::shown_saved(stack, saved), pixels)?;
+        let picture = Size { width: stack.width, height: stack.height };
+        Ok(Orient::of(saved.reframe, picture).presented(display))
+    }
+
+    /// [`Self::present_compared`] of render `key` with its paint, under
+    /// what it is saved with, both after their pending writes; as stored
+    /// without what can't be read. Blocks: call it off the UI thread.
+    pub fn compared_result(
+        &self,
+        history: &Arc<crate::library::history::History>,
+        key: &crate::RenderId,
+        stack: &Arc<CompletedStack>,
+    ) -> Result<PresentedImage> {
+        let saved = history.adjustments_to_export(key).unwrap_or_else(|e| {
+            tracing::warn!("a compared result shown without its adjustments: {e}");
+            RenderAdjustments::NONE
+        });
+        let flattened = crate::paint::worker::flatten(history.root(), key.clone(), stack.clone());
+        let painted = match flattened.map(|rx| rx.recv()) {
+            Some(Ok(Ok(painted))) => painted,
+            Some(Ok(Err(e))) => {
+                tracing::warn!("a compared result shown without its paint: {e}");
+                None
+            }
+            Some(Err(_)) | None => None,
+        };
+        self.present_compared(stack, &saved, painted.as_deref().unwrap_or(&stack.pixels))
     }
 
     /// Save `look`'s stack, its format from the extension: `.dng` writes
@@ -756,8 +841,8 @@ impl Engine {
         let display = {
             let _t = cpu_scope("present: display");
             match display {
-                Some(colored) => self.show(colored),
-                None => self.present_pixels(Look::shown_saved(&stack, saved), &stack.pixels),
+                Some(colored) => self.show_result(colored, saved.reframe),
+                None => self.present_result(Look::shown_saved(&stack, saved), &stack.pixels),
             }
             .inspect_err(|e| tracing::warn!("the stack's display readback failed: {e}"))
             .ok()
@@ -765,10 +850,8 @@ impl Engine {
         let _t = cpu_scope("present: map");
         let map = stack.present_map(None);
         drop(_t);
-        // Turned and flipped at the hand-off; the crop is the app's window.
         let orient = Orient::of(saved.reframe, Size { width: stack.width, height: stack.height });
-        let (display, map) =
-            (display.map(|d| orient.presented(d)), map.map(|m| orient.presented(m)));
+        let map = map.map(|m| orient.presented(m));
         PresentedStack { stack, display, map, reframe: saved.reframe }
     }
 

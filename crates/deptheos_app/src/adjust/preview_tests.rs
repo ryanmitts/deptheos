@@ -384,7 +384,7 @@ fn preview_times_at_45mp() {
         let mut ms = Vec::new();
         for _ in 0..10 {
             let start = Instant::now();
-            crate::adjust::histogram::clipping(&engine, &texture, None).unwrap();
+            crate::adjust::histogram::clipping(&engine, &texture, None, None).unwrap();
             ms.push(start.elapsed().as_secs_f64() * 1e3);
         }
         eprintln!("settled clipping, {name}: {}", stats(&mut ms));
@@ -492,7 +492,7 @@ fn the_settled_clipping_counts_every_pixel() {
     let constants = constants(&stack, &adjustments, reframe);
     let mut copies = GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
     let texture = copies.draw_full(&engine, &constants);
-    let counted = crate::adjust::histogram::clipping(&engine, &texture, Some(crop)).unwrap();
+    let counted = crate::adjust::histogram::clipping(&engine, &texture, None, Some(crop)).unwrap();
     let whole = Region::whole(SIZE[0], SIZE[1]);
     let picture =
         read_flat(engine.gpu(), &texture, SIZE, whole, constants.output(), &FlatSlot::default())
@@ -503,7 +503,7 @@ fn the_settled_clipping_counts_every_pixel() {
     assert_eq!((counted.shadows, counted.highlights), (expected.shadows, expected.highlights));
     assert_eq!(counted.counted, Counted::Full);
     assert!(counted.highlights_clipped(), "the white specks count");
-    let all = crate::adjust::histogram::clipping(&engine, &texture, None).unwrap();
+    let all = crate::adjust::histogram::clipping(&engine, &texture, None, None).unwrap();
     assert!(all.shadows[0] > counted.shadows[0], "the black speck is outside the crop");
 }
 
@@ -589,6 +589,196 @@ fn an_export_is_the_settled_picture() {
     }
 }
 
+/// A reframe of [`SIZE`] at an angle, its crop off center.
+fn tilted() -> Reframe {
+    let crop = Rect { x: 260, y: 180, width: 420, height: 330 };
+    let reframe = Reframe { angle: -13.0, crop: Some(crop), ..Reframe::NONE };
+    assert!(reframe.window(Size { width: SIZE[0], height: SIZE[1] }).is_ok());
+    reframe
+}
+
+/// The settled canvas of `constants`, neither turned nor flipped, as the
+/// hand-off straightens it.
+fn settled_canvas(
+    engine: &Engine,
+    copies: &mut GpuCopies,
+    constants: &Constants,
+    reframe: Reframe,
+) -> FlatPicture {
+    use crate::engine::{present::ToDisplay, straightened};
+    let full = copies.draw_full(engine, constants);
+    let canvas = straightened::canvas(reframe, Size { width: SIZE[0], height: SIZE[1] });
+    let to = ToDisplay::drawn(constants.output());
+    let made = straightened::present(engine, &full, &to, reframe.angled(), canvas, None).unwrap();
+    let image = made.levels[0].assemble();
+    FlatPicture {
+        width: image.width,
+        height: image.height,
+        covers: Region::whole(image.width, image.height),
+        angle: reframe.angle,
+        space: constants.output(),
+        format: crate::engine::present::DISPLAY_FORMAT,
+        pixels: image.pixels,
+    }
+}
+
+/// At an angle, a region tick is that window of the settled canvas within
+/// a code, its empty corner too, with every slider.
+#[test]
+fn a_straightened_region_tick_is_that_window_of_the_canvas() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let (adjustments, _) = every_slider();
+    let reframe = tilted();
+    for (kind, stack) in stacks(dir.path(), scene(SIZE)) {
+        let constants = constants(&stack, &adjustments, reframe);
+        let mut copies =
+            GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+        let settled = settled_canvas(&engine, &mut copies, &constants, reframe);
+        for visible in [
+            Region { x: 300, y: 200, width: 300, height: 250 },
+            Region { x: 0, y: 0, width: 260, height: 240 },
+        ] {
+            let shown = Shown { zoom: 1.0, visible };
+            let tick = copies
+                .draw_preview(&engine, &constants, shown, Draft::Settled, &FlatSlot::default())
+                .unwrap();
+            assert_eq!(tick.covers, visible, "{kind}");
+            let want = window(&settled, visible);
+            let off = |(a, b): (&u8, &u8)| a.abs_diff(*b) > 1;
+            let differ = tick.pixels.iter().zip(&want).filter(|p| off(*p)).count();
+            // Right on the picture's edge, rounding decides what is black.
+            assert!(differ <= 8, "{kind} {visible:?}: {differ} values differ");
+        }
+    }
+}
+
+/// At an angle, a fit tick is the settled canvas at its zoom: the picture
+/// and its vignette where the settled ones are.
+#[test]
+fn a_straightened_fit_tick_is_the_canvas_shrunk() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let gray = vec![30_000u16; (SIZE[0] * SIZE[1] * 3) as usize];
+    let adjustments = Adjustments {
+        vignette: Vignette { amount: -80.0, midpoint: 30.0 },
+        ..Adjustments::NEUTRAL
+    };
+    let reframe = tilted();
+    let tilt = reframe.tilt(Size { width: SIZE[0], height: SIZE[1] });
+    let canvas = tilt.canvas();
+    let visible = Region::whole(canvas.width, canvas.height);
+    for (kind, stack) in stacks(dir.path(), gray) {
+        let constants = constants(&stack, &adjustments, reframe);
+        let mut copies =
+            GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+        let shown = Shown { zoom: 0.25, visible };
+        let tick = copies
+            .draw_preview(&engine, &constants, shown, Draft::Tick, &FlatSlot::default())
+            .unwrap();
+        assert_eq!(tick.covers, visible, "{kind}: the whole canvas");
+        let settled = settled_canvas(&engine, &mut copies, &constants, reframe);
+        let want = shrunk(&settled, [tick.width, tick.height]);
+        let mut compared = 0;
+        for (i, want) in want.iter().enumerate() {
+            let per =
+                |v: u32, from: u32, to: u32| (f64::from(v) + 0.5) * f64::from(from) / f64::from(to);
+            let x = per(i as u32 % tick.width, canvas.width, tick.width);
+            let y = per(i as u32 / tick.width, canvas.height, tick.height);
+            let (sx, sy) = tilt.to_stored((x, y));
+            let (w, h) = (f64::from(SIZE[0]), f64::from(SIZE[1]));
+            // Pixels the picture's edge crosses are part black.
+            let depth = sx.min(sy).min(w - sx).min(h - sy);
+            let got = f64::from(tick.pixels[i * 4 + 1]);
+            if depth > 16.0 {
+                assert!((got - want[1]).abs() <= VIGNETTE_WORST, "{kind}: {got} {}", want[1]);
+                compared += 1;
+            } else if depth < -16.0 {
+                assert_eq!(got, 0.0, "{kind}: past the picture");
+            }
+        }
+        assert!(compared > 5_000, "{kind}: {compared}");
+    }
+}
+
+/// At an angle, the settled clipping is the count of the straightened
+/// picture's pixels under the crop, or with none its largest window, and
+/// the small histogram is near theirs: no empty corner counts.
+#[test]
+fn straightened_counts_are_the_pixels_under_the_crop() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let adjustments = Adjustments { whites: 60.0, blacks: -20.0, ..Adjustments::NEUTRAL };
+    let picture = Size { width: SIZE[0], height: SIZE[1] };
+    let gray = vec![30_000u16; (SIZE[0] * SIZE[1] * 3) as usize];
+    for reframe in [tilted(), Reframe { crop: None, ..tilted() }] {
+        let crop = reframe.window(picture).unwrap();
+        let under = Region { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
+        for (kind, stack) in stacks(dir.path(), scene(SIZE)) {
+            let constants = constants(&stack, &adjustments, reframe);
+            let mut copies =
+                GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+            let full = copies.draw_full(&engine, &constants);
+            let counted =
+                crate::adjust::histogram::clipping(&engine, &full, constants.tilt(), reframe.crop)
+                    .unwrap();
+            drop(full);
+            let settled = settled_canvas(&engine, &mut copies, &constants, reframe);
+            let rgb = rgb_window(&settled, under);
+            let want = Histogram::count(rgb.chunks_exact(under.width as usize * 3));
+            for c in 0..3 {
+                // A tile drawn from another corner rounds a value across
+                // an end now and then.
+                let near = |a: u64, b: u64| a.abs_diff(b) <= 2 + b / 1000;
+                let (low, high) = (want.clipping.shadows[c], want.clipping.highlights[c]);
+                assert!(near(counted.shadows[c], low), "{kind}: {counted:?} {low}");
+                assert!(near(counted.highlights[c], high), "{kind}: {counted:?} {high}");
+            }
+            let draft = Draft::Settled;
+            let small = copies.histogram(&engine, &constants, reframe.crop, draft).unwrap();
+            let (mean, _) = histograms_apart(&small, &want);
+            assert!(mean <= HISTOGRAM_MEAN, "{kind}: {mean}");
+        }
+        let stack = standard(gray.clone());
+        let constants = constants(&stack, &Adjustments::NEUTRAL, reframe);
+        let mut copies =
+            GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+        let small = copies.histogram(&engine, &constants, reframe.crop, Draft::Tick).unwrap();
+        assert_eq!(small.channels[0][0], 0, "no empty corner is counted");
+    }
+}
+
+/// An adjusted straightened render's thumbnail is the settled window,
+/// flipped and turned, from the reduced copy and from full size.
+#[test]
+fn a_straightened_thumbnail_is_the_settled_window() {
+    use deptheos_render::reframe::{Flip, Turn};
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let adjustments = Adjustments { exposure: 0.3, clarity: 20.0, ..Adjustments::NEUTRAL };
+    let small = Rect { x: 400, y: 300, width: 120, height: 90 };
+    let reframe = Reframe { flip: Flip::Horizontal, turn: Turn::Quarter, ..tilted() };
+    for reframe in [reframe, Reframe { crop: Some(small), ..reframe }] {
+        let crop = reframe.crop.unwrap();
+        for (kind, stack) in stacks(dir.path(), scene(SIZE)) {
+            let file = Look::redrawn(&stack, &adjustments, reframe, OutputSpace::Srgb);
+            let Draw::Rendered(constants) = file.resolve() else { panic!("on the GPU") };
+            let mut copies =
+                GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+            let thumbnail = copies.thumbnail(&engine, &constants, reframe).unwrap();
+            assert_eq!(thumbnail.dimensions(), (crop.height, crop.width), "{kind}: turned");
+            let settled = settled_canvas(&engine, &mut copies, &constants, reframe);
+            let (x, y, width, height) = (crop.x, crop.y, crop.width, crop.height);
+            let rgb = rgb_window(&settled, Region { x, y, width, height });
+            let want = reframe.turning(Size { width, height }).of(&rgb, 3);
+            let pairs = want.iter().zip(thumbnail.as_raw());
+            let apart: f64 = pairs.map(|(a, b)| f64::from(a.abs_diff(*b))).sum();
+            let apart = apart / want.len() as f64;
+            assert!(apart <= TICK_MEAN, "{kind}: {apart}");
+        }
+    }
+}
+
 #[test]
 fn a_hot_device_draws_fit_ticks_smaller_and_leaves_regions_alone() {
     let whole = Region::whole(8256, 5504);
@@ -667,7 +857,7 @@ fn the_marks_are_the_pixels_the_clipping_counts() {
                     assert_eq!(either.at(x, y), mark, "{kind} {crop:?} ({x}, {y})");
                 }
             }
-            let counted = clipping(&engine, &drawn, crop).unwrap();
+            let counted = clipping(&engine, &drawn, None, crop).unwrap();
             assert_eq!((shadows, highlights), (counted.shadows, counted.highlights), "{kind}");
             assert!(counted.shadows_clipped() && counted.highlights_clipped(), "{kind} {crop:?}");
             assert!(one_channel > 0, "{kind} {crop:?}: a channel clips alone");
@@ -676,7 +866,7 @@ fn the_marks_are_the_pixels_the_clipping_counts() {
         let whole = Region::whole(SIZE[0], SIZE[1]);
         let rgb = read_rgb8(&engine, &drawn, whole).unwrap();
         let histogram = Histogram::count(rgb.chunks(SIZE[0] as usize * 3));
-        let counted = clipping(&engine, &drawn, None).unwrap();
+        let counted = clipping(&engine, &drawn, None, None).unwrap();
         assert_eq!(histogram.clipping.shadows, counted.shadows, "{kind}");
         assert_eq!(histogram.clipping.highlights, counted.highlights, "{kind}");
     }

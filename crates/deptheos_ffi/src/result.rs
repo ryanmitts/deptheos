@@ -263,6 +263,19 @@ impl StackResult {
         Ok(self.oriented(render))
     }
 
+    /// As [`PictureOf::ComparedResult`] shows it, every level; a result not
+    /// saved has no angle, adjustments or paint.
+    pub(crate) fn compared_result(&self) -> Result<PresentedImage> {
+        let made = match self.saved.get() {
+            Some((history, id)) => self.engine.compared_result(history, id, &self.stack),
+            None => {
+                let none = RenderAdjustments::NONE;
+                self.engine.present_compared(&self.stack, &none, &self.stack.pixels)
+            }
+        };
+        made.told(self.engine.words())
+    }
+
     /// Drop the map's levels, keeping the display: a save, having taken its
     /// thumbnail, holds only the display shown next through the encode. The
     /// map is remade from the frame map on the CPU ([`PictureOf::Map`])
@@ -375,7 +388,6 @@ impl StackResult {
     pub fn height(&self) -> u32 {
         self.stack.height
     }
-
     /// Whether PNG and TIFF can keep 16 bits (DNG, or 16-bit sources such as
     /// camera RAW and 16-bit TIFF).
     pub fn has_sixteen_bit(&self) -> bool {

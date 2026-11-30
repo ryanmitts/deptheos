@@ -115,6 +115,8 @@ pub struct PresentedImage {
     pub first_level: u32,
     pub levels: Vec<TiledLevel>,
     space: ScreenSpace,
+    /// The angle of the canvas it is; 0 when not straightened.
+    angle: f64,
 }
 
 impl PresentedImage {
@@ -123,7 +125,7 @@ impl PresentedImage {
         let (width, height) = (image.width, image.height);
         let plane = Plane { width: width as usize, height: height as usize, pixels: image.pixels };
         let levels = vec![tile(&plane)];
-        Self { width, height, first_level: 0, levels, space: ScreenSpace::Srgb }
+        Self { width, height, first_level: 0, levels, space: ScreenSpace::Srgb, angle: 0.0 }
     }
 
     /// `first` as level `first_level` of a `full`-sized picture in `space`,
@@ -162,7 +164,29 @@ impl PresentedImage {
         }
         let made = levels.finish();
         let (width, height) = (full.width, full.height);
-        Self { width, height, first_level, levels: made.levels, space }
+        Self { width, height, first_level, levels: made.levels, space, angle: 0.0 }
+    }
+
+    /// A `full`-sized picture in `space` and its levels, its rows made by
+    /// a `fill` that can fail. Without `keep_full`, its full-size level is
+    /// only halved, never held, when there is a smaller one.
+    pub(crate) fn try_from_rows(
+        full: Size,
+        keep_full: bool,
+        space: ScreenSpace,
+        mut fill: impl FnMut(usize, &mut [u8]) -> Result<()>,
+    ) -> Result<Self> {
+        let (w, h) = (full.width as usize, full.height as usize);
+        let mut levels = Levels::new(w, h, MAX_LEVELS);
+        if !keep_full && levels.levels.len() > 1 {
+            levels.levels[0].kept = false;
+        }
+        for y0 in (0..h).step_by(BAND_ROWS) {
+            let mut filled = Ok(());
+            levels.fill(BAND_ROWS.min(h - y0), |rows| filled = fill(y0, rows));
+            filled?;
+        }
+        Ok(levels.finish().in_space(space))
     }
 
     /// The space its pixels are in, which the app tags it with.
@@ -173,6 +197,17 @@ impl PresentedImage {
     /// It, its pixels said to be in `space`.
     pub fn in_space(self, space: ScreenSpace) -> Self {
         Self { space, ..self }
+    }
+
+    /// The angle of the canvas it is, whose panes' framing places it
+    /// (`view::Framing`); 0 when not straightened.
+    pub fn angle(&self) -> f64 {
+        self.angle
+    }
+
+    /// It, said to be the canvas of `angle`.
+    pub(crate) fn at_angle(self, angle: f64) -> Self {
+        Self { angle, ..self }
     }
 
     /// Full-size width, whatever the first level's.
@@ -302,7 +337,7 @@ pub fn present_frame_map(map: &Gray16Image, lit: Option<&PlaneRamp>) -> Presente
         }
         level = pick_half(values, *w, *h);
     }
-    PresentedImage { width, height, first_level: 1, levels, space: ScreenSpace::Srgb }
+    PresentedImage { width, height, first_level: 1, levels, space: ScreenSpace::Srgb, angle: 0.0 }
 }
 
 /// A one-channel image at half size, each pixel its 2×2 block's top-left;
@@ -637,6 +672,35 @@ pub fn present_texture(
     Ok(levels.finish().in_space(to.space))
 }
 
+/// The top-left `size` of a texture [`present_texture`] takes, as display
+/// pixels.
+pub(crate) fn read_display(
+    ctx: &GpuContext,
+    texture: &wgpu::Texture,
+    size: Size,
+    to: &ToDisplay,
+) -> Result<Vec<u8>> {
+    let texel = match texture.format() {
+        wgpu::TextureFormat::Rgba16Unorm => 8,
+        wgpu::TextureFormat::Rgba32Float => 16,
+        other => return Err(Error::InvalidState(format!("cannot display a {other:?} texture"))),
+    };
+    let row = size.width as usize * 4;
+    let mut out = vec![0; row * size.height as usize];
+    let mut at = 0;
+    let whole = [size.width, size.height];
+    download_texture_rows(ctx, texture, [0, 0], whole, |_, mapped, stride, bytes| {
+        let rows = &mut out[at..][..mapped.len() / stride * row];
+        at += rows.len();
+        rows.par_chunks_mut(row).zip(mapped.par_chunks(stride)).for_each(|(d, s)| {
+            let rgb: Vec<u16> = s[..bytes].chunks_exact(texel).flat_map(source_rgb).collect();
+            display_rgb16(&rgb, d, to.convert.as_ref());
+        });
+    })
+    .map_err(|e| Error::Core(e.into()))?;
+    Ok(out)
+}
+
 /// The RGB u16 codes of one Rgba16Unorm (8-byte) or Rgba32Float (16-byte)
 /// texel, floats rounded by [`io::quantize_u16`].
 pub(crate) fn source_rgb(texel: &[u8]) -> [u16; 3] {
@@ -738,8 +802,10 @@ impl Levels {
     /// The image, every row handed over.
     fn finish(self) -> PresentedImage {
         let (width, height) = (self.levels[0].width as u32, self.levels[0].height as u32);
-        let levels = self.levels.into_iter().map(Strip::finish).collect();
-        PresentedImage { width, height, first_level: 0, levels, space: ScreenSpace::Srgb }
+        let first_level = u32::from(!self.levels[0].kept);
+        let kept = self.levels.into_iter().filter(|level| level.kept);
+        let levels = kept.map(Strip::finish).collect();
+        PresentedImage { width, height, first_level, levels, space: ScreenSpace::Srgb, angle: 0.0 }
     }
 }
 
@@ -757,6 +823,8 @@ struct Strip {
     halved: usize,
     /// The tiles cut, whole tile rows, row-major.
     tiles: Vec<CpuImage>,
+    /// Whether it is cut into tiles, or only halved into the next level.
+    kept: bool,
 }
 
 impl Strip {
@@ -769,6 +837,7 @@ impl Strip {
             received: 0,
             halved: 0,
             tiles: Vec::new(),
+            kept: true,
         }
     }
 
@@ -793,6 +862,9 @@ impl Strip {
     /// below the core).
     fn take(&mut self, rows: usize) {
         self.received += rows;
+        if !self.kept {
+            return;
+        }
         let core = TILE_CORE as usize;
         while self.tiles.len() < self.cols() * self.height.div_ceil(core) {
             let ty = self.tiles.len() / self.cols();
@@ -848,7 +920,7 @@ impl Strip {
     fn trim(&mut self) {
         let core = TILE_CORE as usize;
         let tile_rows = self.tiles.len() / self.cols();
-        let tiles_need = if tile_rows == self.height.div_ceil(core) {
+        let tiles_need = if !self.kept || tile_rows == self.height.div_ceil(core) {
             self.received
         } else {
             (tile_rows * core).saturating_sub(1)

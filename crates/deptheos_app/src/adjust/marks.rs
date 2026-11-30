@@ -246,7 +246,7 @@ fn flat(
     space: OutputSpace,
     pixels: Vec<u8>,
 ) -> FlatPicture {
-    FlatPicture { width, height, covers, space, format: DISPLAY_FORMAT, pixels }
+    FlatPicture { width, height, covers, angle: 0.0, space, format: DISPLAY_FORMAT, pixels }
 }
 
 #[cfg(test)]

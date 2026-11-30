@@ -140,40 +140,56 @@ impl Framing {
     /// the same place on both: as the angle moves, the picture turns
     /// around the crop's center and the view stays. Zero at the same angle.
     pub fn offset_on(&self, held: f64) -> (f64, f64) {
-        if !self.pane.straightened() || held == self.reframe.angle {
+        let Some(pivot) = self.pivot().filter(|_| held != self.reframe.angle) else {
             return (0.0, 0.0);
-        }
-        let Ok(kept) = self.reframe.window(self.picture) else { return (0.0, 0.0) };
+        };
+        let on = self.canvas_at(held).to_drawn(pivot);
+        let at = self.held().to_drawn(pivot);
+        (on.0 - at.0, on.1 - at.1)
+    }
+
+    /// The stored point under the crop's center, which stays in place as
+    /// the angle moves; `None` where the picture isn't straightened.
+    fn pivot(&self) -> Option<(f64, f64)> {
+        let kept = self.reframe.window(self.picture).ok().filter(|_| self.pane.straightened())?;
         let center = (
             f64::from(kept.x) + f64::from(kept.width) / 2.0,
             f64::from(kept.y) + f64::from(kept.height) / 2.0,
         );
-        let pivot = self.reframe.tilt(self.picture).to_stored(center);
-        let on = Reframe { angle: held, ..self.reframe }.drawn_canvas(self.picture);
-        let (at, on) = (self.held().to_drawn(pivot), on.to_drawn(pivot));
-        (on.0 - at.0, on.1 - at.1)
+        Some(self.reframe.tilt(self.picture).to_stored(center))
     }
 
-    /// The part of the canvas shown through the rectangle from `from` to
-    /// `to` of a picture held from when the angle was `held`
-    /// ([`Self::offset_on`]), not yet turned or flipped: what the preview
-    /// draws. `None` when none of it is.
+    /// The whole canvas at `angle`, turned and flipped as this one is.
+    fn canvas_at(&self, angle: f64) -> Drawn {
+        Reframe { angle, ..self.reframe }.drawn_canvas(self.picture)
+    }
+
+    /// The part of a held picture shown through the rectangle from `from`
+    /// to `to` of it, in its canvas's pixels, neither turned nor flipped:
+    /// what the app tells Adjust's session with `held`, the angle it was
+    /// drawn at. `None` when none of it is shown.
     pub fn visible_on(&self, held: f64, from: (f64, f64), to: (f64, f64)) -> Option<Region> {
-        let (dx, dy) = self.offset_on(held);
-        let canvas = self.held();
-        let (a, b) = (
-            canvas.to_canvas((from.0 - dx, from.1 - dy)),
-            canvas.to_canvas((to.0 - dx, to.1 - dy)),
-        );
-        let span = |a: f64, b: f64, side: u32| {
-            let lo = a.min(b).floor().clamp(0.0, f64::from(side));
-            let hi = a.max(b).ceil().clamp(0.0, f64::from(side));
-            (hi > lo).then_some((lo as u32, (hi - lo) as u32))
+        let canvas = match self.pane.straightened() {
+            true => self.canvas_at(held),
+            false => self.held(),
         };
-        let Rect { width, height, .. } = canvas.rect();
-        let (x, width) = span(a.0, b.0, width)?;
-        let (y, height) = span(a.1, b.1, height)?;
-        Some(Region { x, y, width, height })
+        span(canvas.rect(), canvas.to_canvas(from), canvas.to_canvas(to))
+    }
+
+    /// The part of this canvas that lies over `part` of the canvas at
+    /// angle `held` ([`Self::offset_on`]), neither turned nor flipped: what
+    /// the preview draws. `None` when none does.
+    pub fn over(&self, held: f64, part: Region) -> Option<Region> {
+        let Some(pivot) = self.pivot().filter(|_| held != self.reframe.angle) else {
+            return Some(part);
+        };
+        let (at, on) = (
+            self.reframe.tilt(self.picture).to_canvas(pivot),
+            Reframe { angle: held, ..self.reframe }.tilt(self.picture).to_canvas(pivot),
+        );
+        let (x, y) = (f64::from(part.x) + at.0 - on.0, f64::from(part.y) + at.1 - on.1);
+        let to = (x + f64::from(part.width), y + f64::from(part.height));
+        span(self.held().rect(), (x, y), to)
     }
 
     /// The stored pixel under shown point `p`, if `p` is on the picture.
@@ -208,6 +224,18 @@ impl Framing {
         let (x, y) = self.stored_pixel(p)?;
         stack.frame_at(x, y)
     }
+}
+
+/// The whole pixels of `canvas` between two of its points, if any.
+fn span(canvas: Rect, a: (f64, f64), b: (f64, f64)) -> Option<Region> {
+    let axis = |a: f64, b: f64, side: u32| {
+        let lo = a.min(b).floor().clamp(0.0, f64::from(side));
+        let hi = a.max(b).ceil().clamp(0.0, f64::from(side));
+        (hi > lo).then_some((lo as u32, (hi - lo) as u32))
+    };
+    let (x, width) = axis(a.0, b.0, canvas.width)?;
+    let (y, height) = axis(a.1, b.1, canvas.height)?;
+    Some(Region { x, y, width, height })
 }
 
 /// `r`'s corners, clockwise from its top left.
@@ -395,9 +423,20 @@ mod tests {
                 let (at, was) = (f.to_shown(pivot), old.to_shown(pivot));
                 let off = (at.0 + dx - was.0).abs().max((at.1 + dy - was.1).abs());
                 assert!(off < 1e-9, "{reframe:?} from {held}");
-                let seen = f.visible_on(held, (dx, dy), (dx + all.0, dy + all.1)).unwrap();
-                assert!(seen.width >= whole.width - 1 && seen.height >= whole.height - 1);
+                // What a part of the screen shows of the held canvas is, on
+                // this one, what lies over it.
+                let (from, to) = ((120.0, 130.0), (240.0, 230.0));
+                let part = old.visible_on(held, from, to).unwrap();
+                assert_eq!(f.visible_on(held, from, to), Some(part), "the held canvas's");
+                let over = f.over(held, part).unwrap();
+                let shown = [from, to].map(|p| f.held().to_canvas((p.0 - dx, p.1 - dy)));
+                let least = (shown[0].0.min(shown[1].0), shown[0].1.min(shown[1].1));
+                let off = (f64::from(over.x) - least.0).abs();
+                assert!(off.max((f64::from(over.y) - least.1).abs()) <= 2.0, "{over:?}");
+                assert!(over.width.abs_diff(part.width) <= 1, "{over:?} {part:?}");
             }
+            let part = Region { x: 3, y: 4, width: 50, height: 60 };
+            assert_eq!(f.over(9.0, part), Some(part), "the same angle");
         }
         let stored = Framing::of(LARGE, Reframe { angle: 9.0, ..Reframe::NONE }, Pane::Stored);
         assert_eq!(stored.offset_on(0.0), (0.0, 0.0), "not straightened");

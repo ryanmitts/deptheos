@@ -557,13 +557,13 @@ impl Adjust {
 
     /// What the viewer shows changed: the session draws for it next.
     pub fn viewed(&self, shown: Shown) {
-        self.session.view(shown);
+        self.session.view(shown, 0.0);
     }
 
     /// Tell the session what the viewer shows, for the next preview.
     fn sync_view(&self, cx: &App) {
         if let Some(shown) = self.viewer.read(cx).shown_view() {
-            self.session.view(shown);
+            self.session.view(shown, 0.0);
         }
     }
 

@@ -20,7 +20,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use deptheos_render::reframe::Size;
+use deptheos_render::reframe::{Size, Tilt};
 use deptheos_render::{Adjustments, Reframe};
 
 use super::copies::{GpuCopies, RenderMemory};
@@ -33,11 +33,13 @@ use super::sliders::{Panel, Slider};
 use crate::engine::orient::Orient;
 use crate::engine::present::ToDisplay;
 use crate::engine::store::store;
+use crate::engine::straightened;
 use crate::engine::work::{self, Key, Lane};
 use crate::library::adjustments::rules::{pasted, reset_all};
 use crate::library::adjustments::{RenderAdjustments, Unread, Writes};
 use crate::library::history::History;
 use crate::paint::Flattened;
+use crate::view::{Framing, Pane};
 use crate::words::say;
 use crate::{CompletedStack, Engine, Look, PresentedImage, RenderId};
 
@@ -62,8 +64,8 @@ pub enum Update {
     OnScreen { picture: FlatPicture, histogram: Histogram },
     /// The full picture of render `key` under its value, with the
     /// histogram's clipping counted over every pixel: in place of the
-    /// viewer's display and every preview. `marks` are the overlay's, over
-    /// it as [`Update::Marks`] are.
+    /// viewer's display and every preview. At an angle it is the whole
+    /// canvas. `marks` are the overlay's, over it as [`Update::Marks`] are.
     Settled {
         key: RenderId,
         picture: PresentedImage,
@@ -106,10 +108,11 @@ enum Drawn {
 /// Where a layer of marks goes: the stored pixels it covers and its size.
 type Placed = (Region, [u32; 2]);
 
-/// The settled picture's marks, kept while they are over it, and where
-/// the layer last asked for goes.
+/// The settled picture's marks, kept while they are over it, its framing,
+/// and where the layer last asked for goes.
 struct Kept {
     marks: Arc<Marks>,
+    framing: Framing,
     placed: Placed,
 }
 
@@ -157,6 +160,21 @@ struct Opened {
     panel: Panel,
 }
 
+/// What the app shows of the picture it holds, on that picture's canvas.
+#[derive(Clone, Copy)]
+struct Viewed {
+    shown: Shown,
+    angle: f64,
+}
+
+impl Viewed {
+    /// The same part of the screen on `framing`'s canvas.
+    fn on(&self, framing: &Framing) -> Shown {
+        let Self { shown, angle } = *self;
+        Shown { visible: framing.over(angle, shown.visible).unwrap_or(shown.visible), ..shown }
+    }
+}
+
 struct Core {
     machine: Machine,
     reading: Option<Reading>,
@@ -171,7 +189,7 @@ struct Core {
     /// Renders written since they opened: their thumbnails are drawn again
     /// on close.
     changed: HashSet<RenderId>,
-    shown: Option<Shown>,
+    shown: Option<Viewed>,
     /// Let go before any draw of a picture.
     kept: Option<Kept>,
     /// The latest layer of `kept` asked for; a change drops it.
@@ -185,6 +203,15 @@ struct Core {
 }
 
 impl Core {
+    /// What the viewer shows, on the canvas of `value` of `open`: all of
+    /// it until the viewer says.
+    fn shown_on(&self, open: &Opened, value: &RenderAdjustments) -> Shown {
+        match self.shown {
+            Some(viewed) => viewed.on(&framing(open, value)),
+            None => whole(&open.stack, value.reframe),
+        }
+    }
+
     /// Let go of the marks kept; a layer of them being made is stale.
     fn let_go_of_marks(&mut self) {
         self.kept = None;
@@ -301,10 +328,12 @@ impl AdjustSession {
     }
 
     /// What the viewer shows, for the next preview and the overlay's
-    /// marks.
-    pub fn view(&self, shown: Shown) {
+    /// marks, on the canvas of `angle`, which the picture it holds was
+    /// drawn at (0 until one settles at another). Each draw moves it to
+    /// its own value's canvas.
+    pub fn view(&self, shown: Shown, angle: f64) {
         let mut core = crate::lock(&self.inner.core);
-        core.shown = Some(shown);
+        core.shown = Some(Viewed { shown, angle });
         self.inner.lay(&mut core);
     }
 
@@ -605,7 +634,7 @@ impl Inner {
             Action::DrawPreview { id, value, clips } => {
                 core.let_go_of_marks();
                 let Some(open) = core.current.clone() else { return };
-                let shown = core.shown.unwrap_or_else(|| whole(&open.stack));
+                let shown = core.shown_on(&open, &value);
                 self.draw(id, open, value, shown, clips);
             }
             Action::DrawFull { id, value, marks } => {
@@ -613,6 +642,7 @@ impl Inner {
                 let Some(open) = core.current.clone() else { return };
                 // Leaving, the view on screen is not shown.
                 let shown = core.shown.filter(|_| core.machine.is_settling(id));
+                let shown = shown.map(|viewed| viewed.on(&framing(&open, &value)));
                 self.settle(id, open, value, shown, marks);
             }
             Action::DrawMarks { id, value } => {
@@ -861,8 +891,8 @@ impl Inner {
     /// Make the kept marks' layer for the view on the pool, unless it goes
     /// where the last one does. It shows if it is still the latest.
     fn lay(&self, core: &mut Core) {
-        let (Some(kept), Some(shown)) = (core.kept.as_mut(), core.shown) else { return };
-        let placed = kept.marks.placed(shown);
+        let (Some(kept), Some(viewed)) = (core.kept.as_mut(), core.shown) else { return };
+        let placed = kept.marks.placed(viewed.on(&kept.framing));
         if placed == kept.placed {
             return;
         }
@@ -899,12 +929,14 @@ impl Inner {
         }
     }
 
-    /// `marks` with their layer for the view as it is now.
-    fn laid(&self, open: &Opened, marks: Marks) -> Laid {
-        let shown = crate::lock(&self.core).shown.unwrap_or_else(|| whole(&open.stack));
+    /// `marks` of `value` of `open`, with their layer for the view as it
+    /// is now.
+    fn laid(&self, open: &Opened, value: &RenderAdjustments, marks: Marks) -> Laid {
+        let shown = crate::lock(&self.core).shown_on(open, value);
         let placed = marks.placed(shown);
         let layer = marks.layer(placed, &self.slot);
-        Laid { kept: Kept { marks: Arc::new(marks), placed }, layer }
+        let framing = framing(open, value);
+        Laid { kept: Kept { marks: Arc::new(marks), framing, placed }, layer }
     }
 
     /// Find marks `id` over the full picture of `value` of `open` on the
@@ -957,7 +989,7 @@ impl Inner {
             if !core.machine.is_marking(id) {
                 return Ok(None);
             }
-            core.shown.unwrap_or_else(|| whole(&open.stack))
+            core.shown_on(open, value)
         };
         let quick = {
             let mut gpu = crate::lock(&self.copies);
@@ -976,7 +1008,7 @@ impl Inner {
             let bits = GpuCopies::find_marks(engine, &copies.draw_full(engine, &drawing.counted))?;
             Marks { bits, space: drawing.shown.output(), orient }
         };
-        Ok(Some(self.laid(open, marks)))
+        Ok(Some(self.laid(open, value, marks)))
     }
 
     /// Draw a preview tick of `value` of `open` at `shown` on the pool, its
@@ -1176,8 +1208,8 @@ impl Inner {
         if !wanted() {
             return Ok(None);
         }
-        let count = |full: &wgpu::Texture| -> crate::Result<_> {
-            let clipping = histogram::clipping(engine, full, crop)?;
+        let count = |full: &wgpu::Texture, tilt: Option<&Tilt>| -> crate::Result<_> {
+            let clipping = histogram::clipping(engine, full, tilt, crop)?;
             let bits = if marks { Some(GpuCopies::find_marks(engine, full)?) } else { None };
             Ok((clipping, bits))
         };
@@ -1185,9 +1217,17 @@ impl Inner {
             let mut gpu = crate::lock(&self.copies);
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
             let full = copies.draw_full(engine, &drawing.shown);
-            let picture = engine.present(&full, &ToDisplay::drawn(drawing.shown.output()))?;
+            let to = ToDisplay::drawn(drawing.shown.output());
+            let picture = match drawing.shown.tilt() {
+                None => engine.present(&full, &to)?,
+                Some(_) => {
+                    let window = straightened::canvas(value.reframe, size_of(&open.stack));
+                    let limit = crate::engine::memory::limit();
+                    straightened::present(engine, &full, &to, value.reframe, window, limit)?
+                }
+            };
             let counted = match drawing.counted == drawing.shown {
-                true => Some(count(&full)?),
+                true => Some(count(&full, drawing.shown.tilt())?),
                 false => None,
             };
             (picture, counted)
@@ -1199,16 +1239,23 @@ impl Inner {
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
         let (clipping, bits) = match counted {
             Some(counted) => counted,
-            None => count(&copies.draw_full(engine, &drawing.counted))?,
+            None => {
+                let full = copies.draw_full(engine, &drawing.counted);
+                count(&full, drawing.counted.tilt())?
+            }
         };
         let orient = Self::orient(open, value);
-        let picture = orient.presented(picture);
+        // At an angle it was turned and flipped as it was straightened.
+        let picture = match drawing.shown.tilt() {
+            None => orient.presented(picture),
+            Some(_) => picture,
+        };
         let histogram = copies
             .histogram(engine, &drawing.counted, crop, Draft::Settled)?
             .with_clipping(clipping);
         let space = drawing.shown.output();
         drop(gpu);
-        let laid = bits.map(|bits| self.laid(open, Marks { bits, space, orient }));
+        let laid = bits.map(|bits| self.laid(open, value, Marks { bits, space, orient }));
         Ok(Some(Drawn::Settled { key: open.key.clone(), picture, histogram, laid }))
     }
 
@@ -1235,8 +1282,7 @@ impl Inner {
 
     /// How `value` turns and flips `open`'s pictures at the hand-off.
     fn orient(open: &Opened, value: &RenderAdjustments) -> Orient {
-        let picture = Size { width: open.stack.width, height: open.stack.height };
-        Orient::of(value.reframe, picture)
+        Orient::canvas(value.reframe, size_of(&open.stack))
     }
 
     /// The copies of `open` and the constants of `value` on them.
@@ -1365,13 +1411,23 @@ impl Inner {
 }
 
 /// The whole of `stack` at fit, before the viewer says what it shows.
-fn whole(stack: &CompletedStack) -> Shown {
-    let picture = Size { width: stack.width, height: stack.height };
+fn whole(stack: &CompletedStack, reframe: Reframe) -> Shown {
+    let picture = size_of(stack);
     let long = picture.width.max(picture.height).max(1);
+    let Size { width, height } = straightened::shown(reframe, picture).tilt(picture).canvas();
     Shown {
         zoom: (super::preview::FIT_LONG as f32 / long as f32).min(1.0),
-        visible: deptheos_render::dng_render::Region::whole(picture.width, picture.height),
+        visible: deptheos_render::dng_render::Region::whole(width, height),
     }
+}
+
+/// The canvas the pictures of `value` of `open` are drawn on.
+fn framing(open: &Opened, value: &RenderAdjustments) -> Framing {
+    Framing::of(size_of(&open.stack), value.reframe, Pane::Crop)
+}
+
+fn size_of(stack: &CompletedStack) -> Size {
+    Size { width: stack.width, height: stack.height }
 }
 
 /// Frees the outbox if its deliverer unwinds.

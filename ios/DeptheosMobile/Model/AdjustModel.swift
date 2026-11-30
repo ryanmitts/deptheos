@@ -248,23 +248,16 @@ final class AdjustModel {
     func viewChanged(zoom: CGFloat, visible: CGRect) {
         guard let session, let open = adjusting, let value = open.status?.value else { return }
         let size = open.result.storedSize
-        let framing = PaneFraming(width: size.width, height: size.height, reframe: value.reframe(), pane: .uncropped)
-        let corners = [
-            CGPoint(x: visible.minX, y: visible.minY), CGPoint(x: visible.maxX, y: visible.minY),
-            CGPoint(x: visible.minX, y: visible.maxY), CGPoint(x: visible.maxX, y: visible.maxY),
-        ].map { framing.toStored(p: PicturePoint(x: Double($0.x), y: Double($0.y))) }
-        let x0 = max(corners.map(\.x).min() ?? 0, 0)
-        let y0 = max(corners.map(\.y).min() ?? 0, 0)
-        let x1 = min(corners.map(\.x).max() ?? 0, Double(size.width))
-        let y1 = min(corners.map(\.y).max() ?? 0, Double(size.height))
-        guard x1 > x0, y1 > y0 else { return }
-        let region = PictureRegion(
-            x: UInt32(x0.rounded(.down)), y: UInt32(y0.rounded(.down)),
-            width: UInt32((x1 - x0.rounded(.down)).rounded(.up)), height: UInt32((y1 - y0.rounded(.down)).rounded(.up)))
+        let framing = PaneFraming(width: size.width, height: size.height, reframe: value.reframe(), pane: .crop)
+        guard
+            let region = framing.visibleOn(
+                angle: 0, from: PicturePoint(x: Double(visible.minX), y: Double(visible.minY)),
+                to: PicturePoint(x: Double(visible.maxX), y: Double(visible.maxY)))
+        else { return }
         let told = (zoom: Float(zoom), visible: region)
         if let last = toldView, last.visible == region, abs(last.zoom - told.zoom) < 0.001 { return }
         toldView = told
-        session.view(zoom: told.zoom, visible: region)
+        session.view(zoom: told.zoom, visible: region, angle: 0)
     }
 
     /// Before held up: drawn as Adjust opens and on each turn or flip.

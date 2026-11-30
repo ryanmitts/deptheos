@@ -16,6 +16,7 @@ pub use draw::{GridPlanes, KeptPlanes, NeighborStage, Region, Source, TILE};
 pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};
 pub(crate) use stages::{Exposure, LocalTone, Stages};
 pub use standard::{Linearizer, adjusted_in_srgb};
+pub use straighten::STRAIGHTENED_TILE;
 
 mod clip;
 mod draw;
@@ -210,6 +211,8 @@ pub struct Constants {
     kind: Kind,
     /// The planes the draw's local tone reads, if it has any.
     local: Option<crate::local_tone::Needs>,
+    /// How the drawn picture is straightened after, at an angle.
+    tilt: Option<crate::reframe::Tilt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -265,7 +268,7 @@ impl Constants {
             hsm: lut(rp.hue_sat_map.as_ref()),
             look: lut(rp.look_table.as_ref()),
         };
-        Self { kind, local }
+        Self { kind, local, tilt: None }
     }
 
     /// A standard stack's constants: stored values in `profile` (`None`:
@@ -276,7 +279,7 @@ impl Constants {
         stages: &Stages,
     ) -> Self {
         let kind = Kind::Standard(standard::StandardConstants::new(profile, output, stages));
-        Self { kind, local: stages.local_tone.map(|l| l.needs()) }
+        Self { kind, local: stages.local_tone.map(|l| l.needs()), tilt: None }
     }
 
     /// These constants with the vignette centered on `crop`, the
@@ -295,6 +298,7 @@ impl Constants {
     /// on, so the vignette turns with the crop.
     pub fn straightened(self, tilt: &crate::reframe::Tilt, window: crate::reframe::Rect) -> Self {
         let mut constants = self.framed(window);
+        constants.tilt = Some(*tilt);
         let origin = tilt.to_canvas((0.0, 0.0));
         let (across, down) = (tilt.to_canvas((1.0, 0.0)), tilt.to_canvas((0.0, 1.0)));
         let row = |of: fn((f64, f64)) -> f64, w: f32| {
@@ -304,6 +308,11 @@ impl Constants {
         let [_, x, y] = constants.vignette_place();
         (*x, *y) = (row(|p| p.0, 1.0), row(|p| p.1, 0.0));
         constants
+    }
+
+    /// How the drawn picture is straightened after, at an angle.
+    pub fn tilt(&self) -> Option<&crate::reframe::Tilt> {
+        self.tilt.as_ref()
     }
 
     /// The vignette's window, and its canvas's x and y.
@@ -319,8 +328,10 @@ impl Constants {
         }
     }
 
-    /// These constants with the vignette on the whole frame.
+    /// These constants with the vignette on the whole frame, nothing
+    /// straightened.
     fn without_window(mut self) -> Self {
+        self.tilt = None;
         for place in self.vignette_place() {
             *place = Vec4::ZERO;
         }

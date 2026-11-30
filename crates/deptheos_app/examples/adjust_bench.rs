@@ -227,7 +227,7 @@ fn main() {
             let c = constants(&stack, &nudged(base, i + 1));
             let start = Instant::now();
             let texture = copies.draw_full(&engine, &c);
-            clipping(&engine, &texture, None).expect("clipping counted");
+            clipping(&engine, &texture, None, None).expect("clipping counted");
             wait(&engine);
             ms.push(start.elapsed().as_secs_f64() * 1e3);
         }

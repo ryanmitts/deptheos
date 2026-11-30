@@ -23,6 +23,7 @@ Adjust's Crop cuts a render to a rectangle and rotates or mirrors it. Every othe
 - **Straightening:** A reframe has an angle, -45° to 45°, applied first. The stored picture turns about its center on a canvas, the whole-pixel box around it, and the crop rectangle is measured on that canvas; at angle 0 the canvas is the picture and nothing is resampled. All four corners of a crop must be on the turned picture, so an export has no empty pixels. `crop: None` at an angle keeps the largest centered rectangle of the picture's shape. An angle is given as seen, positive clockwise, and a flip changes the stored angle's sign.
 - **The crop follows the angle** (`CropFrame::straightened`): the stored point under its center stays there while it shrinks in its own shape until it fits, rounded inward to whole pixels. It moves only to keep the 16-pixel minimum side, and an angle with no room for that is refused. Each step of a gesture starts from the crop as the gesture began, so going back restores it. Dragged at an angle, a crop stops at the picture's tilted edges and slides along them; with its shape locked, a resize stops where it meets one. A drag outside the box turns the picture around the crop's center (`CropFrame::rotated`). Angles chosen in the apps are kept to a hundredth of a degree. Original is the picture's shape, not its canvas's.
 - **One resample, a tile at a time:** A straightened export draws the part of the picture under each 1024-pixel tile, with its adjustments, and resamples it once with Lanczos-3 (`render_straightened`), so the GPU holds one drawn part, at most 1,458 pixels a side, and one tile instead of a second full-size picture. An unadjusted standard stack's 16-bit values are resampled as they are, in its own profile. The sampler is the stackers' `deptheos::warp` module, which `deptheos_render` imports as it does their `QUANTIZE_MODULE` (`WARP_MODULE`), with no new crate dependency. The vignette's uniform holds the canvas mapping, so it turns with the crop.
+- **The screen shows the same resample** (`engine/straightened.rs`): a straightened display is the whole canvas, black past the picture. The drawn picture is resampled by tiles, and each is read back and written turned and flipped into the display's levels, so there is no second full-size texture or picture. Its result window is the export, within one 8-bit code. When its levels don't fit in memory (`engine::memory::limit`), the full-size one is left out. A `PresentedImage` carries its canvas's angle. A straightened result is drawn again without its angle for a compare (`Engine::compared_result`).
 - **A DNG is not straightened:** It can't hold an angle, so `DefaultUserCrop` is the smallest whole-pixel stored rectangle that holds the tilted crop.
 - **Where an angle is taken:** `deptheos redraw --straighten` only. The Library's adjustments file has no angle, and writing a reframe with one is refused (`library::adjustments::write`), since its crop without the angle is another part of the picture.
 
@@ -43,7 +44,7 @@ Adjust's Crop cuts a render to a rectangle and rotates or mirrors it. Every othe
 
 - Exporting a reframed render draws the whole picture first and pays a copy for the output window.
 - Because 8-bit exports are dithered by output pixel position (ADR-133), 8-bit reframed exports differ slightly from cropping a full 8-bit export.
-- Thumbnails cut, flip and turn the reframed window on the CPU from a small draw (ADR-138), and viewer panes frame the result reframed while keeping auxiliary views (frame map, depth map, compares) flipped and turned but uncropped (ADR-149).
+- Thumbnails cut, flip and turn the reframed window on the CPU from a small draw, straightened on the GPU at an angle (ADR-138), and viewer panes frame the result reframed while keeping auxiliary views (frame map, depth map, compares) flipped and turned but neither straightened nor cropped (ADR-149).
 
 ## Code
 
@@ -56,6 +57,8 @@ Adjust's Crop cuts a render to a rectangle and rotates or mirrors it. Every othe
 - `crates/deptheos_app/src/adjust/sliders.rs`
 - `crates/deptheos_app/i18n/en-US/deptheos_app.ftl`
 - `crates/deptheos_app/src/engine/look.rs`
+- `crates/deptheos_app/src/engine/straightened.rs`
+- `crates/deptheos_app/src/engine/straightened_tests.rs`
 - `crates/deptheos_app/src/runs/session/stack.rs`
 - `crates/deptheos_app/tests/integration/reframe.rs`
 - `crates/deptheos_render/src/dng_render/straighten.rs`

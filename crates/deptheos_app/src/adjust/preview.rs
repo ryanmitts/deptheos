@@ -53,12 +53,12 @@ impl Tier {
 /// at 45 MP (ADR-138).
 pub const SETTLE_BUDGET: Duration = Duration::from_millis(250);
 
-/// What the viewer shows, in stored pixels.
+/// What the viewer shows, in stored pixels, or at an angle its canvas's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
     /// Screen pixels per stored pixel.
     pub zoom: f32,
-    /// The part of the stored picture on screen.
+    /// The part of the stored picture, or of its canvas, on screen.
     pub visible: Region,
 }
 
@@ -91,14 +91,17 @@ pub enum Draft {
 }
 
 /// One flat picture handed to an app: [`DISPLAY_FORMAT`] pixels, row by
-/// row, covering `covers` of the stored picture (turned and flipped as
-/// the render's reframe says once [`Self::oriented`]), their colors in
-/// `space`.
+/// row, covering `covers` of the picture (straightened, then turned and
+/// flipped as the render's reframe says once [`Self::oriented`]), their
+/// colors in `space`.
 pub struct FlatPicture {
     pub width: u32,
     pub height: u32,
-    /// The stored pixels it shows: the whole picture at fit.
+    /// The pixels it shows, of the stored picture or at an angle of its
+    /// canvas: all of them at fit.
     pub covers: Region,
+    /// The angle of that canvas, known once [`Self::oriented`].
+    pub angle: f64,
     /// sRGB, or a standard stack's own profile with Color Management off.
     pub space: OutputSpace,
     pub format: wgpu::TextureFormat,
@@ -108,7 +111,8 @@ pub struct FlatPicture {
 impl FlatPicture {
     /// Turned and flipped by `orient`, `covers` then in the turned
     /// picture's pixels, into a buffer from `slot` (this one given back).
-    pub fn oriented(self, orient: &Orient, slot: &FlatSlot) -> Self {
+    pub fn oriented(mut self, orient: &Orient, slot: &FlatSlot) -> Self {
+        self.angle = orient.angle();
         if orient.is_none() {
             return self;
         }
@@ -122,6 +126,7 @@ impl FlatPicture {
             width: turned.width,
             height: turned.height,
             covers: Region { x: shown.x, y: shown.y, width: shown.width, height: shown.height },
+            angle: self.angle,
             space: self.space,
             format: self.format,
             pixels: out,
@@ -216,7 +221,8 @@ pub(crate) fn read_flat(
         at += rows * row;
     })
     .map_err(|e| Error::Core(e.into()))?;
-    Ok(FlatPicture { width: w, height: h, covers, space, format: DISPLAY_FORMAT, pixels })
+    let (angle, format) = (0.0, DISPLAY_FORMAT);
+    Ok(FlatPicture { width: w, height: h, covers, angle, space, format, pixels })
 }
 
 #[cfg(test)]
@@ -250,6 +256,7 @@ mod tests {
             width: 2,
             height: 2,
             covers: Region::whole(2, 2),
+            angle: 0.0,
             space: OutputSpace::Srgb,
             format: DISPLAY_FORMAT,
             pixels,

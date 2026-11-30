@@ -17,8 +17,6 @@ import com.deptheos.app.ui.viewer.PanePicture
 import com.deptheos.app.ui.viewer.Placement
 import java.util.ArrayDeque
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -389,28 +387,14 @@ class AdjustModel(private val app: AppModel) {
             y1 = minOf(y1, window.bottom.toFloat())
         }
         if (x1 <= x0 || y1 <= y0) return
-        val stored = open.result.width().toDouble() to open.result.height().toDouble()
-        val corners = framing(open.result, reframe).use { f ->
-            listOf(x0 to y0, x1 to y0, x0 to y1, x1 to y1).map { (x, y) -> f.toStored(PicturePoint(x.toDouble(), y.toDouble())) }
-        }
-        val sx0 = maxOf(corners.minOf { it.x }, 0.0)
-        val sy0 = maxOf(corners.minOf { it.y }, 0.0)
-        val sx1 = minOf(corners.maxOf { it.x }, stored.first)
-        val sy1 = minOf(corners.maxOf { it.y }, stored.second)
-        if (sx1 <= sx0 || sy1 <= sy0) return
-        val left = floor(sx0)
-        val top = floor(sy0)
-        val region = PictureRegion(
-            left.toUInt(),
-            top.toUInt(),
-            ceil(sx1 - left).toUInt(),
-            ceil(sy1 - top).toUInt(),
-        )
+        val region = PaneFraming(open.result.width(), open.result.height(), reframe, Pane.CROP).use {
+            it.visibleOn(0.0, PicturePoint(x0.toDouble(), y0.toDouble()), PicturePoint(x1.toDouble(), y1.toDouble()))
+        } ?: return
         val zoom = placement.scale
         val last = toldView
         if (last != null && last.second == region && abs(last.first - zoom) < 0.001f) return
         toldView = zoom to region
-        session.view(zoom, region)
+        session.view(zoom, region, 0.0)
     }
 
     /** Before held up: drawn as Adjust opens and on each turn or flip. */

@@ -351,19 +351,21 @@ pub struct AdjustPreview {
     pub(crate) width: u32,
     pub(crate) height: u32,
     covers: Region,
+    angle: f64,
     space: ScreenSpace,
 }
 
 impl AdjustPreview {
     fn of(session: &Arc<deptheos_app::adjust::AdjustSession>, picture: FlatPicture) -> Arc<Self> {
         let (width, height, covers) = (picture.width, picture.height, picture.covers);
-        let space = picture.space.into();
+        let (angle, space) = (picture.angle, picture.space.into());
         Arc::new(Self {
             session: session.clone(),
             picture: Mutex::new(Some(picture)),
             width,
             height,
             covers,
+            angle,
             space,
         })
     }
@@ -387,9 +389,16 @@ impl AdjustPreview {
         self.height
     }
 
-    /// The stored pixels it shows: the whole picture at fit.
+    /// The pixels it shows of its canvas, turned and flipped: all of them
+    /// at fit.
     pub fn covers(&self) -> PictureRegion {
         self.covers.into()
+    }
+
+    /// The angle of its canvas, which lies on the picture held at
+    /// [`PaneFraming::offset_on`].
+    pub fn angle(&self) -> f64 {
+        self.angle
     }
 
     pub fn space(&self) -> ScreenSpace {
@@ -590,11 +599,12 @@ impl AdjustSession {
     }
 
     /// What the viewer shows: `zoom` screen pixels per stored pixel, over
-    /// `visible` of the stored picture. Said as it changes, for the next
-    /// preview and the overlay's marks.
-    pub fn view(&self, zoom: f32, visible: PictureRegion) {
+    /// `visible` of the canvas of `angle`, which the picture it holds was
+    /// drawn at ([`PaneFraming::visible_on`]). Said as it changes, for the
+    /// next preview and the overlay's marks.
+    pub fn view(&self, zoom: f32, visible: PictureRegion, angle: f64) {
         let PictureRegion { x, y, width, height } = visible;
-        self.session.view(Shown { zoom, visible: Region { x, y, width, height } });
+        self.session.view(Shown { zoom, visible: Region { x, y, width, height } }, angle);
     }
 
     /// `slider` moves to `value`; a change goes on until [`Self::commit`].

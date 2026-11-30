@@ -14,7 +14,7 @@ use deptheos_render::dng_render::{
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
-use deptheos_render::reframe::{Rect, Size};
+use deptheos_render::reframe::{MAX_ANGLE, Rect, Size, Tilt};
 use image::RgbImage;
 
 use super::histogram::{Histogram, SMALL_LONG, scaled_window};
@@ -224,7 +224,8 @@ impl GpuCopies {
     }
 
     /// The draw of `shown` as its tier draws it, its size and the part of
-    /// the stored picture it covers.
+    /// the stored picture it covers, or at an angle of its canvas, black
+    /// past the picture.
     fn draw_shown(
         &mut self,
         engine: &Engine,
@@ -233,23 +234,54 @@ impl GpuCopies {
         draft: Draft,
     ) -> (PooledTexture, [u32; 2], Region) {
         let [w, h] = self.frame();
+        let tilt = constants.tilt();
         match Tier::of(shown.zoom) {
             Tier::Fit => {
                 let reduced = [self.reduced.width(), self.reduced.height()];
                 let size = fit_size(w, h, shown.zoom, reduced);
                 let output = self.draw_fitted(engine, constants, size, draft, Fit::Shown);
-                (output, size, Region::whole(w, h))
+                let Some(tilt) = tilt else { return (output, size, Region::whole(w, h)) };
+                let Size { width, height } = tilt.canvas();
+                let covers = Rect { x: 0, y: 0, width, height };
+                let size = scaled_size(covers, [w, h], size);
+                let output =
+                    engine.color().straighten_reduced(engine.gpu(), &output, tilt, covers, size);
+                (output, size, Region::whole(width, height))
             }
             Tier::Region => {
-                let region = within(shown.visible, [w, h]);
+                let frame = tilt.map_or([w, h], |t| [t.canvas().width, t.canvas().height]);
+                let region = within(shown.visible, frame);
                 let output = self.region_texture(engine, constants, region, draft);
                 (output, [region.width, region.height], region)
             }
         }
     }
 
+    /// The picture under `crop` from a `size` draw of the whole, at an
+    /// angle straightened to the same scale, as 8-bit RGB rows and their
+    /// size. `crop` is in stored pixels, or at an angle on the canvas.
+    fn draw_small(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        crop: Option<Rect>,
+        size: [u32; 2],
+        draft: Draft,
+    ) -> Result<(Vec<u8>, [u32; 2])> {
+        let frame = self.frame();
+        let output = self.draw_fitted(engine, constants, size, draft, Fit::Small);
+        let Some(tilt) = constants.tilt() else {
+            let window = scaled_window(crop, frame, size);
+            return Ok((read_rgb8(engine, &output, window)?, [window.width, window.height]));
+        };
+        let crop = crop.unwrap_or_else(|| tilt.largest());
+        let size = scaled_size(crop, frame, size);
+        let turned = engine.color().straighten_reduced(engine.gpu(), &output, tilt, crop, size);
+        Ok((read_rgb8(engine, &turned, Region::whole(size[0], size[1]))?, size))
+    }
+
     /// The histogram of the picture through `constants` under `crop`
-    /// (stored pixels), counted from a draw of the reduced copy
+    /// (stored pixels, or at an angle on the canvas), counted from a draw of the reduced copy
     /// [`SMALL_LONG`] on its long side, so it doesn't change with zoom or
     /// pan. Its clipping is the small draw's; [`super::histogram::clipping`]
     /// counts it again over a full redraw.
@@ -263,11 +295,8 @@ impl GpuCopies {
         let [w, h] = self.frame();
         let zoom = SMALL_LONG as f32 / w.max(h) as f32;
         let size = fit_size(w, h, zoom, [self.reduced.width(), self.reduced.height()]);
-        let output = self.draw_fitted(engine, constants, size, draft, Fit::Small);
-        let window = scaled_window(crop, [w, h], size);
-        let rgb = read_rgb8(engine, &output, window)?;
-        let row = window.width as usize * 3;
-        Ok(Histogram::count(rgb.chunks_exact(row)))
+        let (rgb, [width, _]) = self.draw_small(engine, constants, crop, size, draft)?;
+        Ok(Histogram::count(rgb.chunks_exact(width as usize * 3)))
     }
 
     /// The picture through `constants` (a look's for a file, framed by
@@ -292,9 +321,7 @@ impl GpuCopies {
         let size = fit_size(w, h, scale, [self.reduced.width(), self.reduced.height()]);
         let reached = size[0].max(size[1]) as f32 / w.max(h) as f32;
         let (rgb, drawn) = if reached >= scale * 0.999 {
-            let output = self.draw_fitted(engine, constants, size, Draft::Settled, Fit::Small);
-            let window = scaled_window(Some(crop), [w, h], size);
-            (read_rgb8(engine, &output, window)?, [window.width, window.height])
+            self.draw_small(engine, constants, Some(crop), size, Draft::Settled)?
         } else {
             let region = Region { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
             let output = self.region_texture(engine, constants, region, Draft::Settled);
@@ -353,8 +380,8 @@ impl GpuCopies {
         }
     }
 
-    /// `region` of the picture through `constants` at full size, every
-    /// slider.
+    /// `region` of the picture (at an angle, of its canvas) through
+    /// `constants` at full size, every slider.
     fn region_texture(
         &mut self,
         engine: &Engine,
@@ -366,6 +393,11 @@ impl GpuCopies {
         let output = color_output(engine, region.width, region.height);
         let (prepared, made) = self.prepared(engine, constants, draft);
         let source = Source::whole(&self.source);
+        if let Some(tilt) = constants.tilt() {
+            self.region = None;
+            color.draw_straightened(ctx, &prepared, source, tilt, region, &output);
+            return output;
+        }
         match (made, constants.planes_key(self.frame())) {
             (Some(made), Some(key)) => {
                 let kept = self.region.as_ref().is_some_and(|(r, k, _)| {
@@ -525,6 +557,15 @@ fn color_output(engine: &Engine, width: u32, height: u32) -> PooledTexture {
     DngRenderPipeline::pooled_output(engine.gpu(), width, height)
 }
 
+/// The size of `part` at the scale `size` draws a `frame`-sized picture.
+fn scaled_size(part: Rect, frame: [u32; 2], size: [u32; 2]) -> [u32; 2] {
+    let side = |part: u32, i: usize| {
+        let scale = f64::from(size[i]) / f64::from(frame[i]);
+        ((f64::from(part) * scale).round() as u32).max(1)
+    };
+    [side(part.width, 0), side(part.height, 1)]
+}
+
 /// `region` within a `frame`-sized picture, at least one pixel.
 pub(super) fn within(region: Region, [w, h]: [u32; 2]) -> Region {
     let x = region.x.min(w - 1);
@@ -587,6 +628,11 @@ pub struct RenderMemory {
     /// levels are made (CPU). Counted whether or not it is turned, since a
     /// turn can come at any time.
     pub turning: u64,
+    /// What the two displays of a swap add when both are the canvas of a
+    /// picture straightened by 45°, the largest, less `turning`, which
+    /// they don't need (CPU). An open isn't refused for it: one that
+    /// doesn't fit is handed over below full size.
+    pub canvas: u64,
 }
 
 impl RenderMemory {
@@ -604,8 +650,14 @@ impl RenderMemory {
         let fitted = pixels(fw, fh);
         // Its copy and its values in 16-bit float, the grid in 32, its output.
         let fit = fitted * (reduced_texel * 2 + 16);
-        let side = |screen: u32, frame: u32| (screen * 2).min(frame);
-        let region = pixels(side(VIEWPORT[0], width), side(VIEWPORT[1], height));
+        let canvas = Tilt::of(Size { width, height }, MAX_ANGLE).canvas();
+        let side = |screen: u32, frame: u32, canvas: u32| (screen * 2).min(frame.max(canvas));
+        let region = pixels(
+            side(VIEWPORT[0], width, canvas.width),
+            side(VIEWPORT[1], height, canvas.height),
+        );
+        let display = |n: u64| 2 * (4 * n * 4 / 3);
+        let straightened = display(pixels(canvas.width, canvas.height));
         Self {
             source: texel * n,
             reduced: reduced_texel * pixels(rw, rh),
@@ -618,8 +670,9 @@ impl RenderMemory {
             flat: 2 * 4 * region.max(fitted),
             marks: ClipBits::bytes(width, height),
             frame_map: 2 * n,
-            display: 2 * (4 * n * 4 / 3),
+            display: display(n),
             turning: 4 * n,
+            canvas: straightened.saturating_sub(display(n) + 4 * n),
         }
     }
 
@@ -650,6 +703,7 @@ impl RenderMemory {
             + self.frame_map
             + self.display
             + self.turning
+            + self.canvas
     }
 }
 

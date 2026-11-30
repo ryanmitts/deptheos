@@ -918,11 +918,8 @@ impl Worker {
         let words = self.engine.words();
         let shown = crate::Look::shown_saved(stack, &saved);
         let error = match painted {
-            Ok(flat) => match self.engine.present_pixels(shown, &flat?) {
-                Ok(display) => {
-                    let picture = Size { width: stack.width, height: stack.height };
-                    return Some(Orient::of(saved.reframe, picture).presented(display));
-                }
+            Ok(flat) => match self.engine.present_result(shown, &flat?) {
+                Ok(display) => return Some(display),
                 Err(e) => failed(words, Lead::Shown, &e),
             },
             Err(unread) => failed(words, Lead::ShownWithout, &Error::PaintUnread(unread)),

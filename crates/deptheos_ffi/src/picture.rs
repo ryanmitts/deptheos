@@ -67,6 +67,10 @@ pub struct ResultPictures {
 pub enum PictureOf {
     /// The result.
     Display,
+    /// The result with its paint, beside what it is compared with: turned
+    /// and flipped but not straightened. Asked for when the display has an
+    /// angle ([`Picture::angle`]); else the display is it.
+    ComparedResult,
     /// The depth map, its finest level half size: each part in the legend
     /// color ([`StackResult::frame_colors`]) of the frame it came from,
     /// whatever the method (`CompletedStack::present_map`). None for a
@@ -185,6 +189,12 @@ impl Picture {
         PictureSize { width: self.image.width(), height: self.image.height() }
     }
 
+    /// The angle of the canvas it is ([`crate::PaneFraming::offset_on`],
+    /// [`crate::PaneFraming::visible_on`]); 0 when not straightened.
+    pub fn angle(&self) -> f64 {
+        self.image.angle()
+    }
+
     /// Finest first; `level` in [`Picture::tiles`] indexes this.
     pub fn levels(&self) -> Vec<PictureLevel> {
         (self.image.first_level..)
@@ -298,6 +308,7 @@ impl StackResult {
                 }
                 self.stack.present_map(None).map(|map| self.oriented(map))
             }
+            PictureOf::ComparedResult => Some(self.compared_result()?),
             PictureOf::LitMap { frame } => self.lit_map(frame),
             PictureOf::ComparedFrame { path, contribution } => {
                 Some(self.compared_frame(path, *contribution)?)

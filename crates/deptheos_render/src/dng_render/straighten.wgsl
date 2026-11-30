@@ -12,11 +12,15 @@
 #endif
 
 struct StraightenParams {
-    // xy = the input texel (its center at its index) under the output's
-    // first pixel, zw = how far one pixel across moves it. One pixel down
-    // moves it by (-w, z).
-    place: vec4f,
-    // xy = the output's size.
+    // xy = the input texel (its center at its index) under the first pixel
+    // drawn.
+    at: vec4f,
+    // How far one pixel across (xy) and one down (zw) move it.
+    steps: vec4f,
+    // Where the picture's edges are in those texels, least (xy) and
+    // greatest (zw): past them it is black.
+    edges: vec4f,
+    // xy = the size drawn, zw = its place in the output.
     size: vec4u,
 }
 @group(0) @binding(2) var<uniform> params: StraightenParams;
@@ -27,12 +31,15 @@ fn straighten(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let p = vec2f(gid.xy);
-    let across = params.place.zw;
-    let pos = params.place.xy + p.x * across + p.y * vec2f(-across.y, across.x);
-    let rgb = lanczos_sample(in_tex, pos).rgb;
+    let pos = params.at.xy + p.x * params.steps.xy + p.y * params.steps.zw;
+    var rgb = vec3f(0.0);
+    if (all(pos >= params.edges.xy) && all(pos <= params.edges.zw)) {
+        rgb = lanczos_sample(in_tex, pos).rgb;
+    }
+    let to = params.size.zw + gid.xy;
 #ifdef SOURCE_RGBA16UNORM
-    textureStore(out_tex, gid.xy, vec4f(quantize_rgb_u16(rgb), 1.0));
+    textureStore(out_tex, to, vec4f(quantize_rgb_u16(rgb), 1.0));
 #else
-    textureStore(out_tex, gid.xy, vec4f(rgb, 1.0));
+    textureStore(out_tex, to, vec4f(rgb, 1.0));
 #endif
 }

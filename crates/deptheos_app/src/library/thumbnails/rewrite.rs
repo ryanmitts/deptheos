@@ -191,6 +191,14 @@ pub fn draw(
     let window = reframe
         .window(picture)
         .map_err(|o| Error::InvalidState(format!("crop {:?} outside the picture", o.crop)))?;
+    if adjustments.is_neutral() && reframe.angle != 0.0 {
+        let look = Look::shown(stack, &Adjustments::NEUTRAL);
+        let shown = engine.show_straightened(look, pixels, reframe.angled(), window)?;
+        // Only the window was made, flipped and turned below.
+        let kept = Size { width: window.width, height: window.height };
+        let whole = Rect { x: 0, y: 0, width: window.width, height: window.height };
+        return Ok(Some(unadjusted(&shown, kept, whole, *reframe)));
+    }
     if adjustments.is_neutral() {
         let shown = engine.present_pixels(Look::shown(stack, &Adjustments::NEUTRAL), pixels)?;
         return Ok(Some(unadjusted(&shown, picture, window, *reframe)));

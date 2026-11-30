@@ -5,8 +5,8 @@
 //! are counted again on the GPU over the full redraw ([`clipping`]), so a
 //! highlight a pixel wide, which the reduced copy averages away, counts.
 
-use deptheos_render::dng_render::{Clipped, Region};
-use deptheos_render::reframe::Rect;
+use deptheos_render::dng_render::{Clipped, Region, STRAIGHTENED_TILE};
+use deptheos_render::reframe::{Rect, Tilt};
 
 use crate::engine::Engine;
 use crate::{Error, Result};
@@ -102,10 +102,20 @@ impl Histogram {
     }
 }
 
-/// The clipping of `full`, a settled full redraw of a `frame`-sized
-/// picture in display values, under `crop` (stored pixels; none is the
-/// whole picture): every pixel, counted on the GPU.
-pub fn clipping(engine: &Engine, full: &wgpu::Texture, crop: Option<Rect>) -> Result<Clipping> {
+/// The clipping of `full`, a settled full redraw of the picture in
+/// display values, under `crop`: every pixel, counted on the GPU. With a
+/// `tilt` they are the straightened picture's, the crop on its canvas
+/// (none: the largest of the picture's shape); else no crop is the whole
+/// picture.
+pub fn clipping(
+    engine: &Engine,
+    full: &wgpu::Texture,
+    tilt: Option<&Tilt>,
+    crop: Option<Rect>,
+) -> Result<Clipping> {
+    if let Some(tilt) = tilt {
+        return straightened_clipping(engine, full, tilt, crop.unwrap_or_else(|| tilt.largest()));
+    }
     let window = match crop {
         Some(c) => Region { x: c.x, y: c.y, width: c.width, height: c.height },
         None => Region::whole(full.width(), full.height()),
@@ -124,6 +134,41 @@ pub fn clipping(engine: &Engine, full: &wgpu::Texture, crop: Option<Rect>) -> Re
         highlights: highlights.map(u64::from),
         counted: Counted::Full,
     })
+}
+
+/// [`clipping`] of `window` of the canvas `tilt` turns `full` on, its tiles
+/// those of the whole canvas, so every count draws a pixel alike.
+fn straightened_clipping(
+    engine: &Engine,
+    full: &wgpu::Texture,
+    tilt: &Tilt,
+    window: Rect,
+) -> Result<Clipping> {
+    if !tilt.holds_crop(window) {
+        return Err(Error::InvalidState(format!("crop {window:?} outside the turned picture")));
+    }
+    let aligned = |at: u32| at / STRAIGHTENED_TILE * STRAIGHTENED_TILE;
+    let (x, y) = (aligned(window.x), aligned(window.y));
+    let (right, bottom) = (window.x + window.width, window.y + window.height);
+    let around = Rect { x, y, width: right - x, height: bottom - y };
+    let mut counts = Ok(([0u64; 3], [0u64; 3]));
+    engine.color().render_straightened(engine.gpu(), full, None, tilt, around, |tile, drawn| {
+        let Ok((shadows, highlights)) = &mut counts else { return };
+        // The window's part of the tile, in the tile's pixels.
+        let from = |tile: u32, window: u32| window.saturating_sub(tile);
+        let (left, top) = (from(x + tile.x, window.x), from(y + tile.y, window.y));
+        let part = Region { x: left, y: top, width: tile.width - left, height: tile.height - top };
+        match engine.color().clipped(engine.gpu(), drawn, part) {
+            Ok(clipped) => {
+                for c in 0..3 {
+                    shadows[c] += u64::from(clipped.shadows[c]);
+                    highlights[c] += u64::from(clipped.highlights[c]);
+                }
+            }
+            Err(e) => counts = Err(Error::Core(e.into())),
+        }
+    });
+    counts.map(|(shadows, highlights)| Clipping { shadows, highlights, counted: Counted::Full })
 }
 
 /// `crop` (stored pixels of a `frame`-sized picture) in the pixels of a

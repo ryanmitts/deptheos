@@ -208,7 +208,7 @@ impl AdjustTicks {
         let copies = &mut self.copies;
         measure("a settle's full picture", || {
             let full = copies.draw_full(engine, &constants);
-            crate::adjust::histogram::clipping(engine, &full, None)?;
+            crate::adjust::histogram::clipping(engine, &full, None, None)?;
             let shown = engine
                 .present(&full, &crate::engine::present::ToDisplay::drawn(constants.output()))?;
             drop(full);

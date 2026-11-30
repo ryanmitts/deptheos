@@ -16,12 +16,28 @@ use crate::engine::present::{CpuImage, PixelRect, PresentedImage};
 pub struct Orient {
     reframe: Reframe,
     picture: Size,
+    /// The angle `picture` is the canvas of, drawn before.
+    angle: f64,
 }
 
 impl Orient {
-    /// `reframe`'s turn and flip; its crop is left to the app.
+    /// `reframe`'s turn and flip; its crop is left to the app, and an
+    /// angle isn't drawn.
     pub fn of(reframe: Reframe, picture: Size) -> Self {
-        Self { reframe: reframe.oriented(), picture }
+        Self { reframe: reframe.oriented(), picture, angle: 0.0 }
+    }
+
+    /// [`Self::of`] on the canvas `reframe`'s angle turns `picture` on:
+    /// the result's and the crop tool's. At angle 0 the two are the same.
+    pub fn canvas(reframe: Reframe, picture: Size) -> Self {
+        let reframe = crate::engine::straightened::shown(reframe, picture);
+        let canvas = reframe.tilt(picture).canvas();
+        Self { angle: reframe.angle, ..Self::of(reframe, canvas) }
+    }
+
+    /// The angle its picture was straightened by, before.
+    pub fn angle(&self) -> f64 {
+        self.angle
     }
 
     /// Turned and flipped nowhere.
@@ -86,6 +102,28 @@ impl Orient {
                 out[to..to + 4].copy_from_slice(&pixels[from..from + 4]);
             }
         }
+    }
+
+    /// [`Self::write`] into part of a larger picture: `rows`, four bytes a
+    /// pixel and `width` across, the part's top left at `at`.
+    pub(crate) fn write_at(
+        &self,
+        pixels: &[u8],
+        size: Size,
+        rows: &mut [u8],
+        width: u32,
+        at: [u32; 2],
+    ) {
+        let turned = self.turned(size);
+        let (w, x0) = (size.width as usize, at[0] as usize * 4);
+        let part = rows.par_chunks_mut(width as usize * 4).skip(at[1] as usize);
+        part.take(turned.height as usize).enumerate().for_each(|(oy, row)| {
+            let row = &mut row[x0..][..turned.width as usize * 4];
+            for (ox, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (sx, sy) = self.stored_index(size, ox, oy);
+                out.copy_from_slice(&pixels[(sy * w + sx) * 4..][..4]);
+            }
+        });
     }
 
     /// The pixel of a `size`-sized part drawn at turned pixel `(x, y)`.

@@ -186,7 +186,7 @@ fn a_settle_shows_the_view_on_screen_before_the_whole() {
     session.open(library.key.clone(), library.stack.clone());
     let at = heard.wait_for(0, "status Ready");
     let visible = deptheos_render::dng_render::Region { x: 40, y: 8, width: 48, height: 32 };
-    session.view(Shown { zoom: 2.0, visible });
+    session.view(Shown { zoom: 2.0, visible }, 0.0);
     session.set_slider(Slider::Exposure, 0.5);
     session.set_slider(Slider::Clarity, 40.0);
     let at = heard.wait_for(at, "preview");
@@ -358,14 +358,14 @@ fn the_overlay_is_only_a_layer_over_the_settled_picture() {
         session.open(library.key.clone(), library.stack.clone());
         let at = heard.wait_for(0, "histogram");
         let visible = Region { x: 40, y: 8, width: 48, height: 32 };
-        session.view(Shown { zoom: 2.0, visible });
+        session.view(Shown { zoom: 2.0, visible }, 0.0);
         let mut at = at;
         if overlay {
             session.toggle_clipping();
             at = heard.wait_for(at, "marks 48x32");
             wait_until(|| crate::lock(&session.inner.core).kept.is_some());
             let visible = Region { x: 50, y: 4, width: 40, height: 30 };
-            session.view(Shown { zoom: 2.0, visible });
+            session.view(Shown { zoom: 2.0, visible }, 0.0);
             at = heard.wait_for(at, "marks 40x30");
         }
         session.set_reframe(turned);
@@ -427,7 +427,7 @@ fn only_previewed(engine: &Arc<Engine>, library: &Library) -> (AdjustSession, Ar
     session.open(library.key.clone(), library.stack.clone());
     let at = heard.wait_for(0, "histogram");
     let visible = Region { x: 40, y: 8, width: 48, height: 32 };
-    session.view(Shown { zoom: 2.0, visible });
+    session.view(Shown { zoom: 2.0, visible }, 0.0);
     session.set_slider(Slider::Whites, 20.0);
     let at = heard.wait_for(at, "preview");
     session.clip_only(Some(End::Highlights));
@@ -480,7 +480,7 @@ fn the_overlays_layer_is_dropped_as_the_stored_picture_changes() {
     session.stored_changed();
     let at = heard.wait_for(at, "drop marked");
     let visible = Region { x: 40, y: 8, width: 48, height: 32 };
-    session.view(Shown { zoom: 2.0, visible });
+    session.view(Shown { zoom: 2.0, visible }, 0.0);
     assert!(crate::lock(&session.inner.core).kept.is_none());
     drop(gpu);
     // Marked again with the picture drawn again.

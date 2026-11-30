@@ -85,6 +85,11 @@ impl Tilt {
         Self { picture, angle, sin, cos }
     }
 
+    /// The stored picture's size.
+    pub fn picture(&self) -> Size {
+        self.picture
+    }
+
     /// The sides of the box around a `w`×`h` rectangle turned: the same
     /// turned either way, so also of a canvas rectangle on the picture.
     pub fn extent(&self, w: f64, h: f64) -> (f64, f64) {
@@ -214,6 +219,11 @@ impl Reframe {
     /// Its flip and turn alone.
     pub fn oriented(self) -> Self {
         Self { angle: 0.0, crop: None, ..self }
+    }
+
+    /// Its angle alone.
+    pub fn angled(self) -> Self {
+        Self { angle: self.angle, ..Self::NONE }
     }
 
     /// The angle as the person sees it, positive turning the shown picture

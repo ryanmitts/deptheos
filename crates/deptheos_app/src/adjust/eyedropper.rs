@@ -296,5 +296,8 @@ mod tests {
         assert_eq!(eyedrop(&stack, &stack.pixels, reframe, (ox, oy)), Err(Refused::Dark));
         // The same output point unframed is on the background.
         assert!(eyedrop(&stack, &stack.pixels, Reframe::NONE, (ox, oy)).is_ok());
+        let tilted = Reframe { angle: -9.0, crop: None, ..reframe };
+        let at = tilted.to_output(picture, (30.5, 7.5)).unwrap();
+        assert_eq!(eyedrop(&stack, &stack.pixels, tilted, at), Err(Refused::Dark));
     }
 }

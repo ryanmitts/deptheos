@@ -529,8 +529,7 @@ fn a_thumbnail_is_the_settled_picture_reframed() {
         let window = Region { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
         let rgb = rgb_window(&settled, window);
         let size = deptheos_render::reframe::Size { width: crop.width, height: crop.height };
-        let turned = Reframe { crop: None, ..reframe };
-        let (expected, _) = turned.apply(&rgb, size, 3).unwrap();
+        let expected = reframe.turning(size).of(&rgb, 3);
         let apart: f64 = expected
             .iter()
             .zip(thumbnail.as_raw())

@@ -306,10 +306,8 @@ impl GpuCopies {
         let (tw, th) = (target(crop.width), target(crop.height));
         let image =
             if [tw, th] == drawn { image } else { image::imageops::thumbnail(&image, tw, th) };
-        let turned = reframe.oriented();
-        let (pixels, out) = turned
-            .apply(image.as_raw(), Size { width: tw, height: th }, 3)
-            .expect("the whole picture is inside it");
+        let turning = reframe.turning(Size { width: tw, height: th });
+        let (pixels, out) = (turning.of(image.as_raw(), 3), turning.size());
         Ok(RgbImage::from_raw(out.width, out.height, pixels).expect("rows of its size"))
     }
 

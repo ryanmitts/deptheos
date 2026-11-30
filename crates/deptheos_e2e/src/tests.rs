@@ -500,7 +500,8 @@ fn a_flip_and_turn_are_undone() {
     for flip in [Flip::None, Flip::Horizontal] {
         for turn in [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
             let reframe = Reframe { flip, turn, ..Reframe::NONE };
-            let (px, out) = reframe.apply(&stored.px, size, 1).unwrap();
+            let cut = reframe.turning(size);
+            let (px, out) = (cut.of(&stored.px, 1), cut.size());
             let export = Small { w: out.width as usize, h: out.height as usize, px };
             let back = upright(&export, &reframe);
             assert_eq!((back.w, back.h), (5, 3), "{reframe:?}");

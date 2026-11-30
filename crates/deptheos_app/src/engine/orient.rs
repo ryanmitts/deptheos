@@ -208,8 +208,7 @@ mod tests {
         let stored = picture();
         for reframe in every() {
             let orient = Orient::of(reframe, PICTURE);
-            let (want, _) =
-                Reframe { crop: None, ..reframe }.apply(&stored.pixels, PICTURE, 4).unwrap();
+            let want = reframe.turning(PICTURE).of(&stored.pixels, 4);
             assert!(orient.image(&stored).pixels == want, "{reframe:?}");
         }
     }

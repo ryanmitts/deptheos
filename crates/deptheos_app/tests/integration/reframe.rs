@@ -30,7 +30,8 @@ fn a_reframed_export_is_the_window_of_the_whole() {
         let framed = draw(reframe, "framed.tif");
         let size = reframe.output_size(picture).unwrap();
         assert_eq!(framed.dimensions(), (size.width, size.height));
-        let (expected, _) = reframe.apply(whole.as_raw(), picture, 3).unwrap();
+        let cut = reframe.cut(picture).unwrap().expect("no angle");
+        let expected = cut.of(whole.as_raw(), 3);
         assert!(framed.as_raw() == &expected, "{reframe:?}");
     }
 }
@@ -70,7 +71,7 @@ fn a_reframed_vignette_is_the_crops_own() {
     for (flip, turn) in [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)] {
         let reframe = Reframe { angle: 0.0, crop: Some(crop), flip, turn };
         let framed = draw(&stack, reframe, "framed.tif");
-        let (expected, _) = reframe.oriented().apply(own.as_raw(), size, 3).unwrap();
+        let expected = reframe.turning(size).of(own.as_raw(), 3);
         assert!(framed.as_raw() == &expected, "{flip:?} {turn:?}");
     }
 }

@@ -69,7 +69,7 @@ pub(crate) fn upright(small: &Small, reframe: &Reframe) -> Small {
     // A mirror and a turn undo themselves; a turn alone undoes by the
     // turn that makes a whole one.
     let undo = match reframe.flip {
-        Flip::Horizontal => reframe.oriented(),
+        Flip::Horizontal => *reframe,
         Flip::None => Reframe {
             turn: match reframe.turn {
                 Turn::Quarter => Turn::ThreeQuarters,
@@ -79,9 +79,9 @@ pub(crate) fn upright(small: &Small, reframe: &Reframe) -> Small {
             ..Reframe::NONE
         },
     };
-    let size = Size { width: small.w as u32, height: small.h as u32 };
-    let (px, size) = undo.apply(&small.px, size, 1).expect("the whole picture is inside itself");
-    Small { w: size.width as usize, h: size.height as usize, px }
+    let cut = undo.turning(Size { width: small.w as u32, height: small.h as u32 });
+    let size = cut.size();
+    Small { w: size.width as usize, h: size.height as usize, px: cut.of(&small.px, 1) }
 }
 
 /// Where the upright export sits on the frames, `at` in their pixels;

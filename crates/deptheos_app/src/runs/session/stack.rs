@@ -550,20 +550,17 @@ pub(crate) fn export(
         let drawn = export_pixels(engine, look, pixels, (width, height))?;
         io::save_rgb16(path, &drawn, width, height, sixteen, encoding, tags)?;
     } else {
-        let (framed, size) = if reframe.angle == 0.0 {
+        let (framed, size) = if let Some(cut) = reframe.cut(picture).map_err(outside)? {
             let drawn = export_pixels(engine, look, pixels, (width, height))?;
-            reframe.apply(&drawn, picture, 3).map_err(outside)?
+            (cut.of(&drawn, 3), cut.size())
         } else {
             let window = reframe.window(picture).map_err(outside)?;
             let drawn = straightened_pixels(engine, look, pixels, picture, window)?;
             let size =
                 deptheos_render::reframe::Size { width: window.width, height: window.height };
-            let turned = reframe.oriented();
-            if turned.is_none() {
-                (drawn, size)
-            } else {
-                turned.apply(&drawn, size, 3).map_err(outside)?
-            }
+            let turning = reframe.turning(size);
+            let framed = if turning.is_whole() { drawn } else { turning.of(&drawn, 3) };
+            (framed, turning.size())
         };
         io::save_rgb16(path, &framed, size.width, size.height, sixteen, encoding, tags)?;
     }

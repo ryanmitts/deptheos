@@ -335,44 +335,19 @@ impl Reframe {
         })
     }
 
-    /// The stored pixel drawn at output pixel `(x, y)`.
-    fn stored_pixel(&self, w: Rect, (x, y): (u32, u32)) -> (u32, u32) {
-        let (fx, fy) = match self.turn {
-            Turn::None => (x, y),
-            Turn::Quarter => (y, w.height - 1 - x),
-            Turn::Half => (w.width - 1 - x, w.height - 1 - y),
-            Turn::ThreeQuarters => (w.width - 1 - y, x),
-        };
-        let wx = match self.flip {
-            Flip::None => fx,
-            Flip::Horizontal => w.width - 1 - fx,
-        };
-        (wx + w.x, fy + w.y)
+    /// The whole-pixel copy that draws a `picture`-sized stored picture;
+    /// `None` at an angle, where the window is resampled first and then
+    /// [`Self::turning`] draws it.
+    pub fn cut(&self, picture: Size) -> Result<Option<Cut>, OutsidePicture> {
+        let rect = self.window(picture)?;
+        let cut = Cut { picture, rect, flip: self.flip, turn: self.turn };
+        Ok((self.angle == 0.0).then_some(cut))
     }
 
-    /// `pixels` (a `picture`-sized stored picture of `channels` values a
-    /// pixel, rows top first) as this reframe draws them, with their size.
-    /// It copies whole pixels, so the angle is 0: a straightened picture
-    /// is resampled to its window first, then [`Self::oriented`].
-    pub fn apply<T: Copy>(
-        &self,
-        pixels: &[T],
-        picture: Size,
-        channels: usize,
-    ) -> Result<(Vec<T>, Size), OutsidePicture> {
-        assert!(self.angle == 0.0, "an angle needs a resample");
-        let w = self.window(picture)?;
-        let size = self.output_size(picture)?;
-        let stride = picture.width as usize * channels;
-        let mut out = Vec::with_capacity(size.width as usize * size.height as usize * channels);
-        for y in 0..size.height {
-            for x in 0..size.width {
-                let (sx, sy) = self.stored_pixel(w, (x, y));
-                let at = sy as usize * stride + sx as usize * channels;
-                out.extend_from_slice(&pixels[at..at + channels]);
-            }
-        }
-        Ok((out, size))
+    /// The flip and turn of the whole of a `picture`-sized picture.
+    pub fn turning(&self, picture: Size) -> Cut {
+        let rect = Rect { x: 0, y: 0, width: picture.width, height: picture.height };
+        Cut { picture, rect, flip: self.flip, turn: self.turn }
     }
 
     /// The EXIF and DNG Orientation that shows the window as drawn.
@@ -390,9 +365,81 @@ impl Reframe {
     }
 }
 
+/// A copy of whole pixels: a rectangle inside a picture, flipped and
+/// turned. It has no angle; [`Reframe::cut`] and [`Reframe::turning`] make
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    picture: Size,
+    rect: Rect,
+    flip: Flip,
+    turn: Turn,
+}
+
+impl Cut {
+    /// Whether it copies the whole picture as it is.
+    pub fn is_whole(&self) -> bool {
+        let Self { picture, rect, flip, turn } = *self;
+        let size = Size { width: rect.width, height: rect.height };
+        size == picture && flip == Flip::None && turn == Turn::None
+    }
+
+    /// The size it draws.
+    pub fn size(&self) -> Size {
+        let Rect { width, height, .. } = self.rect;
+        match self.turn {
+            Turn::None | Turn::Half => Size { width, height },
+            Turn::Quarter | Turn::ThreeQuarters => Size { width: height, height: width },
+        }
+    }
+
+    /// The picture's pixel drawn at output pixel `(x, y)`.
+    fn pixel(&self, (x, y): (u32, u32)) -> (u32, u32) {
+        let w = self.rect;
+        let (fx, fy) = match self.turn {
+            Turn::None => (x, y),
+            Turn::Quarter => (y, w.height - 1 - x),
+            Turn::Half => (w.width - 1 - x, w.height - 1 - y),
+            Turn::ThreeQuarters => (w.width - 1 - y, x),
+        };
+        let wx = match self.flip {
+            Flip::None => fx,
+            Flip::Horizontal => w.width - 1 - fx,
+        };
+        (wx + w.x, fy + w.y)
+    }
+
+    /// Its copy of `pixels`, the whole picture's, `channels` values a
+    /// pixel, rows top first.
+    pub fn of<T: Copy>(&self, pixels: &[T], channels: usize) -> Vec<T> {
+        let size = self.size();
+        let stride = self.picture.width as usize * channels;
+        let mut out = Vec::with_capacity(size.width as usize * size.height as usize * channels);
+        for y in 0..size.height {
+            for x in 0..size.width {
+                let (sx, sy) = self.pixel((x, y));
+                let at = sy as usize * stride + sx as usize * channels;
+                out.extend_from_slice(&pixels[at..at + channels]);
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `pixels` as `reframe`, which has no angle, draws them.
+    fn drawn<T: Copy>(
+        reframe: Reframe,
+        pixels: &[T],
+        picture: Size,
+        channels: usize,
+    ) -> (Vec<T>, Size) {
+        let cut = reframe.cut(picture).unwrap().expect("no angle");
+        (cut.of(pixels, channels), cut.size())
+    }
 
     /// Each turn and flip is the picture shown turned or mirrored, from
     /// every reframe, the crop kept.
@@ -400,7 +447,7 @@ mod tests {
     fn turns_and_flips_act_on_the_picture_as_shown() {
         let picture = Size { width: 3, height: 2 };
         let pixels: Vec<u8> = (0..6).collect();
-        let shown = |r: Reframe| r.apply(&pixels, picture, 1).unwrap();
+        let shown = |r: Reframe| drawn(r, &pixels, picture, 1);
         // The shown picture, turned or mirrored directly.
         let turn_right = |(p, s): (Vec<u8>, Size)| {
             let (w, h) = (s.width as usize, s.height as usize);
@@ -458,9 +505,22 @@ mod tests {
 
     #[test]
     fn none_draws_the_picture_as_it_is() {
-        let (out, size) = Reframe::NONE.apply(&indexed(), PICTURE, 1).unwrap();
-        assert_eq!((out, size), (indexed(), PICTURE));
+        assert_eq!(drawn(Reframe::NONE, &indexed(), PICTURE, 1), (indexed(), PICTURE));
         assert!(Reframe::default().is_none());
+        assert!(Reframe::NONE.turning(PICTURE).is_whole());
+    }
+
+    /// At an angle there is no whole-pixel copy, only its flip and turn
+    /// once resampled, whatever its crop.
+    #[test]
+    fn an_angle_has_no_cut() {
+        let turned = Reframe { angle: 5.0, turn: Turn::Quarter, ..Reframe::NONE };
+        assert_eq!(turned.cut(Size { width: 400, height: 300 }), Ok(None));
+        let cut = turned.turning(PICTURE);
+        assert_eq!(cut.size(), Size { width: 5, height: 7 });
+        let flat = Reframe { angle: 0.0, ..turned };
+        assert_eq!(cut.of(&indexed(), 1), drawn(flat, &indexed(), PICTURE, 1).0);
+        assert!(Reframe { angle: f64::NAN, ..turned }.cut(PICTURE).is_err());
     }
 
     /// The pixel drawn at each output position is the stored pixel whose
@@ -468,7 +528,7 @@ mod tests {
     #[test]
     fn the_point_mapping_and_the_window_agree() {
         for reframe in every() {
-            let (out, size) = reframe.apply(&indexed(), PICTURE, 1).unwrap();
+            let (out, size) = drawn(reframe, &indexed(), PICTURE, 1);
             assert_eq!(out.len(), (size.width * size.height) as usize);
             for y in 0..size.height {
                 for x in 0..size.width {
@@ -490,15 +550,15 @@ mod tests {
     #[test]
     fn a_turn_swaps_the_sides_and_a_flip_mirrors() {
         let turned = Reframe { turn: Turn::Quarter, ..Reframe::NONE };
-        let (out, size) = turned.apply(&indexed(), PICTURE, 1).unwrap();
+        let (out, size) = drawn(turned, &indexed(), PICTURE, 1);
         assert_eq!(size, Size { width: 5, height: 7 });
         // Clockwise: the stored bottom-left corner lands at the top left.
         assert_eq!(out[0], 4 * 7);
         let flipped = Reframe { flip: Flip::Horizontal, ..Reframe::NONE };
-        assert_eq!(flipped.apply(&indexed(), PICTURE, 1).unwrap().0[0], 6);
+        assert_eq!(drawn(flipped, &indexed(), PICTURE, 1).0[0], 6);
         // A pixel's channels move together.
         let rgb: Vec<u16> = (0..7 * 5 * 3).collect();
-        let (out, _) = turned.apply(&rgb, PICTURE, 3).unwrap();
+        let (out, _) = drawn(turned, &rgb, PICTURE, 3);
         assert_eq!(&out[..3], &[84, 85, 86]);
     }
 

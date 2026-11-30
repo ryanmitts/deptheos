@@ -1187,7 +1187,7 @@
       "comment" : "Camera screen title when the camera couldn't start or a burst failed."
     },
     "Cancel" : {
-      "comment" : "Add Frames sheet: stops adding the frames picked in Files.\nButton beside a stack's or a batch's progress: stops it. What is made is kept.\nCancels an alert.\nNew Batch: closes the sheet without starting a batch.\nRename Render alert: closes it without renaming.\nRename Stack alert: closes it without renaming.\nRevert's confirmation: closes it, and nothing changes.\nSettings ▸ Storage ▸ Folders: stops copying a folder's frames into Deptheos."
+      "comment" : "Add Frames sheet: stops adding the frames picked in Files.\nButton beside a stack's or a batch's progress: stops it. What is made is kept.\nCancels an alert.\nKeep Every Nth Frame alert: closes it without excluding any.\nNew Batch: closes the sheet without starting a batch.\nRename Render alert: closes it without renaming.\nRename Stack alert: closes it without renaming.\nRevert's confirmation: closes it, and nothing changes.\nSettings ▸ Storage ▸ Folders: stops copying a folder's frames into Deptheos."
     },
     "Cancel Bracket" : {
       "comment" : "VoiceOver label of the camera's shutter while a bracket counts down or is taken."
@@ -1692,6 +1692,18 @@
     "Exclude All" : {
       "comment" : "Frames list's ••• menu item: excludes every frame."
     },
+    "Exclude Frames After These" : {
+      "comment" : "Menu item while selecting frames: excludes every frame below the last one selected."
+    },
+    "Exclude Frames After This" : {
+      "comment" : "Menu item of a frame in the list: excludes every frame below it."
+    },
+    "Exclude Frames Before These" : {
+      "comment" : "Menu item while selecting frames: excludes every frame above the first one selected."
+    },
+    "Exclude Frames Before This" : {
+      "comment" : "Menu item of a frame in the list: excludes every frame above it."
+    },
     "Excluded" : {
       "comment" : "VoiceOver value of a frame in the list that is excluded from the stack."
     },
@@ -2063,6 +2075,15 @@
     "Jump To" : {
       "comment" : "iPad Library sidebar: the section that scrolls to the stacks of a time span."
     },
+    "Keep" : {
+      "comment" : "Keep Every Nth Frame alert: keeps every Nth frame and excludes the rest."
+    },
+    "Keep Every Nth Frame" : {
+      "comment" : "Title of the alert that asks for N, after Keep Every Nth…."
+    },
+    "Keep Every Nth…" : {
+      "comment" : "Menu item, in the Frames list's ••• menu and while selecting frames: asks for a number N, then keeps every Nth included frame and excludes the rest."
+    },
     "Keep Only Starred" : {
       "comment" : "Library tile menu item, off: the stack has no starred render, or nothing else to delete."
     },
@@ -2124,7 +2145,13 @@
 
     },
     "More" : {
-      "comment" : "Adjust toolbar menu for Zoom to Fit, Export, Copy and Paste Adjustments and Reset All.\nRetouch toolbar menu for Zoom to Fit, Export, Pencil options and Reset Retouching.\nThe Frames list's menu of its other commands (Select, Include All, Exclude All, Remove All Frames, New Stack), before iOS 27."
+      "comment" : "Adjust toolbar menu for Zoom to Fit, Export, Copy and Paste Adjustments and Reset All.\nRetouch toolbar menu for Zoom to Fit, Export, Pencil options and Reset Retouching.\nThe Frames list's menu of its other commands (Select, Include All, Exclude All, Keep Every Nth…, the sort order, Remove All Frames, New Stack), before iOS 27."
+    },
+    "More Commands" : {
+      "comment" : "VoiceOver label of the ••• menu in the bar while selecting frames: Exclude Frames Before These, Exclude Frames After These, Keep Every Nth…."
+    },
+    "N" : {
+      "comment" : "Keep Every Nth Frame alert: placeholder of the number field."
     },
     "Name" : {
       "comment" : "Rename Render alert: placeholder of the name field.\nRename Stack alert: placeholder of the name field."
@@ -2262,6 +2289,12 @@
     },
     "Nothing to stack: %@" : {
       "comment" : "Notice after Start in the Batch sheet when the plan has no stacks. The placeholder is the engine's summary of the plan."
+    },
+    "Of the included frames selected, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more." : {
+      "comment" : "Keep Every Nth Frame alert's text, with two or more frames selected."
+    },
+    "Of the included frames, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more." : {
+      "comment" : "Keep Every Nth Frame alert's text, for the whole list."
     },
     "Off" : {
       "comment" : "Choice of what squeezing Apple Pencil Pro does: nothing.\nValue shown on Color Match chip when disabled.\nVoiceOver value of a camera screen switch (focus peaking, the light) that is off.\niPhone Settings, beside Alignment: frames aren't aligned."
@@ -2694,6 +2727,15 @@
     },
     "Soft" : {
       "comment" : "Low end of inline Hardness slider in Retouch."
+    },
+    "Sort" : {
+      "comment" : "Frames list's ••• menu: the choice between Sort by Name and Sort by Capture Time."
+    },
+    "Sort by Capture Time" : {
+      "comment" : "Frames list: in its ••• menu and on the banner over frames out of order, puts each folder's frames in the order they were shot."
+    },
+    "Sort by Name" : {
+      "comment" : "Frames list's ••• menu item: puts each folder's frames in order of name."
     },
     "Source" : {
       "comment" : "Label over the frame shown while the result is touched and held, when its number isn't known.\nRetouch tray tab: choose the frame or render to paint from."

@@ -75,6 +75,11 @@ impl AppView {
                     this.files.update(cx, |f, cx| f.include_all(cx))
                 }
             }))
+            .on_action(cx.listener(|this, _: &KeepEveryNth, window, cx| {
+                if this.on_stacking() {
+                    this.files.update(cx, |f, cx| f.ask_every_nth_selected(window, cx))
+                }
+            }))
             .on_action(cx.listener(|this, _: &RenderInfo, _, cx| this.show_render_info(cx)))
             .on_action(
                 cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)),

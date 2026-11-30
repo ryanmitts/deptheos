@@ -336,7 +336,10 @@ extension AppModel {
     private func followList(_ moved: [FolderMove]) {
         guard let engine else { return }
         let selected = selectedFile
-        setList(listFollow(list: list, moved: moved))
+        let followed = listFollow(list: list, moved: moved)
+        let changed = followed != list
+        setList(followed)
+        if changed { sortAgain() }
         if selectedFile == nil, let selected, let now = engine.pathsNow(paths: [selected]).first,
            rows.contains(where: { $0.file == now }) {
             selectedFile = now

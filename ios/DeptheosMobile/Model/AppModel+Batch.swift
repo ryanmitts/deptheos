@@ -7,6 +7,8 @@ import UIKit
 struct BatchRun {
     let batch: Batch
     let settings: StackSettings
+    /// The order each job's frames are in.
+    let order: FrameOrder
     /// Each job's render's stack, by place in the run, as its unstacked
     /// record names it (`BatchAction.recordUnstacked`).
     let stacks: [String]
@@ -43,7 +45,7 @@ extension AppModel {
         let batch = newBatch(plan: plan)
         setRunning(.batch(
             BatchRun(
-                batch: batch, settings: settings, stacks: plan.jobs.map { _ in newStackId() },
+                batch: batch, settings: settings, order: plan.order, stacks: plan.jobs.map { _ in newStackId() },
                 queue: queue, status: queue.status(),
                 continued: continuedWork(title: batch.shownLabel)),
             stack: nil))
@@ -76,7 +78,8 @@ extension AppModel {
                 }
                 refreshBatchStatus()
                 switch await runStack(
-                    paths: frames, settings: run.settings, continued: run.continued)
+                    paths: frames, order: run.order, settings: run.settings,
+                    continued: run.continued)
                 {
                 case .made(let result, let generation):
                     // Only ever the stack just made.
@@ -106,12 +109,13 @@ extension AppModel {
                 // Every job hidden as unstacked until it fails or the run
                 // ends, so a run iOS ends keeps what is left.
                 await history.recordUnstacked(
-                    jobs, stacks: run.stacks, settings: run.settings, batch: run.batch, why: why)
+                    jobs, order: run.order, stacks: run.stacks, settings: run.settings,
+                    batch: run.batch, why: why)
             case .recordFailure(let no, let job, let error):
                 // Kept under the run, to find and try again.
                 await history.recordFailure(
-                    job, stack: run.stacks[Int(no)], settings: run.settings, batch: run.batch,
-                    error: error)
+                    job, order: run.order, stack: run.stacks[Int(no)], settings: run.settings,
+                    batch: run.batch, error: error)
             case .finish(let summary):
                 notice = .verbatim(summary)
                 run.continued.end(success: true)

@@ -196,13 +196,14 @@ final class HistoryModel {
     /// Keep a failed batch stack in `stack`, not stacked yet, reworded and
     /// shown.
     func recordFailure(
-        _ job: BatchJob, stack: String, settings: StackSettings, batch: Batch, error: String
+        _ job: BatchJob, order: FrameOrder, stack: String, settings: StackSettings, batch: Batch,
+        error: String
     ) async {
         let (label, frames) = (job.label, job.frames)
         if let failure = await app.ask({ engine, _ in
             try await engine.saveFailure(
-                label: label, frames: frames, settings: settings, stack: stack, batch: batch,
-                error: error)
+                label: label, frames: frames, order: order, settings: settings, stack: stack,
+                batch: batch, error: error)
         }) {
             failures.removeAll { $0.id == failure.id }
             failures.append(failure)
@@ -213,11 +214,13 @@ final class HistoryModel {
     /// `why`, hidden until it fails or the run ends, so a run iOS ended
     /// leaves them to try again.
     func recordUnstacked(
-        _ jobs: [BatchJob], stacks: [String], settings: StackSettings, batch: Batch, why: String
+        _ jobs: [BatchJob], order: FrameOrder, stacks: [String], settings: StackSettings,
+        batch: Batch, why: String
     ) async {
         _ = await app.ask({ engine, _ in
             try await engine.recordUnstacked(
-                jobs: jobs, stacks: stacks, settings: settings, batch: batch, why: why)
+                jobs: jobs, stacks: stacks, order: order, settings: settings, batch: batch,
+                why: why)
         })
     }
 

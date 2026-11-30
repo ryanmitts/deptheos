@@ -229,6 +229,11 @@ class BatchSheetModel internal constructor(private val model: AppModel, folder: 
         }
     }
 
+    /** The list was sorted: a plan that has it is made again. */
+    internal fun listSorted() {
+        if (useList) replan()
+    }
+
     private fun replan() {
         val words = model.words ?: return
         val folders = now.entries.map { it.folder }

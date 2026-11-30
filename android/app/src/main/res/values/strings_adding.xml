@@ -113,6 +113,28 @@
     <string name="frames_include_all">Include All</string>
     <!-- Frames list's menu item: excludes every frame. -->
     <string name="frames_exclude_all">Exclude All</string>
+    <!-- Frames list's menu item: asks for a number N, then keeps every Nth included frame and excludes the rest. -->
+    <string name="frames_keep_every_nth">Keep Every Nth…</string>
+    <!-- Title of the dialog that asks for N, after Keep Every Nth…. -->
+    <string name="frames_keep_every_nth_title">Keep Every Nth Frame</string>
+    <!-- Text of the Keep Every Nth Frame dialog, over its number field. -->
+    <string name="frames_keep_every_nth_text">Of the included frames, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.</string>
+    <!-- Keep Every Nth Frame dialog: label of its number field. -->
+    <string name="frames_keep_every_nth_n">N</string>
+    <!-- Keep Every Nth Frame dialog's button: keeps every Nth frame and excludes the rest. -->
+    <string name="frames_keep_every_nth_ok">Keep</string>
+    <!-- Frames list's menu item: puts each folder's frames in order of name. -->
+    <string name="frames_sort_name">Sort by Name</string>
+    <!-- Frames list's menu item, and the button on the banner over frames out of order: puts each folder's frames in the order they were shot. -->
+    <string name="frames_sort_capture_time">Sort by Capture Time</string>
+    <!-- Frames list's menu: accessibility state of the sort order the frames are in. -->
+    <string name="frames_sort_chosen">Selected</string>
+    <!-- A frame's menu item: includes it and excludes every other frame. -->
+    <string name="frames_include_only_this">Include Only This</string>
+    <!-- A frame's menu item: excludes every frame above it. -->
+    <string name="frames_exclude_before_this">Exclude Frames Before This</string>
+    <!-- A frame's menu item: excludes every frame below it. -->
+    <string name="frames_exclude_after_this">Exclude Frames After This</string>
     <!-- Frames list's menu item: empties the list. -->
     <string name="frames_remove_all">Remove All Frames</string>
     <!-- Frames list's menu item: starts a new, empty stack. -->

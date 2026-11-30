@@ -308,7 +308,7 @@ struct BatchSheet: View {
     }
 
     private var planKey: String {
-        "\(entries.map(\.folder)) \(useList) \(split) \(model.list.files) \(model.list.excluded) \(model.stackSettings.rawDecoder)"
+        "\(entries.map(\.folder)) \(useList) \(split) \(model.list.files) \(model.list.excluded) \(model.list.order) \(model.stackSettings.rawDecoder)"
     }
 
     private func replan() async {

@@ -85,6 +85,11 @@ enum ExportSpace::Srgb
 enum Flip
 enum Flip::Horizontal
 enum Flip::None
+enum FrameChoice
+enum FrameChoice::After
+enum FrameChoice::Before
+enum FrameChoice::EveryNth { n: u32 }
+enum FrameChoice::Only
 enum FrameColor
 enum FrameColor::Cmyk
 enum FrameColor::Hdr
@@ -101,6 +106,9 @@ enum FrameOpening::Failed { reason: String }
 enum FrameOpening::Missing
 enum FrameOpening::NotMine
 enum FrameOpening::Opened { descriptor: i32 }
+enum FrameOrder
+enum FrameOrder::CaptureTime
+enum FrameOrder::Name
 enum Group
 enum Group::Presence
 enum Group::Sharpening
@@ -343,6 +351,8 @@ fn is_frame(path: PathBuf) -> bool
 fn leave_foreground()
 fn library_tiles(history: LibraryHistory, filter: LibraryFilter, query: String, size: Option<String>, words: Arc<Words>) -> LibraryTiles
 fn list_add(request: Arc<Request>, list: ListInfo, paths: Vec<PathBuf>) async -> ListInfo throws EngineError
+fn list_can_choose(list: ListInfo, choice: FrameChoice, files: Vec<PathBuf>) -> bool
+fn list_choose(list: ListInfo, choice: FrameChoice, files: Vec<PathBuf>) -> ListInfo
 fn list_clear(list: ListInfo) -> ListInfo
 fn list_expand(request: Arc<Request>, paths: Vec<PathBuf>, words: Arc<Words>) async -> Listed throws EngineError
 fn list_follow(list: ListInfo, moved: Vec<FolderMove>) -> ListInfo
@@ -350,10 +360,13 @@ fn list_remove(list: ListInfo, files: Vec<PathBuf>) -> ListInfo
 fn list_rows(list: ListInfo) -> Vec<ListRow>
 fn list_set_included(list: ListInfo, files: Vec<PathBuf>, included: bool) -> ListInfo
 fn list_set_source(list: ListInfo, source: Source) -> ListInfo
+fn list_sort(request: Arc<Request>, list: ListInfo, order: FrameOrder) async -> ListInfo throws EngineError
+fn list_sorts_from_disk(list: ListInfo) -> bool
 fn log_line(level: LogLevel, category: String, message: String)
 fn memory_reading() -> String
 fn new_batch(plan: BatchPlan) -> Batch
 fn new_stack_id() -> String
+fn order_warning(request: Arc<Request>, list: ListInfo, words: Arc<Words>) async -> Option<OrderWarningInfo> throws EngineError
 fn paint_tile_core() -> u32
 fn plan_batch(request: Arc<Request>, inputs: Vec<BatchInput>, split: Split, source: Source, raw_decoder: RawBackend, words: Arc<Words>) async -> BatchPlan throws EngineError
 fn preference_range(preference: Preference) -> Option<SettingRange>
@@ -470,7 +483,7 @@ method Engine.reach(request: Arc<Request>, paths: Vec<PathBuf>) async -> Vec<Rea
 method Engine.read_folder_roots(request: Arc<Request>) async -> Vec<RootInfo> throws EngineError
 method Engine.read_folders(request: Arc<Request>) async -> Vec<ReadFolder> throws EngineError
 method Engine.read_working(request: Arc<Request>) async -> WorkingInfo throws EngineError
-method Engine.record_unstacked(jobs: Vec<BatchJob>, stacks: Vec<String>, settings: StackSettings, batch: Batch, why: String) async throws EngineError
+method Engine.record_unstacked(jobs: Vec<BatchJob>, stacks: Vec<String>, order: FrameOrder, settings: StackSettings, batch: Batch, why: String) async throws EngineError
 method Engine.relinks() -> u64
 method Engine.rename_render(id: String, name: Option<String>) async throws EngineError
 method Engine.rename_stack(stack: String, name: Option<String>) async throws EngineError
@@ -482,11 +495,11 @@ method Engine.restore_deleted(ids: Vec<String>) async throws EngineError
 method Engine.rewrite_thumbnail(render_id: String) async -> bool throws EngineError
 method Engine.roots_of(request: Arc<Request>, paths: Vec<PathBuf>) async -> Vec<Option<RootInfo>> throws EngineError
 method Engine.run_benchmark(name: String, paths: Vec<PathBuf>, repeats: u32, cool_secs: u64, machine: BenchMachine, request: Arc<Request>, observer: Arc<BenchObserver>) async -> BenchSummary throws EngineError
-method Engine.save_failure(label: String, frames: Vec<PathBuf>, settings: StackSettings, stack: String, batch: Batch, error: String) async -> FailureInfo throws EngineError
+method Engine.save_failure(label: String, frames: Vec<PathBuf>, order: FrameOrder, settings: StackSettings, stack: String, batch: Batch, error: String) async -> FailureInfo throws EngineError
 method Engine.save_render(frames: Vec<PathBuf>, result: Arc<StackResult>, stack: String, made: RenderMade) async -> RenderInfo throws EngineError
 method Engine.set_render_picked(id: String, picked: bool) async throws EngineError
 method Engine.showings(request: Arc<Request>, working: WorkingInfo, shown: Option<String>, renders: Vec<String>) async -> ShowingsInfo throws EngineError
-method Engine.stack(paths: Vec<PathBuf>, settings: StackSettings, alignment: AlignmentPreferences, live_side: u32, request: Arc<Request>, observer: Arc<StackObserver>) async -> Arc<StackResult> throws EngineError
+method Engine.stack(paths: Vec<PathBuf>, order: FrameOrder, settings: StackSettings, alignment: AlignmentPreferences, live_side: u32, request: Arc<Request>, observer: Arc<StackObserver>) async -> Arc<StackResult> throws EngineError
 method Engine.switch_stack(outgoing: WorkingInfo, to: String, fallback: Option<WorkingInfo>) async -> Option<WorkingInfo> throws EngineError
 method Engine.take_copy(folder: PathBuf, copy: PathBuf) async -> Vec<FolderMove> throws EngineError
 method Engine.words() -> Arc<Words>
@@ -686,6 +699,7 @@ record BatchLabel.split: Split
 record BatchPlan
 record BatchPlan.jobs: Vec<BatchJob>
 record BatchPlan.label: String
+record BatchPlan.order: FrameOrder
 record BatchPlan.skipped: u32
 record BatchPlan.split: Split
 record BatchPlan.summary: String
@@ -805,6 +819,7 @@ record FailureInfo.error: String
 record FailureInfo.frames: Vec<PathBuf>
 record FailureInfo.id: String
 record FailureInfo.label: String
+record FailureInfo.order: FrameOrder
 record FailureInfo.settings: StackSettings
 record FailureInfo.stack: String
 record FolderMove
@@ -874,6 +889,7 @@ record LibraryTiles.unstacked: Vec<UnstackedInfo>
 record ListInfo
 record ListInfo.excluded: Vec<PathBuf>
 record ListInfo.files: Vec<PathBuf>
+record ListInfo.order: FrameOrder
 record ListInfo.source: Source
 record ListRow
 record ListRow.file: PathBuf
@@ -888,6 +904,9 @@ record LocatedInfo
 record LocatedInfo.found: u32
 record LocatedInfo.moved: Vec<FolderMove>
 record LocatedInfo.of: u32
+record OrderWarningInfo
+record OrderWarningInfo.offers_capture_time: bool
+record OrderWarningInfo.text: String
 record PaintLevel
 record PaintLevel.cols: u32
 record PaintLevel.height: u32

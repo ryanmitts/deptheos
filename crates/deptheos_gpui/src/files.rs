@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use deptheos_app::frames::folder::{Shot, Source};
-use deptheos_app::frames::list::{self, List as ImageList, StackProblem};
+use deptheos_app::frames::list::{self, Choice, List as ImageList, StackProblem};
 use deptheos_app::frames::names::file_label;
 use deptheos_app::library::history::Reach;
 use deptheos_app::{Frames, Moves, RawBackend};
@@ -27,10 +27,12 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, WindowExt as _, h_flex,
+    v_flex,
 };
 
 use crate::app::actions::ClearFrames;
@@ -520,10 +522,78 @@ impl FileList {
             }
         }
         if changed {
-            self.rebuild();
-            self.changed(cx);
-            cx.emit(FileListEvent::Changed);
+            self.included_changed(cx);
         }
+    }
+
+    fn included_changed(&mut self, cx: &mut Context<Self>) {
+        self.rebuild();
+        self.changed(cx);
+        cx.emit(FileListEvent::Changed);
+    }
+
+    /// Include and exclude rows as `choice` does on `ids`
+    /// ([`ImageList::choose`]). Refused unless editable.
+    fn choose(&mut self, choice: Choice, ids: &[FileId], cx: &mut Context<Self>) {
+        let files = self.files_of(ids);
+        if self.editable() && self.list.can_choose(choice, &files) {
+            self.list.choose(choice, &files);
+            self.included_changed(cx);
+        }
+    }
+
+    /// The files of `ids`' rows.
+    fn files_of(&self, ids: &[FileId]) -> Vec<PathBuf> {
+        self.rows.iter().filter(|r| ids.contains(&r.id)).map(|r| r.path.clone()).collect()
+    }
+
+    /// Keep Every Nth…, from the menu bar: ask for N, for the selection.
+    pub fn ask_every_nth_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_every_nth(self.selected_rows(), window, cx);
+    }
+
+    /// Ask for N, then keep every Nth of `ids`, or of every row when they
+    /// are fewer than two ([`Choice::EveryNth`]). Keep waits for 2 or more.
+    fn ask_every_nth(&mut self, ids: Vec<FileId>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable() {
+            return;
+        }
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .validate(|text, _| text.len() <= 4 && text.chars().all(|c| c.is_ascii_digit()))
+        });
+        input.update(cx, |input, cx| {
+            input.set_value("2", window, cx);
+            input.select_all(window, cx);
+        });
+        let text = if ids.len() >= 2 {
+            say!(cx, "files-keep-every-nth-selected-text")
+        } else {
+            say!(cx, "files-keep-every-nth-text")
+        };
+        let title = say!(cx, "files-keep-every-nth-title");
+        let (ok, cancel) = (say!(cx, "files-keep-every-nth-ok"), say!(cx, "button-cancel"));
+        let (files, field) = (cx.weak_entity(), input.clone());
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (files, field, ids) = (files.clone(), field.clone(), ids.clone());
+            alert
+                .title(title.clone())
+                .description(text.clone())
+                .child(Input::new(&field))
+                .confirm()
+                .ok_text(ok.clone())
+                .cancel_text(cancel.clone())
+                .on_ok(move |_, _, cx| {
+                    let n = field.read(cx).value().parse().unwrap_or(0);
+                    if n < 2 {
+                        return false;
+                    }
+                    files.update(cx, |f, cx| f.choose(Choice::EveryNth(n), &ids, cx)).ok();
+                    true
+                })
+        });
+        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+        window.focus(&handle, cx);
     }
 
     /// Include or exclude every row.
@@ -644,12 +714,7 @@ impl FileList {
     /// Include Only These: include the selected rows and exclude the rest.
     pub fn include_only_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self.selected_rows();
-        self.include_only(&selected, cx);
-    }
-
-    /// Include `selected` and exclude every other row.
-    fn include_only(&mut self, selected: &[FileId], cx: &mut Context<Self>) {
-        self.apply_included(|row| Some(selected.contains(&row.id)), cx);
+        self.choose(Choice::Only, &selected, cx);
     }
 
     /// Include every frame.
@@ -890,25 +955,18 @@ impl FileList {
         cx.notify();
     }
 
-    /// The included rows below the last target, for Exclude Frames After This.
-    fn included_after(&self, targets: &[FileId]) -> Vec<FileId> {
-        let Some(last) = self.rows.iter().rposition(|r| targets.contains(&r.id)) else {
-            return Vec::new();
-        };
-        self.rows[last + 1..].iter().filter(|r| r.included).map(|r| r.id).collect()
-    }
-
     /// What the right-click menu offers, read before building it (which
     /// needs the menu's own context).
     fn menu_model(&self, cx: &App) -> MenuModel {
         let clicked = self.view.read(cx).right_clicked_index();
         let target = clicked.and_then(|ix| self.rows.get(ix.row)).map(|r| r.id);
         let targets = target.map(|id| self.targets(id)).unwrap_or_default();
-        let after = self.included_after(&targets);
+        let files = self.files_of(&targets);
         MenuModel {
             targets_included: self.rows.iter().any(|r| targets.contains(&r.id) && r.included),
+            can_exclude_before: self.list.can_choose(Choice::Before, &files),
+            can_exclude_after: self.list.can_choose(Choice::After, &files),
             targets,
-            after,
             editable: self.editable(),
             order: self.list.order,
             can_sort: self.editable() && !self.rows.is_empty(),
@@ -932,8 +990,8 @@ impl FileList {
         if !m.targets.is_empty() {
             let several = m.targets.len() > 1;
             let include = !m.targets_included;
-            let (toggle, remove, after) = (m.targets.clone(), m.targets.clone(), m.after.clone());
-            let only = m.targets.clone();
+            let (toggle, remove, only) = (m.targets.clone(), m.targets.clone(), m.targets.clone());
+            let (before, after) = (m.targets.clone(), m.targets.clone());
             let label = if include { say!(w, "files-include") } else { say!(w, "files-exclude") };
             menu = menu.item(item(
                 label.into(),
@@ -944,10 +1002,20 @@ impl FileList {
                 menu = menu.item(item(
                     say!(w, "files-include-only").into(),
                     m.editable,
-                    Box::new(move |f, _, cx| f.include_only(&only, cx)),
+                    Box::new(move |f, _, cx| f.choose(Choice::Only, &only, cx)),
                 ));
             }
             menu = menu
+                .item(item(
+                    if several {
+                        say!(w, "files-exclude-before-these")
+                    } else {
+                        say!(w, "files-exclude-before-this")
+                    }
+                    .into(),
+                    m.editable && m.can_exclude_before,
+                    Box::new(move |f, _, cx| f.choose(Choice::Before, &before, cx)),
+                ))
                 .item(item(
                     if several {
                         say!(w, "files-exclude-after-these")
@@ -955,8 +1023,8 @@ impl FileList {
                         say!(w, "files-exclude-after-this")
                     }
                     .into(),
-                    m.editable && !m.after.is_empty(),
-                    Box::new(move |f, _, cx| f.set_included_rows(&after, false, cx)),
+                    m.editable && m.can_exclude_after,
+                    Box::new(move |f, _, cx| f.choose(Choice::After, &after, cx)),
                 ))
                 .item(item(
                     if several {
@@ -979,6 +1047,11 @@ impl FileList {
             say!(w, "files-exclude-all").into(),
             m.editable && m.any_included,
             Box::new(|f, _, cx| f.set_all_included(false, cx)),
+        ))
+        .item(item(
+            say!(w, "files-keep-every-nth").into(),
+            m.editable && m.any_included,
+            Box::new(move |f, w, cx| f.ask_every_nth(m.targets.clone(), w, cx)),
         ))
         .separator()
         .item(
@@ -1015,8 +1088,9 @@ struct MenuModel {
     targets: Vec<FileId>,
     /// Some of the targets are included: the menu offers Exclude.
     targets_included: bool,
-    /// What Exclude Frames After This excludes.
-    after: Vec<FileId>,
+    /// Exclude Frames Before This would exclude some.
+    can_exclude_before: bool,
+    can_exclude_after: bool,
     /// The list can change ([`FileList::editable`]).
     editable: bool,
     order: deptheos_app::FrameOrder,

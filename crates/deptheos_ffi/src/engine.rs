@@ -13,7 +13,8 @@ use deptheos_app::preferences::AlignmentPreferences;
 use deptheos_app::runs::session::Progress;
 use deptheos_app::words::ios::Line;
 use deptheos_app::{
-    CompletedStack, Engine as AppEngine, Explain, RawBackend, SessionOptions, Words as AppWords,
+    CompletedStack, Engine as AppEngine, Explain, FrameOrder, RawBackend, SessionOptions,
+    Words as AppWords,
 };
 
 use crate::request::{Ask, on_pool, on_store, on_thread};
@@ -96,6 +97,7 @@ impl Engine {
 
     /// Stack `paths` (in focus order) on a stack thread of its own until
     /// `request` is canceled; all DNG or all other formats, never mixed.
+    /// `order`, which put them in that order, is recorded with the render.
     /// Grid search's limits and exposure compensation come from the
     /// preferences and are recorded with the render, as on the desktop;
     /// they never make a working version edited.
@@ -103,6 +105,7 @@ impl Engine {
     pub async fn stack(
         &self,
         paths: Vec<PathBuf>,
+        order: FrameOrder,
         settings: StackSettings,
         alignment: AlignmentPreferences,
         live_side: u32,
@@ -110,7 +113,8 @@ impl Engine {
         observer: Arc<dyn StackObserver>,
     ) -> Result<Arc<StackResult>> {
         // The viewer shows the live map for every stack, a batch's too.
-        let options = SessionOptions { live_map: true, ..stack_options(&settings, alignment) };
+        let options =
+            SessionOptions { live_map: true, order, ..stack_options(&settings, alignment) };
         let config = settings.algorithm.config();
         let mut progress = Progress::new(paths.len() as u32, config.needs_blend());
         let engine = self.engine.clone();
@@ -222,20 +226,24 @@ impl Engine {
         .await
     }
 
-    /// Keep a failed batch stack: the `frames` and `settings` it had, its
-    /// `batch`, and why, in `stack`, rewording its unstacked record
-    /// ([`Self::record_unstacked`]).
+    /// Keep a failed batch stack: the `frames`, in `order`, and `settings`
+    /// it had, its `batch`, and why, in `stack`, rewording its unstacked
+    /// record ([`Self::record_unstacked`]).
+    #[allow(clippy::too_many_arguments)]
     pub async fn save_failure(
         self: Arc<Self>,
         label: String,
         frames: Vec<PathBuf>,
+        order: FrameOrder,
         settings: StackSettings,
         stack: String,
         batch: Batch,
         error: String,
     ) -> Result<FailureInfo> {
-        let settings =
-            stacks::Settings { config: settings.algorithm.config(), options: settings.options() };
+        let settings = stacks::Settings {
+            config: settings.algorithm.config(),
+            options: SessionOptions { order, ..settings.options() },
+        };
         self.store(move |e| {
             let stack = e.stack_id(&stack)?;
             let saved = e.history.save_failure(&label, &frames, &settings, &stack, &batch, &error);
@@ -245,8 +253,8 @@ impl Engine {
         .await
     }
 
-    /// Keep each of a batch's `jobs` as it starts as a failed stack saying
-    /// `why`, in its stack from `stacks`: hidden from
+    /// Keep each of a batch's `jobs`, its frames in `order`, as it starts as
+    /// a failed stack saying `why`, in its stack from `stacks`: hidden from
     /// [`Self::list_failures`] until it fails or [`Self::batch_ended`],
     /// removed as its render saves, and shown next launch if the app ends
     /// first.
@@ -254,12 +262,15 @@ impl Engine {
         self: Arc<Self>,
         jobs: Vec<crate::BatchJob>,
         stacks: Vec<String>,
+        order: FrameOrder,
         settings: StackSettings,
         batch: Batch,
         why: String,
     ) -> Result<()> {
-        let settings =
-            stacks::Settings { config: settings.algorithm.config(), options: settings.options() };
+        let settings = stacks::Settings {
+            config: settings.algorithm.config(),
+            options: SessionOptions { order, ..settings.options() },
+        };
         self.store(move |e| {
             let stacks: Vec<StackId> =
                 stacks.iter().map(|s| e.stack_id(s)).collect::<Result<_>>()?;

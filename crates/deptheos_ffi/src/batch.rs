@@ -7,7 +7,7 @@ use deptheos_app::engine::work::{self, Lane};
 use deptheos_app::frames::folder::{self, Source};
 use deptheos_app::runs::batch::sources::Sources;
 use deptheos_app::runs::batch::{self, Input, Split, offer};
-use deptheos_app::{RawBackend, Words as AppWords};
+use deptheos_app::{FrameOrder, RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
 use crate::{ListInfo, Request, Result, Told, Words};
@@ -52,17 +52,21 @@ pub struct BatchPlan {
     pub jobs: Vec<BatchJob>,
     /// Images left out: strays auto sort can't place, folders too small.
     pub skipped: u32,
-    /// "1 folder, 312 images → 14 stacks, 9 skipped".
+    /// "1 folder, 312 images → 14 stacks, 9 skipped", then any note about
+    /// the frame order.
     pub summary: String,
     /// The run's header in the history: "Auto sort · 9 skipped".
     pub label: String,
     /// Which the header is worded from.
     pub split: Split,
+    /// The order each job's frames are in.
+    pub order: FrameOrder,
 }
 
 /// What a run of `inputs` split by `split` would make, pairs by `source`,
-/// RAW by `raw_decoder`. Auto sort reads every capture time inside the
-/// folders' scope, until `request` is canceled.
+/// RAW by `raw_decoder`, in the order of the list among them, else by
+/// name. Auto sort and capture-time order read every capture time inside
+/// the folders' scope, until `request` is canceled.
 #[uniffi::export]
 pub async fn plan_batch(
     request: Arc<Request>,
@@ -73,6 +77,12 @@ pub async fn plan_batch(
     words: Arc<Words>,
 ) -> Result<BatchPlan> {
     let inputs: Vec<Input> = inputs.into_iter().map(Input::from).collect();
+    let order = inputs.iter().find_map(|input| match input {
+        Input::List { list, .. } => Some(list.order),
+        Input::Folder(_) => None,
+    });
+    let order = order.unwrap_or_default();
+    let reads = split == Split::AutoSort || order == FrameOrder::CaptureTime;
     let told = words.words.clone();
     on_pool(&words.words, &request, Lane::Interactive, Ask::Own("batch-plan"), move || {
         let cancel = work::current();
@@ -80,19 +90,19 @@ pub async fn plan_batch(
             &inputs,
             split,
             source,
-            deptheos_app::FrameOrder::Name,
+            order,
             raw_decoder,
-            // Only auto sort reads the files (iOS stacks in name order with
-            // no note); once canceled, nothing more is read.
-            |path: &std::path::Path| match split {
-                Split::AutoSort if !cancel.is_canceled() => batch::capture_info(path),
-                _ => deptheos_app::frames::capture::CaptureInfo::default(),
+            // Once canceled, nothing more is read.
+            |path: &std::path::Path| match reads && !cancel.is_canceled() {
+                true => batch::capture_info(path),
+                false => deptheos_app::frames::capture::CaptureInfo::default(),
             },
             &told,
         );
         cancel.check().told(&told)?;
         Ok(BatchPlan {
-            summary: plan.summary(&told),
+            order: plan.order,
+            summary: plan.with_order_note(plan.summary(&told), &told),
             skipped: plan.skipped as u32,
             jobs: plan.jobs.iter().map(BatchJob::from).collect(),
             label: plan.label(&told),

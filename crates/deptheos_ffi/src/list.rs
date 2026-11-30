@@ -7,9 +7,9 @@ use std::sync::Arc;
 use deptheos_app::engine::work::Lane;
 use deptheos_app::frames::folder::{self, Source};
 use deptheos_app::frames::list::add;
-use deptheos_app::frames::list::{Expanded, List};
+use deptheos_app::frames::list::{Choice, Expanded, List, OrderWarning};
 use deptheos_app::library::history::StackId;
-use deptheos_app::{Explain, RawBackend, Words as AppWords};
+use deptheos_app::{Explain, FrameOrder, RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
 use crate::{Request, Result, Words, shown};
@@ -22,6 +22,13 @@ pub enum Source {
     Standard,
 }
 
+/// How each folder's frames are ordered (`deptheos_app::FrameOrder`).
+#[uniffi::remote(Enum)]
+pub enum FrameOrder {
+    Name,
+    CaptureTime,
+}
+
 // ---------------------------------------------------------------- the list
 
 /// The images the next Stack is made from, each shot included or excluded
@@ -29,11 +36,13 @@ pub enum Source {
 /// functions below, which return it changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct ListInfo {
-    /// Every file, both of a pair, in natural order of folder then name.
+    /// Every file, both of a pair, by folder, then in `order`.
     pub files: Vec<PathBuf>,
     /// Excluded shots, by any of their files.
     pub excluded: Vec<PathBuf>,
     pub source: Source,
+    /// Changed by [`list_sort`].
+    pub order: FrameOrder,
 }
 
 // A path crosses as a string: one from the app always is one, and one going
@@ -50,6 +59,7 @@ impl From<&List> for ListInfo {
             files: list.files.clone(),
             excluded: list.excluded.iter().cloned().collect(),
             source: list.source,
+            order: list.order,
         }
     }
 }
@@ -60,8 +70,7 @@ impl From<ListInfo> for List {
             files: list.files,
             excluded: list.excluded.into_iter().collect(),
             source: list.source,
-            // iOS keeps name order: it has no order menu.
-            order: deptheos_app::FrameOrder::Name,
+            order: list.order,
         }
     }
 }
@@ -164,7 +173,8 @@ pub enum AddPlan {
 }
 
 /// What adding `files`, listed for `into`, comes to now (ADR-144). Doesn't
-/// block: iOS lists by name, so adding reads nothing.
+/// block: in capture-time order the new ones go after their folder's, until
+/// [`list_sort`].
 #[uniffi::export]
 pub fn add_plan(
     files: Vec<PathBuf>,
@@ -191,7 +201,7 @@ pub fn add_plan(
         add::Outcome::Nothing => AddPlan::Nothing { message: add::nothing_text(w) },
         add::Outcome::Add { files, offer } => {
             let mut list = current;
-            list.add_files(files);
+            list.add_files_unsorted(files);
             AddPlan::Add { list: ListInfo::from(&list), offer }
         }
     }
@@ -207,6 +217,92 @@ pub fn list_set_included(list: ListInfo, files: Vec<PathBuf>, included: bool) ->
     })
 }
 
+/// A command that chooses which frames are included, by where the frames it
+/// acts on are in the list (`deptheos_app::frames::list::Choice`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum FrameChoice {
+    /// Include Only These.
+    Only,
+    /// Exclude Frames Before This, or before the first of these.
+    Before,
+    /// Exclude Frames After This, or after the last of these.
+    After,
+    /// Keep Every Nth, 2 or more: among two or more frames, or the whole
+    /// list.
+    EveryNth { n: u32 },
+}
+
+impl From<FrameChoice> for Choice {
+    fn from(choice: FrameChoice) -> Self {
+        match choice {
+            FrameChoice::Only => Self::Only,
+            FrameChoice::Before => Self::Before,
+            FrameChoice::After => Self::After,
+            FrameChoice::EveryNth { n } => Self::EveryNth(n as usize),
+        }
+    }
+}
+
+/// Include and exclude shots as `choice` does on those that have any of
+/// `files`.
+#[uniffi::export]
+pub fn list_choose(list: ListInfo, choice: FrameChoice, files: Vec<PathBuf>) -> ListInfo {
+    with_list(list, |list| list.choose(choice.into(), &files))
+}
+
+/// Whether [`list_choose`] would change anything.
+#[uniffi::export]
+pub fn list_can_choose(list: ListInfo, choice: FrameChoice, files: Vec<PathBuf>) -> bool {
+    List::from(list).can_choose(choice.into(), &files)
+}
+
+/// `list` in `order`. On the pool: capture-time order reads every frame's
+/// time, inside their folders' scope.
+#[uniffi::export]
+pub async fn list_sort(
+    request: Arc<Request>,
+    list: ListInfo,
+    order: FrameOrder,
+) -> Result<ListInfo> {
+    let sort = move || Ok(with_list(list, |list| list.set_order(order)));
+    let words = AppWords::english(crate::PLATFORM);
+    on_pool(&words, &request, Lane::Interactive, Ask::Own("list-sort"), sort).await
+}
+
+/// Whether [`list_sort`] reads the disk to put `list` in its order, so
+/// frames added or moved need it again.
+#[uniffi::export]
+pub fn list_sorts_from_disk(list: ListInfo) -> bool {
+    List::from(list).sorts_from_disk()
+}
+
+/// What the frame order check found, for the banner over the list
+/// (`deptheos_app::frames::list::OrderWarning`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OrderWarningInfo {
+    pub text: String,
+    /// Offer Sort by Capture Time.
+    pub offers_capture_time: bool,
+}
+
+/// The frame order warning for `list`, if any. On the pool: it reads every
+/// frame's time, inside their folders' scope.
+#[uniffi::export]
+pub async fn order_warning(
+    request: Arc<Request>,
+    list: ListInfo,
+    words: Arc<Words>,
+) -> Result<Option<OrderWarningInfo>> {
+    let told = words.words.clone();
+    let check = move || {
+        let list = List::from(list);
+        let warning = OrderWarning::of(&list.order_notes(&told), list.order, &told);
+        Ok(warning
+            .map(|w| OrderWarningInfo { text: w.text, offers_capture_time: w.offers_capture_time }))
+    };
+    on_pool(&words.words, &request, Lane::Interactive, Ask::Own("order-check"), check).await
+}
+
 /// Take the shots that have any of `files` out of the list.
 #[uniffi::export]
 pub fn list_remove(list: ListInfo, files: Vec<PathBuf>) -> ListInfo {
@@ -216,7 +312,7 @@ pub fn list_remove(list: ListInfo, files: Vec<PathBuf>) -> ListInfo {
     })
 }
 
-/// Empty the list, keeping its pair source.
+/// Empty the list, keeping its pair source and order.
 #[uniffi::export]
 pub fn list_clear(list: ListInfo) -> ListInfo {
     with_list(list, List::clear)

@@ -10,6 +10,7 @@ import uniffi.deptheos_ffi.AdjustPhase
 import uniffi.deptheos_ffi.Algorithm
 import uniffi.deptheos_ffi.ExportFormat
 import uniffi.deptheos_ffi.Flip
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Rect
 import uniffi.deptheos_ffi.Reframe
@@ -146,7 +147,7 @@ internal suspend fun AppModel.openTestFrames() {
         log.error { "e2e: the frames weren't copied: ${e.message}" }
         return
     }
-    val empty = ListInfo(emptyList(), emptyList(), working.list.source)
+    val empty = ListInfo(emptyList(), emptyList(), working.list.source, FrameOrder.NAME)
     val listed = ask { _, request -> listAdd(request, empty, listOf(copied.path)) } ?: return
     val algorithm = E2E.algorithm(run.case)
     log.info { "e2e: stacking with ${run.case.optString("method")}" }

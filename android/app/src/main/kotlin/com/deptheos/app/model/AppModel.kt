@@ -32,6 +32,7 @@ import uniffi.deptheos_ffi.AlignMode
 import uniffi.deptheos_ffi.Algorithm
 import uniffi.deptheos_ffi.Engine
 import uniffi.deptheos_ffi.EngineException
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.ListRow
 import uniffi.deptheos_ffi.RawBackend
@@ -461,16 +462,20 @@ class AppModel(internal val context: Context) {
     internal fun setWorking(to: WorkingInfo) {
         val was = workingState.value
         workingState.value = methodValues.filled(to, settings)
+        if (to.stack != was.stack) frames.setSorting(Sorting.Idle)
         if (to.stack != was.stack) frames.dropAdded() else followSplitOffer()
         if (to.list != was.list) frames.checkFiles()
         viewer.refresh()
     }
 
-    internal fun emptyWorking() = WorkingInfo(newStackId(), null, ListInfo(emptyList(), emptyList(), Source.RAW), null)
+    internal fun emptyWorking() =
+        WorkingInfo(newStackId(), null, ListInfo(emptyList(), emptyList(), Source.RAW, FrameOrder.NAME), null)
 
     /** A new, empty stack with the settings as they are. */
-    internal fun newWorking(): WorkingInfo =
-        WorkingInfo(newStackId(), null, ListInfo(emptyList(), emptyList(), working.list.source), working.settings)
+    internal fun newWorking(): WorkingInfo {
+        val list = ListInfo(emptyList(), emptyList(), working.list.source, FrameOrder.NAME)
+        return WorkingInfo(newStackId(), null, list, working.settings)
+    }
 
     companion object {
         /** Longest side of the live map. */

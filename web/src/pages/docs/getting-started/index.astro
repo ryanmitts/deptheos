@@ -83,7 +83,10 @@ import Param from "../../../components/Param.astro";
           frame starts included. Select rows (click, ⌘-click, ⇧-click) and press <em>X</em> to exclude them,
           for example a test shot at the start; an excluded row stays in place, dimmed with a crossed-out eye.
           Press <em>X</em> again to include it. Right-click the list for <em>Include Only These</em>,
-          <em>Exclude Frames After This</em>, <em>Include All</em> and <em>Remove from List</em>.
+          <em>Exclude Frames Before This</em>, <em>Exclude Frames After This</em>, <em>Include All</em> and
+          <em>Remove from List</em>. <em>Keep Every Nth…</em> thins a long bracket: it asks for a number, keeps the
+          first included frame and every Nth one after it, and excludes the rest. With several frames selected,
+          it thins only those.
         </li>
         <li>
           <strong>Check the order.</strong> Frames stack in the list's order, which starts as file name order

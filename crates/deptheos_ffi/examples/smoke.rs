@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use deptheos_app::library::export::ExportFormat;
-use deptheos_app::{AlignMode, RawBackend};
+use deptheos_app::{AlignMode, FrameOrder, RawBackend};
 use deptheos_ffi::*;
 use futures::executor::block_on;
 
@@ -120,6 +120,7 @@ fn main() {
             let start = Instant::now();
             let result = block_on(engine.stack(
                 frames.clone(),
+                FrameOrder::Name,
                 settings,
                 preferences.alignment,
                 1024,

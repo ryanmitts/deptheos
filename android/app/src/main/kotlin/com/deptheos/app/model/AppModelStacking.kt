@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import uniffi.deptheos_ffi.EngineException
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.RenderMade
 import uniffi.deptheos_ffi.Request
@@ -46,7 +47,7 @@ fun AppModel.trySample(sample: SampleStack) {
         }
         // The unpacked assets were only the copy's source.
         launch { Blocking.run(urgent = false) { bundled.deleteRecursively() } }
-        val empty = ListInfo(emptyList(), emptyList(), working.list.source)
+        val empty = ListInfo(emptyList(), emptyList(), working.list.source, FrameOrder.NAME)
         val listed = ask { _, request -> listAdd(request, empty, listOf(copied.folder)) }
         // Nothing else could start meanwhile (`busy`); the copy is ours.
         setSampleCopy(SampleCopy.Idle)
@@ -63,8 +64,9 @@ fun AppModel.trySample(sample: SampleStack) {
 fun AppModel.stack() {
     val engine = engine ?: return
     val words = words ?: return
-    if (busy) return
+    if (busy || frames.sorting.isRunning) return
     val considered = rows
+    val order = working.list.order
     val stacked = considered.filter { it.included }.map { it.file }
     // Both files of a pair, so the render's list brings the pair back.
     val listed = considered.flatMap { it.files }
@@ -109,7 +111,7 @@ fun AppModel.stack() {
         }
         val alignment = preferences.alignment
         val made = try {
-            request.ask { engine.stack(stacked, settings, alignment, AppModel.LIVE_SIDE, it, news) }
+            request.ask { engine.stack(stacked, order, settings,alignment, AppModel.LIVE_SIDE, it, news) }
         } catch (e: EngineException.Canceled) {
             stateLog.debug { "stack: canceled" }
             null

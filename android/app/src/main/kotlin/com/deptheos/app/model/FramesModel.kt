@@ -136,6 +136,19 @@ class FramesModel(private val model: AppModel) {
         setSplitting(Splitting.None)
     }
 
+    private val sortingState = mutableStateOf<Sorting>(Sorting.Idle)
+
+    /** The list being put in an order. */
+    val sorting: Sorting get() = sortingState.value
+
+    /** The one place `sorting` changes; a sort left is canceled. */
+    internal fun setSorting(to: Sorting) {
+        val was = sorting
+        if (was.name != to.name) stateLog.debug { "list sort: ${was.name} → ${to.name}" }
+        sortingState.value = to
+        (was as? Sorting.Running)?.job?.cancel()
+    }
+
     /** Numbers reads into the list, so an overtaken one drops (`Adding.Reading`). */
     internal val reads = Tickets()
 

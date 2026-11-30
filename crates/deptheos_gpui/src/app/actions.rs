@@ -110,6 +110,7 @@ gpui::actions!(
         RenameStack,
         IncludeOnlySelected,
         IncludeAllFrames,
+        KeepEveryNth,
         RenderInfo,
         ToggleFullScreen,
         MinimizeWindow,
@@ -732,6 +733,7 @@ pub(crate) fn bar_menus(state: &MenuState, words: &DesktopWords) -> Vec<(BarMenu
                     .disabled(!s.frames),
                 MenuItem::action(say!(w, "menu-include-all-frames"), IncludeAllFrames)
                     .disabled(!s.frames || s.all_included),
+                MenuItem::action(say!(w, "files-keep-every-nth"), KeepEveryNth).disabled(!s.frames),
                 MenuItem::separator(),
                 MenuItem::action(say!(w, "menu-previous-frame"), PreviousFrame)
                     .disabled(!s.has_result),

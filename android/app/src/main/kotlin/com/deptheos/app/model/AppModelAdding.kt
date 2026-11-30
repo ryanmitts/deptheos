@@ -260,6 +260,7 @@ internal suspend fun AppModel.addPaths(paths: List<String>) {
     val before = rows.map { it.file }.toSet()
     val existingName = stackName
     setList(plan.list)
+    sortAgain()
     val added = rows.filter { it.file !in before }
     val first = added.firstOrNull() ?: return
     frames.addedToExisting = if (plan.offer) {
@@ -321,8 +322,11 @@ fun AppModel.moveAddedToNewStack() {
     if (added.files.isEmpty()) return
     launch {
         setList(listRemove(working.list, added.files))
-        val fresh = WorkingInfo(newStackId(), null, ListInfo(added.files, emptyList(), working.list.source), working.settings)
-        switchStack(fresh.stack, Opening.Target.NewStack(fresh.stack), fresh) { showFirstFrame() }
+        val list = ListInfo(added.files, emptyList(), working.list.source, working.list.order)
+        val fresh = WorkingInfo(newStackId(), null, list, working.settings)
+        val switched = switchStack(fresh.stack, Opening.Target.NewStack(fresh.stack), fresh) { showFirstFrame() }
+        // They may have moved before they were sorted.
+        if (switched && working.stack == fresh.stack) sortAgain()
     }
 }
 

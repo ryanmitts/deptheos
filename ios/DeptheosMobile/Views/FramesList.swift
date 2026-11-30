@@ -46,6 +46,10 @@ struct ListScreen: View {
     static let locate = LocalizedStringResource(
         "Locate…", comment: "Frames list banner button, and the Frames head's menu while their drive isn't connected: points the list and renders at a folder that moved.")
 
+    static let sortByCaptureTime = LocalizedStringResource(
+        "Sort by Capture Time",
+        comment: "Frames list: in its ••• menu and on the banner over frames out of order, puts each folder's frames in the order they were shot.")
+
     @Environment(AppModel.self) private var model
     @Environment(\.framePickers) private var pickers
     @State private var locating = false
@@ -64,6 +68,12 @@ struct ListScreen: View {
             if !model.missing.isEmpty, model.offlinePlace == nil {
                 Section {
                     MissingBanner { locating = true }
+                        .disabled(busy)
+                }
+            }
+            if let warning = model.orderWarning {
+                Section {
+                    OrderBanner(warning: warning)
                         .disabled(busy)
                 }
             }
@@ -94,6 +104,11 @@ struct ListScreen: View {
                                 Button(row.included ? FrameRow.exclude : FrameRow.include) {
                                     model.toggleIncluded(row)
                                 }
+                            }
+                        }
+                        .contextMenu {
+                            if !fixed, !editing {
+                                ExcludeAround(files: [row.file])
                             }
                         }
                     }
@@ -214,6 +229,103 @@ private struct MissingBanner: View {
             }
             Button(ListScreen.locate, action: locate)
                 .buttonStyle(.glass)
+        }
+    }
+}
+
+/// What the engine's frame order check found, with Sort by Capture Time
+/// while the list is by name.
+private struct OrderBanner: View {
+    @Environment(AppModel.self) private var model
+    let warning: OrderWarningInfo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                // The engine's words.
+                Text(verbatim: warning.text)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .font(.subheadline)
+            if warning.offersCaptureTime {
+                Button(ListScreen.sortByCaptureTime) { model.sortFrames(by: .captureTime) }
+                    .buttonStyle(.glass)
+            }
+        }
+    }
+}
+
+/// Exclude Frames Before and After `files`, one frame or those selected.
+private struct ExcludeAround: View {
+    @Environment(AppModel.self) private var model
+    let files: [String]
+
+    var body: some View {
+        Button(
+            files.count == 1
+                ? LocalizedStringResource(
+                    "Exclude Frames Before This", comment: "Menu item of a frame in the list: excludes every frame above it.")
+                : LocalizedStringResource(
+                    "Exclude Frames Before These", comment: "Menu item while selecting frames: excludes every frame above the first one selected."),
+            systemImage: "arrow.up.to.line"
+        ) { model.choose(.before, files) }
+            .disabled(!model.canChoose(.before, files))
+        Button(
+            files.count == 1
+                ? LocalizedStringResource(
+                    "Exclude Frames After This", comment: "Menu item of a frame in the list: excludes every frame below it.")
+                : LocalizedStringResource(
+                    "Exclude Frames After These", comment: "Menu item while selecting frames: excludes every frame below the last one selected."),
+            systemImage: "arrow.down.to.line"
+        ) { model.choose(.after, files) }
+            .disabled(!model.canChoose(.after, files))
+    }
+}
+
+extension View {
+    /// Keep Every Nth…'s alert, which asks for N, for `files`: two or more
+    /// frames selected, else the whole list.
+    func keepEveryNthAlert(_ shown: Binding<Bool>, files: [String]) -> some View {
+        modifier(KeepEveryNthAlert(shown: shown, files: files))
+    }
+}
+
+struct KeepEveryNthAlert: ViewModifier {
+    static let command = LocalizedStringResource(
+        "Keep Every Nth…",
+        comment: "Menu item, in the Frames list's ••• menu and while selecting frames: asks for a number N, then keeps every Nth included frame and excludes the rest.")
+
+    @Environment(AppModel.self) private var model
+    @Binding var shown: Bool
+    let files: [String]
+    @State private var typed = "2"
+
+    /// 2 or more.
+    private var count: UInt32? { UInt32(typed).flatMap { $0 >= 2 ? $0 : nil } }
+
+    func body(content: Content) -> some View {
+        content.alert(
+            Text("Keep Every Nth Frame", comment: "Title of the alert that asks for N, after Keep Every Nth…."),
+            isPresented: $shown
+        ) {
+            TextField(
+                LocalizedStringResource("N", comment: "Keep Every Nth Frame alert: placeholder of the number field."),
+                text: $typed)
+                .keyboardType(.numberPad)
+            Button(LocalizedStringResource("Keep", comment: "Keep Every Nth Frame alert: keeps every Nth frame and excludes the rest.")) {
+                if let count { model.choose(.everyNth(n: count), files) }
+            }
+            .disabled(count == nil)
+            Button(LocalizedStringResource("Cancel", comment: "Keep Every Nth Frame alert: closes it without excluding any."), role: .cancel) {}
+        } message: {
+            files.count >= 2
+                ? Text(
+                    "Of the included frames selected, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.",
+                    comment: "Keep Every Nth Frame alert's text, with two or more frames selected.")
+                : Text(
+                    "Of the included frames, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.",
+                    comment: "Keep Every Nth Frame alert's text, for the whole list.")
         }
     }
 }
@@ -355,12 +467,14 @@ struct AddedBanner: View {
 }
 
 /// While selecting: "2 selected", Stack or Remove, Done; then include,
-/// exclude or include only these.
+/// exclude or include only these, and a menu of the rest.
 struct FrameActions: View {
     static let more = LocalizedStringResource(
-        "More", comment: "The Frames list's menu of its other commands (Select, Include All, Exclude All, Remove All Frames, New Stack), before iOS 27.")
+        "More", comment: "The Frames list's menu of its other commands (Select, Include All, Exclude All, Keep Every Nth…, the sort order, Remove All Frames, New Stack), before iOS 27.")
 
     @Environment(AppModel.self) private var model
+
+    @State private var askingNth = false
 
     private var selection: Set<String> { model.frameSelecting.selected }
 
@@ -386,7 +500,7 @@ struct FrameActions: View {
                         model.setPanel(.closed)
                         Task { await model.stack(selected: files) }
                     }
-                    .disabled(stackable.count < 2 || model.engine == nil)
+                    .disabled(stackable.count < 2 || model.engine == nil || model.sorting.isRunning)
                     Button(
                         LocalizedStringResource(
                             "Remove from List", comment: "Bar while selecting frames: takes the frames selected out of the list."),
@@ -410,7 +524,22 @@ struct FrameActions: View {
                 Button(FrameRow.exclude) { model.setIncluded(false, files: Array(selection)) }
                 Button(LocalizedStringResource(
                     "Only These", comment: "Bar while selecting frames: includes the frames selected and excludes the rest.")) {
-                    model.includeOnly(selection)
+                    model.choose(.only, Array(selection))
+                }
+                Menu {
+                    ExcludeAround(files: Array(selection))
+                    if selection.count >= 2 {
+                        Button(KeepEveryNthAlert.command, systemImage: "line.3.horizontal.decrease") {
+                            askingNth = true
+                        }
+                        .disabled(model.held)
+                    }
+                } label: {
+                    Label(
+                        LocalizedStringResource(
+                            "More Commands", comment: "VoiceOver label of the ••• menu in the bar while selecting frames: Exclude Frames Before These, Exclude Frames After These, Keep Every Nth…."),
+                        systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
                 }
             }
             .buttonStyle(.glass)
@@ -418,6 +547,7 @@ struct FrameActions: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
+        .keepEveryNthAlert($askingNth, files: Array(selection))
     }
 }
 

@@ -250,7 +250,7 @@ extension AppModel {
     /// `true` when a render was made and kept.
     @discardableResult
     func stack(selected: Set<String>? = nil) async -> Bool {
-        guard !busy else { return false }
+        guard !busy, !sorting.isRunning else { return false }
         // Always the working version, whatever render is on screen.
         let consider = { selected.map { s in self.rows.filter { s.contains($0.file) } } ?? self.rows }
         let considered = consider()
@@ -258,7 +258,7 @@ extension AppModel {
         let problem = await stackProblem(considered)
         // Another stack started meanwhile, or the list changed: this tap is
         // spent.
-        guard !busy, consider() == considered else { return false }
+        guard !busy, !sorting.isRunning, consider() == considered else { return false }
         if let problem {
             errorMessage = ErrorMessage(
                 title: LocalizedStringResource(
@@ -271,7 +271,9 @@ extension AppModel {
         saveList()
         // Both files of a pair, so the render's list brings the pair back.
         let listed = considered.flatMap(\.files)
-        switch await stack(paths: stacked.map(\.file), listed: listed, settings: settings) {
+        switch await stack(
+            paths: stacked.map(\.file), listed: listed, order: list.order, settings: settings)
+        {
         case .saved: return true
         case .canceled: return false
         case .failed(let message):
@@ -291,10 +293,12 @@ extension AppModel {
         case failed(UserText)
     }
 
-    /// Stack `paths` with `settings` and keep the render as the stack on
-    /// screen's next, `listed` as its list. A batch keeps its own
-    /// (`driveBatch`).
-    func stack(paths: [String], listed: [String], settings: StackSettings) async -> StackOutcome {
+    /// Stack `paths`, in `order`, with `settings` and keep the render as
+    /// the stack on screen's next, `listed` as its list. A batch keeps its
+    /// own (`driveBatch`).
+    func stack(paths: [String], listed: [String], order: FrameOrder, settings: StackSettings) async
+        -> StackOutcome
+    {
         let name = Self.named(stackName)
         let continued = continuedWork(
             title: String(localized: LocalizedStringResource(
@@ -303,7 +307,7 @@ extension AppModel {
         let outcome: StackOutcome
         // The render it starts from, whose adjustments it inherits.
         let from = base
-        switch await runStack(paths: paths, settings: settings, continued: continued) {
+        switch await runStack(paths: paths, order: order, settings: settings, continued: continued) {
         case .made(let made, let generation):
             if let error = await keep(
                 made, listed: listed, into: stackID, made: .stacked(base: from),
@@ -346,11 +350,11 @@ extension AppModel {
         case failed(UserText)
     }
 
-    /// Stack `paths`, its progress on screen and, under `continued`, in
-    /// the system's.
-    func runStack(paths: [String], settings: StackSettings, continued: ContinuedWork) async
-        -> StackRun
-    {
+    /// Stack `paths`, in `order`, its progress on screen and, under
+    /// `continued`, in the system's.
+    func runStack(
+        paths: [String], order: FrameOrder, settings: StackSettings, continued: ContinuedWork
+    ) async -> StackRun {
         guard let engine, stacking == nil else {
             return .failed(.app(LocalizedStringResource(
                 "A stack is already running.", comment: "Alert text: a second stack was asked for while one runs.")))
@@ -424,7 +428,7 @@ extension AppModel {
         do {
             let stack = try await request.run {
                 try await engine.stack(
-                    paths: paths, settings: settings, alignment: alignment,
+                    paths: paths, order: order, settings: settings, alignment: alignment,
                     liveSide: liveSide, request: $0, observer: observer)
             }
             // What it sent before it returned lands first.

@@ -18,9 +18,9 @@ The Frames list also displays a thumbnail beside every frame. Decoding full RAW 
 
 - **RAW + JPEG pairing.** Same-stem RAW and JPEG files in one folder pair into one shot row. Whether RAW or JPEG stacks is a list and batch setting, defaulting to RAW. Extension-based pairing works identically on mobile without LibRaw. Hidden dotfiles (including macOS `._` AppleDouble files) are ignored.
 - **Natural name order by default.** Frames sort by folder, then filename with numeric runs compared as numbers (`95` before `100`), keeping brackets spanning `100CANON` and `101CANON` in shooting order. The app never leaves name order automatically.
-- **Capture-time order is opt-in.** Available via Sort, Batch and `--order time`, and recorded in `render.json`, for tools whose filenames wrap. Reads `DateTimeOriginal` + `SubSecTimeOriginal`, falling back to `DateTimeDigitized` + `SubSecTimeDigitized` from the same IFD; `DateTime` is never used because edits overwrite it.
+- **Capture-time order is opt-in.** Available via Sort on every app, the desktop's Batch and `--order time`, and recorded in `render.json`, for tools whose filenames wrap. The phones' Batch uses the list's order when the list is its input, else name order. The phones sort through a canceled-when-stale bridge call (ADR-143), and Stack waits for it. Reads `DateTimeOriginal` + `SubSecTimeOriginal`, falling back to `DateTimeDigitized` + `SubSecTimeDigitized` from the same IFD; `DateTime` is never used because edits overwrite it.
 - **Unambiguous fallback and total tie-breaking.** Capture-time order falls back to name order with a notice if any timestamp is missing, camera models mix, or multiple frames share a second without sub-second precision. Exact timestamp ties order by camera burst shot number only when every frame in the tie group has one; otherwise by filename alone, guaranteeing a strict total order.
-- **Order warnings.** Name order warns and offers Sort by Capture Time only when capture order differs non-trivially from name order. Exact reversals (far-to-near brackets) do not warn because the aligner's reverse check handles either direction (ADR-112).
+- **Order warnings.** Name order warns and offers Sort by Capture Time only when capture order differs non-trivially from name order. Exact reversals (far-to-near brackets) do not warn because the aligner's reverse check handles either direction (ADR-112). Every app shows `OrderWarning`'s words over the list. iOS doesn't check while a frame is in iCloud and not downloaded, since reading its time would download it. A phone's Batch plan reads times, and so has order notes, only with Auto sort or in capture-time order.
 
 ### Splitting folders into stacks
 
@@ -65,6 +65,9 @@ Embedded previews read in 1–2 ms/file, making in-memory loading fast enough wi
 - `crates/deptheos_app/src/frames/folder.rs`
 - `crates/deptheos_app/src/frames/names.rs`
 - `crates/deptheos_app/src/frames/order.rs`
+- `crates/deptheos_app/src/frames/list.rs`
+- `ios/DeptheosMobile/Model/AppModel+FrameOrder.swift`
+- `android/app/src/main/kotlin/com/deptheos/app/model/AppModelFrameOrder.kt`
 - `crates/deptheos_app/src/frames/autosort.rs`
 - `crates/deptheos_app/src/frames/capture.rs`
 - `crates/deptheos_app/src/frames/source_thumbnail.rs`

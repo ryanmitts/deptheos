@@ -174,9 +174,23 @@ fn selection_and_exclusion(cx: &mut TestAppContext) {
     });
     // Exclude Frames After This, on the selection: what is below it.
     files.update(cx, |f, cx| f.set_included(d, false, cx));
-    let after = files.read_with(cx, |f, _| f.included_after(&f.targets(a)));
-    assert_eq!(after, [c, e], "the excluded row is left alone");
-    files.update(cx, |f, cx| f.set_included_rows(&after, false, cx));
+    files.update(cx, |f, cx| f.choose(Choice::After, &f.targets(a), cx));
+    assert_eq!(included(cx), [a, b]);
+
+    // Exclude Frames Before This, on one row.
+    files.update(cx, |f, cx| {
+        f.choose(Choice::Before, &[b], cx);
+        assert!(!f.list.can_choose(Choice::Before, &f.files_of(&[a])), "nothing above it");
+    });
+    assert_eq!(included(cx), [b]);
+
+    // Keep Every Nth, on one row: every row.
+    files.update(cx, |f, cx| {
+        f.include_all(cx);
+        f.choose(Choice::EveryNth(2), &[b], cx);
+    });
+    assert_eq!(included(cx), [a, c, e]);
+    files.update(cx, |f, cx| f.choose(Choice::Only, &[a, b], cx));
     assert_eq!(included(cx), [a, b]);
 
     // Include Only These, from the footer under the selection.

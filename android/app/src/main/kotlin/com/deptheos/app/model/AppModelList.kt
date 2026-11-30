@@ -1,7 +1,10 @@
 package com.deptheos.app.model
 
+import uniffi.deptheos_ffi.FrameChoice
 import uniffi.deptheos_ffi.ListRow
 import uniffi.deptheos_ffi.Source
+import uniffi.deptheos_ffi.listCanChoose
+import uniffi.deptheos_ffi.listChoose
 import uniffi.deptheos_ffi.listClear
 import uniffi.deptheos_ffi.listRemove
 import uniffi.deptheos_ffi.listSetIncluded
@@ -19,6 +22,15 @@ fun AppModel.toggleIncluded(row: ListRow) = setIncluded(!row.included, listOf(ro
 
 /** Include All, Exclude All. */
 fun AppModel.setAllIncluded(included: Boolean) = setIncluded(included, rows.map { it.file })
+
+/** Include Only This, Exclude Frames Before or After This, Keep Every Nth: the engine's rule (`listChoose`). */
+fun AppModel.choose(choice: FrameChoice, files: List<String>) {
+    if (canChoose(choice, files)) setList(listChoose(working.list, choice, files))
+}
+
+/** Whether `choose` would change anything. */
+fun AppModel.canChoose(choice: FrameChoice, files: List<String>): Boolean =
+    !held && listCanChoose(working.list, choice, files)
 
 fun AppModel.remove(files: List<String>) {
     if (held) return

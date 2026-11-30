@@ -257,7 +257,7 @@ extension AppModel {
             errorMessage = ErrorMessage(.verbatim("The test's frames weren't copied: \(error.localizedDescription)"))
             return
         }
-        let empty = listClear(list: ListInfo(files: [], excluded: [], source: .raw))
+        let empty = listClear(list: ListInfo(files: [], excluded: [], source: .raw, order: .name))
         let listed = await ask { _, request in
             try await listAdd(request: request, list: empty, paths: [copied.standardizedFileURL.path])
         }

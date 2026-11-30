@@ -902,12 +902,6 @@ sidebar-pair-raw-tooltip
     Stack the RAW of each RAW + JPEG pair
 sidebar-pair-jpeg-tooltip
     Stack the JPEG of each RAW + JPEG pair, for a faster stack
-sidebar-order-more
-    <note> (and <more> more)
-sidebar-order-wrong
-    <note>. Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
-sidebar-order-more-wrong
-    <note> (and <more> more). Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
 sidebar-cancel-sequence-tooltip
     Cancel the sequence and keep the frames written so far
 sidebar-stack-uses (total=0)
@@ -1014,10 +1008,24 @@ files-exclude
     Exclude
 files-include-only
     Include Only These
+files-exclude-before-this
+    Exclude Frames Before This
+files-exclude-before-these
+    Exclude Frames Before These
 files-exclude-after-this
     Exclude Frames After This
 files-exclude-after-these
     Exclude Frames After These
+files-keep-every-nth
+    Keep Every Nth…
+files-keep-every-nth-title
+    Keep Every Nth Frame
+files-keep-every-nth-text
+    Of the included frames, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.
+files-keep-every-nth-selected-text
+    Of the included frames selected, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.
+files-keep-every-nth-ok
+    Keep
 files-remove-from-list
     Remove from List
 files-remove-frames-from-list
@@ -1450,10 +1458,6 @@ batch-summary-turntable-both (full=2, grow=2)
     <summary> · turntable Grow across stacks, 2 frames, and Full, 2 frames
 batch-summary-turntable-both (full=1000, grow=1000)
     <summary> · turntable Grow across stacks, 1000 frames, and Full, 1000 frames
-batch-summary-note
-    <summary> · <note>
-batch-summary-notes
-    <summary> · <note> (and <more> more)
 batch-settings-pairs-raw
     <settings> · RAW + JPEG pairs: Use RAW
 batch-settings-pairs-jpeg

@@ -29,7 +29,7 @@ extension AppModel {
             comment: "Alert text: a camera burst finished while a stack or batch ran. Captures is the name of the app's folder and Files the system app."))))
         guard !busy else { return busyNow }
         let path = folder.standardizedFileURL.path
-        let empty = listClear(list: ListInfo(files: [], excluded: [], source: .raw))
+        let empty = listClear(list: ListInfo(files: [], excluded: [], source: .raw, order: .name))
         let captured: ListInfo
         do {
             captured = try await Request().run { try await listAdd(request: $0, list: empty, paths: [path]) }

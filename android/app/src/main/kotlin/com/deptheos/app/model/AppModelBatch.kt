@@ -11,6 +11,7 @@ import uniffi.deptheos_ffi.BatchPlan
 import uniffi.deptheos_ffi.BatchQueue
 import uniffi.deptheos_ffi.BatchStatus
 import uniffi.deptheos_ffi.EngineException
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.RenderMade
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.StackResult
@@ -31,6 +32,8 @@ data class BatchRun(
     /** The engine's name for the run ("Auto sort · 9 skipped"), for the system's progress. */
     val title: String,
     val settings: StackSettings,
+    /** The order each job's frames are in. */
+    val order: FrameOrder,
     /** Each job's stack, by place in the run, as its unstacked record names it (`BatchAction.RecordUnstacked`). */
     val stacks: List<String>,
     /** The engine's machine: it says what to do. */
@@ -59,7 +62,8 @@ internal fun AppModel.startBatch(plan: BatchPlan) {
     notice = null
     val queue = BatchQueue(plan.jobs, words)
     val batch = newBatch(plan)
-    val run = BatchRun(batch, words.batchLabel(batch), settings, plan.jobs.map { newStackId() }, queue, queue.status())
+    val stacks = plan.jobs.map { newStackId() }
+    val run = BatchRun(batch, words.batchLabel(batch), settings, plan.order, stacks, queue, queue.status())
     appLog.info { "batch: started, ${plan.jobs.size} stacks" }
     setRunning(Running.Batch(run, null))
     launch { driveBatch(queue.start()) }
@@ -117,12 +121,13 @@ private suspend fun AppModel.driveBatch(actions: List<BatchAction>) {
             // Every job kept as unstacked until it fails or the run ends, so a run
             // the system ends leaves what is left to try again.
             is BatchAction.RecordUnstacked -> write { engine ->
-                engine.recordUnstacked(action.jobs, run.stacks, run.settings, run.batch, action.why)
+                engine.recordUnstacked(action.jobs, run.stacks, run.order, run.settings, run.batch, action.why)
             }
             // Kept under the run, to find and try again.
             is BatchAction.RecordFailure -> write { engine ->
                 val job = action.job
-                engine.saveFailure(job.label, job.frames, run.settings, run.stacks[action.no.toInt()], run.batch, action.error)
+                val stack = run.stacks[action.no.toInt()]
+                engine.saveFailure(job.label, job.frames, run.order, run.settings, stack, run.batch, action.error)
             }?.let { history.failureSaved(it) }
             is BatchAction.Finish -> return finishBatch(action.summary)
         }
@@ -162,7 +167,7 @@ private suspend fun AppModel.runBatchStack(run: BatchRun, frames: List<String>):
     }
     val alignment = preferences.alignment
     val ran = try {
-        val made = request.ask { engine.stack(frames, run.settings, alignment, AppModel.LIVE_SIDE, it, news) }
+        val made = request.ask { engine.stack(frames, run.order, run.settings, alignment, AppModel.LIVE_SIDE, it, news) }
         BatchStackRun.Made(made)
     } catch (e: EngineException.Canceled) {
         BatchStackRun.Canceled

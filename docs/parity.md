@@ -23,6 +23,8 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Camera: Take Burst | none (`tools/stackrig/` drives a camera from a Mac, ADR-167) | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Add frames and folders | `gpui/src/app/list.rs` | `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
 | Split a folder added into stacks | `gpui/src/app/list.rs` | `Model/AppModel+Adding.swift` | `model/AppModelAdding.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
+| Include only some frames, exclude those before or after, keep every Nth | `gpui/src/files.rs` | `Views/FramesList.swift`, `Views/SourcesSidebar.swift` (Keep Every Nth on the whole list) | `ui/FramesList.kt` (one frame at a time; Keep Every Nth on the whole list) | none | `web/src/pages/docs/getting-started/` |
+| Sort by name or capture time, and the order warning | `gpui/src/files.rs`, `gpui/src/app/sidebar.rs` (the warning) | `Views/SourcesSidebar.swift`, `Views/FramesList.swift` (the warning) | `ui/FramesList.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
 | Folders read in place | `gpui/src/app/list.rs` | `Views/FoldersView.swift` | `settings/FoldersPage.kt` | `cli/src/args.rs` | — |
 | Images shared to or opened with Deptheos | `gpui/src/main.rs` | none | `model/AppModelAdding.kt` | — | — |
 | Long work outlasting the screen | — | `Model/ContinuedWork.swift` (ADR-165) | `model/ContinuedWork.kt` (ADR-173) | — | — |

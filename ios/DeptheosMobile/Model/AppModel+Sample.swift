@@ -134,7 +134,7 @@ extension AppModel {
         let took = Date.now.timeIntervalSince(started)
         log.info("sample \(sample.rawValue, privacy: .public) \(copied.reused ? "found in Imports" : "copied into Imports", privacy: .public) in \(took, format: .fixed(precision: 2)) s")
         let path = folder.standardizedFileURL.path
-        let empty = listClear(list: ListInfo(files: [], excluded: [], source: .raw))
+        let empty = listClear(list: ListInfo(files: [], excluded: [], source: .raw, order: .name))
         let listed = await ask { _, request in try await listAdd(request: request, list: empty, paths: [path]) }
         // Nothing else could start meanwhile (`held`); the copy is ours.
         guard sampleCopy == .copying(sample) else { return }

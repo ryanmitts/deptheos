@@ -43,6 +43,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.StackResult
@@ -700,7 +701,7 @@ internal sealed interface CaptureOpen {
 internal suspend fun AppModel.openCapture(folder: File): CaptureOpen {
     val busyNow = CaptureOpen.Kept(string(R.string.camera_kept))
     if (busy) return busyNow
-    val empty = ListInfo(emptyList(), emptyList(), working.list.source)
+    val empty = ListInfo(emptyList(), emptyList(), working.list.source, FrameOrder.NAME)
     val captured = try {
         Request().ask { listAdd(it, empty, listOf(folder.path)) }
     } catch (e: CancellationException) {

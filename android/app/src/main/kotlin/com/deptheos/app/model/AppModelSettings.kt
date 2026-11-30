@@ -39,6 +39,8 @@ data class RenderSetupKey(val id: String, val working: WorkingInfo, val history:
 class StackingMemos(scope: CoroutineScope) {
     val showings = EngineMemo<ShowingsKey, ShowingsInfo>("showings", scope)
     val stackCheck = EngineMemo<StackCheckKey, StackCheck>("stack check", scope)
+    /** Another list's warning never stands in. */
+    val orderCheck = EngineMemo<OrderKey, OrderCheck>("frame order", scope) { _, _ -> false }
     /** Another render's rows never stand in. */
     val renderSetup = EngineMemo<RenderSetupKey, List<SetupSectionInfo>>("render setup", scope) { a, b -> a.id == b.id }
 
@@ -47,7 +49,7 @@ class StackingMemos(scope: CoroutineScope) {
 }
 
 /** An answer not had: logged unless canceled. */
-private fun unanswered(what: String, error: Exception) {
+internal fun unanswered(what: String, error: Exception) {
     if (error is EngineException.Canceled) return
     appLog.error { "$what: ${error.message}" }
 }
@@ -140,9 +142,9 @@ val AppModel.stackCheck: StackCheck?
         }
     }
 
-/** Not before the engine's first check of the list has answered, nor while it finds a problem. */
+/** Not before the engine's first check of the list has answered, nor while it finds a problem or the list is sorted. */
 val AppModel.canStack: Boolean
-    get() = !busy && engine != null && stackCheck?.let { it.problem == null } == true
+    get() = !busy && !frames.sorting.isRunning && engine != null && stackCheck?.let { it.problem == null } == true
 
 /** Why Stack is off, in the engine's words. */
 val AppModel.stackHint: String? get() = stackCheck?.problem
@@ -164,6 +166,7 @@ fun AppModel.revert(id: String) {
             val reverted = ask { engine, r -> engine.workingOfRender(r, id) } ?: return@launch
             if (generation != request || !canRevert(id)) return@launch
             stateLog.debug { "revert: to a render of this stack" }
+            frames.setSorting(Sorting.Idle)
             setWorking(reverted)
             keepWorking()
             if (shownRender != id) showPhoto(id)

@@ -15,6 +15,7 @@ import uniffi.deptheos_ffi.AlignMode
 import uniffi.deptheos_ffi.BundledSample
 import uniffi.deptheos_ffi.DisplayImage
 import uniffi.deptheos_ffi.Engine
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.PictureOf
 import uniffi.deptheos_ffi.RawBackend
 import uniffi.deptheos_ffi.Request
@@ -78,7 +79,7 @@ class EngineTest {
         )
         val started = System.nanoTime()
         val result = engine.stack(
-            frames, settings, defaultPreferences().alignment, 1024u, Request.lasting(), observer,
+            frames, FrameOrder.NAME, settings, defaultPreferences().alignment, 1024u, Request.lasting(), observer,
         )
         val seconds = (System.nanoTime() - started) / 1e9
         Log.i("EngineTest", "stacked ${frames.size} frames: ${result.width()}×${result.height()} in $seconds s")

@@ -97,13 +97,16 @@ extension AppModel {
         await history.refresh()
     }
 
-    /// Only These.
-    func includeOnly(_ files: Set<String>) {
-        guard !held, !files.isEmpty else { return }
-        let others = rows.map(\.file).filter { !files.contains($0) }
-        var changed = listSetIncluded(list: list, files: others, included: false)
-        changed = listSetIncluded(list: changed, files: Array(files), included: true)
-        setList(changed)
+    /// Only These, Exclude Frames Before or After, Keep Every Nth: the
+    /// engine's rule (`listChoose`).
+    func choose(_ choice: FrameChoice, _ files: [String]) {
+        guard canChoose(choice, files) else { return }
+        setList(listChoose(list: list, choice: choice, files: files))
+    }
+
+    /// Whether `choose` would change anything.
+    func canChoose(_ choice: FrameChoice, _ files: [String]) -> Bool {
+        !held && listCanChoose(list: list, choice: choice, files: files)
     }
 
     func setIncluded(_ included: Bool, files: [String]) {
@@ -146,6 +149,7 @@ extension AppModel {
 
     func edit(_ working: WorkingInfo) {
         dropAdded()
+        setSorting(.idle)
         (stackID, base) = (working.stack, working.base)
         // Settings first: the list's save writes them too.
         if let settings = working.settings { stackSettings.use(settings) }

@@ -238,6 +238,7 @@ private struct StackingCommands: ViewModifier {
     let showFrames: () -> Void
     @State private var picker: FramePicker?
     @State private var confirmClear = false
+    @State private var askingNth = false
 
     func body(content: Content) -> some View {
         if active {
@@ -296,6 +297,7 @@ private struct StackingCommands: ViewModifier {
             }
         }
         .framePickers($picker, into: .stackOnScreen)
+        .keepEveryNthAlert($askingNth, files: [])
         // At regular width; the compact window's sheet pushes it.
         .sheet(isPresented: .constant(model.adding.showsSheet && !phoneLayout)) {
             // Dark as Stacking is: a sheet is a presentation of its own.
@@ -348,8 +350,9 @@ private struct StackingCommands: ViewModifier {
         .disabled(fixed)
     }
 
-    /// Select, Include All, Exclude All, Remove All Frames, Copy Frames into
-    /// Deptheos (where the head doesn't offer it), New Stack.
+    /// Select, Include All, Exclude All, Keep Every Nth…, the sort order,
+    /// Remove All Frames, Copy Frames into Deptheos (where the head doesn't
+    /// offer it), New Stack.
     @ViewBuilder private var moreItems: some View {
         Button(
             LocalizedStringResource("Select", comment: "Frames list's ••• menu item: starts selecting frames."),
@@ -369,6 +372,23 @@ private struct StackingCommands: ViewModifier {
             systemImage: "eye.slash"
         ) { model.setAllIncluded(false) }
             .disabled(fixed || model.rows.isEmpty)
+        Button(KeepEveryNthAlert.command, systemImage: "line.3.horizontal.decrease") {
+            showFrames()
+            askingNth = true
+        }
+        .disabled(fixed || model.includedRows.count < 2)
+        Divider()
+        Picker(
+            LocalizedStringResource(
+                "Sort", comment: "Frames list's ••• menu: the choice between Sort by Name and Sort by Capture Time."),
+            selection: Binding(get: { model.frameOrder }, set: { model.sortFrames(by: $0) })
+        ) {
+            Text("Sort by Name", comment: "Frames list's ••• menu item: puts each folder's frames in order of name.")
+                .tag(FrameOrder.name)
+            Text(ListScreen.sortByCaptureTime).tag(FrameOrder.captureTime)
+        }
+        .pickerStyle(.inline)
+        .disabled(fixed)
         Divider()
         // A stack with a render gets its frames back with Revert, so only
         // one never stacked asks.

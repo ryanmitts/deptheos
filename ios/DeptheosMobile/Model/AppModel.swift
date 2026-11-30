@@ -132,7 +132,7 @@ final class AppModel {
     }
     var showCamera: Bool { presented == .camera }
 
-    var list = ListInfo(files: [], excluded: [], source: .raw)
+    var list = ListInfo(files: [], excluded: [], source: .raw, order: .name)
     /// The stack the list is the working version of. Clear, Add… to an
     /// empty list and a camera burst start a new one.
     var stackID = newStackId()
@@ -272,6 +272,8 @@ final class AppModel {
     /// The folder just added, looked at for several stacks; changed only by
     /// `setSplitting`.
     private(set) var splitting = Splitting.none
+    /// The list being put in an order; changed only by `setSorting`.
+    private(set) var sorting = Sorting.idle
     var errorMessage: ErrorMessage?
 
     let paint = PaintModel()
@@ -300,6 +302,9 @@ final class AppModel {
     /// Read only through `stackCheck`: the engine reads each DNG's header
     /// to say, so a redraw mustn't ask.
     @ObservationIgnored let stackProblemMemo = EngineMemo<StackProblemKey, String?>(name: "stack check")
+    /// Read only through `orderWarning`. Another list's never stands in.
+    @ObservationIgnored let orderWarningMemo = EngineMemo<OrderKey, OrderWarningInfo?>(
+        name: "frame order", standsIn: { _, _ in false })
     /// Read only through `offersRawDecoder`, keyed by the list's files: the
     /// engine reads each DNG's header to say.
     @ObservationIgnored let choosesDecoderMemo = EngineMemo<[String], Bool>(name: "raw decoder offered")
@@ -377,9 +382,10 @@ final class AppModel {
         return true
     }
 
-    /// Not before the engine's first check of the list has answered.
+    /// Not before the engine's first check of the list has answered, nor
+    /// while the list is sorted.
     var canStack: Bool {
-        guard !busy, engine != nil, case .some(nil) = stackCheck else { return false }
+        guard !busy, !sorting.isRunning, engine != nil, case .some(nil) = stackCheck else { return false }
         return true
     }
 
@@ -607,10 +613,14 @@ final class AppModel {
         await switchStack(to: fresh.stack, opening: .newStack(fresh.stack), fallback: fresh)
     }
 
-    func newWorking(_ files: [String] = [], settings: StackSettings?) -> WorkingInfo {
+    /// A new stack of `files`, which are in `order`.
+    func newWorking(
+        _ files: [String] = [], order: FrameOrder = .name, settings: StackSettings?
+    ) -> WorkingInfo {
         WorkingInfo(
             stack: newStackId(), base: nil,
-            list: ListInfo(files: files, excluded: [], source: list.source), settings: settings)
+            list: ListInfo(files: files, excluded: [], source: list.source, order: order),
+            settings: settings)
     }
 
     /// Keep the working version for the next launch: the store writes the
@@ -853,6 +863,15 @@ extension AppModel {
         }
         if case .looking(let task) = splitting { task.cancel() }
         splitting = new
+    }
+
+    /// The one place `sorting` changes, logged; a sort left is canceled.
+    func setSorting(_ new: Sorting) {
+        if sorting.name != new.name {
+            stateLog.debug("list sort: \(self.sorting.name, privacy: .public) → \(new.name, privacy: .public)")
+        }
+        if case .running(_, let task) = sorting { task.cancel() }
+        sorting = new
     }
 
     /// The one place `deleteUndo` changes, logged.

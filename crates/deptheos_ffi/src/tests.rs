@@ -12,8 +12,8 @@ use deptheos_app::runs::batch::Split;
 use deptheos_app::view::Facts;
 use deptheos_app::words::ios::Line;
 use deptheos_app::{
-    AlignMode, CompletedStack, Overlay, Platform, PyramidConfig, RawBackend, SessionOptions,
-    StackColor, StackGeometry, StackerConfig, TiffCompression, Words as AppWords,
+    AlignMode, CompletedStack, FrameOrder, Overlay, Platform, PyramidConfig, RawBackend,
+    SessionOptions, StackColor, StackGeometry, StackerConfig, TiffCompression, Words as AppWords,
 };
 use deptheos_core::CoreError;
 use deptheos_core::io::{self, HostDecoder};
@@ -668,6 +668,17 @@ fn the_working_version_through_the_bindings() {
     assert_eq!((&read.stack, &read.base, &read.list), (&edited.stack, &edited.base, &edited.list));
     assert_eq!(since(&read).change_line, changes, "settings kept too");
 
+    // Another frame order is a change to the frames, and kept.
+    let list = now(list_sort(req(), edited.list, FrameOrder::CaptureTime)).unwrap();
+    let edited = WorkingInfo { list, ..read };
+    let changes = since(&edited).change_line;
+    assert_eq!(changes.as_deref(), Some("1 change to the settings and 2 to the frames since #1"));
+    engine.keep_working(edited.clone()).unwrap();
+    assert!(now(engine.clone().written(5000)).unwrap());
+    let read = now(engine.clone().read_working(req())).unwrap();
+    assert_eq!(read.list, edited.list);
+    assert_eq!(read.list.order, FrameOrder::CaptureTime);
+
     // Away to a stack of its own and back: the edits are there.
     let other = save(&engine, &listed, &listed, &new_stack_id());
     let away = now(engine.clone().switch_stack(edited.clone(), other.stack.clone(), None))
@@ -858,9 +869,12 @@ fn a_failure_is_tried_again_in_its_stack() {
         crop: false,
         raw_decoder: RawBackend::Apple,
     };
+    // Stacked in capture order, not by name.
+    let listed: Vec<PathBuf> = listed.into_iter().rev().collect();
     let failure = now(engine.clone().save_failure(
         "Bee".into(),
         listed.clone(),
+        FrameOrder::CaptureTime,
         settings,
         crate::stacks::new_stack_id(),
         Batch::new(deptheos_app::library::history::BatchLabel::default()),
@@ -870,6 +884,7 @@ fn a_failure_is_tried_again_in_its_stack() {
     let working = failure_working(failure.clone());
     assert_eq!((working.stack.as_str(), working.base.as_ref()), (failure.stack.as_str(), None));
     assert_eq!(working.list.files, listed);
+    assert_eq!(working.list.order, FrameOrder::CaptureTime);
     assert!(matches!(working.settings.map(|s| s.algorithm), Some(Algorithm::Depth { .. })));
 }
 
@@ -1033,6 +1048,75 @@ fn a_batch_plans_each_folder() {
     assert_eq!(plan.summary, "2 folders → 1 render, 1 frame skipped, 1 folder with too few frames");
 }
 
+/// A JPEG's start, with only an EXIF `DateTimeOriginal` at `second`.
+fn jpeg_shot_at(second: usize) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    // The first directory: where the EXIF one is.
+    tiff.extend(b"\x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0");
+    // The EXIF directory: the date, 20 bytes of text after it.
+    tiff.extend(b"\x01\0\x03\x90\x02\0\x14\0\0\0\x2c\0\0\0\0\0\0\0");
+    tiff.extend(format!("2026:01:02 03:04:{second:02}\0").bytes());
+    let mut jpeg = b"\xff\xd8\xff\xe1".to_vec();
+    jpeg.extend((tiff.len() as u16 + 8).to_be_bytes());
+    jpeg.extend(b"Exif\0\0");
+    jpeg.extend(tiff);
+    jpeg.extend(b"\xff\xd9");
+    jpeg
+}
+
+/// Sorting by capture time through the bridge: the warning offers it, and a
+/// batch of the list stacks in it. The choices count in its order.
+#[test]
+fn the_frame_order_and_choices_through_the_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("card");
+    std::fs::create_dir_all(&folder).unwrap();
+    // Shot 2, 3, 4, 1.
+    for (second, name) in ["2.jpg", "3.jpg", "4.jpg", "1.jpg"].iter().enumerate() {
+        std::fs::write(folder.join(name), jpeg_shot_at(second)).unwrap();
+    }
+    let words = Words::new("en".into());
+    let names = |files: &[PathBuf]| -> Vec<String> {
+        files.iter().map(|f| f.file_name().unwrap().to_str().unwrap().into()).collect()
+    };
+    let warning = |list: &ListInfo| now(order_warning(req(), list.clone(), words.clone())).unwrap();
+
+    let list = now(list_add(req(), ListInfo::default(), vec![folder.clone()])).unwrap();
+    assert_eq!(names(&list.files), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+    assert!(warning(&list).unwrap().offers_capture_time);
+    assert!(!list_sorts_from_disk(list.clone()));
+
+    let list = now(list_sort(req(), list, FrameOrder::CaptureTime)).unwrap();
+    assert_eq!(names(&list.files), ["2.jpg", "3.jpg", "4.jpg", "1.jpg"]);
+    assert!(warning(&list).is_none_or(|w| !w.offers_capture_time));
+    assert!(list_sorts_from_disk(list.clone()));
+
+    let plan = now(plan_batch(
+        req(),
+        vec![BatchInput::List { list: list.clone(), label: "The list".into() }],
+        Split::PerFolder,
+        Source::Raw,
+        RawBackend::LibRaw,
+        words.clone(),
+    ))
+    .unwrap();
+    assert_eq!(plan.order, FrameOrder::CaptureTime);
+    assert_eq!(plan.jobs[0].frames, list.files);
+
+    let included = |choice, at: usize| {
+        let files = vec![list.files[at].clone()];
+        let chosen = list_choose(list.clone(), choice, files.clone());
+        assert_eq!(list_can_choose(list.clone(), choice, files), chosen != list);
+        let rows = list_rows(chosen);
+        rows.iter().filter(|r| r.included).map(|r| r.stem.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(included(FrameChoice::Only, 1), ["3"]);
+    assert_eq!(included(FrameChoice::Before, 1), ["3", "4", "1"]);
+    assert_eq!(included(FrameChoice::Before, 0), ["2", "3", "4", "1"]);
+    assert_eq!(included(FrameChoice::After, 1), ["2", "3"]);
+    assert_eq!(included(FrameChoice::EveryNth { n: 2 }, 1), ["2", "4"]);
+}
+
 /// The split offered is the batch planned, and ends with its frames.
 #[test]
 fn a_split_is_offered_as_batch_plans_it() {
@@ -1063,7 +1147,7 @@ fn a_split_is_offered_as_batch_plans_it() {
     assert_eq!(found.button, "Split into 2 Stacks");
     assert_eq!(offer(found.files.clone()), None, "frames picked one by one");
 
-    let list = ListInfo { files: found.files.clone(), excluded: vec![], source: Source::Raw };
+    let list = ListInfo { files: found.files.clone(), ..ListInfo::default() };
     assert!(split_offer_applies(found.clone(), list.clone(), RawBackend::LibRaw));
     assert!(!split_offer_applies(found.clone(), list.clone(), RawBackend::Apple));
     let left = list_remove(list, vec![found.files[0].clone()]);
@@ -1739,10 +1823,21 @@ fn a_stack_is_awaited_and_its_final_progress_is_heard() {
     let paths = textured(dir.path(), 4);
     let heard = Arc::new(Heard::default());
     let alignment = default_preferences().alignment;
-    let stacking =
-        engine.stack(paths.clone(), stack_settings(), alignment, 64, req(), heard.clone());
+    let stacking = engine.stack(
+        paths.clone(),
+        FrameOrder::CaptureTime,
+        stack_settings(),
+        alignment,
+        64,
+        req(),
+        heard.clone(),
+    );
     let result = now(stacking).unwrap();
     assert_eq!(result.frames(), paths);
+    let made = crate::RenderMade::Stacked { base: None };
+    let saved = engine.clone().save_render(paths, result, new_stack_id(), made);
+    let working = now(engine.clone().working_of_render(req(), now(saved).unwrap().id)).unwrap();
+    assert_eq!(working.list.order, FrameOrder::CaptureTime, "recorded with the render");
     let phases: Vec<_> = heard.progress.lock().unwrap().iter().map(|p| p.phase).collect();
     assert_eq!(phases.first(), Some(&StackPhase::Started));
     assert_eq!(phases.last(), Some(&StackPhase::Completed), "{phases:?}");
@@ -1827,7 +1922,8 @@ fn a_two_pass_stacks_progress_never_goes_back() {
         ..stack_settings()
     };
     let alignment = default_preferences().alignment;
-    let stacking = engine.stack(paths, settings, alignment, 64, req(), heard.clone());
+    let stacking =
+        engine.stack(paths, FrameOrder::Name, settings, alignment, 64, req(), heard.clone());
     now(stacking).unwrap();
     let progress = heard.progress.lock().unwrap().clone();
     assert!(progress.iter().any(|p| p.phase == StackPhase::Blending), "{progress:?}");
@@ -1859,7 +1955,8 @@ fn a_canceled_request_ends_its_stack_promptly() {
         })
     };
     let alignment = default_preferences().alignment;
-    let stacking = engine.stack(paths, stack_settings(), alignment, 64, request, heard);
+    let stacking =
+        engine.stack(paths, FrameOrder::Name, stack_settings(), alignment, 64, request, heard);
     let ended = now(stacking);
     let canceled_at = canceler.join().unwrap();
     assert!(matches!(ended, Err(EngineError::Canceled)), "{:?}", ended.err());

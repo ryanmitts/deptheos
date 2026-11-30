@@ -4,7 +4,7 @@
 //! footer (`retouch`) replace them.
 
 use deptheos_app::frames::folder::Source;
-use deptheos_app::frames::list::StackProblem;
+use deptheos_app::frames::list::{OrderWarning, StackProblem};
 use gpui::prelude::*;
 use gpui::{App, Context, FontWeight, IntoElement, Pixels, Window, div, px};
 use gpui_kit::assets::IconName;
@@ -375,17 +375,10 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let files = self.files.read(cx);
-        let notes = files.order_notes();
-        let first = notes.first()?.clone();
-        let more = notes.len() - 1;
-        let by_name = files.order().is_name();
+        let words = cx.wording().shared();
+        let warning = OrderWarning::of(files.order_notes(), files.order(), words)?;
+        let OrderWarning { text, offers_capture_time } = warning;
         let theme = cx.theme();
-        let text = match (notes.len() > 1, by_name) {
-            (true, true) => say!(cx, "sidebar-order-more-wrong", note = first, more = more),
-            (true, false) => say!(cx, "sidebar-order-more", note = first, more = more),
-            (false, true) => say!(cx, "sidebar-order-wrong", note = first),
-            (false, false) => first,
-        };
         Some(
             v_flex()
                 .gap_1()
@@ -395,7 +388,7 @@ impl AppView {
                 .border_color(theme.warning)
                 .text_xs()
                 .child(div().child(text))
-                .when(by_name, |el| {
+                .when(offers_capture_time, |el| {
                     el.child(
                         Button::new("sort-by-time")
                             .label(say!(cx, "files-sort-by-capture-time"))

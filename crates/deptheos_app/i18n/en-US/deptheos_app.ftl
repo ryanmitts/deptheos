@@ -544,6 +544,17 @@ setting-decoder-help = Changes which decoder reads this stack's camera RAW frame
 
 order-name = Name
 order-capture-time = Capture time
+# The frame order warning over the Frames list, with more folders. $note:
+# what the order check found in the first folder; $more: how many more
+# folders.
+order-more = { $note } (and { $more } more)
+# The frame order warning in name order. $note: what the order check
+# found. Sort by Capture Time is the button under it.
+order-wrong = { $note }. Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
+# The frame order warning in name order, with more folders. $note: what
+# the order check found in the first folder; $more: how many more
+# folders.
+order-more-wrong = { $note } (and { $more } more). Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
 # Why frames stayed in name order, or how tied times were ordered: a
 # clause, no capital or full stop. $count: how many frames.
 order-missing-times = { $count ->
@@ -638,6 +649,13 @@ plan-unreadable = { $count ->
 }
 # $line: the summary so far; $part: one of the three above.
 plan-and = { $line }, { $part }
+# The summary with a note about the frame order. $summary: the summary so
+# far; $note: the note, a stack's name and a lowercase clause ("s036: the
+# frames were shot…"), joined as the summary's other parts are.
+plan-note = { $summary } · { $note }
+# The summary with the first of several notes. $summary: the summary so
+# far; $note: the first note; $more: how many more there are.
+plan-notes = { $summary } · { $note } (and { $more } more)
 # Why a batch won't start: its export folder is a folder of its frames, or
 # inside one. $folder: that folder's name, quoted.
 batch-export-in-frames = The exports can't go into { $folder }, which holds frames this batch stacks. Choose a folder outside the folders being stacked.

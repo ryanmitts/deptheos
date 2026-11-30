@@ -792,16 +792,6 @@ sidebar-selected = { $count } selected · right-click for actions
 sidebar-pairs = RAW + JPEG pairs
 sidebar-pair-raw-tooltip = Stack the RAW of each RAW + JPEG pair
 sidebar-pair-jpeg-tooltip = Stack the JPEG of each RAW + JPEG pair, for a faster stack
-# The frame order warning, with more folders. $note: what the order
-# check found in the first folder; $more: how many more folders.
-sidebar-order-more = { $note } (and { $more } more)
-# The frame order warning in name order. $note: what the order check
-# found.
-sidebar-order-wrong = { $note }. Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
-# The frame order warning in name order, with more folders. $note: what
-# the order check found in the first folder; $more: how many more
-# folders.
-sidebar-order-more-wrong = { $note } (and { $more } more). Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
 
 ## The bottom of the inspector (sidebar.rs): what Stack will use, or the
 ## progress of a sequence or batch.
@@ -902,8 +892,20 @@ sidebar-clear-confirm = Remove All
 files-include = Include
 files-exclude = Exclude
 files-include-only = Include Only These
+# Those above the frame clicked, or above the first of several.
+files-exclude-before-this = Exclude Frames Before This
+files-exclude-before-these = Exclude Frames Before These
+# Those below the frame clicked, or below the last of several.
 files-exclude-after-this = Exclude Frames After This
 files-exclude-after-these = Exclude Frames After These
+# Asks for N, then keeps the first included frame and every Nth one after
+# it, excluding the rest. Also in the Stack menu.
+files-keep-every-nth = Keep Every Nth…
+files-keep-every-nth-title = Keep Every Nth Frame
+files-keep-every-nth-text = Of the included frames, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.
+# The same question, asked of two or more selected frames.
+files-keep-every-nth-selected-text = Of the included frames selected, keeps the first and every Nth one after it, and excludes the rest. N is 2 or more.
+files-keep-every-nth-ok = Keep
 files-remove-from-list = Remove from List
 files-remove-frames-from-list = Remove Frames from List
 files-include-all = Include All
@@ -1277,13 +1279,6 @@ batch-summary-turntable-both = { $summary } · turntable Grow across stacks, { $
     [one] 1 frame
    *[other] { $full } frames
 }
-# The summary with a note about the frame order. $summary: the summary so
-# far; $note: the note, a stack's name and a lowercase clause ("s036: the
-# frames were shot…"), joined as the summary's other parts are.
-batch-summary-note = { $summary } · { $note }
-# The summary with the first of several notes. $summary: the summary so
-# far; $note: the first note; $more: how many more there are.
-batch-summary-notes = { $summary } · { $note } (and { $more } more)
 # Under the summary. $settings: the batch-settings line.
 batch-settings-pairs-raw = { $settings } · RAW + JPEG pairs: Use RAW
 # Under the summary. $settings: the batch-settings line.

@@ -105,7 +105,7 @@ pub struct Compared {
     pub align_mode: bool,
     /// The camera RAW decoder, where a picker for it is shown.
     pub raw_backend: bool,
-    /// Frames by name or by capture time (the desktop's list menu).
+    /// Frames by name or by capture time (the list's menu).
     pub order: bool,
 }
 
@@ -116,7 +116,7 @@ impl Compared {
     /// What the iOS app edits; the decoder only while its picker shows
     /// (ADR-131).
     pub fn ios(offers_decoder: bool) -> Self {
-        Self { align: true, align_mode: true, raw_backend: offers_decoder, order: false }
+        Self { align: true, align_mode: true, raw_backend: offers_decoder, order: true }
     }
 
     /// What the desktop edits; the decoder only while its picker shows.
@@ -1218,13 +1218,13 @@ mod tests {
         assert_eq!(working.changes(&base, Compared::desktop(false)).settings, 1);
         assert_eq!(working.changes(&base, Compared::desktop(true)).settings, 2);
 
-        // Align Frames is the iOS app's; the frame order the desktop's.
+        // Align Frames is the iOS app's; the frame order is every app's.
         let mut working = Working::of_render(&base);
         let Settings { config, mut options } = working.settings.unwrap();
         options.alignment = options.alignment.turned_over();
         working.settings = Some(Settings { config, options });
         working.list.order = crate::frames::order::FrameOrder::CaptureTime;
-        assert_eq!(working.changes(&base, Compared::ios(true)), Changes { frames: 0, settings: 1 });
+        assert_eq!(working.changes(&base, Compared::ios(true)), Changes { frames: 1, settings: 1 });
         let desktop = working.changes(&base, Compared::desktop(false));
         assert_eq!(desktop, Changes { frames: 1, settings: 0 });
 

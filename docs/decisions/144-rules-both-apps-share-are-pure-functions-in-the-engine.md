@@ -43,6 +43,11 @@ Each shared rule is a pure function or reducer in `deptheos_app` with table test
 - **After the add, in the background.** It runs once the frames are listed, on the background lane. iOS skips it when a frame is in iCloud and not downloaded, since reading its time would download it. One notice carries it and New Stack Instead.
 - **`SplitOffer::applies`** ends the offer when a frame of the folder leaves the list, or the RAW/JPEG choice or RAW decoder changes. Excluding frames doesn't, as Batch reads the folder. More frames added, a run or another stack on screen end it too.
 
+### Choosing frames (`deptheos_app::frames::list`)
+
+- **`Choice::apply`** takes which frames are included and which are acted on, in list order, and returns which are then included: only these, none before the first, none after the last, or the first included frame and every Nth one after it. Every Nth works within two or more frames, otherwise over the whole list. Only `Only` includes a frame. The bridge has it as `list_choose` and `list_can_choose`.
+- **`OrderWarning::of`** words the notes over the list and says whether to offer Sort by Capture Time (ADR-146).
+
 ### Adjustment rules (`deptheos_app::library::adjustments::rules`)
 
 - **Pure functions over `RenderAdjustments`:** inheritance on new renders (base sliders in base process version; reframe only when pixels align identically, ADR-147, ADR-152), paste (sliders and vignette only, preserving target reframe, process version and incompatible white-balance scales), and reset all (neutral sliders in latest process, keeping reframe).
@@ -74,6 +79,7 @@ Eligibility depends on on-screen state when listing finishes, known only on the 
 
 - `crates/deptheos_app/src/runs/batch/machine.rs`
 - `crates/deptheos_app/src/runs/batch/offer.rs`
+- `crates/deptheos_app/src/frames/list.rs`
 - `crates/deptheos_app/src/library.rs`
 - `crates/deptheos_app/src/library/tests.rs`
 - `crates/deptheos_app/src/library/history/strip.rs`

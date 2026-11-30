@@ -596,6 +596,12 @@ order-name
     Name
 order-capture-time
     Capture time
+order-more
+    <note> (and <more> more)
+order-wrong
+    <note>. Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
+order-more-wrong
+    <note> (and <more> more). Out-of-order frames can stack badly and make a sequence jump. Sort by Capture Time to fix it.
 order-missing-times (count=0)
     0 frames have no capture time, so the frames stay in name order
 order-missing-times (count=1)
@@ -718,6 +724,10 @@ plan-unreadable (count=1000)
     1000 folders unreadable
 plan-and
     <line>, <part>
+plan-note
+    <summary> · <note>
+plan-notes
+    <summary> · <note> (and <more> more)
 batch-export-in-frames
     The exports can't go into <folder>, which holds frames this batch stacks. Choose a folder outside the folders being stacked.
 plan-label-skipped (count=0)

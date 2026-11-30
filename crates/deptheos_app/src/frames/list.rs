@@ -191,6 +191,31 @@ impl List {
         }
     }
 
+    /// Include and exclude shots as `choice` does on those that have any of
+    /// `files` ([`Choice::apply`]).
+    pub fn choose(&mut self, choice: Choice, files: &[PathBuf]) {
+        for (shot, included) in self.chosen(choice, files) {
+            self.set_included(&shot, included);
+        }
+    }
+
+    /// Whether [`Self::choose`] would change anything.
+    pub fn can_choose(&self, choice: Choice, files: &[PathBuf]) -> bool {
+        !self.chosen(choice, files).is_empty()
+    }
+
+    /// The shots [`Self::choose`] changes, each with what it becomes.
+    fn chosen(&self, choice: Choice, files: &[PathBuf]) -> Vec<(Shot, bool)> {
+        let files: BTreeSet<&PathBuf> = files.iter().collect();
+        let shots = self.shots();
+        let included: Vec<bool> = shots.iter().map(|s| self.is_included(s)).collect();
+        let targets: Vec<bool> =
+            shots.iter().map(|s| s.files.iter().any(|f| files.contains(f))).collect();
+        let after = choice.apply(&included, &targets);
+        let changed = shots.into_iter().zip(included).zip(after);
+        changed.filter(|((_, was), now)| was != now).map(|((shot, _), now)| (shot, now)).collect()
+    }
+
     /// Each shot's file to stack, in order, and whether it is included.
     pub fn frames(&self) -> Vec<(PathBuf, bool)> {
         self.shots()
@@ -291,6 +316,73 @@ impl List {
             }
         }
         self.files = files;
+    }
+}
+
+/// A command that chooses which frames are included, by where the frames it
+/// acts on (its targets: a selection, or one frame) are in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Include Only These: the targets, and no others.
+    Only,
+    /// Exclude Frames Before This: those above the first target.
+    Before,
+    /// Exclude Frames After This: those below the last target.
+    After,
+    /// Keep Every Nth: of the included frames, the first and every Nth one
+    /// after it. With two or more targets, only those change; else all do.
+    /// Below 2 it changes nothing.
+    EveryNth(usize),
+}
+
+impl Choice {
+    /// Which frames are included after it, from which are `included` and
+    /// which are its `targets`, both in list order. Only [`Self::Only`]
+    /// includes a frame; without targets, only [`Self::EveryNth`] changes
+    /// any.
+    pub fn apply(self, included: &[bool], targets: &[bool]) -> Vec<bool> {
+        let mut after = included.to_vec();
+        let first = targets.iter().position(|t| *t);
+        let last = targets.iter().rposition(|t| *t);
+        match (self, first, last) {
+            (Self::Only, Some(_), _) => after.copy_from_slice(targets),
+            (Self::Before, Some(first), _) => after[..first].fill(false),
+            (Self::After, _, Some(last)) => after[last + 1..].fill(false),
+            (Self::EveryNth(n), ..) if n >= 2 => {
+                let within = targets.iter().filter(|t| **t).count() >= 2;
+                let candidates =
+                    (0..after.len()).filter(|&i| included[i] && (!within || targets[i]));
+                for (k, i) in candidates.enumerate() {
+                    after[i] = k % n == 0;
+                }
+            }
+            (Self::Only | Self::Before | Self::After | Self::EveryNth(_), ..) => {}
+        }
+        after
+    }
+}
+
+/// What the frame order check found, for the banner over the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderWarning {
+    pub text: String,
+    /// Offer Sort by Capture Time: the list is in name order.
+    pub offers_capture_time: bool,
+}
+
+impl OrderWarning {
+    /// The warning for a list in `order` whose [`List::order_notes`] are
+    /// `notes`; `None` without any.
+    pub fn of(notes: &[String], order: FrameOrder, words: &Words) -> Option<Self> {
+        let (note, more) = (notes.first()?.as_str(), notes.len() - 1);
+        let by_name = order.is_name();
+        let text = match (more > 0, by_name) {
+            (true, true) => say!(words, "order-more-wrong", note = note, more = more),
+            (true, false) => say!(words, "order-more", note = note, more = more),
+            (false, true) => say!(words, "order-wrong", note = note),
+            (false, false) => note.to_owned(),
+        };
+        Some(Self { text, offers_capture_time: by_name })
     }
 }
 
@@ -425,6 +517,83 @@ mod tests {
 
         list.remove(&list.shots()[..1]);
         assert_eq!(list.files, [PathBuf::from("/f/P2.ORF")]);
+    }
+
+    /// In each row: which frames are included and which are the command's
+    /// targets ("x"), then which are included after it.
+    #[test]
+    fn each_choice_includes_and_excludes_by_place() {
+        use Choice::*;
+        let marks = |s: &str| s.chars().map(|c| c == 'x').collect::<Vec<_>>();
+        let cases = [
+            ("only the selection", Only, "xx.xx", ".xx..", ".xx.."),
+            ("only, with no target", Only, "xx.x", "....", "xx.x"),
+            ("before the first frame", Before, "xxxx", "x...", "xxxx"),
+            ("before one in the middle", Before, "xxxx", "..x.", "..xx"),
+            ("before the last frame", Before, "xxxx", "...x", "...x"),
+            ("before several: above the first of them", Before, "xxxxx", "..x.x", "..xxx"),
+            ("before an excluded frame, which stays so", Before, "xx.x", "..x.", "...x"),
+            ("before, with no target", Before, "xxxx", "....", "xxxx"),
+            ("after the first frame", After, "xxxx", "x...", "x..."),
+            ("after the last frame", After, "xxxx", "...x", "xxxx"),
+            ("after several: below the last of them", After, "xxxxx", "x.x..", "xxx.."),
+            ("after, with excluded frames on both sides", After, ".xx.x", ".x...", ".x..."),
+            ("after, with no target", After, "xxxx", "....", "xxxx"),
+            ("every 2nd", EveryNth(2), "xxxxx", ".....", "x.x.x"),
+            ("every 3rd", EveryNth(3), "xxxxxxx", ".......", "x..x..x"),
+            (
+                "every 2nd included, the excluded not counted",
+                EveryNth(2),
+                ".xx.xx",
+                "......",
+                ".x..x.",
+            ),
+            ("N as many as there are", EveryNth(3), "xxx", "...", "x.."),
+            ("N larger than the count: the first only", EveryNth(9), ".xxx", "....", ".x.."),
+            ("every 1st changes nothing", EveryNth(1), "x.xx", "....", "x.xx"),
+            ("every 0th changes nothing", EveryNth(0), "x.xx", "....", "x.xx"),
+            ("one target: the whole list", EveryNth(2), "xxxx", ".x..", "x.x."),
+            ("several: only within them", EveryNth(2), "xxxxxx", ".xxxx.", "xx.x.x"),
+            ("several, some excluded", EveryNth(2), "xx.xxx", ".xxxx.", "xx..xx"),
+            ("none included", EveryNth(2), "...", "...", "..."),
+            ("an empty list", EveryNth(2), "", "", ""),
+        ];
+        for (what, choice, included, targets, want) in cases {
+            let after = choice.apply(&marks(included), &marks(targets));
+            assert_eq!(after, marks(want), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_choice_takes_a_pair_by_either_file_in_list_order() {
+        let paths = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
+        // In capture order, 3 was shot first.
+        let mut list = List {
+            files: paths(&["/f/P3.ORF", "/f/P1.ORF", "/f/P1.JPG", "/f/P2.ORF"]),
+            order: FrameOrder::CaptureTime,
+            ..List::default()
+        };
+        let first = paths(&["/f/P3.ORF"]);
+        assert!(!list.can_choose(Choice::Before, &first), "nothing is above it");
+        list.choose(Choice::Before, &paths(&["/f/P1.JPG"]));
+        let included: Vec<bool> = list.frames().iter().map(|f| f.1).collect();
+        assert_eq!(included, [false, true, true]);
+        list.choose(Choice::Only, &first);
+        assert_eq!(list.excluded.len(), 3, "both files of the pair, and P2");
+        assert!(!list.can_choose(Choice::Only, &first));
+    }
+
+    #[test]
+    fn the_order_warning_offers_capture_time_in_name_order() {
+        let w = Words::english(Platform::Ios);
+        let notes = ["a: one".to_owned(), "b: two".to_owned()];
+        let warn = |notes: &[String], order| OrderWarning::of(notes, order, &w);
+        assert_eq!(warn(&[], FrameOrder::Name), None);
+        let by_name = warn(&notes, FrameOrder::Name).unwrap();
+        assert!(by_name.offers_capture_time && by_name.text.contains("(and 1 more)"));
+        assert!(by_name.text.ends_with("Sort by Capture Time to fix it."));
+        let by_time = warn(&notes[..1], FrameOrder::CaptureTime).unwrap();
+        assert_eq!((by_time.text.as_str(), by_time.offers_capture_time), ("a: one", false));
     }
 
     #[test]

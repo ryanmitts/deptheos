@@ -628,22 +628,7 @@ impl BatchDialog {
                         ),
                     };
                 }
-                if let Some(note) = plan.order_notes.first() {
-                    let note = note.as_str();
-                    summary = match plan.order_notes.len() - 1 {
-                        0 => say!(cx, "batch-summary-note", summary = summary, note = note),
-                        more => {
-                            say!(
-                                cx,
-                                "batch-summary-notes",
-                                summary = summary,
-                                note = note,
-                                more = more
-                            )
-                        }
-                    };
-                }
-                summary
+                plan.with_order_note(summary, cx.wording().shared())
             }
             Planning::Idle => say!(cx, "batch-summary-empty"),
             Planning::Failed => {

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use deptheos_app::FrameOrder;
 use deptheos_app::frames::list::List;
 use deptheos_app::library;
 use deptheos_app::library::history::{self, Batch, BatchLabel, Failure, Render, RenderId, StackId};
@@ -174,6 +175,8 @@ pub struct FailureInfo {
     pub batch: Batch,
     pub error: String,
     pub settings: StackSettings,
+    /// The order `frames` are in.
+    pub order: FrameOrder,
     /// The stack it was to be: trying it again joins it.
     pub stack: String,
 }
@@ -188,6 +191,7 @@ impl From<&Failure> for FailureInfo {
             batch: failure.batch.clone(),
             error: failure.error.clone(),
             settings: StackSettings::of(&failure.config, &failure.options),
+            order: failure.options.order,
             stack: failure.stack.as_str().to_string(),
         }
     }
@@ -197,7 +201,7 @@ impl From<&Failure> for FailureInfo {
 /// settings, in its stack, with no base.
 #[uniffi::export]
 pub fn failure_working(failure: FailureInfo) -> WorkingInfo {
-    let list = List::of_frames(&failure.frames, deptheos_app::FrameOrder::Name);
+    let list = List::of_frames(&failure.frames, failure.order);
     WorkingInfo {
         stack: failure.stack,
         base: None,

@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -38,14 +41,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +62,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,27 +74,35 @@ import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.FrameState
 import com.deptheos.app.model.Place
 import com.deptheos.app.model.baseRender
+import com.deptheos.app.model.canChoose
+import com.deptheos.app.model.choose
 import com.deptheos.app.model.clearList
+import com.deptheos.app.model.frameOrder
 import com.deptheos.app.model.hasPairs
 import com.deptheos.app.model.moveAddedToNewStack
 import com.deptheos.app.model.newStack
+import com.deptheos.app.model.orderWarning
 import com.deptheos.app.model.relocate
 import com.deptheos.app.model.remove
 import com.deptheos.app.model.setAllIncluded
 import com.deptheos.app.model.setPairSource
 import com.deptheos.app.model.showFrame
 import com.deptheos.app.model.shownFrame
+import com.deptheos.app.model.sortFrames
 import com.deptheos.app.model.takeSplitOffer
 import com.deptheos.app.model.toggleIncluded
 import java.io.File
+import uniffi.deptheos_ffi.FrameChoice
+import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListRow
+import uniffi.deptheos_ffi.OrderWarningInfo
 import uniffi.deptheos_ffi.Source
 
 /**
  * The working version's frames, in stacking order, under a head with how
  * many are included, where they are read from, Add and the list's other
  * commands. A tap shows a frame in the photo; its eye includes or
- * excludes it; a long press offers Remove.
+ * excludes it; a long press offers the frame's other commands.
  */
 @Composable
 fun FramesList(model: AppModel, pickers: FramePickers) {
@@ -104,6 +123,8 @@ fun FramesList(model: AppModel, pickers: FramePickers) {
             if (missing.isNotEmpty() && model.frames.offlinePlace == null) {
                 item(key = "missing") { MissingBanner(model, missing.size) { locate.launch(null) } }
             }
+            val warning = model.orderWarning
+            if (warning != null) item(key = "order") { OrderBanner(model, warning) }
             if (model.hasPairs) item(key = "pairs") { PairsSwitch(model) }
             itemsIndexed(rows, key = { _, row -> row.file }) { index, row -> FrameRow(model, index + 1, row) }
             if (model.adding.inList) item(key = "reading") { ReadingRow() }
@@ -173,11 +194,12 @@ private fun onPlace(place: Place): String =
 private fun notConnected(place: Place): String =
     place.name?.let { stringResource(R.string.place_not_connected, it) } ?: stringResource(R.string.place_not_connected_drive)
 
-/** Include All, Exclude All, Remove All Frames, New Stack. */
+/** Include All, Exclude All, Keep Every Nth…, the sort order, Remove All Frames, New Stack. */
 @Composable
 private fun MoreMenu(model: AppModel) {
     var open by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var askNth by remember { mutableStateOf(false) }
     val fixed = model.held
     val empty = model.rows.isEmpty()
     Box {
@@ -203,6 +225,30 @@ private fun MoreMenu(model: AppModel) {
                     model.setAllIncluded(false)
                 },
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.frames_keep_every_nth)) },
+                enabled = !fixed && model.rows.count { it.included } >= 2,
+                onClick = {
+                    open = false
+                    askNth = true
+                },
+            )
+            HorizontalDivider()
+            for ((order, label) in sortOrders) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    leadingIcon = {
+                        if (model.frameOrder == order) {
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.frames_sort_chosen))
+                        }
+                    },
+                    enabled = !fixed,
+                    onClick = {
+                        open = false
+                        model.sortFrames(order)
+                    },
+                )
+            }
             HorizontalDivider()
             // A stack with a render gets its frames back with Revert, so only one never stacked asks.
             DropdownMenuItem(
@@ -240,6 +286,49 @@ private fun MoreMenu(model: AppModel) {
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+    if (askNth) KeepEveryNthDialog(model) { askNth = false }
+}
+
+private val sortOrders = listOf(
+    FrameOrder.NAME to R.string.frames_sort_name,
+    FrameOrder.CAPTURE_TIME to R.string.frames_sort_capture_time,
+)
+
+/** Asks for N, 2 or more, then keeps every Nth included frame of the list. */
+@Composable
+private fun KeepEveryNthDialog(model: AppModel, close: () -> Unit) {
+    var typed by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("2", TextRange(0, 1))) }
+    val focus = remember { FocusRequester() }
+    val n = typed.text.toUIntOrNull()?.takeIf { it >= 2u }
+    val keep = {
+        if (n != null) {
+            close()
+            model.choose(FrameChoice.EveryNth(n), emptyList())
+        }
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.frames_keep_every_nth_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.frames_keep_every_nth_text))
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text(stringResource(R.string.frames_keep_every_nth_n)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { keep() }),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = keep, enabled = n != null) { Text(stringResource(R.string.frames_keep_every_nth_ok)) }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 /** No frames yet: the ways in. */
@@ -322,6 +411,16 @@ private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
                     model.toggleIncluded(row)
                 },
             )
+            for ((choice, label) in rowChoices) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    enabled = menu && model.canChoose(choice, row.files),
+                    onClick = {
+                        menu = false
+                        model.choose(choice, row.files)
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.frames_remove), color = MaterialTheme.colorScheme.error) },
                 onClick = {
@@ -332,6 +431,12 @@ private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
         }
     }
 }
+
+private val rowChoices = listOf(
+    FrameChoice.Only to R.string.frames_include_only_this,
+    FrameChoice.Before to R.string.frames_exclude_before_this,
+    FrameChoice.After to R.string.frames_exclude_after_this,
+)
 
 @Composable
 private fun StateLine(text: String) {
@@ -410,6 +515,27 @@ private fun MissingBanner(model: AppModel, count: Int, locate: () -> Unit) {
         }
         OutlinedButton(onClick = locate, Modifier.padding(top = 8.dp), enabled = !model.held) {
             Text(stringResource(R.string.frames_locate))
+        }
+    }
+}
+
+/** What the engine's frame order check found, with Sort by Capture Time while the list is by name. */
+@Composable
+private fun OrderBanner(model: AppModel, warning: OrderWarningInfo) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = WarningColor)
+            // The engine's words.
+            Text(warning.text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+        if (warning.offersCaptureTime) {
+            OutlinedButton(
+                onClick = { model.sortFrames(FrameOrder.CAPTURE_TIME) },
+                Modifier.padding(top = 8.dp),
+                enabled = !model.held,
+            ) {
+                Text(stringResource(R.string.frames_sort_capture_time))
+            }
         }
     }
 }

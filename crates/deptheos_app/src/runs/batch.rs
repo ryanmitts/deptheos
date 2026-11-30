@@ -149,6 +149,16 @@ impl Plan {
         line
     }
 
+    /// `summary`, then the first of [`Self::order_notes`] and how many more.
+    pub fn with_order_note(&self, summary: String, words: &Words) -> String {
+        let Some(note) = self.order_notes.first() else { return summary };
+        let note = note.as_str();
+        match self.order_notes.len() - 1 {
+            0 => say!(words, "plan-note", summary = summary, note = note),
+            more => say!(words, "plan-notes", summary = summary, note = note, more = more),
+        }
+    }
+
     /// The run's header in the Library: "Auto sort · 9 frames skipped".
     pub fn label(&self, words: &Words) -> String {
         label(self.split, self.skipped, words)

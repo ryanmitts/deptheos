@@ -1,0 +1,13 @@
+{
+  "schema": 4,
+  "written_by": "0.2.2",
+  "roots": {
+    "01a22a66789a7537b5cbf9acf43b3ba6": {
+      "place": {
+        "at": "anchored",
+        "anchor": "library",
+        "path": "Photos/Bee"
+      }
+    }
+  }
+}

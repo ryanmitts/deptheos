@@ -194,13 +194,25 @@ impl Framing {
 
     /// The stored pixel under shown point `p`, if `p` is on the picture.
     pub fn stored_pixel(&self, p: (f64, f64)) -> Option<(u32, u32)> {
-        let size = self.size();
+        self.pixel_of(self.drawn(), p)
+    }
+
+    /// The stored pixel seen at point `p` of a picture held from when the
+    /// angle was `held`, its whole canvas: what a pointer is over, even
+    /// when the angle has moved on. `None` off the picture.
+    pub fn stored_pixel_on(&self, held: f64, p: (f64, f64)) -> Option<(u32, u32)> {
+        let canvas = if self.pane.straightened() { self.canvas_at(held) } else { self.held() };
+        self.pixel_of(canvas, p)
+    }
+
+    fn pixel_of(&self, drawn: Drawn, p: (f64, f64)) -> Option<(u32, u32)> {
+        let size = drawn.size();
         let on = (0.0..f64::from(size.width)).contains(&p.0)
             && (0.0..f64::from(size.height)).contains(&p.1);
         if !on {
             return None;
         }
-        let (x, y) = self.to_stored(p);
+        let (x, y) = drawn.to_stored(p);
         let (x, y) = (x.floor(), y.floor());
         let inside = x >= 0.0
             && y >= 0.0
@@ -423,6 +435,10 @@ mod tests {
                 let (at, was) = (f.to_shown(pivot), old.to_shown(pivot));
                 let off = (at.0 + dx - was.0).abs().max((at.1 + dy - was.1).abs());
                 assert!(off < 1e-9, "{reframe:?} from {held}");
+                // A pointer is over what the held picture shows there.
+                let seen = old.to_shown((200.5, 150.5));
+                assert_eq!(f.stored_pixel_on(held, seen), Some((200, 150)), "{reframe:?} {held}");
+                assert_eq!(f.stored_pixel_on(held, (0.5, -0.5)), None);
                 // What a part of the screen shows of the held canvas is, on
                 // this one, what lies over it.
                 let (from, to) = ((120.0, 130.0), (240.0, 230.0));

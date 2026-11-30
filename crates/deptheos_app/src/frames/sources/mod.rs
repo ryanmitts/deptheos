@@ -50,11 +50,14 @@ pub const PREVIOUS_SOURCES_FILE: &str = "sources.previous.json";
 ///
 /// - 1: builds before 0.2.0 (the `library-0.2.0` fixture).
 /// - 2: Recently Deleted, `Deleted/` (ADR-140); 0.2.0 on.
-/// - 3: a render's adjustments, `adjustments.json` (ADR-152).
+/// - 3: a render's adjustments, `adjustments.json` (ADR-152); 0.2.2.
+/// - 4: an angle in a render's reframe (ADR-136), which a build of format
+///   3 would ignore and draw another part of the picture.
 ///
-/// An older format is moved to 3 on open, changing only this number: a
-/// render with no adjustments file is neutral.
-pub(crate) const SOURCES_SCHEMA: u32 = 3;
+/// An older format is moved to 4 on open, changing only this number: a
+/// render with no adjustments file is neutral, and one whose file has no
+/// angle isn't straightened.
+pub(crate) const SOURCES_SCHEMA: u32 = 4;
 
 /// `sources.json`'s `written_by` for this build.
 const THIS_VERSION: &str = env!("CARGO_PKG_VERSION");

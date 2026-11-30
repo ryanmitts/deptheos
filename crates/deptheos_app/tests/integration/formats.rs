@@ -163,22 +163,27 @@ fn write_fixtures() {
     let manifest = history.render_path(&render.id).join("render.json");
     keep(dir.path(), "render", schema(&manifest));
 
-    // A render's adjustments, every field off its default.
-    let dir = tempfile::tempdir().unwrap();
-    let history = History::open(dir.path()).unwrap();
-    let listed = make_frames(dir.path());
-    let render = history
-        .save_render(
-            &listed,
-            &render_stack(dir.path()),
-            &thumb,
-            &StackId::new(),
-            &Made::Stacked { base: None },
-        )
-        .unwrap();
-    history.adjustment_writes(&render.id).send(every_adjustment_set()).save().unwrap();
-    let file = history.render_path(&render.id).join(ADJUSTMENTS_FILE);
-    keep(dir.path(), "adjustments", schema(&file));
+    // A render's adjustments, every field off its default, but for its
+    // angle in the first, which format 3 wrote without one.
+    for (name, value) in
+        [("adjustments", every_adjustment_set()), ("adjustments-angle", straightened())]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(dir.path()).unwrap();
+        let listed = make_frames(dir.path());
+        let render = history
+            .save_render(
+                &listed,
+                &render_stack(dir.path()),
+                &thumb,
+                &StackId::new(),
+                &Made::Stacked { base: None },
+            )
+            .unwrap();
+        history.adjustment_writes(&render.id).send(value).save().unwrap();
+        let file = history.render_path(&render.id).join(ADJUSTMENTS_FILE);
+        keep(dir.path(), name, schema(&file));
+    }
 
     // The list and live settings.
     let dir = tempfile::tempdir().unwrap();
@@ -387,7 +392,7 @@ fn a_library_made_by_0_2_0_opens() {
     let dir = fixture("library-0.2.0");
     assert_eq!(schema(&dir.path().join("sources.json")), 1);
     check_library_fixture(dir.path());
-    assert_eq!(schema(&dir.path().join("sources.json")), 3, "upgraded");
+    assert_eq!(schema(&dir.path().join("sources.json")), 4, "upgraded");
 }
 
 /// Every later 0.x build opens a 0.2.1 Library whole, its render in
@@ -413,7 +418,7 @@ fn a_library_made_by_0_2_1_opens_and_restores_its_deleted_render() {
     let back = renders.iter().find(|r| r.id == item.renders[0]).expect("restored");
     assert_eq!((&back.stack, back.number), (&bees, 3));
     history.load_render(&back.id).expect("its pixels load");
-    assert_eq!(schema(&dir.path().join("sources.json")), 3, "upgraded");
+    assert_eq!(schema(&dir.path().join("sources.json")), 4, "upgraded");
 }
 
 /// Date `library`'s Recently Deleted records now: an open removes one
@@ -514,13 +519,50 @@ fn every_adjustment_set() -> RenderAdjustments {
     }
 }
 
+/// [`every_adjustment_set`] at an angle, as the `adjustments-angle`
+/// fixture holds.
+fn straightened() -> RenderAdjustments {
+    use deptheos_app::Reframe;
+    use deptheos_app::reframe::Rect;
+    let set = every_adjustment_set();
+    let crop = Some(Rect { x: 12, y: 8, width: 16, height: 12 });
+    RenderAdjustments { reframe: Reframe { angle: -6.25, crop, ..set.reframe }, ..set }
+}
+
+/// A Library of format 3 opens and moves to format 4: its adjustments,
+/// saved without an angle, read as they were and aren't rewritten.
 #[test]
-fn v1_adjustments_load() {
+fn a_format_3_library_opens_and_its_adjustments_read_the_same() {
     let dir = fixture("adjustments-v1");
+    let sources = dir.path().join("sources.json");
+    assert_eq!(schema(&sources), 3);
+    let file = only_file(dir.path(), "Renders").join(ADJUSTMENTS_FILE);
+    let before = std::fs::read(&file).unwrap();
+    assert!(!String::from_utf8_lossy(&before).contains("angle"));
     let history = History::open(dir.path()).unwrap();
     let renders = history.list().unwrap();
     assert_eq!(renders.len(), 1, "the render is listed");
     assert_eq!(history.adjustments(&renders[0]), Ok(every_adjustment_set()));
+    assert_eq!(schema(&sources), 4, "upgraded");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "left as it was");
+}
+
+/// An angle saved in a Library is read back, by this open and the next.
+#[test]
+fn a_saved_angle_reads_back() {
+    let dir = fixture("adjustments-angle-v1");
+    assert_eq!(schema(&dir.path().join("sources.json")), 4);
+    let history = History::open(dir.path()).unwrap();
+    let render = history.list().unwrap().remove(0);
+    assert_eq!(history.adjustments(&render), Ok(straightened()));
+    let mut turned = straightened();
+    turned.reframe.angle = 12.34;
+    turned.reframe.crop = None;
+    history.adjustment_writes(&render.id).send(turned.clone()).save().unwrap();
+    assert_eq!(history.adjustments(&render), Ok(turned.clone()));
+    drop(history);
+    let history = History::open(dir.path()).unwrap();
+    assert_eq!(history.adjustments(&history.list().unwrap()[0]), Ok(turned));
 }
 
 #[test]
@@ -777,7 +819,7 @@ fn an_open_says_which_version_last_used_the_library() {
     assert!(read(&sources).get("written_by").is_none(), "written before 0.2.0, with none");
     drop(History::open(dir.path()).unwrap());
     assert_eq!(read(&sources)["written_by"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(read(&sources)["schema"], 3, "moved to the format of adjustments");
+    assert_eq!(read(&sources)["schema"], 4, "moved to this build's format");
     // A new Library has one from its first open.
     let new = tempfile::tempdir().unwrap();
     drop(History::open(new.path()).unwrap());

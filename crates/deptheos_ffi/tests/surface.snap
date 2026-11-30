@@ -556,6 +556,7 @@ method PaneFraming.keeping(placement: PicturePlacement, to: Arc<PaneFraming>, sc
 method PaneFraming.offset_on(angle: f64) -> PicturePoint
 method PaneFraming.size() -> PicturePixel
 method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
+method PaneFraming.stored_pixel_on(angle: f64, p: PicturePoint) -> Option<PicturePixel>
 method PaneFraming.to_shown(p: PicturePoint) -> PicturePoint
 method PaneFraming.to_stored(p: PicturePoint) -> PicturePoint
 method PaneFraming.visible_on(angle: f64, from: PicturePoint, to: PicturePoint) -> Option<PictureRegion>

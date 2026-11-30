@@ -26,6 +26,8 @@ struct Heard {
     changed: Condvar,
     on_screen: Mutex<Option<(deptheos_render::dng_render::Region, u32, Vec<u8>)>>,
     settled: Mutex<Option<crate::engine::present::CpuImage>>,
+    /// The angle the last settled picture was drawn at.
+    settled_angle: Mutex<f64>,
     histogram: Mutex<Option<Histogram>>,
     marks: Mutex<Option<FlatPicture>>,
     /// Run as what is marked is dropped, once.
@@ -62,6 +64,7 @@ impl Observer for Heard {
                 );
                 *crate::lock(&self.histogram) = Some(histogram);
                 *crate::lock(&self.marks) = marks;
+                *crate::lock(&self.settled_angle) = picture.angle();
                 if picture.first_level == 0 {
                     *crate::lock(&self.settled) = Some(picture.levels[0].assemble());
                 }
@@ -486,6 +489,71 @@ fn the_overlays_layer_is_dropped_as_the_stored_picture_changes() {
     // Marked again with the picture drawn again.
     heard.wait_for(at, "settled 96x64");
     assert!(crate::lock(&heard.marks).is_some());
+}
+
+/// Straightened, then away in the middle of another turn: the marked
+/// preview goes, and the full picture left on screen is of the angle
+/// before. It says so, and a pointer placed by that angle is on the pixel
+/// it shows. Back, the picture of the angle now comes, as it is saved.
+#[test]
+fn a_picture_of_the_angle_before_is_placed_by_its_own_angle() {
+    use deptheos_render::reframe::{Flip, Turn};
+    let Some(engine) = crate::test_support::engine() else { return };
+    let turns = [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)];
+    for (flip, turn) in turns {
+        let library = made([65535; 3]);
+        let (session, heard) = start(engine.clone(), &library);
+        session.open(library.key.clone(), library.stack.clone());
+        let at = heard.wait_for(0, "histogram");
+        session.toggle_clipping();
+        let at = heard.wait_for(at, "marks");
+        wait_until(|| crate::lock(&session.inner.core).kept.is_some());
+        let before = Reframe { angle: -8.0, crop: None, flip, turn };
+        session.set_reframe(before);
+        session.set_slider(Slider::Whites, 50.0);
+        session.commit();
+        let at = heard.wait_for(at, "settled");
+        assert_eq!(*crate::lock(&heard.settled_angle), before.angle);
+        let picture = size_of(&library.stack);
+        let spot = Framing::of(picture, before, Pane::Crop).to_shown((70.5, 20.5));
+        // The layer is the straightened picture's, at its angle.
+        let marks = crate::lock(&heard.marks).take().unwrap();
+        assert_eq!(marks.angle, before.angle);
+        let (x, y) = (spot.0 as u32 - marks.covers.x, spot.1 as u32 - marks.covers.y);
+        let i = ((y * marks.width + x) * 4) as usize;
+        let red = crate::engine::present::display_pixel([255, 0, 0]);
+        assert_eq!(marks.pixels[i..i + 4], red, "{flip:?} {turn:?}");
+        wait_until(|| saved(&library).reframe == before);
+
+        let after = Reframe { angle: 21.0, ..before };
+        session.set_reframe(after);
+        let at = heard.wait_for(at, "preview");
+        session.away();
+        let dropped = heard.wait_for(at, "drop marked");
+        let away = heard.wait_for(at, "status Away");
+        assert!(dropped < away, "{:?}", crate::lock(&heard.log));
+        assert!(!crate::lock(&heard.log)[at..].iter().any(|l| l.starts_with("settled")));
+        let value = session.status().unwrap().value.reframe;
+        assert_eq!(value, after);
+        let held = *crate::lock(&heard.settled_angle);
+        assert_eq!(held, before.angle, "the picture left on screen");
+        let shown = crate::lock(&heard.settled).take().unwrap();
+        let i = ((spot.1 as u32 * shown.width + spot.0 as u32) * 4) as usize;
+        let rgb = crate::engine::present::rgb_of_display([0, 1, 2, 3].map(|c| shown.pixels[i + c]));
+        assert_eq!(rgb, [255; 3], "the spot is there");
+        let framing = Framing::of(picture, value, Pane::Crop);
+        assert_eq!(framing.stored_pixel_on(held, spot), Some((70, 20)), "{flip:?} {turn:?}");
+        assert_ne!(framing.stored_pixel(spot), Some((70, 20)), "not by the angle now");
+
+        session.back();
+        heard.wait_for(away, "settled");
+        assert_eq!(*crate::lock(&heard.settled_angle), after.angle);
+        // The turn goes on until it is committed, as one step.
+        assert_eq!(saved(&library).reframe, before);
+        session.commit();
+        wait_until(|| saved(&library).reframe == after);
+        assert_eq!(session.status().map(|s| (s.undo, s.redo)), Some((2, 0)));
+    }
 }
 
 /// Committed at once on a clip-only preview, the view on screen fails: the

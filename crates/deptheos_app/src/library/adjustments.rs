@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use deptheos_render::reframe::{Flip, Rect, Size, Turn};
+use deptheos_render::reframe::{Flip, MAX_ANGLE, Rect, Size, Turn};
 use deptheos_render::{
     Adjustments, ProcessVersion, Reframe, Sharpening, Vignette, WhiteBalance, slider,
 };
@@ -38,8 +38,9 @@ impl RenderAdjustments {
 /// Why a render's adjustments couldn't be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Unread {
-    /// Not this format, an unknown process version, or a crop outside the
-    /// picture. Kept until the next write sets it aside.
+    /// Not this format, an unknown process version, an angle out of range,
+    /// or a crop outside the picture at its angle. Kept until the next
+    /// write.
     #[error("it is damaged")]
     Damaged,
     /// Reading failed for a reason unrelated to the file (access, device).
@@ -68,19 +69,22 @@ pub fn read(dir: &Path, picture: Size) -> Result<RenderAdjustments, Unread> {
 fn parse(path: &Path, bytes: &[u8], picture: Size) -> Result<RenderAdjustments, String> {
     let file: AdjustmentsFile = parse_versioned(path, bytes).map_err(|e| e.to_string())?;
     let value = file.value().ok_or_else(|| "unknown process version".to_string())?;
-    value.reframe.window(picture).map_err(|o| format!("crop {:?} outside the picture", o.crop))?;
+    value.reframe.window(picture).map_err(|o| {
+        format!("crop {:?} at {}° outside the picture, or no such angle", o.crop, o.angle)
+    })?;
     Ok(value)
 }
 
 /// Write `value` as the adjustments of the render in `dir`, setting a
 /// file not of this format aside first. Values that aren't finite numbers are
-/// written as their sliders' defaults. The file holds no angle, and a crop
-/// read without its angle is another part of the picture, so a reframe
-/// with one is refused.
+/// written as their sliders' defaults. An angle out of range, or not a
+/// number, is refused: without it the crop is another part of the picture.
 pub(crate) fn write(dir: &Path, value: &RenderAdjustments) -> Result<(), StoreError> {
     let path = dir.join(ADJUSTMENTS_FILE);
-    if value.reframe.angle != 0.0 {
-        let refused = std::io::Error::new(std::io::ErrorKind::InvalidInput, "an angle isn't kept");
+    // False for NaN too.
+    let in_range = value.reframe.angle.abs() <= MAX_ANGLE;
+    if !in_range {
+        let refused = std::io::Error::new(std::io::ErrorKind::InvalidInput, "no such angle");
         return Err(crate::fsutil::io_error(&path)(refused));
     }
     if let Ok(Some(bytes)) = read_if_present(&path)
@@ -202,7 +206,12 @@ struct VignetteFile {
 
 #[derive(Serialize, Deserialize)]
 struct ReframeFile {
-    /// In stored pixels; none keeps the whole picture.
+    /// Degrees clockwise, before the crop. Format 3 has none, which is 0.
+    #[serde(default)]
+    angle: f64,
+    /// In pixels of the canvas the angle turns the stored picture on; none
+    /// keeps the whole picture, or at an angle the largest crop of its
+    /// shape that fits.
     crop: Option<CropFile>,
     flip: FlipFile,
     turn: TurnFile,
@@ -248,8 +257,7 @@ impl AdjustmentsFile {
                 tint: at(slider::TINT_RELATIVE, tint),
             },
         };
-        // `write` refuses an angle.
-        let Reframe { angle: _, crop, flip, turn } = value.reframe;
+        let Reframe { angle, crop, flip, turn } = value.reframe;
         Self {
             schema: ADJUSTMENTS_SCHEMA,
             process: a.process.number(),
@@ -275,6 +283,7 @@ impl AdjustmentsFile {
                 midpoint: at(slider::VIGNETTE_MIDPOINT, a.vignette.midpoint),
             },
             reframe: ReframeFile {
+                angle,
                 crop: crop.map(|Rect { x, y, width, height }| CropFile { x, y, width, height }),
                 flip: match flip {
                     Flip::None => FlipFile::None,
@@ -318,9 +327,9 @@ impl AdjustmentsFile {
             saturation: self.saturation,
             vignette: Vignette { amount: self.vignette.amount, midpoint: self.vignette.midpoint },
         };
-        let ReframeFile { crop, flip, turn } = self.reframe;
+        let ReframeFile { angle, crop, flip, turn } = self.reframe;
         let reframe = Reframe {
-            angle: 0.0,
+            angle,
             crop: crop.map(|CropFile { x, y, width, height }| Rect { x, y, width, height }),
             flip: match flip {
                 FlipFile::None => Flip::None,
@@ -363,8 +372,8 @@ mod tests {
                 vignette: Vignette { amount: -25.0, midpoint: 40.0 },
             },
             reframe: Reframe {
-                angle: 0.0,
-                crop: Some(Rect { x: 4, y: 2, width: 40, height: 30 }),
+                angle: -3.25,
+                crop: Some(Rect { x: 8, y: 8, width: 40, height: 30 }),
                 flip: Flip::Horizontal,
                 turn: Turn::Quarter,
             },
@@ -378,13 +387,27 @@ mod tests {
     }
 
     #[test]
-    fn an_angle_is_refused_and_the_file_kept() {
+    fn an_angle_out_of_range_is_refused_and_the_file_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &every_slider_set()).unwrap();
+        for angle in [45.01, -90.0, f64::NAN, f64::INFINITY] {
+            let mut value = every_slider_set();
+            value.reframe = Reframe { angle, ..Reframe::NONE };
+            assert!(write(dir.path(), &value).is_err(), "{angle}");
+            assert_eq!(read(dir.path(), PICTURE), Ok(every_slider_set()), "{angle}");
+        }
+    }
+
+    /// A format 3 file has no angle: the picture isn't straightened.
+    #[test]
+    fn a_file_without_an_angle_reads_as_zero() {
         let dir = tempfile::tempdir().unwrap();
         let mut value = every_slider_set();
-        write(dir.path(), &value).unwrap();
-        value.reframe = Reframe { angle: 5.0, ..Reframe::NONE };
-        assert!(write(dir.path(), &value).is_err());
-        assert_eq!(read(dir.path(), PICTURE), Ok(every_slider_set()));
+        value.reframe.angle = 0.0;
+        let mut json = serde_json::to_value(AdjustmentsFile::of(&value)).unwrap();
+        json["reframe"].as_object_mut().unwrap().remove("angle").expect("written");
+        std::fs::write(dir.path().join(ADJUSTMENTS_FILE), json.to_string()).unwrap();
+        assert_eq!(read(dir.path(), PICTURE), Ok(value));
     }
 
     #[test]
@@ -454,6 +477,16 @@ mod tests {
             ("no process", edited(&|j| drop(j.as_object_mut().unwrap().remove("process")))),
             ("no slider", edited(&|j| drop(j.as_object_mut().unwrap().remove("texture")))),
             ("a crop outside", edited(&|j| j["reframe"]["crop"]["width"] = 61.into())),
+            (
+                "a crop outside at its angle",
+                edited(&|j| {
+                    // Inside the canvas, its corners off the turned picture.
+                    j["reframe"]["angle"] = 30.0.into();
+                }),
+            ),
+            ("an angle out of range", edited(&|j| j["reframe"]["angle"] = 45.5.into())),
+            ("no number for an angle", edited(&|j| j["reframe"]["angle"] = "NaN".into())),
+            ("a null angle", edited(&|j| j["reframe"]["angle"] = serde_json::Value::Null)),
             ("not JSON", serde_json::Value::String("{".into())),
         ];
         for (what, json) in cases {
@@ -466,8 +499,10 @@ mod tests {
                 .flatten()
                 .filter(|e| e.file_name().to_string_lossy().contains("unreadable"))
                 .count();
-            // A crop outside the picture is this format: the write replaces it.
-            let kept = usize::from(what != "a crop outside");
+            // A crop or an angle that doesn't fit is this format: the write
+            // replaces it.
+            let this = ["a crop outside", "a crop outside at its angle", "an angle out of range"];
+            let kept = usize::from(!this.contains(&what));
             assert_eq!(aside, kept, "{what}: set aside");
         }
         // The good file reads.

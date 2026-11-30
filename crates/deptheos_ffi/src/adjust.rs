@@ -911,6 +911,13 @@ impl PaneFraming {
         Some(PicturePixel { x, y })
     }
 
+    /// The stored pixel seen at point `p` of a picture held from when the
+    /// angle was `angle`, its whole canvas, if it is on the picture.
+    pub fn stored_pixel_on(&self, angle: f64, p: PicturePoint) -> Option<PicturePixel> {
+        let (x, y) = self.framing.stored_pixel_on(angle, (p.x, p.y))?;
+        Some(PicturePixel { x, y })
+    }
+
     /// The marked crop's four corners, in shown pixels and in order around
     /// it; `None` where it isn't marked.
     pub fn crop_mark(&self) -> Option<Vec<PicturePoint>> {

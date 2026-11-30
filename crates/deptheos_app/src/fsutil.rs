@@ -393,7 +393,7 @@ mod tests {
     fn a_file_schema_changes_only_with_the_library_format() {
         use crate::library::{adjustments, history, render_file, stacks};
         let pinned = [
-            ("SOURCES_SCHEMA", 3),
+            ("SOURCES_SCHEMA", 4),
             ("RENDER_SCHEMA", 1),
             ("ADJUSTMENTS_SCHEMA", 1),
             ("LIST_SCHEMA", 1),

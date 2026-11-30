@@ -531,8 +531,11 @@ private fun SliderRow(
                 info.label,
                 text,
                 onSet = {
-                    typing = false
-                    adjust.type(it, info.slider, render)
+                    // Once, and not after Cancel: both can come before the dialog goes.
+                    if (typing) {
+                        typing = false
+                        adjust.type(it, info.slider, render)
+                    }
                 },
                 onCancel = { typing = false },
             )

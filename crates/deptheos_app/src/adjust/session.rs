@@ -76,6 +76,10 @@ pub enum Update {
     /// preview takes them off too. Their pixels go back with
     /// [`AdjustSession::give_back`].
     Marks(Option<FlatPicture>),
+    /// The preview or marks on screen show clipping that no longer counts,
+    /// as when Adjust is no longer ready: they go, a preview too, and the
+    /// settled picture shows as it is, even one of an older value.
+    DropMarked,
     /// The histogram of render `key` as opened, its full picture already
     /// on screen; clipping counted on the small draw.
     Histogram { key: RenderId, histogram: Histogram },
@@ -93,6 +97,7 @@ pub enum Update {
 /// A drawing waiting for the machine's [`Action::Show`].
 enum Drawn {
     Preview { picture: FlatPicture, histogram: Histogram },
+    OnScreen { picture: FlatPicture, histogram: Histogram },
     Settled { key: RenderId, picture: PresentedImage, histogram: Histogram, laid: Option<Laid> },
     Histogram { key: RenderId, histogram: Histogram },
     Marks(Laid),
@@ -619,6 +624,10 @@ impl Inner {
                 core.let_go_of_marks();
                 updates.push(Update::Marks(None));
             }
+            Action::DropMarked => {
+                core.let_go_of_marks();
+                updates.push(Update::DropMarked);
+            }
             Action::CountHistogram { id, value } => {
                 let Some(open) = core.current.clone() else { return };
                 self.count(id, open, value);
@@ -626,6 +635,9 @@ impl Inner {
             Action::Show(id) => match core.drawn.remove(&id) {
                 Some(Drawn::Preview { picture, histogram }) => {
                     updates.push(Update::Preview { picture, histogram })
+                }
+                Some(Drawn::OnScreen { picture, histogram }) => {
+                    updates.push(Update::OnScreen { picture, histogram })
                 }
                 Some(Drawn::Settled { key, picture, histogram, laid }) => {
                     let marks = laid.and_then(|laid| self.keep(core, laid));
@@ -836,7 +848,9 @@ impl Inner {
     /// Let go of drawing `id` if it wasn't shown: it is stale.
     fn discard(&self, core: &mut Core, id: RequestId) {
         match core.drawn.remove(&id) {
-            Some(Drawn::Preview { picture, .. }) => self.slot.give_back(picture),
+            Some(Drawn::Preview { picture, .. } | Drawn::OnScreen { picture, .. }) => {
+                self.slot.give_back(picture)
+            }
             Some(Drawn::Settled { laid: Some(laid), .. } | Drawn::Marks(laid)) => {
                 self.slot.give_back(laid.layer)
             }
@@ -1116,24 +1130,31 @@ impl Inner {
         }
         let clips = if marks { ClipView::Overlay } else { ClipView::Off };
         let drawn = self.drawing_shown(open, value, shown, Draft::Settled, clips);
-        let (picture, histogram) = match drawn {
-            Ok(drawn) => drawn,
-            Err(e) => {
-                tracing::warn!("adjust: {}'s view on screen not drawn: {e}", open.key.as_str());
-                return;
-            }
-        };
-        // Queued under the lock, so no newer update or close goes before it.
-        let core = crate::lock(&self.core);
-        if core.machine.is_settling(id) {
-            crate::lock(&self.outbox).queue.push_back(Update::OnScreen { picture, histogram });
-            drop(core);
-            self.deliver();
-        } else {
-            drop(core);
-            tracing::debug!("adjust: a stale view on screen dropped");
-            self.slot.give_back(picture);
+        self.drawn_on_screen(id, drawn);
+    }
+
+    /// The view on screen of full picture `id`, drawn or failed, to the
+    /// machine.
+    fn drawn_on_screen(&self, id: RequestId, drawn: crate::Result<(FlatPicture, Histogram)>) {
+        let mut updates = Vec::new();
+        {
+            let mut core = crate::lock(&self.core);
+            let event = match drawn {
+                Ok((picture, histogram)) => {
+                    core.drawn.insert(id, Drawn::OnScreen { picture, histogram });
+                    Event::OnScreenDrawn(id)
+                }
+                Err(e) => {
+                    tracing::warn!("adjust: a view on screen not drawn: {e}");
+                    Event::OnScreenFailed(id)
+                }
+            };
+            self.feed(&mut core, event, &mut updates);
+            self.discard(&mut core, id);
+            crate::lock(&self.outbox).queue.extend(updates);
         }
+        self.changed.notify_all();
+        self.deliver();
     }
 
     /// Full picture `id` of `value` of `open`, its clipping counted over

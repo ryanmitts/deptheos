@@ -28,6 +28,8 @@ struct Heard {
     settled: Mutex<Option<crate::engine::present::CpuImage>>,
     histogram: Mutex<Option<Histogram>>,
     marks: Mutex<Option<FlatPicture>>,
+    /// Run as what is marked is dropped, once.
+    on_drop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Observer for Heard {
@@ -64,6 +66,13 @@ impl Observer for Heard {
                     *crate::lock(&self.settled) = Some(picture.levels[0].assemble());
                 }
                 line
+            }
+            Update::DropMarked => {
+                let on_drop = crate::lock(&self.on_drop).take();
+                if let Some(on_drop) = on_drop {
+                    on_drop();
+                }
+                "drop marked".into()
             }
             Update::Histogram { histogram, .. } => format!("histogram {}", histogram.pixels),
             Update::Closed { redraw, .. } => format!("closed {redraw}"),
@@ -409,4 +418,96 @@ fn the_overlay_is_only_a_layer_over_the_settled_picture() {
     assert!(off.1 == on.1, "the histogram and its clipping");
     assert!(off.2 == on.2 && off.3 == on.3, "what is saved, and what an export draws with");
     assert!(off.4 == on.4, "the thumbnail");
+}
+
+/// A session on a clipped spot at 200%, a preview on screen showing only
+/// its highlights; with it, the count heard.
+fn only_previewed(engine: &Arc<Engine>, library: &Library) -> (AdjustSession, Arc<Heard>, usize) {
+    let (session, heard) = start(engine.clone(), library);
+    session.open(library.key.clone(), library.stack.clone());
+    let at = heard.wait_for(0, "histogram");
+    let visible = Region { x: 40, y: 8, width: 48, height: 32 };
+    session.view(Shown { zoom: 2.0, visible });
+    session.set_slider(Slider::Whites, 20.0);
+    let at = heard.wait_for(at, "preview");
+    session.clip_only(Some(End::Highlights));
+    let at = heard.wait_for(at, "preview");
+    (session, heard, at)
+}
+
+/// A clip-only preview goes before the app hears Adjust isn't ready: away,
+/// short of memory, its stored picture changed, left, or its next draw
+/// failed.
+#[test]
+fn a_clip_only_preview_is_dropped_once_adjust_isnt_ready() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    type End = fn(&AdjustSession);
+    let fail: End = |session| {
+        crate::lock(&session.inner.copies).held = None;
+        session.set_slider(Slider::Whites, 40.0);
+    };
+    let ends: [(&str, End); 5] = [
+        ("status Away", |session| session.away()),
+        ("status Away", |session| session.shed(crate::engine::memory::Shed::Critical)),
+        ("status Opening", |session| session.stored_changed()),
+        ("closed", |session| session.leave()),
+        ("status Failed", fail),
+    ];
+    for (i, (then, end)) in ends.into_iter().enumerate() {
+        let library = made([65535; 3]);
+        let (session, heard, at) = only_previewed(&engine, &library);
+        end(&session);
+        let dropped = heard.wait_for(at, "drop marked");
+        let ended = heard.wait_for(at, then);
+        assert!(dropped < ended, "case {i}: {:?}", crate::lock(&heard.log));
+    }
+}
+
+/// The overlay's layer over the settled picture goes as the stored picture
+/// changes, its marks let go of, so a moved view lays none of them.
+#[test]
+fn the_overlays_layer_is_dropped_as_the_stored_picture_changes() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([65535; 3]);
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    let at = heard.wait_for(0, "histogram");
+    session.toggle_clipping();
+    let at = heard.wait_for(at, "marks 96x64");
+    wait_until(|| crate::lock(&session.inner.core).kept.is_some());
+    // The copies can't be made again until let go.
+    let gpu = crate::lock(&session.inner.copies);
+    session.stored_changed();
+    let at = heard.wait_for(at, "drop marked");
+    let visible = Region { x: 40, y: 8, width: 48, height: 32 };
+    session.view(Shown { zoom: 2.0, visible });
+    assert!(crate::lock(&session.inner.core).kept.is_none());
+    drop(gpu);
+    // Marked again with the picture drawn again.
+    heard.wait_for(at, "settled 96x64");
+    assert!(crate::lock(&heard.marks).is_some());
+}
+
+/// Committed at once on a clip-only preview, the view on screen fails: the
+/// preview goes without waiting for the full picture, which still comes.
+#[test]
+fn a_view_on_screen_that_fails_drops_the_clip_only_preview() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([65535; 3]);
+    let (session, heard, at) = only_previewed(&engine, &library);
+    let mut gpu = crate::lock(&session.inner.copies);
+    session.commit();
+    wait_until(|| saved(&library).adjustments.whites == 20.0);
+    // Put back as the drop is heard, on the thread that then draws the
+    // full picture.
+    let held = gpu.held.take();
+    assert!(held.is_some());
+    let inner = session.inner.clone();
+    *crate::lock(&heard.on_drop) = Some(Box::new(move || crate::lock(&inner.copies).held = held));
+    drop(gpu);
+    let dropped = heard.wait_for(at, "drop marked");
+    heard.wait_for(dropped, "settled 96x64");
+    let log = crate::lock(&heard.log);
+    assert!(!log[at..].iter().any(|l| l.starts_with("on screen")), "{log:?}");
+    assert!(!log[at..].iter().any(|l| l.starts_with("status Failed")), "{log:?}");
 }

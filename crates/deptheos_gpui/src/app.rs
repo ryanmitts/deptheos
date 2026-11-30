@@ -376,7 +376,7 @@ impl AppView {
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if !window.is_window_active() {
                     this.viewer.update(cx, |v, cx| v.release_keys(cx));
-                    this.adjust.update(cx, |a, _| a.end_drag());
+                    this.adjust.update(cx, |a, cx| a.lose_focus(window, cx));
                 }
             }),
             // Remembered for the next launch.

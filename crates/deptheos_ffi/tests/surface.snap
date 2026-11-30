@@ -1089,6 +1089,7 @@ record WorkingInfo.settings: Option<StackSettings>
 record WorkingInfo.stack: String
 trait method AdjustObserver.closed(render_id: String, redraw: bool)
 trait method AdjustObserver.counted(render_id: String, histogram: AdjustHistogram)
+trait method AdjustObserver.drop_marked()
 trait method AdjustObserver.marked(marks: Option<Arc<AdjustPreview>>)
 trait method AdjustObserver.notice(message: String)
 trait method AdjustObserver.on_screen(preview: Arc<AdjustPreview>, histogram: AdjustHistogram)

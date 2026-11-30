@@ -435,6 +435,10 @@ pub trait AdjustObserver: Send + Sync {
     /// those before; `None` takes them off, as a preview does. Never shown
     /// over Before, nor kept past Adjust.
     fn marked(&self, marks: Option<Arc<AdjustPreview>>);
+    /// The preview or marks on screen show clipping that no longer counts,
+    /// as when Adjust is no longer ready: they go, a preview too, and the
+    /// settled picture shows ([`crate::ViewEvent::Settled`]).
+    fn drop_marked(&self);
     /// The histogram of `render_id` as opened, its whole picture already
     /// on screen; clipping counted on the small draw.
     fn counted(&self, render_id: String, histogram: AdjustHistogram);
@@ -482,6 +486,7 @@ impl deptheos_app::adjust::Observer for Forward {
                 let marks = session.zip(marks).map(|(s, marks)| AdjustPreview::of(&s, marks));
                 self.observer.marked(marks);
             }
+            Update::DropMarked => self.observer.drop_marked(),
             Update::Histogram { key, histogram } => {
                 self.observer.counted(key.as_str().to_string(), (&histogram).into())
             }

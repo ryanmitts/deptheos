@@ -433,7 +433,7 @@ fn option_in_a_drag_shows_only_what_clips(cx: &mut TestAppContext) {
     let at = track(cx, "adjust-exposure", 0.7);
     press(cx, at, alt);
     assert_eq!(clips(cx), highlights);
-    act(cx, window, &app, |app, _, cx| app.adjust.update(cx, |a, _| a.end_drag()));
+    lose_focus(cx, window);
     assert_eq!(clips(cx), ClipView::Off);
     let store = crate::test_support::library(cx, &app);
     wait_until(cx, "the drag's write", |_| {
@@ -531,7 +531,7 @@ fn a_number_dragged_sideways_is_one_change(cx: &mut TestAppContext) {
         app.read_with(cx, |app, cx| app.adjust.read(cx).session().status().unwrap().clips)
     };
     assert_eq!(clips(cx), ClipView::Only { end: End::Highlights, then: Resting::Off });
-    act(cx, window, &app, |app, _, cx| app.adjust.update(cx, |a, _| a.end_drag()));
+    lose_focus(cx, window);
     assert_eq!(clips(cx), ClipView::Off);
     wait_until(cx, "its write", |_| saved(|a| a.whites) == 10.0);
     assert_eq!(steps(cx, &app), [2, 0]);
@@ -546,6 +546,139 @@ fn a_number_dragged_sideways_is_one_change(cx: &mut TestAppContext) {
     set_to(cx, Slider::Blacks, -10.0);
     act(cx, window, &app, |app, _, cx| app.leave_adjust(cx));
     wait_until(cx, "its write", |_| saved(|a| a.blacks) == -10.0);
+}
+
+/// The window active, then another app's.
+fn lose_focus(cx: &mut TestAppContext, window: gpui::AnyWindowHandle) {
+    cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+    cx.run_until_parked();
+    VisualTestContext::from_window(window, cx).deactivate_window();
+}
+
+/// A track's drag, or a press on its thumb that hasn't moved yet, whose
+/// release is lost with the focus moves nothing after it, its button up or
+/// down; the next press and drag do.
+#[gpui::test]
+fn a_track_moves_nothing_once_the_focus_is_lost(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let Some((Fixture { dir: _dir, window, app, .. }, render)) = adjusting(cx) else { return };
+    let none = Modifiers::none();
+    let track = |cx: &mut TestAppContext, f: f32| {
+        let row = drawn(cx, window).debug_bounds("adjust-contrast").expect("its row");
+        point(row.left() + row.size.width * f, row.bottom() - px(6.0))
+    };
+    let press = |cx: &mut TestAppContext, at| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_down(at, MouseButton::Left, none)
+    };
+    let move_to = |cx: &mut TestAppContext, f: f32, button: Option<MouseButton>| {
+        let at = track(cx, f);
+        VisualTestContext::from_window(window, cx).simulate_mouse_move(at, button, none);
+        at
+    };
+    let release = |cx: &mut TestAppContext, at| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_up(at, MouseButton::Left, none)
+    };
+    let held = Some(MouseButton::Left);
+    let now = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        app.read_with(cx, |app, cx| {
+            let adjust = app.adjust.read(cx);
+            assert_eq!(adjust.dragging(), None);
+            let status = adjust.session().status().unwrap();
+            (status.value.adjustments.contrast, status.undo)
+        })
+    };
+    let store = crate::test_support::library(cx, &app);
+    let saved = || store.adjustments_to_export(&render).unwrap().adjustments.contrast;
+
+    // A drag.
+    let at = track(cx, 0.6);
+    press(cx, at);
+    move_to(cx, 0.7, held);
+    move_to(cx, 0.8, held);
+    let dragging = app.read_with(cx, |app, cx| app.adjust.read(cx).dragging());
+    assert_eq!(dragging, Some(Slider::Contrast));
+    lose_focus(cx, window);
+    let (value, undo) = now(cx);
+    assert!(value > 0.0 && undo == 1, "{value}, {undo}");
+    wait_until(cx, "its write", |_| saved() == value);
+    for button in [held, None] {
+        move_to(cx, 0.2, button);
+        move_to(cx, 0.3, button);
+        assert_eq!(now(cx), (value, 1), "{button:?}");
+    }
+
+    // The next press and drag, as one change.
+    let at = track(cx, 0.6);
+    press(cx, at);
+    move_to(cx, 0.3, held);
+    let at = move_to(cx, 0.2, held);
+    release(cx, at);
+    let (value, undo) = now(cx);
+    assert!(value < 0.0 && undo == 2, "{value}, {undo}");
+    wait_until(cx, "its write", |_| saved() == value);
+
+    // A press on the thumb, which sends nothing until it moves. The drag
+    // before put it under the pointer.
+    wait_until(cx, "its value", |cx| self::value(cx, &app, Slider::Contrast) == Some(value));
+    let at = track(cx, 0.2);
+    press(cx, at);
+    assert_eq!(now(cx), (value, 2), "on the thumb");
+    lose_focus(cx, window);
+    for button in [held, None] {
+        move_to(cx, 0.7, button);
+        move_to(cx, 0.8, button);
+        assert_eq!(now(cx), (value, 2), "{button:?}");
+    }
+    let at = track(cx, 0.2);
+    press(cx, at);
+    move_to(cx, 0.5, held);
+    let at = move_to(cx, 0.8, held);
+    release(cx, at);
+    let (value, undo) = now(cx);
+    assert!(value > 0.0 && undo == 3, "{value}, {undo}");
+}
+
+/// A clip-only preview goes as Adjust is no longer ready, and the settled
+/// tiles show, not drawn again; so do the overlay's marks.
+#[gpui::test]
+fn nothing_marked_stays_once_adjust_isnt_ready(cx: &mut TestAppContext) {
+    use deptheos_app::adjust::End;
+    use deptheos_app::adjust::machine::Phase;
+    use deptheos_app::view::Picture;
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let viewer = app.read_with(cx, |app, _| app.viewer.clone());
+    let flat = |cx: &mut TestAppContext| viewer.read_with(cx, |v, _| v.flat().is_some());
+    let tiles = |cx: &mut TestAppContext| viewer.read_with(cx, |v, _| v.primary_identity());
+    let phase = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).status().map(|s| s.phase.clone()))
+    };
+    let settled = tiles(cx);
+    let away = |cx: &mut TestAppContext| {
+        act(cx, window, &app, |app, _, cx| app.adjust.read(cx).session().away());
+        wait_until(cx, "away", |cx| phase(cx) == Some(Phase::Away));
+        assert!(!flat(cx), "dropped before the app hears it is away");
+        let shows = viewer.read_with(cx, |v, _| v.adjusting().unwrap().picture);
+        assert_eq!((shows, tiles(cx)), (Picture::Settled, settled));
+    };
+
+    // From rest, so the only preview is the view's.
+    act(cx, window, &app, |app, _, cx| {
+        app.adjust.read(cx).session().clip_only(Some(End::Highlights))
+    });
+    wait_until(cx, "a clip-only preview", flat);
+    away(cx);
+
+    // Back, its full picture drawn; then the overlay's marks.
+    act(cx, window, &app, |app, _, cx| app.adjust.read(cx).session().back());
+    wait_until(cx, "the settle", |cx| tiles(cx) != settled && !flat(cx));
+    let settled = tiles(cx);
+    cx.simulate_keystrokes(window, "j");
+    wait_until(cx, "the marks", flat);
+    act(cx, window, &app, |app, _, cx| app.adjust.read(cx).session().away());
+    wait_until(cx, "away", |cx| phase(cx) == Some(Phase::Away));
+    assert!(!flat(cx));
+    assert_eq!(tiles(cx), settled);
 }
 
 /// Copy Adjustments on one render and Paste Adjustments on another, in

@@ -36,6 +36,14 @@ impl Viewer {
         self.atlas.let_go(std::mem::replace(&mut flat.image, image));
     }
 
+    /// The flat picture or marks go, and the settled tiles show.
+    pub fn drop_flat(&mut self, cx: &mut Context<Self>) {
+        self.clear_flat(cx);
+        if self.state.adjusting().is_some() {
+            self.on(ViewEvent::Settled, cx);
+        }
+    }
+
     /// The flat picture goes (Adjust left).
     pub fn clear_flat(&mut self, cx: &mut Context<Self>) {
         if let Some(old) = self.flat.take() {

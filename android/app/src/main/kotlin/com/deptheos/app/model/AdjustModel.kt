@@ -80,7 +80,7 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  *     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
  *     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
  *              none ◀──the clipping overlay off or on──▶ marks
- *              any ──away or a critical shed──▶ none
+ *              any ──the engine drops what is marked, away or a critical shed──▶ none
  *     eyedropping: off ──the eyedropper──▶ on ──a pick, the eyedropper again, Crop──▶ off
  *     notice: none ──the session's notice──▶ shown ──its time up──▶ none
  */
@@ -230,6 +230,7 @@ class AdjustModel(private val app: AppModel) {
                 }
                 whileOpen { it.copy(overlay = marks) }
             }
+            AdjustReport.DropMarked -> dropOverlay()
             is AdjustReport.Settled -> {
                 val asked = open?.number
                 val marks = report.marks?.let { read(it, AdjustOverlay.Shows.MARKS) }
@@ -440,7 +441,15 @@ class AdjustModel(private val app: AppModel) {
     /** To the background: a drag ends and keeps its write; the GPU copies and what is over the photo go until `back`. */
     fun away() {
         session?.away()
+        dropOverlay()
+    }
+
+    /** The overlay let go of; the settled picture shows under it. */
+    private fun dropOverlay() {
+        if (open?.overlay == null) return
+        stateLog.debug { "adjust: overlay shown -> none" }
         whileOpen { it.copy(overlay = null) }
+        app.viewer.on(ViewEvent.Settled)
     }
 
     /** In front again: the copies are made again, and thumbnails the background refused are drawn again. */
@@ -460,7 +469,7 @@ class AdjustModel(private val app: AppModel) {
     /** Memory is short (ADR-153): moderate frees the preview's copies, critical goes away until `back`. */
     fun shed(level: MemoryShed) {
         session?.shed(level)
-        if (level == MemoryShed.CRITICAL) whileOpen { it.copy(overlay = null) }
+        if (level == MemoryShed.CRITICAL) dropOverlay()
     }
 
     /** The render's stored pixels changed (its paint): drawn again. */
@@ -493,6 +502,7 @@ private sealed interface AdjustReport {
         val marks: AdjustPreview?,
     ) : AdjustReport
     class Marked(val marks: AdjustPreview?) : AdjustReport
+    data object DropMarked : AdjustReport
     class Counted(val render: String, val histogram: AdjustHistogram) : AdjustReport
     class Closed(val render: String, val redraw: Boolean) : AdjustReport
     class Rewritten(val render: String) : AdjustReport
@@ -542,6 +552,8 @@ private class AdjustReports : AdjustObserver {
     ) = send(AdjustReport.Settled(renderId, image, picture, histogram, marks))
 
     override fun marked(marks: AdjustPreview?) = send(AdjustReport.Marked(marks))
+
+    override fun dropMarked() = send(AdjustReport.DropMarked)
 
     override fun counted(renderId: String, histogram: AdjustHistogram) = send(AdjustReport.Counted(renderId, histogram))
 

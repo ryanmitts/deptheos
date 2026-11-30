@@ -75,6 +75,9 @@ impl AdjustObserver for Heard {
             None => "marks off".into(),
         });
     }
+    fn drop_marked(&self) {
+        self.push("drop marked".into());
+    }
     fn counted(&self, _: String, h: AdjustHistogram) {
         self.push(format!("counted {}", h.pixels));
     }

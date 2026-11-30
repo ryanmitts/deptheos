@@ -54,7 +54,7 @@ final class AdjustModel {
     ///     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
     ///     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
     ///              none ◀──the clipping overlay off or on──▶ marks
-    ///              any ──away or a critical shed──▶ none
+    ///              any ──the engine drops what is marked, away or a critical shed──▶ none
     struct Open {
         let renderID: String
         let result: StackResult
@@ -153,6 +153,8 @@ final class AdjustModel {
             // A preview over the settled picture stays.
             guard let open = adjusting, open.overlay?.shows != .preview else { return }
             whileOpen { $0.overlay = marks }
+        case .dropMarked:
+            dropOverlay()
         case .counted(let id, let histogram):
             guard adjusting?.renderID == id else { return }
             whileOpen { $0.histogram = histogram }
@@ -335,6 +337,7 @@ final class AdjustModel {
         guard adjusting?.overlay != nil else { return }
         stateLog.debug("adjust: overlay shown -> none")
         whileOpen { $0.overlay = nil }
+        app?.view(.settled)
     }
 
     /// The render's stored pixels changed (its paint): drawn again.
@@ -363,6 +366,7 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
         /// `nil` image: one that can't be drawn.
         case settled(String, CGImage?, Picture, AdjustHistogram, AdjustOverlay?)
         case marked(AdjustOverlay?)
+        case dropMarked
         case counted(String, AdjustHistogram)
         case closed(String, Bool)
         case rewritten(String)
@@ -409,6 +413,8 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
     func marked(marks: AdjustPreview?) {
         continuation.yield(.marked(marks.flatMap { made($0, .marks) }))
     }
+
+    func dropMarked() { continuation.yield(.dropMarked) }
 
     func counted(renderId: String, histogram: AdjustHistogram) {
         continuation.yield(.counted(renderId, histogram))

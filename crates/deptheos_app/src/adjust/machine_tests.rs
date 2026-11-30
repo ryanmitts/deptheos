@@ -783,3 +783,159 @@ fn the_overlay_lasts_across_renders_and_leaving_finds_no_marks() {
     let count = counts(&m.on(Event::ReducedReady(upload)))[0];
     assert_eq!(marking(&m.on(Event::Counted(count))).len(), 1);
 }
+
+/// How many times what is marked on screen is dropped.
+fn drops(actions: &[Action]) -> usize {
+    actions.iter().filter(|a| **a == Action::DropMarked).count()
+}
+
+/// [`idle`], the preview of a change on screen, the overlay on if
+/// `overlay`.
+fn previewed(overlay: bool) -> Machine {
+    let mut m = idle(1, RenderAdjustments::NONE);
+    if overlay {
+        m.on(Event::ToggleClipping);
+    }
+    let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
+    assert_eq!(shown(&m.on(Event::PreviewDrawn(tick))), [tick]);
+    m
+}
+
+/// [`previewed`], the preview showing only what clips.
+fn only_on_screen() -> Machine {
+    let mut m = previewed(false);
+    let tick = previews(&m.on(Event::ClipOnly(Some(End::Highlights))))[0].0;
+    assert_eq!(shown(&m.on(Event::PreviewDrawn(tick))), [tick]);
+    m
+}
+
+#[test]
+fn nothing_marked_stays_on_screen_once_adjust_isnt_ready() {
+    // The view's own marks may show before all of them are found.
+    let marking_now = || {
+        let mut m = idle(1, RenderAdjustments::NONE);
+        m.on(Event::ToggleClipping);
+        m
+    };
+    let at_rest = || {
+        let mut m = idle(1, RenderAdjustments::NONE);
+        let mark = marking(&m.on(Event::ToggleClipping))[0];
+        m.on(Event::Marked(mark));
+        m
+    };
+    let starts: [(&str, &dyn Fn() -> Machine); 4] = [
+        ("only", &only_on_screen),
+        ("marking", &marking_now),
+        ("overlay at rest", &at_rest),
+        ("overlay in a drag", &|| previewed(true)),
+    ];
+    let ends = [
+        (Event::Away, Some(Phase::Away)),
+        (Event::Shed(Shed::Critical), Some(Phase::Away)),
+        (Event::StoredChanged, Some(Phase::Opening)),
+        (Event::Leave, None),
+        (Event::Open { key: key(2), value: at(0.0) }, None),
+    ];
+    for (name, start) in starts {
+        for (end, to) in &ends {
+            let mut m = start();
+            let a = m.on(end.clone());
+            assert_eq!(a.first(), Some(&Action::DropMarked), "{name}, {end:?}: {a:?}");
+            assert_eq!(drops(&a), 1, "{name}, {end:?}");
+            if to.is_some() {
+                assert_eq!(phase(&m), *to, "{name}, {end:?}");
+            }
+            assert_eq!(drops(&m.on(Event::Away)), 0, "{name}, {end:?}: once");
+        }
+    }
+    // Dropped already when the copy made again fails.
+    let mut m = only_on_screen();
+    let upload = uploads(&m.on(Event::StoredChanged))[0];
+    let a = m.on(Event::ReducedFailed { id: upload, why: "out of memory".into() });
+    assert_eq!((drops(&a), phase(&m)), (0, Some(Phase::Failed("out of memory".into()))));
+}
+
+#[test]
+fn what_isnt_marked_stays_on_screen() {
+    assert_eq!(drops(&previewed(false).on(Event::Away)), 0);
+    let mut m = previewed(false);
+    let tick = previews(&m.on(Event::Set(at(2.0))))[0].0;
+    assert_eq!(drops(&m.on(Event::DrawFailed { id: tick, why: "lost".into() })), 0);
+    // Its marks taken off.
+    let mut m = idle(1, RenderAdjustments::NONE);
+    m.on(Event::ToggleClipping);
+    m.on(Event::ToggleClipping);
+    assert_eq!(drops(&m.on(Event::Away)), 0);
+    // The photo back after a clip-only view.
+    let mut m = only_on_screen();
+    let tick = previews(&m.on(Event::ClipOnly(None)))[0].0;
+    m.on(Event::PreviewDrawn(tick));
+    assert_eq!(drops(&m.on(Event::Away)), 0);
+}
+
+#[test]
+fn a_marked_preview_goes_if_the_draw_that_replaces_it_fails() {
+    let failed = |case: &str, mut m: Machine, id| {
+        let a = m.on(Event::DrawFailed { id, why: "device lost".into() });
+        assert_eq!((a.first(), drops(&a)), (Some(&Action::DropMarked), 1), "{case}: {a:?}");
+        assert_eq!(phase(&m), Some(Phase::Failed("device lost".into())), "{case}");
+        let upload = uploads(&m.on(Event::Retry))[0];
+        let a = m.on(Event::ReducedReady(upload));
+        assert_eq!(fulls(&a).len(), 1, "{case}: Try Again draws the picture");
+    };
+    let mut m = only_on_screen();
+    let tick = previews(&m.on(Event::Set(at(2.0))))[0].0;
+    failed("the next in the view", m, tick);
+
+    let mut m = only_on_screen();
+    let tick = previews(&m.on(Event::ClipOnly(None)))[0].0;
+    failed("the photo's preview", m, tick);
+
+    let mut m = only_on_screen();
+    let late = previews(&m.on(Event::Set(at(2.0))))[0].0;
+    m.on(Event::ClipOnly(None));
+    let a = m.on(Event::PreviewDrawn(late));
+    assert!(shown(&a).is_empty(), "of the view that ended: {a:?}");
+    failed("the photo's preview, after a late tick", m, previews(&a)[0].0);
+
+    let mut m = only_on_screen();
+    let full = fulls(&m.on(Event::Commit))[0].0;
+    failed("the full picture", m, full);
+
+    let mut m = previewed(true);
+    let tick = previews(&m.on(Event::ToggleClipping))[0].0;
+    failed("the preview without the overlay", m, tick);
+}
+
+#[test]
+fn the_view_on_screen_replaces_a_clip_only_preview_or_drops_it() {
+    let mut m = only_on_screen();
+    let full = fulls(&m.on(Event::Commit))[0].0;
+    assert_eq!(shown(&m.on(Event::OnScreenDrawn(full))), [full]);
+    assert_eq!(drops(&m.on(Event::Away)), 0, "it has no marks");
+    assert!(shown(&m.on(Event::OnScreenDrawn(full))).is_empty(), "stale");
+
+    // Failed, the preview doesn't wait for the full picture.
+    let mut m = only_on_screen();
+    let full = fulls(&m.on(Event::Commit))[0].0;
+    assert_eq!(drops(&m.on(Event::OnScreenFailed(full))), 1);
+    assert_eq!(phase(&m), Some(Phase::Ready));
+    assert_eq!(shown(&m.on(Event::FullDrawn(full))), [full]);
+    assert!(m.on(Event::OnScreenFailed(full)).is_empty(), "stale");
+
+    // With the overlay still on, its preview stays until the full picture.
+    for event in [Event::OnScreenDrawn, Event::OnScreenFailed] {
+        let mut m = previewed(true);
+        let full = fulls(&m.on(Event::Commit))[0].0;
+        assert_eq!(drops(&m.on(event(full))), 0);
+        assert_eq!(drops(&m.on(Event::Away)), 1);
+    }
+
+    // The first marked picture since Adjust was ready again.
+    let mut m = idle(1, RenderAdjustments::NONE);
+    m.on(Event::ToggleClipping);
+    let upload = uploads(&m.on(Event::StoredChanged))[0];
+    let full = fulls(&m.on(Event::ReducedReady(upload)))[0].0;
+    m.on(Event::OnScreenDrawn(full));
+    assert_eq!(drops(&m.on(Event::Away)), 1);
+}

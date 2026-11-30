@@ -37,6 +37,10 @@
 //!   launch. A change of it draws again what shows it: a preview while one
 //!   is on screen, else the marks over the full picture. A clip-only view
 //!   ends with its change.
+//! - **Nothing marked stays on screen once Adjust isn't ready**: whatever
+//!   ends Ready with clipping shown on the photo sends
+//!   [`Action::DropMarked`] first, so the settled picture shows, even one
+//!   of an older value.
 //! - **Writes outlive the session.** Leaving waits for the render's last
 //!   write; a delete takes [`AdjustClosed`], given only when none of its
 //!   renders is open or has a write pending.
@@ -98,6 +102,10 @@ pub enum Event {
         why: String,
     },
     PreviewDrawn(RequestId),
+    /// The view on screen of full picture `id` drawn, ahead of the whole;
+    /// [`Event::OnScreenFailed`] if not, which waits for the whole.
+    OnScreenDrawn(RequestId),
+    OnScreenFailed(RequestId),
     FullDrawn(RequestId),
     /// The histogram of `id` counted; [`Event::CountFailed`] if not.
     Counted(RequestId),
@@ -152,13 +160,18 @@ pub enum Action {
     },
     /// Take the overlay's marks off the full picture.
     ClearMarks,
+    /// Take the preview or marks on screen off: they show clipping that no
+    /// longer counts. The full picture under them shows, whatever its
+    /// value.
+    DropMarked,
     /// Count `value`'s histogram from the reduced copy, the full picture
     /// on screen already showing it.
     CountHistogram {
         id: RequestId,
         value: RenderAdjustments,
     },
-    /// Show the picture, histogram or marks drawn for `id`: it is current.
+    /// Show the picture, view on screen, histogram or marks drawn for
+    /// `id`: it is current.
     Show(RequestId),
     /// Write render `key`'s adjustments, through the store thread.
     Write {
@@ -354,6 +367,9 @@ enum State {
     Ready {
         open: Box<Open>,
         pace: Pace,
+        /// How clipping shows on what is on screen, or may with marks being
+        /// found; [`ClipView::Off`] when nothing marked is.
+        marked: ClipView,
     },
     /// GPU copies freed; the values are kept and still written.
     Away(Box<Open>),
@@ -552,7 +568,11 @@ impl Machine {
 
     pub fn on(&mut self, event: Event) -> Vec<Action> {
         let mut out = Out::default();
+        let marked = self.marked_on_screen() != ClipView::Off;
         self.handle(event, &mut out);
+        if marked && !matches!(self.state, State::Ready { .. }) {
+            out.0.insert(0, Action::DropMarked);
+        }
         if let Some(status) = self.status()
             && self.reported.as_ref() != Some(&status)
         {
@@ -592,7 +612,7 @@ impl Machine {
             return;
         }
         if from == ClipView::Overlay {
-            out.push(Action::ClearMarks);
+            self.clear_marks(out);
         }
         let State::Ready { pace, .. } = &self.state else { return };
         match pace {
@@ -613,10 +633,39 @@ impl Machine {
             return;
         }
         if self.clips == ClipView::Overlay {
-            out.push(Action::ClearMarks);
+            self.clear_marks(out);
         }
         self.set_clips(to);
         self.redraw(out);
+    }
+
+    /// Take the marks off the full picture; a preview over it stays, as it
+    /// is marked.
+    fn clear_marks(&mut self, out: &mut Out) {
+        out.push(Action::ClearMarks);
+        if let State::Ready { pace: Pace::Idle | Pace::Counting(_) | Pace::Marking(_), .. } =
+            self.state
+        {
+            self.set_marked(ClipView::Off);
+        }
+    }
+
+    /// What is on screen shows clipping as `to` says.
+    fn set_marked(&mut self, to: ClipView) {
+        if let State::Ready { marked, .. } = &mut self.state
+            && *marked != to
+        {
+            tracing::debug!(from = ?*marked, ?to, "adjust: clipping on screen");
+            *marked = to;
+        }
+    }
+
+    /// How clipping shows on what is on screen.
+    fn marked_on_screen(&self) -> ClipView {
+        match &self.state {
+            State::Ready { marked, .. } => *marked,
+            _ => ClipView::Off,
+        }
     }
 
     /// Draw a preview of the value as the clip view is now, once the tick
@@ -647,6 +696,8 @@ impl Machine {
         let id = self.request();
         out.push(Action::DrawMarks { id, value });
         self.set_pace(Pace::Marking(id));
+        // The view's own marks show before the rest are found.
+        self.set_marked(ClipView::Overlay);
     }
 
     fn marked(&mut self, id: RequestId, ok: bool, out: &mut Out) {
@@ -705,7 +756,7 @@ impl Machine {
                     out.push(Action::FreeGpu);
                     self.set_state(State::Away(open));
                 }
-                State::Ready { open, pace } => {
+                State::Ready { open, pace, .. } => {
                     out.push(Action::FreeGpu);
                     self.set_state(State::Away(on_screen(open, pace)));
                 }
@@ -730,7 +781,8 @@ impl Machine {
             },
             Event::ReducedReady(id) => match self.take() {
                 State::Opening { open, upload } if upload == id => {
-                    self.set_state(State::Ready { open, pace: Pace::Idle });
+                    let (pace, marked) = (Pace::Idle, ClipView::Off);
+                    self.set_state(State::Ready { open, pace, marked });
                     if self.state.open().is_some_and(Open::is_settled) {
                         self.count(out);
                     } else {
@@ -753,6 +805,8 @@ impl Machine {
                 }
             },
             Event::PreviewDrawn(id) => self.preview_drawn(id, out),
+            Event::OnScreenDrawn(id) => self.on_screen_drawn(id, true, out),
+            Event::OnScreenFailed(id) => self.on_screen_drawn(id, false, out),
             Event::FullDrawn(id) => self.full_drawn(id, out),
             Event::Counted(id) => self.counted(id, true, out),
             Event::CountFailed(id) => self.counted(id, false, out),
@@ -882,7 +936,7 @@ impl Machine {
     /// Draw the full picture of the value, now or once the tick in flight
     /// lands, unless it is on screen or drawing.
     fn settle(&mut self, out: &mut Out) {
-        let State::Ready { open, pace } = &self.state else { return };
+        let State::Ready { open, pace, .. } = &self.state else { return };
         match pace {
             Pace::Idle | Pace::Counting(_) | Pace::Marking(_) if open.is_settled() => {}
             Pace::Settling { value, .. } if *value == open.value => {}
@@ -939,6 +993,7 @@ impl Machine {
         // follows shows the view there is now.
         if clips.end() == self.clips.end() {
             out.push(Action::Show(id));
+            self.set_marked(clips);
         }
         match next {
             Next::Nothing => self.set_pace(Pace::Scrubbed),
@@ -947,10 +1002,34 @@ impl Machine {
         }
     }
 
+    /// The view on screen of full picture `id` drawn, or not (`ok`): then
+    /// what it was to replace goes if it shows clipping as no longer asked,
+    /// rather than wait for the whole.
+    fn on_screen_drawn(&mut self, id: RequestId, ok: bool, out: &mut Out) {
+        let State::Ready { pace: Pace::Settling { full, marks, .. }, marked, .. } = &self.state
+        else {
+            return self.drop_stale("view on screen");
+        };
+        if *full != id {
+            return self.drop_stale("view on screen");
+        }
+        let drawn_as = if *marks { ClipView::Overlay } else { ClipView::Off };
+        if ok {
+            out.push(Action::Show(id));
+            self.set_marked(drawn_as);
+        } else if *marked != ClipView::Off && *marked != drawn_as {
+            out.push(Action::DropMarked);
+            self.set_marked(ClipView::Off);
+        }
+    }
+
     fn full_drawn(&mut self, id: RequestId, out: &mut Out) {
         match &mut self.state {
-            State::Ready { open, pace: Pace::Settling { full, value, marks } } if *full == id => {
+            State::Ready { open, pace: Pace::Settling { full, value, marks }, marked }
+                if *full == id =>
+            {
                 let marks = *marks;
+                *marked = if marks { ClipView::Overlay } else { ClipView::Off };
                 open.settled = Some(std::mem::take(value));
                 out.push(Action::Show(id));
                 if marks { self.set_pace(Pace::Idle) } else { self.rest(out) }
@@ -977,7 +1056,7 @@ impl Machine {
         }
         tracing::debug!("adjust: a draw failed: {why}");
         match self.take() {
-            State::Ready { open, pace } => {
+            State::Ready { open, pace, .. } => {
                 out.push(Action::FreeGpu);
                 self.set_state(State::Failed { open: on_screen(open, pace), why });
             }
@@ -1011,7 +1090,7 @@ impl Machine {
             return;
         }
         let (open, ready) = match self.take() {
-            State::Ready { open, pace } => (on_screen(open, pace), true),
+            State::Ready { open, pace, .. } => (on_screen(open, pace), true),
             State::Opening { open, .. } | State::Away(open) | State::Failed { open, .. } => {
                 (open, false)
             }

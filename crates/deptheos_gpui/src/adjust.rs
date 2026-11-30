@@ -173,6 +173,9 @@ struct Controls {
 /// Pressed ──let go──▶ Idle (the number is typed)
 /// Track, Scrubbing ──let go, or the window's focus lost──▶ Idle (the change committed)
 /// Pressed ──the focus lost──▶ Idle
+///
+/// With the focus lost the tracks are made again, so none starts a drag
+/// from a press before it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
     Idle,
@@ -332,8 +335,26 @@ impl Adjust {
         }
     }
 
-    /// End a drag whose release went elsewhere: the window lost focus.
-    pub fn end_drag(&mut self) {
+    /// The window lost focus, so a release may never be heard: the drag
+    /// ends. The kit and GPUI still hold a track's press or drag and would
+    /// move it with the next pointer move, so the tracks are made again,
+    /// which neither holds.
+    pub fn lose_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tracked = matches!(self.controls, Some(Controls { drag: Drag::Track(_), .. }));
+        self.end_drag();
+        let Some(panel) = self.panel() else { return };
+        if tracked {
+            cx.stop_active_drag(window);
+        }
+        self.controls = Some(controls(panel, cx));
+        if let Some(status) = self.status.clone() {
+            self.sync_tracks(&status, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// End a drag whose release went elsewhere.
+    fn end_drag(&mut self) {
         self.alt = false;
         let dragged = self.dragging().is_some();
         if let Some(controls) = &mut self.controls {
@@ -725,6 +746,7 @@ impl Adjust {
                 self.turn_before(cx);
                 cx.notify();
             }
+            Update::DropMarked => self.viewer.update(cx, |v, cx| v.drop_flat(cx)),
             Update::Histogram { key, histogram } => {
                 if self.status.as_ref().is_some_and(|s| s.key == key) {
                     self.histogram = Some(histogram);

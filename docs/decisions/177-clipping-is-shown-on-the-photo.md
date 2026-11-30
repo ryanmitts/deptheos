@@ -32,7 +32,17 @@ Neither is a change: nothing is written and there is nothing to undo. A tick dra
 - **The layer is made for the view.** The full-size marks are kept packed, 22.7 MB at 45 megapixels. The part in view is reduced by keeping a mark wherever any pixel under a screen pixel clips, so one clipped pixel still shows at fit. The layer is made on the pool, and one made for an earlier view is dropped. It is turned and flipped as a preview is.
 - **Turned on at rest**, the overlay first shows the marks of the view's own small draw, then the full-size ones.
 
-Before never has marks over it, and each app drops them as Adjust closes, goes away or sheds memory. The engine sends them again once its copies are back.
+Before never has marks over it. The engine sends the marks again once its copies are back.
+
+### Nothing marked stays once Adjust isn't ready
+
+The machine keeps how clipping shows on what is on screen (`marked`) in its ready state: the clips of the last preview, view on screen or full picture shown, and the overlay from when its marks are asked for. The view on screen goes through the machine too, so `marked` follows it.
+
+- **Ready ends.** When anything ends the ready state with something marked on screen, the machine's first action is `DropMarked`. That covers going away, a critical shed, a changed stored picture, a failed draw and leaving. It is one rule after every event, not one at each exit.
+- **The view on screen fails.** A preview marked differently from the full picture being drawn is dropped at once, so a clip-only preview doesn't wait for the full picture. One painted with the overlay, still on, stays.
+- **Every app does the same.** The session lets go of the kept marks and tells the app once, in order with its pictures. The app drops the preview or the layer, and the view goes back to the settled picture. That is the last full picture, without marks, even if it shows an older value. Once Adjust is ready again, the picture of the value now is drawn, unless the one on screen already shows it.
+
+An unmarked preview stays on the desktop. The phones drop any preview as they go away or at a critical shed, to free its memory.
 
 ### Memory
 
@@ -58,9 +68,9 @@ It would need no new layer as the view moves. At 45 megapixels it is 182 MB, and
 
 ## Consequences
 
-- A tick with the overlay on reads the marks back as well as the picture: at 45 megapixels on a desktop GPU, about 2 ms more, or about 4 ms on a Display P3 screen, where the sRGB draw is a second one.
+- A tick with the overlay on finds the marks on the GPU, reads them back as well as the picture, and paints them in. On a Display P3 screen it also draws the picture a second time, in sRGB.
 - At fit, a preview's marks come from its reduced draw, so a lone clipped pixel can appear only once the drag settles. As a render opens, its lights are counted on a small draw, so a mark can show while its light is off.
-- A painted preview stays up if the copies fail to come back, until Try Again works.
+- When a marked preview is dropped in the middle of a change, the photo can show the value from before the change until Adjust is ready again.
 - An app that shows the settled picture's layer must respect its alpha: iOS makes a premultiplied image and Android sets a pooled bitmap's `hasAlpha` (ADR-139).
 
 ## Code

@@ -74,6 +74,9 @@
 #   reframe       a table: crop = [left, top, width, height] in the
 #                 stack's pixels of `set`'s frames (iOS: see ios_set), flip = "horizontal" or "vertical", turn =
 #                 0, 90, 180 or 270 (clockwise, after the flip; ADR-136).
+#                 angle = -45 to 45 degrees (clockwise, before the rest)
+#                 goes with a crop, which is then in the pixels of the
+#                 canvas it makes
 #                 Not with dng, which keeps every pixel and writes the
 #                 reframe as tags the checker doesn't read
 #   Each app's driver sets adjust and reframe in Adjust and space in the

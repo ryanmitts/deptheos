@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use deptheos_adjust::reframe::Rect;
+use deptheos_adjust::reframe::{MAX_ANGLE, Rect, Size, Tilt};
 use deptheos_adjust::{
     Adjustments, Flip, Reframe, Sharpening, Turn, Vignette, WhiteBalance, slider,
 };
@@ -267,12 +267,15 @@ pub enum OutputSpace {
     ProPhoto,
 }
 
-/// A case's reframe: `crop` as left, top, width and height in the
-/// stack's pixels of `set`'s frames (a phone scales it to its own set's,
+/// A case's reframe: the stack turned `angle` degrees clockwise, `crop` as
+/// left, top, width and height in the pixels of the canvas that makes (the
+/// stack's own at 0) of `set`'s frames (a phone scales it to its own set's,
 /// [`CaseReframe::scaled`]), then `flip`, then `turn` clockwise in degrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaseReframe {
+    #[serde(default)]
+    pub angle: f64,
     pub crop: Option<[u32; 4]>,
     pub flip: Option<CaseFlip>,
     #[serde(default)]
@@ -302,13 +305,18 @@ impl CaseReframe {
             Some(CaseFlip::Horizontal) => (Flip::Horizontal, turn),
             Some(CaseFlip::Vertical) => (Flip::Horizontal, Turn::Half.then(turn)),
         };
-        Reframe { angle: 0.0, crop, flip, turn }
+        Reframe { angle: self.angle, crop, flip, turn }
     }
 
     /// The reframe on frames of `to` pixels, its crop given on frames of
-    /// `from`: each axis scaled by its own ratio and rounded, kept inside
-    /// `to`. Flip and turn stay.
+    /// `from`: each axis of the canvas scaled by its own ratio and rounded,
+    /// kept inside `to`'s. Angle, flip and turn stay.
     pub fn scaled(self, from: (u32, u32), to: (u32, u32)) -> CaseReframe {
+        let canvas = |(width, height)| {
+            let canvas = Tilt::of(Size { width, height }, self.angle).canvas();
+            (canvas.width, canvas.height)
+        };
+        let (from, to) = (canvas(from), canvas(to));
         let along = |v: u32, from: u32, to: u32| {
             let from = u64::from(from.max(1));
             ((u64::from(v) * u64::from(to) + from / 2) / from) as u32
@@ -331,6 +339,15 @@ impl CaseReframe {
             && (width == 0 || height == 0)
         {
             return Err("reframe: a crop's width and height are more than 0".into());
+        }
+        if !(-MAX_ANGLE..=MAX_ANGLE).contains(&self.angle) {
+            return Err(format!("reframe: angle {} is outside -45 to 45", self.angle));
+        }
+        if self.angle != 0.0 && self.crop.is_none() {
+            return Err(
+                "reframe: angle goes with a crop, as the largest that fits depends on how the stack was cut"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -706,6 +723,9 @@ mod tests {
             ("reframe = { crop = [0, 0, 0, 10] }", "more than 0"),
             ("reframe = { crop = [0, 0, 10] }", "invalid length"),
             ("reframe = { flip = \"diagonal\" }", "unknown variant"),
+            ("reframe = { angle = 46, crop = [0, 0, 10, 10] }", "angle 46 is outside"),
+            ("reframe = { angle = nan, crop = [0, 0, 10, 10] }", "is outside"),
+            ("reframe = { angle = 5 }", "angle goes with a crop"),
             ("stack_bits = 16\nexports = [\"dng\"]\nreframe = { turn = 90 }", "a DNG keeps every"),
         ];
         for (line, said) in bad {
@@ -730,7 +750,7 @@ mod tests {
              adjust = { exposure = 0.5, kelvin = 4300, tint = 12, vibrance = 20, clarity = 15, \
              sharpening = 40, sharpen_radius = 0.8, vignette = -25, vignette_midpoint = 60 }\n\
              space = \"display-p3\"\n\
-             reframe = { crop = [10, 20, 300, 200], flip = \"vertical\", turn = 90 }\n\
+             reframe = { angle = -3.25, crop = [10, 20, 300, 200], flip = \"vertical\", turn = 90 }\n\
              [[case]]\nname = \"b\"\nset = \"b\"\nstack_bits = 8\n\
              adjust = { temperature = -30 }\n",
         )
@@ -754,7 +774,7 @@ mod tests {
         assert_eq!(
             expect.reframe,
             Reframe {
-                angle: 0.0,
+                angle: -3.25,
                 crop: Some(Rect { x: 10, y: 20, width: 300, height: 200 }),
                 flip: Flip::Horizontal,
                 turn: Turn::ThreeQuarters,
@@ -769,10 +789,12 @@ mod tests {
     }
 
     /// A crop on the full set's frames, scaled to a smaller set's: each axis
-    /// by its own ratio, rounded, kept inside the frames; flip and turn kept.
+    /// by its own ratio, rounded, kept inside the frames, or at an angle
+    /// the canvas; the rest kept.
     #[test]
     fn a_crop_scales_to_the_ios_sets_frames() {
-        let reframe = |crop| CaseReframe { crop, flip: Some(CaseFlip::Horizontal), turn: 90 };
+        let reframe =
+            |crop| CaseReframe { angle: 0.0, crop, flip: Some(CaseFlip::Horizontal), turn: 90 };
         let (full, half) = ((8256, 5504), (4128, 2753));
         let cases = [
             (Some([1200, 800, 5200, 3400]), Some([600, 400, 2600, 1701])),
@@ -786,6 +808,12 @@ mod tests {
         }
         let same = reframe(Some([10, 20, 30, 40]));
         assert_eq!(same.scaled(full, full), same);
+        // Canvases of 1131 and 566 pixels a side; past the half frames'.
+        let tilted = |crop| CaseReframe { angle: 45.0, ..reframe(Some(crop)) };
+        assert_eq!(
+            tilted([500, 600, 100, 200]).scaled((1000, 600), (500, 300)),
+            tilted([250, 300, 50, 100])
+        );
     }
 
     /// On iOS a case is sent and checked with its crop on the ios_set's

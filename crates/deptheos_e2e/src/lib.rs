@@ -181,8 +181,10 @@ pub fn check_stack(
         reframed::size((frames.width, frames.height), (read.width, read.height), &expect.reframe);
     report.check("size", ok, detail);
 
-    // Matched with the frames as the stack holds it: flip and turn undone.
+    // Matched with the frames as the stack holds it: flip, turn and angle
+    // undone.
     let upright = reframed::upright(&read.small, &expect.reframe);
+    let upright = reframed::level(&upright, expect.reframe.angle);
     let at = frames.place(&upright);
     let at_small = (at.0 / frames.k, at.1 / frames.k);
     if expect.adjustments.is_neutral() {

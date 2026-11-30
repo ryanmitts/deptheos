@@ -532,3 +532,57 @@ fn a_crop_sits_at_its_corner() {
     assert!(!at((500, 50), &reframe), "further than the aligner cuts");
     assert!(at((500, 50), &Reframe::NONE), "anywhere, uncropped");
 }
+
+/// A straightened crop is inside the canvas, which is larger than the
+/// frames, and its level part is found where the angle puts it.
+#[test]
+fn a_straightened_crop_sits_where_its_angle_puts_it() {
+    use crate::reframed::{level, placed, size};
+    use deptheos_adjust::reframe::{Rect, Size, Tilt};
+    let stored = Size { width: 1000, height: 800 };
+    for angle in [-20.0, 7.5, 45.0] {
+        let tilt = Tilt::of(stored, angle);
+        let canvas = tilt.canvas();
+        let crop =
+            Rect { x: canvas.width / 2 - 200, y: canvas.height / 2 - 150, width: 400, height: 300 };
+        let reframe = Reframe { angle, crop: Some(crop), ..Reframe::NONE };
+        assert!(size((1000, 800), (400, 300), &reframe).0);
+        let past = Rect { x: canvas.width - 399, ..crop };
+        assert!(
+            !size((1000, 800), (400, 300), &Reframe { crop: Some(past), ..reframe }).0,
+            "{angle}: past the canvas"
+        );
+
+        // A smooth picture, straightened, then leveled, is the stored one.
+        let color = |(x, y): (f64, f64)| [(x / 1000.0) as f32, (y / 800.0) as f32, 0.5];
+        let center = |v: u32, i: usize| f64::from(v) + i as f64 + 0.5;
+        let px = (0..400 * 300)
+            .map(|i| color(tilt.to_stored((center(crop.x, i % 400), center(crop.y, i / 400)))))
+            .collect();
+        let back = level(&Small { w: 400, h: 300, px }, angle);
+        let middle = tilt.to_stored((center(crop.x, 200) - 0.5, center(crop.y, 150) - 0.5));
+        let corner = (middle.0 - back.w as f64 / 2.0, middle.1 - back.h as f64 / 2.0);
+        for (i, px) in back.px.iter().enumerate() {
+            let (x, y) = (i % back.w, i / back.w);
+            // Past the last centers of the export the edge repeats.
+            if x < 2 || y < 2 || x + 2 >= back.w || y + 2 >= back.h {
+                continue;
+            }
+            let want = color((corner.0 + x as f64 + 0.5, corner.1 + y as f64 + 0.5));
+            assert!(
+                px.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+                "{angle} ({x}, {y}): {px:?}, not {want:?}"
+            );
+        }
+
+        let mut frames = frames_in(Space::Untagged);
+        (frames.width, frames.height, frames.k) = (1000, 800, 2);
+        let at = |x: f64, y: f64| {
+            let mut report = Report::new("placed");
+            placed(&mut report, &frames, (x.max(0.0) as usize, y.max(0.0) as usize), &reframe);
+            report.passed()
+        };
+        assert!(at(corner.0, corner.1), "{angle}: of a whole stack");
+        assert!(!at(corner.0 + 600.0, corner.1), "{angle}: further than the aligner cuts");
+    }
+}

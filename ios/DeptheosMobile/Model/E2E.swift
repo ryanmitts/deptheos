@@ -57,12 +57,14 @@ nonisolated enum E2E {
     }()
 
     /// As `e2e.toml` writes them: each slider by its key (unset ones null),
-    /// the crop in the stored picture's pixels, the turn in degrees.
+    /// the crop in the pixels of the angle's canvas, the angle and turn in
+    /// degrees.
     struct Adjusting: Decodable {
         let adjust: [String: Double?]?
         let reframe: CaseReframe?
 
         struct CaseReframe: Decodable {
+            let angle: Double?
             let crop: [UInt32]?
             let flip: String?
             let turn: UInt32?
@@ -84,7 +86,7 @@ nonisolated enum E2E {
                 quarter = (quarter + 2) % 4
             default: break
             }
-            return Reframe(angle: 0, crop: crop, flip: flip, turn: turns[quarter])
+            return Reframe(angle: reframe.angle ?? 0, crop: crop, flip: flip, turn: turns[quarter])
         }
 
         /// Each slider set and committed, then the reframe.

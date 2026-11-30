@@ -76,8 +76,9 @@ object E2E {
     /**
      * Each of the case's sliders set and committed, then its reframe, the
      * first time Adjust is ready: as `e2e.toml` writes them, each slider
-     * by its key, the crop in the stored picture's pixels, the turn in
-     * degrees (`CaseReframe::reframe` in `crates/deptheos_e2e/src/cases.rs`).
+     * by its key, the crop in the pixels of the angle's canvas, the angle
+     * and turn in degrees (`CaseReframe::reframe` in
+     * `crates/deptheos_e2e/src/cases.rs`).
      */
     fun adjust(model: AdjustModel) {
         val case = run?.case ?: return
@@ -111,7 +112,7 @@ object E2E {
                     quarter = (quarter + 2) % 4
                 }
             }
-            model.setReframe(Reframe(0.0, crop, flip, Turn.entries[quarter]))
+            model.setReframe(Reframe(reframe.optDouble("angle", 0.0), crop, flip, Turn.entries[quarter]))
             model.commit()
         }
     }

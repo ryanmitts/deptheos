@@ -444,13 +444,22 @@ impl CropFrame {
     }
 
     /// The largest area of `aspect`'s shape inside `area`, centered on it:
-    /// a shape just chosen.
+    /// a shape just chosen. One with a side under [`MIN_SIDE`] grows past
+    /// `area` to it, as far as the picture has room, and moves onto the
+    /// picture.
     pub fn shaped(&self, area: Area, aspect: Aspect) -> Area {
         let Some(ratio) = aspect.ratio(self.shown()) else { return area };
+        let whole = Area::whole(self.shown());
         let (w, h) = (area.width(), area.height());
         let (w, h) = if w / h > ratio { (h * ratio, h) } else { (w, w / ratio) };
-        let (cx, cy) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
-        Area { left: cx - w / 2.0, top: cy - h / 2.0, right: cx + w / 2.0, bottom: cy + h / 2.0 }
+        let least =
+            (MIN_SIDE.min(whole.width()) / w).max(MIN_SIDE.min(whole.height()) / h).max(1.0);
+        let most = (whole.width() / w).min(whole.height() / h).max(1.0);
+        let scale = least.min(most);
+        let (w, h) = (w * scale, h * scale);
+        let left = ((area.left + area.right - w) / 2.0).min(whole.right - w).max(whole.left);
+        let top = ((area.top + area.bottom - h) / 2.0).min(whole.bottom - h).max(whole.top);
+        Area { left, top, right: left + w, bottom: top + h }
     }
 
     /// The reframe with `area` as its crop, in whole stored pixels; `None`
@@ -639,6 +648,36 @@ mod tests {
                 on_picture_and_not_too_small(&frame, d, &format!("thin {handle:?} {by:?}"));
             }
         }
+    }
+
+    /// An extreme shape chosen in a small crop, at the picture's middle and
+    /// corners, keeps the minimum side and its shape, on the picture.
+    #[test]
+    fn a_shape_chosen_in_a_small_crop_keeps_the_minimum() {
+        for picture in [PICTURE, Size { width: 4, height: 300 }, Size { width: 8256, height: 5504 }]
+        {
+            let frame = CropFrame::of(picture, Reframe::NONE);
+            let (w, h) = (f64::from(picture.width), f64::from(picture.height));
+            let (sw, sh) = (MIN_SIDE.min(w), MIN_SIDE.min(h));
+            for (left, top) in
+                [(0.0, 0.0), (w - sw, h - sh), ((w - sw) / 2.0, (h - sh) / 2.0), (0.0, h - sh)]
+            {
+                let small = Area { left, top, right: left + sw, bottom: top + sh };
+                for text in ["20:1", "1:20", "2.39:1", "1:1"] {
+                    let aspect = Aspect::parse(text).unwrap();
+                    let d = frame.shaped(small, aspect);
+                    let case = format!("{picture:?} {text} in {small:?}");
+                    on_picture_and_not_too_small(&frame, d, &case);
+                    let ratio = aspect.ratio(frame.shown()).unwrap();
+                    assert!((d.width() / d.height() / ratio - 1.0).abs() < 1e-9, "{case}: {d:?}");
+                }
+            }
+        }
+        // One with room for the shape stays inside the crop.
+        let frame = CropFrame::of(PICTURE, Reframe::NONE);
+        let a = Area { left: 100.0, top: 100.0, right: 200.0, bottom: 200.0 };
+        let wide = frame.shaped(a, Aspect::Ratio(4, 1));
+        assert_eq!(wide, Area { left: 100.0, top: 137.5, right: 200.0, bottom: 162.5 });
     }
 
     #[test]

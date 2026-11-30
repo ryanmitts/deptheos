@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
+import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
 import uniffi.deptheos_ffi.CropAspect
 import uniffi.deptheos_ffi.CropFrame
@@ -59,9 +60,10 @@ import uniffi.deptheos_ffi.reframeTurned
 
 /**
  * Adjust's Crop tool, as iOS's `Views/AdjustCropDeck.swift`: the crop's
- * shape, turn, flip and Reset Crop; the crop itself is dragged on the
- * photo. Each change is one undoable step, the engine's
- * (`reframeTurned`, `reframeFlipped`, `CropFrame`).
+ * shape, angle, turn, flip and Reset Crop; the crop itself is dragged on
+ * the photo, and a drag outside it turns the photo too. Each change is one
+ * undoable step, the engine's (`reframeTurned`, `reframeFlipped`,
+ * `CropFrame`).
  */
 @Composable
 internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
@@ -115,6 +117,9 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
                 ToolButton(R.drawable.ic_swap_horiz, R.string.adjust_crop_swap, enabled) { pick(cropAspectTurned(aspect)) }
             }
         }
+        val angle = adjust.open?.panel?.angle
+        val value = adjust.value
+        if (angle != null && value != null) SliderRow(model, AdjustControl.OfAngle(angle), value, enabled)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             ToolButton(R.drawable.ic_rotate_left, R.string.adjust_turn_left, enabled) { turn(right = false) }
             ToolButton(R.drawable.ic_rotate_right, R.string.adjust_turn_right, enabled) { turn(right = true) }

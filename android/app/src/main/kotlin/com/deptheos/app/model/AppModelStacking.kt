@@ -111,7 +111,7 @@ fun AppModel.stack() {
         }
         val alignment = preferences.alignment
         val made = try {
-            request.ask { engine.stack(stacked, order, settings,alignment, AppModel.LIVE_SIDE, it, news) }
+            request.ask { engine.stack(stacked, order, settings, alignment, AppModel.LIVE_SIDE, it, news) }
         } catch (e: EngineException.Canceled) {
             stateLog.debug { "stack: canceled" }
             null

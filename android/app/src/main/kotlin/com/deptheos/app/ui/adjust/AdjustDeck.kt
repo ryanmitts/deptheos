@@ -91,6 +91,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.deptheos.app.R
+import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.ui.HudBackground
 import com.deptheos.app.ui.HudBorder
@@ -99,7 +100,6 @@ import kotlin.math.abs
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustPhase
-import uniffi.deptheos_ffi.AdjustSliderInfo
 import uniffi.deptheos_ffi.AdjustValue
 import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.Group
@@ -107,7 +107,6 @@ import uniffi.deptheos_ffi.Slider
 import uniffi.deptheos_ffi.Tool
 import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
-import uniffi.deptheos_ffi.cropAspectOpening
 
 /**
  * Adjust's controls in a column beside the photo: the tool, Before, status,
@@ -138,7 +137,7 @@ internal fun AdjustDeck(model: AppModel) {
             adjust.open?.histogram?.let { AdjustHistogram(model, it, Modifier.fillMaxWidth().height(80.dp)) }
             for (info in panel.groups) {
                 Text(info.label, style = MaterialTheme.typography.titleSmall)
-                for (each in info.sliders) SliderRow(model, each, value, ready)
+                for (each in info.sliders) SliderRow(model, AdjustControl.OfSlider(each), value, ready)
                 if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, ready)
             }
         }
@@ -290,7 +289,7 @@ private fun GroupSliders(
             ) {
                 SliderRow(
                     model = model,
-                    info = each,
+                    control = AdjustControl.OfSlider(each),
                     value = value,
                     enabled = enabled && (!isDragging || active),
                     onDragging = { editing ->
@@ -366,16 +365,12 @@ internal fun AdjustCompactDock(
                         )
                     }
                     val reframe = value.reframe()
-                    val cropEdited = reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE
+                    val cropEdited = reframe.angle != 0.0 || reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE
                     val cropSelected = tool == Tool.CROP
                     FilterChip(
                         selected = cropSelected && drawerOpen,
                         onClick = {
-                            if (!cropSelected) {
-                                adjust.eyedropping = false
-                                adjust.aspect = cropAspectOpening(reframe)
-                                model.viewer.on(ViewEvent.Tool(Tool.CROP))
-                            }
+                            if (!cropSelected) adjust.openCrop()
                             onToggleCrop()
                         },
                         enabled = ready,
@@ -408,12 +403,7 @@ private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = M
             SegmentedButton(
                 selected = tool == each,
                 onClick = {
-                    if (each == Tool.CROP && tool != Tool.CROP) {
-                        model.adjust.eyedropping = false
-                        // Free over a crop already made, so its first drag keeps its shape.
-                        model.adjust.value?.reframe()?.let { model.adjust.aspect = cropAspectOpening(it) }
-                    }
-                    model.viewer.on(ViewEvent.Tool(each))
+                    if (each == Tool.CROP && tool != Tool.CROP) model.adjust.openCrop() else model.viewer.on(ViewEvent.Tool(each))
                 },
                 shape = SegmentedButtonDefaults.itemShape(i, tools.size),
                 enabled = enabled,
@@ -496,45 +486,51 @@ private fun EyedropperButton(model: AppModel, enabled: Boolean) {
 }
 
 /**
- * One slider: its name, its value as the engine words it, and the track
- * in the engine's positions (the kelvin track's bend is its). A drag sets
- * until let go, then commits; a double tap on the name resets it, and a
- * tap on the value types one. TalkBack reads the value, types it, and
- * steps it one step at a time, each step a change.
+ * One slider or the crop tool's angle: its name, its value as the engine
+ * words it, and the track in the engine's positions (the kelvin track's
+ * bend is its). A drag sets until let go or the row goes, then commits; a
+ * double tap on the name resets it, and a tap on the value types one.
+ * TalkBack reads the value, types it, and steps it one step at a time,
+ * each step a change.
  */
 @Composable
-private fun SliderRow(
+internal fun SliderRow(
     model: AppModel,
-    info: AdjustSliderInfo,
+    control: AdjustControl,
     value: AdjustValue,
     enabled: Boolean,
     onDragging: (Boolean) -> Unit = {},
 ) {
     val adjust = model.adjust
-    val current = value.get(info.slider)
-    val text = value.text(info.slider)
+    val current = control.get(value)
+    val text = control.text(value)
     // The thumb follows the finger while dragging, not the engine; else the value.
-    val position = value.position(info.slider, current).toFloat()
+    val position = control.position(value, current).toFloat()
     // Where the fill starts: the default's position, the left edge for most.
-    val neutral = value.position(info.slider, info.defaultValue).toFloat()
-    val track = remember(info.slider) { SliderState(position) }
-    var dragging by remember(info.slider) { mutableStateOf(false) }
+    val neutral = control.position(value, control.neutral).toFloat()
+    val track = remember(control) { SliderState(position) }
+    var dragging by remember(control) { mutableStateOf(false) }
     SideEffect { if (!dragging) track.value = position }
-    DisposableEffect(info.slider) {
-        onDispose { if (dragging) onDragging(false) }
+    DisposableEffect(control) {
+        onDispose {
+            if (dragging) {
+                onDragging(false)
+                adjust.commit()
+            }
+        }
     }
     // Dropped with the render it was asked for.
-    var typing by remember(info.slider, adjust.render) { mutableStateOf(false) }
+    var typing by remember(control, adjust.render) { mutableStateOf(false) }
     if (typing) {
         adjust.render?.let { render ->
             TypeValueDialog(
-                info.label,
+                control.label,
                 text,
                 onSet = {
                     // Once, and not after Cancel: both can come before the dialog goes.
                     if (typing) {
                         typing = false
-                        adjust.type(it, info.slider, render)
+                        adjust.type(it, control, render)
                     }
                 },
                 onCancel = { typing = false },
@@ -543,35 +539,35 @@ private fun SliderRow(
     }
     val typeValue = stringResource(R.string.adjust_type_value)
     val reset = stringResource(R.string.adjust_reset)
-    val steps = if (info.step > 0) ((info.max - info.min) / info.step).toInt() - 1 else 0
+    val steps = if (control.step > 0) ((control.max - control.min) / control.step).toInt() - 1 else 0
     Column(
         // Dimmed while moving it changes nothing.
-        Modifier.alpha(if (value.isInert(info.slider)) 0.5f else 1f).clearAndSetSemantics {
-            contentDescription = info.label
+        Modifier.alpha(if (control.isInert(value)) 0.5f else 1f).clearAndSetSemantics {
+            contentDescription = control.label
             stateDescription = text
             progressBarRangeInfo = ProgressBarRangeInfo(
                 current.toFloat(),
-                info.min.toFloat()..info.max.toFloat(),
+                control.min.toFloat()..control.max.toFloat(),
                 steps.coerceAtLeast(0),
             )
             if (enabled) {
                 setProgress { target ->
-                    adjust.set(info.slider, target.toDouble().coerceIn(info.min, info.max))
+                    adjust.set(control, target.toDouble().coerceIn(control.min, control.max))
                     adjust.commit()
                     true
                 }
                 customActions = listOf(
                     CustomAccessibilityAction(typeValue) { typing = true; true },
-                    CustomAccessibilityAction(reset) { adjust.reset(info.slider); true },
+                    CustomAccessibilityAction(reset) { adjust.reset(control); true },
                 )
             }
         },
     ) {
         Row(Modifier.zIndex(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                info.label,
-                Modifier.pointerInput(info.slider, enabled) {
-                    if (enabled) detectTapGestures(onDoubleTap = { adjust.reset(info.slider) })
+                control.label,
+                Modifier.pointerInput(control, enabled) {
+                    if (enabled) detectTapGestures(onDoubleTap = { adjust.reset(control) })
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -580,7 +576,7 @@ private fun SliderRow(
                 text,
                 Modifier.clickable(enabled = enabled) { typing = true }.padding(start = 24.dp),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                color = if (value.isDefault(info.slider)) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                color = if (control.isDefault(value)) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
         }
         Slider(
@@ -591,7 +587,7 @@ private fun SliderRow(
                     onDragging(true)
                 }
                 track.value = p
-                adjust.set(info.slider, value.valueAt(info.slider, p.toDouble()))
+                adjust.set(control, control.valueAt(value, p.toDouble()))
             },
             onValueChangeFinished = {
                 dragging = false

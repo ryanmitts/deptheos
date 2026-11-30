@@ -37,6 +37,8 @@ class PanePicture private constructor(
     val base: Bitmap,
     /** Full size, in pixels: every level is drawn over it. */
     val size: IntSize,
+    /** The angle it was drawn at, whatever the value's is now. */
+    val angle: Double,
     /** Finest first, as `Picture.tiles` indexes them. */
     val levels: List<PictureLevel>,
     /** A tile's side without its gutter, in its level's pixels. */
@@ -106,6 +108,7 @@ class PanePicture private constructor(
                         pictured.picture,
                         base,
                         IntSize(size.width.toInt(), size.height.toInt()),
+                        pictured.picture.angle(),
                         pictured.picture.levels(),
                         paintTileCore().toInt(),
                     )

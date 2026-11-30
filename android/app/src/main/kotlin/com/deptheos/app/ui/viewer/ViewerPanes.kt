@@ -69,10 +69,10 @@ import com.deptheos.app.model.CompareSource
 import com.deptheos.app.model.Latest
 import com.deptheos.app.model.compareTarget
 import com.deptheos.app.model.comparing
-import com.deptheos.app.model.cropWindow
 import com.deptheos.app.model.depthMapLabel
 import com.deptheos.app.model.frameLabel
 import com.deptheos.app.model.label
+import com.deptheos.app.model.layout
 import com.deptheos.app.model.resultLabel
 import com.deptheos.app.model.shownLitFile
 import com.deptheos.app.model.standIn
@@ -116,7 +116,15 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                     val own = viewer.frame.latest.shown
                     val picture = lined?.picture ?: own?.picture ?: result?.picture
                     if (picture != null) {
-                        TiledPicture(picture, model.viewerZoom, Modifier.fillMaxSize(), clear, fitsNewPicture = false, onTap = toggle)
+                        TiledPicture(
+                            picture,
+                            model.viewerZoom,
+                            Modifier.fillMaxSize(),
+                            clear,
+                            fitsNewPicture = false,
+                            onTap = toggle,
+                            layout = model.standInLayout(picture),
+                        )
                     }
                     val file = lined?.source?.framePath ?: own?.path
                     if (labels && file != null && stacking == null) TopLabel(clear) { PhotoLabel(model.frameLabel(file)) }
@@ -130,19 +138,29 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                             Modifier.fillMaxSize(),
                             clear,
                             onTap = toggle,
-                            window = model.cropWindow(result.picture),
+                            layout = model.layout(result.picture),
                         )
                     } else {
                         Waiting(model)
                     }
-                is ViewState.Compare ->
-                    if (result != null && model.comparing) {
-                        Compare(model, result.picture, state.compare, clear, labels)
+                is ViewState.Compare -> {
+                    // A straightened result alone until it is made unstraightened.
+                    val compared = viewer.comparedResult
+                    if (compared != null && model.comparing) {
+                        Compare(model, compared, state.compare, clear, labels)
                     } else if (result != null) {
-                        TiledPicture(result.picture, model.viewerZoom, Modifier.fillMaxSize(), clear, onTap = toggle)
+                        TiledPicture(
+                            result.picture,
+                            model.viewerZoom,
+                            Modifier.fillMaxSize(),
+                            clear,
+                            onTap = toggle,
+                            layout = model.standInLayout(result.picture),
+                        )
                     } else {
                         Waiting(model)
                     }
+                }
                 is ViewState.Map -> {
                     val lit = viewer.lit.latest.shown?.takeIf { state.light is ViewLight.Lit }
                     val picture = lit?.picture ?: viewer.map.latest.shown?.picture ?: result?.picture
@@ -156,6 +174,7 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                             onTap = toggle,
                             // A tap lights the frame the result took that point from, with the controls up.
                             onImageTap = { at -> labels && viewer.tapMap(at.x, at.y) },
+                            layout = model.standInLayout(picture),
                         )
                     } else {
                         Waiting(model)
@@ -174,6 +193,10 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
         }
     }
 }
+
+/** `picture`'s layout where it is the result, straightened, in another picture's place; `null`, the whole, else. */
+private fun AppModel.standInLayout(picture: PanePicture): PaneLayout? =
+    if (picture.angle != 0.0 && picture === photo.shown?.picture) layout(picture) else null
 
 /** Nothing to show yet: No Frames for a stack without any, else the wait. */
 @Composable
@@ -223,7 +246,9 @@ private fun Compare(model: AppModel, result: PanePicture, compare: ViewCompare, 
             val lead = if (swapped) result else other
             val trail = if (swapped) other else result
             if (lead == null || trail == null) {
-                TiledPicture(result, zoom, Modifier.fillMaxSize(), clear, onTap = toggle)
+                // One made for the compare isn't new to the zoom.
+                val fits = result === model.photo.shown?.picture
+                TiledPicture(result, zoom, Modifier.fillMaxSize(), clear, fitsNewPicture = fits, onTap = toggle)
             } else {
                 val split = model.viewer.split
                 // The trailing side under the leading, which takes the gestures, clipped at the divider.

@@ -1,11 +1,11 @@
 package com.deptheos.app.model
 
-import androidx.compose.ui.unit.IntRect
 import com.deptheos.app.R
+import com.deptheos.app.ui.viewer.PaneLayout
 import com.deptheos.app.ui.viewer.PanePicture
+import com.deptheos.app.ui.viewer.RenderFraming
 import kotlinx.coroutines.CancellationException
 import uniffi.deptheos_ffi.Pane
-import uniffi.deptheos_ffi.PaneFraming
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.ViewEvent
 
@@ -103,18 +103,21 @@ val AppModel.shownReframe: Reframe?
     get() = adjust.value?.reframe() ?: photo.shown?.result?.reframe()
 
 /**
- * The crop of the render shown, as a window of `picture` (turned and
- * flipped, uncropped), where the view's pane is the result and the
- * picture is that size (one drawn under another turn shows whole until
- * the next lands); else `null`, the whole picture (ADR-171).
+ * Where `picture`, a turned and flipped picture of the render shown of any
+ * angle, lies in the result's pane, under its crop, or in the crop tool,
+ * on the canvas at `canvas` (ADR-149, ADR-171). `null`, the whole picture,
+ * in the other panes, and for one drawn under another turn until the next
+ * lands. A straightened result shows as the result's pane does until a
+ * compare has it unstraightened.
  */
-fun AppModel.cropWindow(picture: PanePicture): IntRect? {
-    if (viewer.pane != Pane.RESULT) return null
-    val result = photo.shown?.result ?: return null
+fun AppModel.layout(picture: PanePicture, canvas: Double? = null): PaneLayout? {
+    val shown = photo.shown ?: return null
     val reframe = shownReframe ?: return null
-    return PaneFraming(result.width(), result.height(), reframe, Pane.RESULT).use { framing ->
-        val held = framing.held()
-        if (held.x.toInt() != picture.size.width || held.y.toInt() != picture.size.height) return@use null
-        framing.window()?.let { IntRect(it.x.toInt(), it.y.toInt(), (it.x + it.width).toInt(), (it.y + it.height).toInt()) }
+    val pane = when (viewer.pane) {
+        Pane.RESULT, Pane.CROP -> viewer.pane
+        Pane.UNCROPPED, Pane.RETOUCH, Pane.STORED -> if (shown.picture.angle == 0.0) return null else Pane.RESULT
     }
+    val framing = RenderFraming(shown.result.width(), shown.result.height(), reframe, adjust.status?.pin, pane)
+    if (framing.size(picture.angle) != picture.size) return null
+    return PaneLayout.of(framing, if (pane == Pane.CROP) canvas ?: shown.picture.angle else null, picture.angle)
 }

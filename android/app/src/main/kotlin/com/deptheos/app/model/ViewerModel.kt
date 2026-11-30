@@ -75,6 +75,8 @@ class ViewerModel(private val app: AppModel) {
     val frame = PaneLoad<FrameAsk, FrameShown>("frame", app.scope)
     /** What a comparison or a frame's Contribution lines up with the result. */
     val aligned = PaneLoad<AlignedAsk, Aligned>("compare", app.scope)
+    /** A straightened result unstraightened, while compared. */
+    val level = PaneLoad<LevelAsk, LevelShown>("level result", app.scope)
     val map = PaneLoad<MapAsk, MapShown>("depth map", app.scope)
     val lit = PaneLoad<LitAsk, LitShown>("lit map", app.scope)
 
@@ -266,7 +268,7 @@ class ViewerModel(private val app: AppModel) {
             shownStack = stack
             app.viewerZoom.fit()
             // Another stack's pictures: none stands in while this one's load.
-            listOf(frame, aligned, map, lit).forEach { it.clear() }
+            listOf(frame, aligned, level, map, lit).forEach { it.clear() }
         }
         val result = app.photo.shown?.result
         val idle = app.running is Running.Idle
@@ -283,6 +285,8 @@ class ViewerModel(private val app: AppModel) {
             ViewState.Result, is ViewState.Map -> null
         }
         if (source != null && result != null) requestAligned(source, result) else aligned.clear()
+        val display = app.photo.shown?.picture?.takeIf { it.angle != 0.0 }
+        if (now is ViewState.Compare && display != null && result != null && idle) requestLevel(display, result) else level.clear()
         if (now is ViewState.Map && result != null && idle) requestMap(result) else map.clear()
         // The light is asked by the view's actions; here, made again after a run or for a new result.
         val light = (now as? ViewState.Map)?.light as? ViewLight.Lit
@@ -387,6 +391,31 @@ class ViewerModel(private val app: AppModel) {
                     "${if (lined) "" else ", not aligned"}) took ${(System.nanoTime() - started) / 1_000_000} ms"
             }
             picture?.let { Aligned(asked.ticket, source, result, it, lined) }
+        }
+    }
+
+    /** The result beside what it is compared with: its picture, or unstraightened once that is made. */
+    val comparedResult: PanePicture?
+        get() {
+            val display = app.photo.shown?.picture ?: return null
+            if (display.angle == 0.0) return display
+            return level.latest.shown?.takeIf { it.display === display }?.picture
+        }
+
+    /** `result` unstraightened, made once for `display`; one that couldn't be isn't asked again. */
+    private fun requestLevel(display: PanePicture, result: StackResult) {
+        when (val now = level.latest) {
+            is Latest.Loaded -> if (now.value.display === display) return
+            is Latest.Loading -> if (now.asked.display === display) return
+            is Latest.Failed -> if (now.request.display === display) return
+            Latest.None -> Unit
+        }
+        val asked = LevelAsk(level.loads.ticket(), display)
+        level.set(Latest.Loading(asked, null))
+        val side = app.displaySide
+        level.loads.load(asked, latest = { level.latest }, set = level::set, release = { it.picture.release() }) {
+            val pictured = Request().ask { result.picture(it, PictureOf.ComparedResult, side) } ?: return@load null
+            PanePicture.of(pictured)?.let { LevelShown(asked.ticket, display, it) }
         }
     }
 

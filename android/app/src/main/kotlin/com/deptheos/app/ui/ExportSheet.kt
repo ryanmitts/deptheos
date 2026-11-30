@@ -156,6 +156,8 @@ private fun Options(sheet: ExportSheetModel, words: Words) {
         ) { sheet.pickSixteenBit(it) }
         ExportFormat.DNG -> SectionFooter(stringResource(R.string.export_dng_note))
     }
+    // Once its saved angle is read (`adjusted`).
+    if (sheet.adjusted != null) sheet.target.result.exportAngleNote(format)?.let { SectionFooter(it) }
     if (resolved.offersSpaces) {
         ChoiceRow(
             stringResource(R.string.export_color),

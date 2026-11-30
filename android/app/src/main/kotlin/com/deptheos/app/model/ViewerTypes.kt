@@ -10,8 +10,9 @@ import uniffi.deptheos_ffi.StackResult
 
 // What the viewer's modes load beside the result (ADR-149, ADR-164), as
 // iOS's `Model/ViewTypes.swift`: the frame alone, what is lined up with
-// the result, the depth map and the map lit for one frame. Each is a
-// `Latest` loaded through its own `LatestLoad`, held in a `PaneLoad`.
+// the result, a straightened result unstraightened beside it, the depth
+// map and the map lit for one frame. Each is a `Latest` loaded through its
+// own `LatestLoad`, held in a `PaneLoad`.
 
 /** Something a viewer pane draws, let go of with the state that holds it. */
 interface PaneMade : LoadMade {
@@ -89,6 +90,18 @@ data class Aligned(
     val aligned: Boolean,
 ) : PaneMade {
     override val loadName get() = if (aligned) "lined up" else "not aligned"
+}
+
+/** The result neither straightened nor cropped, asked for a compare of `display`, which is straightened. */
+data class LevelAsk(override val ticket: Ticket, val display: PanePicture) : LoadRequest
+
+/** The result neither straightened nor cropped, with the paint and adjustments of `display`. */
+data class LevelShown(
+    override val request: Ticket,
+    val display: PanePicture,
+    override val picture: PanePicture,
+) : PaneMade {
+    override val loadName get() = "unstraightened"
 }
 
 /** The depth map of `result`. */

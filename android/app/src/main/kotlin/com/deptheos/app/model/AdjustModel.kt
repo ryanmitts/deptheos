@@ -6,8 +6,11 @@ import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toRect
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -15,20 +18,24 @@ import com.deptheos.app.engine.PreviewBitmaps
 import com.deptheos.app.engine.ask
 import com.deptheos.app.ui.viewer.PanePicture
 import com.deptheos.app.ui.viewer.Placement
+import com.deptheos.app.ui.viewer.RenderFraming
 import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.AdjustAngleInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustObserver
 import uniffi.deptheos_ffi.AdjustPanel
 import uniffi.deptheos_ffi.AdjustPhase
 import uniffi.deptheos_ffi.AdjustPreview
 import uniffi.deptheos_ffi.AdjustSession
+import uniffi.deptheos_ffi.AdjustSliderInfo
 import uniffi.deptheos_ffi.AdjustStatus
 import uniffi.deptheos_ffi.AdjustValue
 import uniffi.deptheos_ffi.CropAspect
+import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.DisplayImage
 import uniffi.deptheos_ffi.Engine
 import uniffi.deptheos_ffi.EngineException
@@ -44,17 +51,77 @@ import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.Slider
 import uniffi.deptheos_ffi.StackResult
+import uniffi.deptheos_ffi.Tool
 import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
+import uniffi.deptheos_ffi.adjustAngleAt
+import uniffi.deptheos_ffi.adjustAngleParse
+import uniffi.deptheos_ffi.adjustAnglePosition
+import uniffi.deptheos_ffi.cropAspectOpening
 
-/** A picture over the settled one, and the shown pixels it covers (turned and flipped, uncropped). */
-data class AdjustOverlay(val shows: Shows, val bitmap: Bitmap, val covers: IntRect) {
+/**
+ * A picture over the settled one, and the pixels it covers (turned and
+ * flipped, uncropped) of the canvas it was drawn on, at `angle`, whatever
+ * the value's is now.
+ */
+data class AdjustOverlay(val shows: Shows, val bitmap: Bitmap, val covers: IntRect, val angle: Double) {
     enum class Shows {
         /** A drag's preview, or the view on screen as it settles. */
         PREVIEW,
 
         /** The clipping overlay's marks, clear but where the picture clips. */
         MARKS,
+    }
+}
+
+/**
+ * What one row of sliders changes: a slider, or the crop tool's angle,
+ * which no Copy, Paste or Reset All takes.
+ */
+sealed interface AdjustControl {
+    val label: String
+    val min: Double
+    val max: Double
+    val step: Double
+
+    fun get(value: AdjustValue): Double
+    fun text(value: AdjustValue): String
+    /** `number`'s place on the track, 0 to 1. */
+    fun position(value: AdjustValue, number: Double): Double
+    fun valueAt(value: AdjustValue, position: Double): Double
+    fun parse(value: AdjustValue, text: String): Double?
+    val neutral: Double
+    fun isDefault(value: AdjustValue): Boolean
+    fun isInert(value: AdjustValue): Boolean
+
+    data class OfSlider(val info: AdjustSliderInfo) : AdjustControl {
+        override val label get() = info.label
+        override val min get() = info.min
+        override val max get() = info.max
+        override val step get() = info.step
+        override val neutral get() = info.defaultValue
+        override fun get(value: AdjustValue) = value.get(info.slider)
+        override fun text(value: AdjustValue) = value.text(info.slider)
+        override fun position(value: AdjustValue, number: Double) = value.position(info.slider, number)
+        override fun valueAt(value: AdjustValue, position: Double) = value.valueAt(info.slider, position)
+        override fun parse(value: AdjustValue, text: String) = value.parse(info.slider, text)
+        override fun isDefault(value: AdjustValue) = value.isDefault(info.slider)
+        override fun isInert(value: AdjustValue) = value.isInert(info.slider)
+    }
+
+    data class OfAngle(val info: AdjustAngleInfo) : AdjustControl {
+        override val label get() = info.label
+        override val min get() = info.min
+        override val max get() = info.max
+        override val step get() = info.step
+        override val neutral get() = 0.0
+        override fun get(value: AdjustValue) = value.angle()
+        override fun text(value: AdjustValue) = value.angleText(value.angle())
+        override fun position(value: AdjustValue, number: Double) = adjustAnglePosition(number)
+        override fun valueAt(value: AdjustValue, position: Double) = adjustAngleAt(position)
+        override fun parse(value: AdjustValue, text: String) = adjustAngleParse(text)
+        override fun isDefault(value: AdjustValue) = value.angle() == 0.0
+        override fun isInert(value: AdjustValue) = false
     }
 }
 
@@ -98,6 +165,8 @@ data class AdjustOpen(
     val eyedropping: Boolean = false,
     /** The crop's shape while dragging it. */
     val aspect: CropAspect = CropAspect.Original,
+    /** The reframe Crop last opened on, which Back puts back. */
+    val cropOpened: Reframe = opened,
     /** Said briefly over the photo (the eyedropper's refusal). */
     val notice: String? = null,
 )
@@ -118,7 +187,7 @@ class AdjustModel(private val app: AppModel) {
     /** The viewer's last view, told again as the value turns. */
     private var viewArgs: (() -> Unit)? = null
     /** The last view told, so a pan that moves nothing tells nothing. */
-    private var toldView: Pair<Float, PictureRegion>? = null
+    private var toldView: Triple<Float, PictureRegion, Double>? = null
     /** Numbers each open. */
     private var opens = 0
     /** Renders whose thumbnail rewrite hasn't landed: asked again once back in front. */
@@ -260,6 +329,7 @@ class AdjustModel(private val app: AppModel) {
         }
         val c = preview.covers()
         val covers = IntRect(c.x.toInt(), c.y.toInt(), (c.x + c.width).toInt(), (c.y + c.height).toInt())
+        val angle = preview.angle()
         val bitmap = try {
             previews.copy(preview, clear = shows == AdjustOverlay.Shows.MARKS)
         } catch (e: CancellationException) {
@@ -273,7 +343,7 @@ class AdjustModel(private val app: AppModel) {
             previews.retire(bitmap)
             return null
         }
-        return AdjustOverlay(shows, bitmap, covers)
+        return AdjustOverlay(shows, bitmap, covers, angle)
     }
 
     /** The session's status, Before drawn again on a turn or flip. */
@@ -329,24 +399,66 @@ class AdjustModel(private val app: AppModel) {
 
     fun set(slider: Slider, value: Double) = session?.setSlider(slider, value)
 
+    fun set(control: AdjustControl, number: Double) {
+        when (control) {
+            is AdjustControl.OfSlider -> set(control.info.slider, number)
+            // From the crop as the change began, the engine's.
+            is AdjustControl.OfAngle -> session?.straighten(number)
+        }
+    }
+
     /**
-     * `text` typed as `slider`'s value on `render`, as one change. Nothing
+     * `text` typed as `control`'s value on `render`, as one change. Nothing
      * changes if it isn't a number or another render is open.
      */
-    fun type(text: String, slider: Slider, render: String) {
+    fun type(text: String, control: AdjustControl, render: String) {
         if (this.render != render) return
-        val typed = value?.parse(slider, text) ?: return
-        set(slider, typed)
+        val typed = value?.let { control.parse(it, text) } ?: return
+        set(control, typed)
         commit()
     }
 
+    /** The crop tool, its aspect Free over a crop already made, so its first drag keeps its shape. */
+    fun openCrop() {
+        val reframe = value?.reframe() ?: return
+        eyedropping = false
+        aspect = cropAspectOpening(reframe)
+        whileOpen { it.copy(cropOpened = reframe) }
+        app.viewer.on(ViewEvent.Tool(Tool.CROP))
+    }
+
+    /** Back out of the crop tool: the reframe it opened on put back, as one change with any drag going on. */
+    fun cancelCrop() {
+        open?.let { setReframe(it.cropOpened) }
+        commit()
+        app.viewer.on(ViewEvent.Tool(Tool.SLIDERS))
+    }
+
     fun setReframe(reframe: Reframe) = session?.setReframe(reframe)
+
+    /** The angle of the settled picture's canvas, which the crop tool lays out. */
+    val laidOutAngle: Double? get() = app.photo.shown?.picture?.angle
+
+    /** The picture turned from `start` as a drag goes `from` one point `to` another, both from the crop's center. */
+    fun turn(start: Reframe, from: PicturePoint, to: PicturePoint) {
+        val result = open?.result ?: return
+        val turned = CropFrame(result.width(), result.height(), start).use { it.rotated(from, to) }
+        if (turned != null) setReframe(turned)
+    }
 
     /** The change ends: written and undoable if the value moved. */
     fun commit() = session?.commit()
     fun undo() = session?.undo()
     fun redo() = session?.redo()
-    fun reset(slider: Slider) = session?.reset(slider)
+    fun reset(control: AdjustControl) {
+        when (control) {
+            is AdjustControl.OfSlider -> session?.reset(control.info.slider)
+            is AdjustControl.OfAngle -> {
+                set(control, control.neutral)
+                commit()
+            }
+        }
+    }
     fun resetAll() = session?.resetAll()
     fun paste(copied: AdjustValue) = session?.paste(copied)
     fun retry() = session?.retry()
@@ -354,25 +466,34 @@ class AdjustModel(private val app: AppModel) {
     /** The clipping overlay on or off. */
     fun toggleClipping() = session?.toggleClipping()
 
-    /** White balance from the stored pixel under `x`, `y` (fractions of the uncropped picture as shown, `size`). */
-    fun eyedrop(x: Float, y: Float, size: IntSize): Boolean {
-        val open = open ?: return false
-        val reframe = open.status?.value?.reframe() ?: return false
-        val pixel = framing(open.result, reframe).use {
-            it.storedPixel(PicturePoint(x.toDouble() * size.width, y.toDouble() * size.height))
-        } ?: return false
+    /**
+     * White balance from the stored pixel seen at `at` (fractions of
+     * `picture`, laid out by `framing`): the preview's where one covers
+     * it, which can be of another angle.
+     */
+    fun eyedrop(at: Offset, picture: PanePicture, framing: RenderFraming, overlay: AdjustOverlay?): Boolean {
+        var p = Offset(at.x * picture.size.width, at.y * picture.size.height)
+        var angle = picture.angle
+        if (overlay?.shows == AdjustOverlay.Shows.PREVIEW) {
+            val over = p - framing.offset(overlay.angle, picture.angle)
+            if (overlay.covers.toRect().contains(over)) {
+                p = over
+                angle = overlay.angle
+            }
+        }
+        val pixel = framing.use { it.storedPixelOn(angle, PicturePoint(p.x.toDouble(), p.y.toDouble())) } ?: return false
         session?.eyedrop(pixel.x.toDouble() + 0.5, pixel.y.toDouble() + 0.5)
         eyedropping = false
         return true
     }
 
     /**
-     * The viewer's picture at `placement` (whole, uncropped, in a pane of
-     * `width` × `height`), within `window` if cropped: told in stored
-     * pixels, for the next preview.
+     * The viewer's picture, of `size` and drawn at `angle`, at `placement`
+     * (whole, uncropped, in a pane of `width` × `height`), within `window`
+     * if cropped: told on its canvas, for the next preview.
      */
-    fun viewChanged(placement: Placement, width: Float, height: Float, window: IntRect?, size: IntSize) {
-        viewArgs = { viewChanged(placement, width, height, window, size) }
+    fun viewChanged(placement: Placement, width: Float, height: Float, window: Rect?, size: IntSize, angle: Double) {
+        viewArgs = { viewChanged(placement, width, height, window, size, angle) }
         val session = session ?: return
         val open = open ?: return
         val reframe = open.status?.value?.reframe() ?: return
@@ -381,20 +502,20 @@ class AdjustModel(private val app: AppModel) {
         var x1 = minOf((width - placement.left) / placement.scale, size.width.toFloat())
         var y1 = minOf((height - placement.top) / placement.scale, size.height.toFloat())
         if (window != null) {
-            x0 = maxOf(x0, window.left.toFloat())
-            y0 = maxOf(y0, window.top.toFloat())
-            x1 = minOf(x1, window.right.toFloat())
-            y1 = minOf(y1, window.bottom.toFloat())
+            x0 = maxOf(x0, window.left)
+            y0 = maxOf(y0, window.top)
+            x1 = minOf(x1, window.right)
+            y1 = minOf(y1, window.bottom)
         }
         if (x1 <= x0 || y1 <= y0) return
         val region = PaneFraming(open.result.width(), open.result.height(), reframe, Pane.CROP).use {
-            it.visibleOn(0.0, PicturePoint(x0.toDouble(), y0.toDouble()), PicturePoint(x1.toDouble(), y1.toDouble()))
+            it.visibleOn(angle, PicturePoint(x0.toDouble(), y0.toDouble()), PicturePoint(x1.toDouble(), y1.toDouble()))
         } ?: return
         val zoom = placement.scale
         val last = toldView
-        if (last != null && last.second == region && abs(last.first - zoom) < 0.001f) return
-        toldView = zoom to region
-        session.view(zoom, region, 0.0)
+        if (last != null && last.second == region && last.third == angle && abs(last.first - zoom) < 0.001f) return
+        toldView = Triple(zoom, region, angle)
+        session.view(zoom, region, angle)
     }
 
     /** Before held up: drawn as Adjust opens and on each turn or flip. */
@@ -464,12 +585,6 @@ class AdjustModel(private val app: AppModel) {
     /** Severe or worse: a drag's ticks at fit draw smaller. */
     private fun thermalChanged(status: Int) {
         session?.setHot(status >= PowerManager.THERMAL_STATUS_SEVERE)
-    }
-
-    companion object {
-        /** How `result`'s uncropped panes show it under `reframe`. */
-        fun framing(result: StackResult, reframe: Reframe) =
-            PaneFraming(result.width(), result.height(), reframe, Pane.UNCROPPED)
     }
 }
 

@@ -277,7 +277,7 @@ class PaintModel(private val app: AppModel) {
             result = photo.result,
             frames = frames,
             hasFrameMap = photo.result.hasContribution(),
-            canvas = PaintCanvasState.Opening(photo.picture),
+            canvas = PaintCanvasState.Opening(photo.picture.takeIf { it.angle == 0.0 }),
             status = session.status()?.takeIf { it.renderId == photo.render },
             source = null,
             view = PaintView.Layout(lastLayout),
@@ -405,7 +405,7 @@ class PaintModel(private val app: AppModel) {
                 result = photo.result,
                 frames = frames,
                 hasFrameMap = photo.result.hasContribution(),
-                canvas = PaintCanvasState.Opening(photo.picture),
+                canvas = PaintCanvasState.Opening(photo.picture.takeIf { it.angle == 0.0 }),
                 status = session.status()?.takeIf { status -> status.renderId == photo.render },
                 source = null,
             )

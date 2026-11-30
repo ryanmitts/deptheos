@@ -105,6 +105,6 @@
     <string name="adjust_flip_horizontal">Flip Horizontal</string>
     <!-- Adjust's Crop tool: mirrors the photo top to bottom. -->
     <string name="adjust_flip_vertical">Flip Vertical</string>
-    <!-- Adjust's Crop tool: the whole photo, unturned and unflipped. -->
+    <!-- Adjust's Crop tool: the whole photo, unstraightened, unturned and unflipped. -->
     <string name="adjust_reset_crop">Reset Crop</string>
 </resources>

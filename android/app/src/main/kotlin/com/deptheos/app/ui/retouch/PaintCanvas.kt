@@ -108,8 +108,8 @@ fun PaintCanvas(
     val fitEdges = edges(fitInsets)
     val panEdges = edges(panMargins)
     val ready = open.canvas as? PaintCanvasState.Ready
-    // The photo's picture under the tiles: the stand-in until they come.
-    val floorPicture = open.canvas.standIn ?: model.photo.shown?.picture
+    // The photo's picture under the tiles, unless straightened: the stand-in until they come.
+    val floorPicture = open.canvas.standIn ?: model.photo.shown?.picture?.takeIf { it.angle == 0.0 }
     val imageSize = ready?.levels?.first()?.let { Size(it.width.toFloat(), it.height.toFloat()) }
         ?: floorPicture?.let { Size(it.size.width.toFloat(), it.size.height.toFloat()) }
         ?: Size.Zero

@@ -7,6 +7,9 @@ import SwiftUI
 struct AdjustCropDeck: View {
     @Environment(AppModel.self) private var model
     @Binding var aspect: CropAspect
+    /// The Custom Ratio alert is up, over `typed`.
+    @State private var typing = false
+    @State private var typed = ""
 
     private var adjust: AdjustModel { model.adjust }
 
@@ -18,11 +21,12 @@ struct AdjustCropDeck: View {
                     ForEach(cropAspects(), id: \.self) { choice in
                         // A ratio shows the way it is turned now.
                         let turned = aspect == cropAspectTurned(aspect: choice)
-                        Button(Self.name(turned ? aspect : choice)) { pick(choice, reframe: reframe) }
+                        Button { pick(choice, reframe: reframe) } label: { Self.name(turned ? aspect : choice) }
                             .buttonStyle(.bordered)
                             .tint(aspect == choice || turned ? .accentFill : .secondary)
                             .controlSize(.small)
                     }
+                    customButton
                     if cropAspectSwaps(aspect: aspect) {
                         Button {
                             pick(cropAspectTurned(aspect: aspect), reframe: reframe)
@@ -58,6 +62,7 @@ struct AdjustCropDeck: View {
                     LocalizedStringResource("Flip Vertical", comment: "Adjust's Crop tool: mirrors the photo top to bottom."),
                     symbol: "arrow.up.and.down.righttriangle.up.righttriangle.down", id: "adjust-flip-vertical"
                 ) { change(reframe, to: reframeFlipped(reframe: reframe, vertical: true)) }
+                guideMenu
                 Spacer(minLength: 0)
                 Button(LocalizedStringResource("Reset Crop", comment: "Adjust's Crop tool: the whole photo, unturned and unflipped.")) {
                     aspect = .original
@@ -68,18 +73,78 @@ struct AdjustCropDeck: View {
             }
             .buttonStyle(.bordered)
         }
+        .alert(
+            Text("Custom Ratio", comment: "Title of the alert that takes a typed shape for Adjust's crop."),
+            isPresented: $typing
+        ) {
+            TextField(text: $typed, prompt: Text(verbatim: "2.39:1")) {
+                Text("Width:Height", comment: "Custom Ratio alert: what its field takes, as in 2.39:1.")
+            }
+            .keyboardType(.numbersAndPunctuation)
+            Button(LocalizedStringResource("Cancel", comment: "Custom Ratio alert: closes it, the crop as it was."), role: .cancel) {}
+            Button(LocalizedStringResource("Set", comment: "Custom Ratio alert: gives the crop the shape typed.")) {
+                if let choice = cropAspectParse(text: typed) { pick(choice, reframe: reframe) }
+            }
+            .disabled(cropAspectParse(text: typed) == nil)
+        } message: {
+            Text("Type a ratio as width:height, such as 5:7 or 2.39:1, no longer than 20:1.", comment: "Custom Ratio alert: what can be typed.")
+        }
+    }
+
+    /// Takes a typed ratio; shows it while it is the crop's.
+    private var customButton: some View {
+        let sides = isCustom ? cropAspectSides(aspect: aspect) : nil
+        return Button {
+            typed = cropAspectSides(aspect: aspect).map { "\($0.width):\($0.height)" } ?? ""
+            typing = true
+        } label: {
+            if let sides {
+                Text(verbatim: "\(sides.width):\(sides.height)")
+            } else {
+                Text("Custom…", comment: "Adjust's Crop tool: opens an alert that takes a typed shape, such as 2.39:1.")
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(isCustom ? .accentFill : .secondary)
+        .controlSize(.small)
+        .accessibilityIdentifier("adjust-aspect-custom")
+    }
+
+    private var isCustom: Bool {
+        if case .custom = aspect { true } else { false }
+    }
+
+    /// The lines drawn over the crop, remembered.
+    private var guideMenu: some View {
+        @Bindable var preferences = model.preferences
+        return Menu {
+            Picker(
+                LocalizedStringResource("Guide", comment: "Adjust's Crop tool: the menu of the lines drawn over the crop, such as Thirds."),
+                selection: $preferences.crop.guide
+            ) {
+                ForEach(cropGuides(), id: \.self) { guide in
+                    Text(verbatim: AppWords.words.cropGuideLabel(guide: guide)).tag(guide)
+                }
+            }
+        } label: {
+            Label(
+                LocalizedStringResource("Guide", comment: "Adjust's Crop tool: the menu of the lines drawn over the crop, such as Thirds."),
+                systemImage: "grid")
+                .labelStyle(.iconOnly)
+        }
+        .accessibilityIdentifier("adjust-crop-guide")
     }
 
     /// "Original", "Free", "4:5".
-    static func name(_ aspect: CropAspect) -> LocalizedStringResource {
-        switch aspect {
-        case .original: LocalizedStringResource("Original", comment: "Adjust's Crop tool: the crop keeps the photo's own shape.")
-        case .free: LocalizedStringResource("Free", comment: "Adjust's Crop tool: the crop takes any shape.")
-        case .ratio(let width, let height):
-            LocalizedStringResource(
-                "\(width):\(height)",
+    static func name(_ aspect: CropAspect) -> Text {
+        if let sides = cropAspectSides(aspect: aspect) {
+            return Text(
+                "\(sides.width):\(sides.height)",
                 comment: "Adjust's Crop tool: a crop shape. The placeholders are its sides, as in 4:5.")
         }
+        return aspect == .free
+            ? Text("Free", comment: "Adjust's Crop tool: the crop takes any shape.")
+            : Text("Original", comment: "Adjust's Crop tool: the crop keeps the photo's own shape.")
     }
 
     private func button(

@@ -128,7 +128,9 @@ import Param from "../../../components/Param.astro";
       <p>
         Click <em>Crop</em> in the inspector or press <em>C</em>. The whole picture shows, with the Crop
         marked. Drag a corner or an edge to resize it, or inside it to move it. The aspect choices are
-        Original, Free, 1:1, 4:5, 3:2 and 16:9; <em>X</em> swaps the Crop's width and height. <em>Turn
+        Original, Free, 1:1, 4:5, 5:7, 4:3, 3:2, 16:10 and 16:9, or <em>Custom…</em> for a ratio you type,
+        such as 2.39:1; <em>X</em> swaps the Crop's width and height. The guide drawn over the Crop can be
+        Thirds, Grid, Golden Section or Diagonal; <em>O</em> steps through them. <em>Turn
         Left</em> and <em>Turn Right</em> (⌘[ and ⌘]) turn the picture a quarter at a time, and <em>Flip
         Horizontal</em> and <em>Flip Vertical</em> mirror it. <em>Reset Crop</em> takes off the Crop, the turn
         and the flip.
@@ -233,6 +235,7 @@ import Param from "../../../components/Param.astro";
           <tr><th scope="row"><kbd>C</kbd></th><td>Crop, turn and flip.</td></tr>
           <tr><th scope="row"><kbd>⌘[</kbd>, <kbd>⌘]</kbd></th><td>Turn left or right.</td></tr>
           <tr><th scope="row"><kbd>X</kbd></th><td>Swap the Crop's width and height.</td></tr>
+          <tr><th scope="row"><kbd>O</kbd></th><td>The Crop's next guide.</td></tr>
           <tr><th scope="row"><kbd>↩</kbd></th><td>Keep the Crop.</td></tr>
           <tr><th scope="row"><kbd>⇧⌘C</kbd>, <kbd>⇧⌘V</kbd></th><td>Copy Adjustments, Paste Adjustments.</td></tr>
           <tr><th scope="row"><kbd>⌘Z</kbd>, <kbd>⇧⌘Z</kbd></th><td>Undo, Redo a change.</td></tr>

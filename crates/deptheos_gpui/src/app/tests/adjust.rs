@@ -790,3 +790,56 @@ fn the_crop_tool_drags_turns_and_cancels(cx: &mut TestAppContext) {
     assert_eq!(tool(cx), AdjustTool::Sliders);
     assert_eq!(reframe(cx).crop, Some(square));
 }
+
+/// O picks the next guide, remembered, only in the crop tool; a ratio typed
+/// shapes the crop on Return, and one Crop can't take stays to be typed
+/// again and sets nothing.
+#[gpui::test]
+fn the_crop_tool_cycles_guides_and_takes_a_typed_ratio(cx: &mut TestAppContext) {
+    use deptheos_app::adjust::crop::{Aspect, Guide};
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let guide = |cx: &mut TestAppContext| cx.update(|cx| crate::prefs::prefs(cx).crop.guide);
+    cx.simulate_keystrokes(window, "o");
+    assert_eq!(guide(cx), Guide::Thirds, "not outside the crop tool");
+    cx.simulate_keystrokes(window, "c");
+    for want in [Guide::Grid, Guide::Golden, Guide::Diagonal, Guide::Thirds] {
+        cx.simulate_keystrokes(window, "o");
+        assert_eq!(guide(cx), want);
+        drawn(cx, window);
+    }
+
+    let aspect = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, cx| match app.adjust.read(cx).tool() {
+            AdjustTool::Crop { aspect, .. } => Some(aspect),
+            _ => None,
+        })
+    };
+    let typing = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).typing_ratio().is_some())
+    };
+    let start = |cx: &mut TestAppContext| {
+        let adjust = app.read_with(cx, |app, _| app.adjust.clone());
+        cx.update_window(window, |_, window, cx| {
+            adjust.update(cx, |a, cx| a.start_typing_ratio(window, cx))
+        })
+        .unwrap();
+        drawn(cx, window);
+    };
+    start(cx);
+    cx.simulate_input(window, "0:1");
+    cx.simulate_keystrokes(window, "enter");
+    assert!(typing(cx), "typed again");
+    assert_eq!((aspect(cx), steps(cx, &app)[0]), (Some(Aspect::Original), 0));
+    cx.simulate_keystrokes(window, "escape");
+    assert!(!typing(cx), "dropped");
+    assert_eq!(aspect(cx), Some(Aspect::Original), "the crop tool stays");
+
+    start(cx);
+    cx.simulate_input(window, "2.5:1");
+    cx.simulate_keystrokes(window, "enter");
+    wait_until(cx, "the typed ratio", |cx| steps(cx, &app)[0] == 1);
+    assert!(!typing(cx));
+    assert_eq!(aspect(cx), Some(Aspect::Custom(2500, 1000)));
+    cx.simulate_keystrokes(window, "x");
+    assert_eq!(aspect(cx), Some(Aspect::Custom(1000, 2500)));
+}

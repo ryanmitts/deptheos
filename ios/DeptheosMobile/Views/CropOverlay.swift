@@ -8,6 +8,7 @@ struct CropTool {
     let frame: CropFrame
     let area: CropArea
     let aspect: CropAspect
+    let guide: Guide
     /// A drag's reframe as it moves; `ended` at its last.
     let changed: (Reframe, _ ended: Bool) -> Void
 }
@@ -19,6 +20,7 @@ final class CropMarkView: UIView {
     private let grid = CAShapeLayer()
     private let handles = CAShapeLayer()
     private var area: CropArea?
+    private var guide = Guide.thirds
     private var zoom: CGFloat = 1
 
     override init(frame: CGRect) {
@@ -37,8 +39,9 @@ final class CropMarkView: UIView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ area: CropArea?, zoom: CGFloat) {
-        self.area = area
+    func show(_ tool: CropTool?, zoom: CGFloat) {
+        area = tool?.area
+        if let tool { guide = tool.guide }
         self.zoom = max(zoom, 0.0001)
         isHidden = area == nil
         redraw()
@@ -55,17 +58,12 @@ final class CropMarkView: UIView {
         dim.path = outside.cgPath
         border.path = UIBezierPath(rect: rect).cgPath
         border.lineWidth = 1 / zoom
-        // The crop in thirds.
-        let thirds = UIBezierPath()
-        for i in 1...2 {
-            let x = rect.minX + rect.width * CGFloat(i) / 3
-            let y = rect.minY + rect.height * CGFloat(i) / 3
-            thirds.move(to: CGPoint(x: x, y: rect.minY))
-            thirds.addLine(to: CGPoint(x: x, y: rect.maxY))
-            thirds.move(to: CGPoint(x: rect.minX, y: y))
-            thirds.addLine(to: CGPoint(x: rect.maxX, y: y))
+        let lines = UIBezierPath()
+        for line in cropGuideLines(guide: guide, area: area) {
+            lines.move(to: CGPoint(x: line.x0, y: line.y0))
+            lines.addLine(to: CGPoint(x: line.x1, y: line.y1))
         }
-        grid.path = thirds.cgPath
+        grid.path = lines.cgPath
         grid.lineWidth = 1 / zoom
         // An L at each corner and a bar at each side's middle, 18 points.
         let l = min(18 / zoom, rect.width / 3, rect.height / 3)

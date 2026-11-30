@@ -2,8 +2,8 @@ import Foundation
 import Observation
 @preconcurrency import DeptheosEngine
 
-/// The preferences iOS shares with the desktop (ADR-150): exports and Grid
-/// search. Defaults, ranges and words are the engine's; values live in
+/// The preferences iOS shares with the desktop (ADR-150): exports, Grid
+/// search and the Crop tool's guide. Defaults, ranges and words are the engine's; values live in
 /// `UserDefaults`, clamped as read (`sanitizedPreferences`). Also the
 /// Export sheet's format per kind of stack.
 @Observable
@@ -14,6 +14,10 @@ final class AppPreferences {
     /// Grid search's limits and exposure compensation.
     var alignment: AlignmentPreferences {
         didSet { if alignment != oldValue { save() } }
+    }
+    /// The Crop tool's guide.
+    var crop: CropPreferences {
+        didSet { if crop != oldValue { save() } }
     }
 
     /// The kinds of stack the Export sheet remembers a format for.
@@ -31,6 +35,7 @@ final class AppPreferences {
         let stored = Self.read(defaults)
         export = stored.export
         alignment = stored.alignment
+        crop = stored.crop
     }
 
     func lastFormat(for kind: ExportKind) -> ExportFormat? {
@@ -54,6 +59,7 @@ final class AppPreferences {
         static let gridRotation = "GridRotationDegrees"
         static let gridMagnification = "GridMagnificationPercent"
         static let exposureCompensation = "ExposureCompensation"
+        static let cropGuide = "CropGuide"
 
         static func format(_ kind: ExportKind) -> String { "ExportFormat-\(kind.rawValue)" }
     }
@@ -81,6 +87,9 @@ final class AppPreferences {
         if let on = defaults.object(forKey: Key.exposureCompensation) as? Bool {
             shared.alignment.exposureCompensation = on
         }
+        if let guide = defaults.string(forKey: Key.cropGuide).flatMap({ cropGuideFromKey(key: $0) }) {
+            shared.crop.guide = guide
+        }
         return sanitizedPreferences(preferences: shared)
     }
 
@@ -95,6 +104,7 @@ final class AppPreferences {
         defaults.set(Double(alignment.gridRotationDeg), forKey: Key.gridRotation)
         defaults.set(Double(alignment.gridMagnificationPct), forKey: Key.gridMagnification)
         defaults.set(alignment.exposureCompensation, forKey: Key.exposureCompensation)
+        defaults.set(cropGuideKey(guide: crop.guide), forKey: Key.cropGuide)
     }
 }
 

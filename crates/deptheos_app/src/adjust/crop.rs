@@ -8,9 +8,19 @@ use deptheos_render::reframe::{Rect, Size};
 
 use crate::view::Pane;
 use crate::view::framing::Framing;
+use crate::words::{Words, say};
 
 /// The smallest crop side, in stored pixels.
 pub const MIN_SIDE: f64 = 16.0;
+
+/// A typed side's scale: three decimals are kept.
+const SIDE_SCALE: u32 = 1000;
+
+/// The longest side a typed ratio takes.
+const MAX_RATIO_SIDE: f64 = 100_000.0;
+
+/// The longest shape a typed ratio makes, either way: 20 to 1.
+const MAX_ELONGATION: u64 = 20;
 
 /// The crop's shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,26 +31,77 @@ pub enum Aspect {
     Original,
     /// `w`:`h`, as shown: wide when `w` > `h`.
     Ratio(u32, u32),
+    /// A typed ratio as shown ([`Self::parse`]), its sides in thousandths.
+    Custom(u32, u32),
 }
 
 impl Aspect {
-    /// The choices, in the panel's order; each ratio has its turned pair
-    /// ([`Self::turned`]).
-    pub const CHOICES: [Self; 6] = [
+    /// The choices, in the panel's order, before a typed one; each ratio
+    /// has its turned pair ([`Self::turned`]).
+    pub const CHOICES: [Self; 9] = [
         Self::Original,
         Self::Free,
         Self::Ratio(1, 1),
         Self::Ratio(4, 5),
+        Self::Ratio(5, 7),
+        Self::Ratio(4, 3),
         Self::Ratio(3, 2),
+        Self::Ratio(16, 10),
         Self::Ratio(16, 9),
     ];
+
+    /// The ratio typed as "W:H", whole numbers or decimals (with a point or
+    /// a comma): one of [`Self::CHOICES`], either way around, when it is
+    /// one. `None` for other text, a side that isn't above zero or is over
+    /// [`MAX_RATIO_SIDE`], and a shape longer than [`MAX_ELONGATION`] to 1.
+    pub fn parse(text: &str) -> Option<Self> {
+        let side = |text: &str| {
+            let text = text.trim().replace(',', ".");
+            if !text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+                return None;
+            }
+            let side = text.parse::<f64>().ok().filter(|v| *v <= MAX_RATIO_SIDE)?;
+            let kept = (side * f64::from(SIDE_SCALE)).round() as u32;
+            (kept > 0).then_some(kept)
+        };
+        let (w, h) = text.split_once(':')?;
+        let (w, h) = (side(w)?, side(h)?);
+        if u64::from(w.max(h)) > u64::from(w.min(h)) * MAX_ELONGATION {
+            return None;
+        }
+        let typed = |c: &Self| match *c {
+            Self::Ratio(a, b) => (a * SIDE_SCALE, b * SIDE_SCALE) == (w, h),
+            _ => false,
+        };
+        let choice = Self::CHOICES.into_iter().flat_map(|c| [c, c.turned()]).find(typed);
+        Some(choice.unwrap_or(Self::Custom(w, h)))
+    }
+
+    /// A ratio's sides as text, "16" and "9" or "2.39" and "1"; `None` for
+    /// Free and Original.
+    pub fn sides(self) -> Option<(String, String)> {
+        match self {
+            Self::Free | Self::Original => None,
+            Self::Ratio(w, h) => Some((w.to_string(), h.to_string())),
+            Self::Custom(w, h) => {
+                let text = |side: u32| (f64::from(side) / f64::from(SIDE_SCALE)).to_string();
+                Some((text(w), text(h)))
+            }
+        }
+    }
 
     /// The same shape turned: 4:5 is 5:4; Free and Original stay.
     pub fn turned(self) -> Self {
         match self {
             Self::Ratio(w, h) => Self::Ratio(h, w),
+            Self::Custom(w, h) => Self::Custom(h, w),
             other => other,
         }
+    }
+
+    /// Whether swapping width and height changes it: a ratio not square.
+    pub fn swaps(self) -> bool {
+        self != self.turned()
     }
 
     /// The same choice, whichever way it is turned.
@@ -53,7 +114,117 @@ impl Aspect {
         match self {
             Self::Free => None,
             Self::Original => Some(f64::from(shown.width) / f64::from(shown.height.max(1))),
-            Self::Ratio(w, h) => Some(f64::from(w) / f64::from(h.max(1))),
+            Self::Ratio(w, h) | Self::Custom(w, h) => Some(f64::from(w) / f64::from(h.max(1))),
+        }
+    }
+}
+
+/// The grid's cells across the crop's short side.
+const GRID_CELLS: f64 = 6.0;
+
+/// The most cells the grid has along the long side.
+const MAX_GRID_CELLS: f64 = 60.0;
+
+/// The lines drawn over the crop to compose by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guide {
+    #[default]
+    Thirds,
+    /// Near-square cells.
+    Grid,
+    /// The golden section of each side, from both ends.
+    Golden,
+    /// A 45° line from each corner.
+    Diagonal,
+}
+
+/// One straight line of a guide, in shown pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+}
+
+impl Guide {
+    /// Every guide, in the menu's order.
+    pub const ALL: [Self; 4] = [Self::Thirds, Self::Grid, Self::Golden, Self::Diagonal];
+
+    /// The guide after this one, the first after the last.
+    pub fn next(self) -> Self {
+        let at = Self::ALL.iter().position(|&g| g == self).unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    /// What preferences store it as: never changes.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Thirds => "thirds",
+            Self::Grid => "grid",
+            Self::Golden => "golden",
+            Self::Diagonal => "diagonal",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.key() == key)
+    }
+
+    /// Its name in the menu: "Thirds".
+    pub fn label(self, words: &Words) -> String {
+        match self {
+            Self::Thirds => say!(words, "crop-guide-thirds"),
+            Self::Grid => say!(words, "crop-guide-grid"),
+            Self::Golden => say!(words, "crop-guide-golden"),
+            Self::Diagonal => say!(words, "crop-guide-diagonal"),
+        }
+    }
+
+    /// Its lines over `area`, none along its edges.
+    pub fn lines(self, area: Area) -> Vec<Line> {
+        let (w, h) = (area.width(), area.height());
+        if !(w > 0.0 && h > 0.0) {
+            return Vec::new();
+        }
+        // Lines down at `xs` and across at `ys`, fractions of the sides.
+        let ruled = |xs: &[f64], ys: &[f64]| -> Vec<Line> {
+            let down = xs.iter().map(|x| area.left + w * x);
+            let across = ys.iter().map(|y| area.top + h * y);
+            down.map(|x| Line { from: (x, area.top), to: (x, area.bottom) })
+                .chain(across.map(|y| Line { from: (area.left, y), to: (area.right, y) }))
+                .collect()
+        };
+        match self {
+            Self::Thirds => {
+                let at = [1.0 / 3.0, 2.0 / 3.0];
+                ruled(&at, &at)
+            }
+            Self::Golden => {
+                let golden = (5f64.sqrt() - 1.0) / 2.0;
+                let at = [1.0 - golden, golden];
+                ruled(&at, &at)
+            }
+            Self::Grid => {
+                let cell = w.min(h) / GRID_CELLS;
+                let at = |side: f64| -> Vec<f64> {
+                    let cells = (side / cell).round().min(MAX_GRID_CELLS) as u32;
+                    (1..cells).map(|i| f64::from(i) / f64::from(cells)).collect()
+                };
+                ruled(&at(w), &at(h))
+            }
+            Self::Diagonal => {
+                let d = w.min(h);
+                let Area { left, top, right, bottom } = area;
+                let mut lines = vec![
+                    Line { from: (left, top), to: (left + d, top + d) },
+                    Line { from: (right, top), to: (right - d, top + d) },
+                ];
+                // A square's other two are these again.
+                if (w - h).abs() > 1e-6 * d {
+                    lines.push(Line { from: (right, bottom), to: (right - d, bottom - d) });
+                    lines.push(Line { from: (left, bottom), to: (left + d, bottom - d) });
+                }
+                lines
+            }
         }
     }
 }
@@ -472,5 +643,135 @@ mod tests {
         assert_eq!(Aspect::Free.turned(), Aspect::Free);
         let turned = CropFrame::of(PICTURE, Reframe { turn: Turn::Quarter, ..Reframe::NONE });
         assert_eq!(Aspect::Original.ratio(turned.shown()), Some(300.0 / 400.0), "as shown");
+    }
+
+    #[test]
+    fn a_typed_ratio_is_read_or_refused() {
+        use Aspect::{Custom, Ratio};
+        let rows = [
+            ("5:7", Some(Ratio(5, 7))),
+            ("7:5", Some(Ratio(7, 5))),
+            (" 16 : 10 ", Some(Ratio(16, 10))),
+            ("1.0:1", Some(Ratio(1, 1))),
+            ("2.39:1", Some(Custom(2390, 1000))),
+            ("2,39:1", Some(Custom(2390, 1000))),
+            ("8:10", Some(Custom(8000, 10_000))),
+            (".5:1", Some(Custom(500, 1000))),
+            ("20:1", Some(Custom(20_000, 1000))),
+            ("6000:4000", Some(Custom(6_000_000, 4_000_000))),
+            ("100000:100000", Some(Custom(100_000_000, 100_000_000))),
+            ("20.1:1", None),
+            ("1:20.1", None),
+            ("100001:100001", None),
+            ("0:1", None),
+            ("1:0", None),
+            ("0.0001:0.0001", None),
+            ("-4:5", None),
+            ("4:-5", None),
+            ("+4:5", None),
+            ("nan:1", None),
+            ("1:infinity", None),
+            ("1e3:1e3", None),
+            ("99999999999999999999:1", None),
+            ("16", None),
+            ("16:", None),
+            (":9", None),
+            ("16:9:1", None),
+            ("1.2.3:1", None),
+            (".:1", None),
+            ("wide:tall", None),
+            ("", None),
+        ];
+        for (text, want) in rows {
+            assert_eq!(Aspect::parse(text), want, "{text:?}");
+        }
+        // Digits that overflow to infinity.
+        assert_eq!(Aspect::parse(&format!("{}:1", "9".repeat(400))), None);
+    }
+
+    #[test]
+    fn every_ratio_swaps_and_reads_back() {
+        let typed = ["2.39:1", "1.414:1", "8:10"].map(|t| Aspect::parse(t).unwrap());
+        for aspect in Aspect::CHOICES.into_iter().chain(typed) {
+            assert_eq!(aspect.turned().turned(), aspect);
+            assert!(aspect.same_choice(aspect.turned()), "{aspect:?}");
+            let Some((w, h)) = aspect.sides() else {
+                assert!(!aspect.swaps(), "{aspect:?}");
+                continue;
+            };
+            assert_eq!(aspect.swaps(), w != h, "{aspect:?}");
+            assert_eq!(Aspect::parse(&format!("{w}:{h}")), Some(aspect));
+            assert_eq!(Aspect::parse(&format!("{h}:{w}")), Some(aspect.turned()));
+            let (a, b) = (aspect.ratio(PICTURE).unwrap(), aspect.turned().ratio(PICTURE).unwrap());
+            assert!((a * b - 1.0).abs() < 1e-12, "{aspect:?}");
+        }
+        let sides = Aspect::parse("2.390:1.0").unwrap().sides();
+        assert_eq!(sides, Some(("2.39".into(), "1".into())));
+    }
+
+    /// Wide, tall, square and a sliver.
+    const AREAS: [Area; 4] = [
+        Area { left: 10.0, top: 20.0, right: 310.0, bottom: 220.0 },
+        Area { left: 10.0, top: 20.0, right: 110.0, bottom: 320.0 },
+        Area { left: 0.0, top: 0.0, right: 90.0, bottom: 90.0 },
+        Area { left: 5.0, top: 5.0, right: 5005.0, bottom: 6.0 },
+    ];
+
+    #[test]
+    fn a_guides_lines_lie_in_the_area_the_same_turned_half_around() {
+        let near = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs().max((p.1 - q.1).abs()) < 1e-6;
+        for guide in Guide::ALL {
+            for a in AREAS {
+                let lines = guide.lines(a);
+                assert!(!lines.is_empty(), "{guide:?} {a:?}");
+                for line in &lines {
+                    for (x, y) in [line.from, line.to] {
+                        assert!(x >= a.left - 1e-9 && x <= a.right + 1e-9, "{guide:?} {line:?}");
+                        assert!(y >= a.top - 1e-9 && y <= a.bottom + 1e-9, "{guide:?} {line:?}");
+                    }
+                    let [p, q] = [line.from, line.to]
+                        .map(|(x, y)| (a.left + a.right - x, a.top + a.bottom - y));
+                    let found = lines.iter().any(|l| {
+                        (near(l.from, p) && near(l.to, q)) || (near(l.from, q) && near(l.to, p))
+                    });
+                    assert!(found, "{guide:?} {line:?} in {a:?}");
+                }
+            }
+            let empty = Area { left: 4.0, top: 4.0, right: 4.0, bottom: 9.0 };
+            assert_eq!(guide.lines(empty), Vec::new(), "{guide:?}");
+        }
+    }
+
+    #[test]
+    fn each_guide_draws_its_lines() {
+        let [wide, _, square, sliver] = AREAS;
+        let down = |guide: Guide| -> Vec<f64> {
+            let lines = guide.lines(wide).into_iter().filter(|l| l.from.0 == l.to.0);
+            lines.map(|l| (l.from.0 - wide.left) / wide.width()).collect()
+        };
+        assert_eq!(down(Guide::Thirds), [1.0 / 3.0, 2.0 / 3.0]);
+        let golden = down(Guide::Golden);
+        assert!((golden[0] - 0.381_966).abs() < 1e-6 && (golden[1] - 0.618_034).abs() < 1e-6);
+        assert_eq!(down(Guide::Grid).len(), 8, "nine cells along a 3:2 crop");
+        assert_eq!(Guide::Grid.lines(square).len(), 10);
+        assert!(Guide::Grid.lines(sliver).len() < 70, "bounded");
+        assert_eq!(Guide::Diagonal.lines(wide).len(), 4);
+        assert_eq!(Guide::Diagonal.lines(square).len(), 2);
+        for l in Guide::Diagonal.lines(wide) {
+            let (dx, dy) = (l.to.0 - l.from.0, l.to.1 - l.from.1);
+            assert!((dx.abs() - dy.abs()).abs() < 1e-9, "45°: {l:?}");
+        }
+    }
+
+    #[test]
+    fn the_guides_cycle_and_keep_their_keys() {
+        let mut guide = Guide::default();
+        assert_eq!(guide, Guide::Thirds);
+        for _ in Guide::ALL {
+            assert_eq!(Guide::from_key(guide.key()), Some(guide));
+            guide = guide.next();
+        }
+        assert_eq!(guide, Guide::Thirds);
+        assert_eq!(Guide::from_key("spiral"), None);
     }
 }

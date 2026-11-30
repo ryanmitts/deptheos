@@ -1183,6 +1183,18 @@ adjust-value-kelvin = { $value } K
 # A size in pixels of the picture. $value: the number, formatted ("1.0").
 adjust-value-pixels = { $value } px
 
+## The Crop tool's guides (adjust/crop.rs): the lines drawn over the crop
+## to compose by, as its menu names them.
+
+# Lines at each third of the sides.
+crop-guide-thirds = Thirds
+# Evenly spaced lines, in near-square cells.
+crop-guide-grid = Grid
+# Lines at the golden section of each side, from both ends.
+crop-guide-golden = Golden Section
+# A 45° line from each corner.
+crop-guide-diagonal = Diagonal
+
 ## The white balance eyedropper (adjust/eyedropper.rs): why a click set
 ## nothing, shown as a notice.
 

@@ -545,12 +545,12 @@ final class ZoomingScrollView: TiledZoomView {
         cropDrag.tool = tool
         cropDrag.pan.isEnabled = tool != nil
         cropMark.frame = CGRect(origin: .zero, size: imageSize)
-        cropMark.show(tool?.area, zoom: zoomScale)
+        cropMark.show(tool, zoom: zoomScale)
     }
 
     override func zoomChanged() {
         if ghost != nil { updateGhost() }
-        if !cropMark.isHidden { cropMark.show(cropDrag.tool?.area, zoom: zoomScale) }
+        if !cropMark.isHidden { cropMark.show(cropDrag.tool, zoom: zoomScale) }
     }
 
     override func updateTiles() {

@@ -70,6 +70,7 @@ This covers every string a person can read in the desktop app, the iPhone and iP
 | Denoise | Wavelet's slider | noise, consistency | Ends "All detail" / "Less noise". |
 | adjustment sliders | Adjust's sliders: Exposure, Temperature, Tint, Contrast, Highlights, Shadows, Whites, Blacks, Clarity, Texture, Vibrance, Saturation, Vignette, with its Midpoint, and Sharpening, with its Radius, Detail and Masking | sliders (alone, for these), controls, settings | "the sliders" alone means the method's. Names keep their capitals, as a method slider's do. Temperature reads in kelvins for RAW stacks and from -100 to 100 for others. In the panel they sit under five headings: White Balance, Tone, Presence, Sharpening and Vignette; under the last two, Sharpening's and Vignette's own sliders read "Amount". |
 | Crop | Adjust's tool that cuts the result to a rectangle, with quarter-turns and flips | Trim, Reframe (on screen), crop (for the switch above) | Stacking's crop is always written whole, "Crop to the area every frame covers", so "Crop" alone is Adjust's. Code and records call it the reframe. |
+| Guide | The lines drawn over the Crop: Thirds, Grid, Golden Section or Diagonal | Overlay, Grid (for all of them) | Only drawn in the Crop tool, never exported. |
 | depth map | The map of which frame each spot came from; Depth Map in the view bar (iOS: in the view menu), View ▸ Show Depth Map, or M | sharpness map | Lowercase in prose, "Depth Map" as the view name. |
 
 ### Alignment

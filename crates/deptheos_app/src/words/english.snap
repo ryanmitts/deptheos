@@ -1294,6 +1294,14 @@ adjust-value-kelvin
     <value> K
 adjust-value-pixels
     <value> px
+crop-guide-thirds
+    Thirds
+crop-guide-grid
+    Grid
+crop-guide-golden
+    Golden Section
+crop-guide-diagonal
+    Diagonal
 adjust-eyedrop-outside
     Click on the picture to set the white balance from it.
 adjust-eyedrop-clipped

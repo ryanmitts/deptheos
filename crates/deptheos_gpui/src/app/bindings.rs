@@ -28,6 +28,7 @@ impl AppView {
             .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| this.toggle_crop(cx)))
             .on_action(cx.listener(|this, _: &CropDone, _, cx| this.crop_done(cx)))
             .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
+            .on_action(cx.listener(|this, _: &NextGuide, _, cx| this.next_guide(cx)))
             .on_action(cx.listener(|this, _: &TurnLeft, _, cx| this.turn(false, cx)))
             .on_action(cx.listener(|this, _: &TurnRight, _, cx| this.turn(true, cx)))
             .on_action(cx.listener(|this, _: &CopyAdjustments, _, cx| this.copy_adjustments(cx)))

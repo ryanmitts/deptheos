@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use deptheos_app::adjust::crop::Guide;
 use deptheos_app::library::export::ExportFormat;
 use deptheos_app::library::history::{self, Batch};
 use deptheos_app::preferences::{self as shared, ExportPreferences, Preference};
@@ -86,6 +87,11 @@ impl Words {
     /// "ZIP", "LZW", "None": a compression as the choice offers it.
     pub fn tiff_compression_label(&self, compression: TiffCompression) -> String {
         shared::tiff_compression_label(compression, &self.words)
+    }
+
+    /// "Golden Section": a guide as the Crop tool's menu offers it.
+    pub fn crop_guide_label(&self, guide: Guide) -> String {
+        guide.label(&self.words)
     }
 
     /// "Display P3": a space as the Export sheet offers it.

@@ -36,9 +36,11 @@ import kotlin.math.roundToInt
 import uniffi.deptheos_ffi.CropArea
 import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.CropHandle
+import uniffi.deptheos_ffi.CropLine
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.Tool
+import uniffi.deptheos_ffi.cropGuideLines
 
 /**
  * The picture shown in Adjust: Before while held, else the result under
@@ -58,6 +60,8 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
     val frame = remember(framed) { framed?.let { (result, reframe) -> CropFrame(result.width(), result.height(), reframe) } }
     DisposableEffect(frame) { onDispose { frame?.close() } }
     val crop = frame?.let { CropTool(it, it.area()) }
+    val lines = model.preferences.crop.guide
+    val guide = remember(lines, crop?.area) { crop?.let { cropGuideLines(lines, it.area) }.orEmpty() }
     val cropNow by rememberUpdatedState(crop)
     val reach = with(LocalDensity.current) { HANDLE_REACH.toPx() }
     val drag = remember(adjust) { CropDrag(adjust, reach) { cropNow } }
@@ -76,7 +80,7 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
             window = window,
             drawOver = { canvas, placement ->
                 overlay?.let { drawOverlay(canvas, it, placement) }
-                crop?.let { marks.draw(canvas, it.area, placement, picture, density) }
+                crop?.let { marks.draw(canvas, it.area, guide, placement, picture, density) }
             },
             drag = drag.takeIf { crop != null },
             onView = { placement, size ->
@@ -161,21 +165,31 @@ private fun drawOverlay(canvas: Canvas, overlay: AdjustOverlay, placement: Place
 
 private val overlayPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-/** The crop drawn on the picture, as iOS's `CropMarkView`: dimmed outside, its edge, its thirds, an L at each corner and a bar at each side. */
+/** The crop drawn on the picture, as iOS's `CropMarkView`: dimmed outside, its edge, its guide's lines, an L at each corner and a bar at each side. */
 private class CropMarks {
     private val dim = Paint().apply { color = android.graphics.Color.argb(140, 0, 0, 0) }
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = android.graphics.Color.argb(230, 255, 255, 255)
     }
-    private val thirds = Paint().apply { color = android.graphics.Color.argb(89, 255, 255, 255) }
+    private val lines = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = android.graphics.Color.argb(89, 255, 255, 255)
+    }
     private val handles = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = android.graphics.Color.WHITE
     }
     private val path = Path()
 
-    fun draw(canvas: Canvas, area: CropArea, placement: Placement, picture: PanePicture, density: Float) {
+    fun draw(
+        canvas: Canvas,
+        area: CropArea,
+        guide: List<CropLine>,
+        placement: Placement,
+        picture: PanePicture,
+        density: Float,
+    ) {
         val s = placement.scale
         val x = { v: Double -> placement.left + v.toFloat() * s }
         val y = { v: Double -> placement.top + v.toFloat() * s }
@@ -186,12 +200,8 @@ private class CropMarks {
         path.addRect(whole, Path.Direction.CW)
         path.addRect(rect, Path.Direction.CW)
         canvas.drawPath(path, dim)
-        for (k in listOf(1f / 3, 2f / 3)) {
-            val gx = rect.left + rect.width() * k
-            val gy = rect.top + rect.height() * k
-            canvas.drawRect(gx, rect.top, gx + density, rect.bottom, thirds)
-            canvas.drawRect(rect.left, gy, rect.right, gy + density, thirds)
-        }
+        lines.strokeWidth = density
+        for (line in guide) canvas.drawLine(x(line.x0), y(line.y0), x(line.x1), y(line.y1), lines)
         border.strokeWidth = density
         canvas.drawRect(rect, border)
         // 18 dp, at most a third of a side.

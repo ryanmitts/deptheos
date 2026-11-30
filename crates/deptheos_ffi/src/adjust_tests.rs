@@ -478,3 +478,23 @@ fn the_crop_tools_turns_flips_and_drags_are_the_engines() {
     assert_eq!((dragged.left, dragged.top), (50.0, 50.0));
     assert!(frame.reframed(dragged).crop.is_some());
 }
+
+#[test]
+fn the_crop_tools_typed_ratios_and_guides_are_the_engines() {
+    use crate::crop::{
+        CropArea, CropAspect, crop_aspect_parse, crop_aspect_sides, crop_aspect_swaps,
+        crop_aspect_turned, crop_guide_from_key, crop_guide_key, crop_guide_lines, crop_guides,
+    };
+    let wide = crop_aspect_parse("2.39:1".into()).unwrap();
+    assert_eq!(wide, CropAspect::Custom { width: 2390, height: 1000 });
+    assert!(crop_aspect_swaps(wide));
+    let sides = crop_aspect_sides(crop_aspect_turned(wide)).unwrap();
+    assert_eq!((sides.width.as_str(), sides.height.as_str()), ("1", "2.39"));
+    assert_eq!(crop_aspect_parse("0:1".into()), None);
+    assert_eq!(crop_aspect_sides(CropAspect::Free), None);
+    let area = CropArea { left: 0.0, top: 0.0, right: 30.0, bottom: 60.0 };
+    for guide in crop_guides() {
+        assert_eq!(crop_guide_from_key(crop_guide_key(guide)), Some(guide));
+        assert!(!crop_guide_lines(guide, area).is_empty());
+    }
+}

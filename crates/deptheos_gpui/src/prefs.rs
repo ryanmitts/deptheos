@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use deptheos_app::library::export::ExportFormat;
-use deptheos_app::preferences::{AlignmentPreferences, ExportPreferences, tiff_compression_label};
+use deptheos_app::preferences::{
+    AlignmentPreferences, CropPreferences, ExportPreferences, tiff_compression_label,
+};
 use deptheos_app::{
     AlignMode, AlignSettings, Alignment, DcpPreference, DeviceChoice, RawBackend, SaveOptions,
     SessionOptions, TiffCompression,
@@ -247,6 +249,9 @@ pub struct Preferences {
     /// `tiff_compression` and `export_space` in the file.
     #[serde(flatten)]
     pub export: ExportPreferences,
+    /// Shared with iOS: `crop_guide` in the file.
+    #[serde(flatten)]
+    pub crop: CropPreferences,
     /// Ask GitHub for a newer release at startup.
     pub check_for_updates: bool,
 
@@ -287,6 +292,7 @@ impl Default for Preferences {
             export_place: ExportPlace::default(),
             reveal_export: true,
             export: ExportPreferences::default(),
+            crop: CropPreferences::default(),
             check_for_updates: true,
             raw_backend: RawDecoder::default(),
             camera_profile: DcpPreference::default(),
@@ -805,6 +811,7 @@ mod tests {
   "jpeg_quality": 92,
   "sixteen_bit": false,
   "tiff_compression": "lzw",
+  "crop_guide": "golden",
   "check_for_updates": true,
   "raw_backend": "libraw",
   "camera_profile": "camera_standard",
@@ -843,6 +850,7 @@ mod tests {
                 exposure_compensation: true,
             }
         );
+        assert_eq!(loaded.crop.guide, deptheos_app::adjust::crop::Guide::Golden);
         assert_eq!(loaded.appearance, Appearance::Dark);
         assert_eq!(loaded.save_format, ExportFormat::Tiff);
         assert!(!loaded.reveal_export);

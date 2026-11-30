@@ -1,12 +1,13 @@
 //! The preferences both apps offer (ADR-150): export format, space and
-//! naming, and Grid search's limits. Each front end stores and shows them
-//! its own way; this module holds the fields, defaults, ranges, clamping,
-//! labels, and how they reach a stack ([`AlignmentPreferences::apply`]) and
-//! an export ([`ExportPreferences::save_options`],
-//! [`ExportPreferences::file_stem`]).
+//! naming, Grid search's limits, and the Crop tool's guide. Each front end
+//! stores and shows them its own way; this module holds the fields,
+//! defaults, ranges, clamping, labels, and how they reach a stack
+//! ([`AlignmentPreferences::apply`]) and an export
+//! ([`ExportPreferences::save_options`], [`ExportPreferences::file_stem`]).
 //!
 //! The serde names are the desktop `preferences.json` keys. A missing key
-//! takes its default; an unknown TIFF compression is ZIP.
+//! takes its default; an unknown TIFF compression is ZIP, an unknown guide
+//! thirds.
 //!
 //! None of these decide whether a working version is edited
 //! ([`crate::library::stacks::Compared`]): they are the app's setup, not the
@@ -14,6 +15,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::adjust::crop::Guide;
 use crate::library::export::{self, NameParts};
 use crate::runs::stacker::StackerKind;
 use crate::words::{Words, say};
@@ -149,6 +151,15 @@ impl AlignmentPreferences {
     }
 }
 
+/// How Adjust's Crop tool is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CropPreferences {
+    /// The lines over the crop: the Crop tool's last choice, not a setting.
+    #[serde(rename = "crop_guide", with = "guide_key")]
+    pub guide: Guide,
+}
+
 /// One shared preference, for its label, help and range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Preference {
@@ -267,10 +278,37 @@ mod tiff_key {
     }
 }
 
+/// Serde for the crop's guide; an unknown key is thirds.
+mod guide_key {
+    use super::*;
+
+    pub(crate) fn serialize<S: Serializer>(value: &Guide, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(value.key())
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Guide, D::Error> {
+        let key = String::deserialize(d)?;
+        Ok(Guide::from_key(&key).unwrap_or_default())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::words::explain::Platform;
+
+    /// The guide is kept as `crop_guide`; a missing or unknown one is thirds.
+    #[test]
+    fn the_crop_guide_is_kept_and_tolerated() {
+        for guide in Guide::ALL {
+            let json = serde_json::to_string(&CropPreferences { guide }).unwrap();
+            assert_eq!(json, format!(r#"{{"crop_guide":"{}"}}"#, guide.key()));
+            assert_eq!(serde_json::from_str::<CropPreferences>(&json).unwrap().guide, guide);
+        }
+        for json in ["{}", r#"{"crop_guide": "spiral"}"#] {
+            assert_eq!(serde_json::from_str::<CropPreferences>(json).unwrap().guide, Guide::Thirds);
+        }
+    }
 
     /// The limits reach a stack's alignment, on or off.
     #[test]

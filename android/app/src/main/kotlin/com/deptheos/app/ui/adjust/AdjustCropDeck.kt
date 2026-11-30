@@ -4,21 +4,42 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
@@ -27,9 +48,12 @@ import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.Turn
+import uniffi.deptheos_ffi.cropAspectParse
+import uniffi.deptheos_ffi.cropAspectSides
 import uniffi.deptheos_ffi.cropAspectSwaps
 import uniffi.deptheos_ffi.cropAspectTurned
 import uniffi.deptheos_ffi.cropAspects
+import uniffi.deptheos_ffi.cropGuides
 import uniffi.deptheos_ffi.reframeFlipped
 import uniffi.deptheos_ffi.reframeTurned
 
@@ -44,6 +68,7 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
     val adjust = model.adjust
     val reframe = adjust.value?.reframe() ?: Reframe(null, Flip.NONE, Turn.NONE)
     val aspect = adjust.aspect
+    var typing by rememberSaveable { mutableStateOf(false) }
     fun change(to: Reframe) {
         if (to == reframe) return
         adjust.setReframe(to)
@@ -77,6 +102,14 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
                     enabled = enabled,
                 )
             }
+            // Takes a typed ratio; shows it while it is the crop's.
+            val custom = aspect is CropAspect.Custom
+            FilterChip(
+                selected = custom,
+                onClick = { typing = true },
+                label = { Text(if (custom) name(aspect) else stringResource(R.string.adjust_crop_custom)) },
+                enabled = enabled,
+            )
             if (cropAspectSwaps(aspect)) {
                 ToolButton(R.drawable.ic_swap_horiz, R.string.adjust_crop_swap, enabled) { pick(cropAspectTurned(aspect)) }
             }
@@ -90,6 +123,7 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
             ToolButton(R.drawable.ic_flip_vertical, R.string.adjust_flip_vertical, enabled) {
                 change(reframeFlipped(reframe, vertical = true))
             }
+            GuideMenu(model, enabled)
             Spacer(Modifier.weight(1f))
             val whole = reframe.crop == null && reframe.flip == Flip.NONE && reframe.turn == Turn.NONE
             OutlinedButton(
@@ -101,14 +135,86 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
             ) { Text(stringResource(R.string.adjust_reset_crop)) }
         }
     }
+    if (typing) {
+        RatioDialog(
+            initial = cropAspectSides(aspect)?.let { "${it.width}:${it.height}" }.orEmpty(),
+            onDismiss = { typing = false },
+            onSet = {
+                typing = false
+                pick(it)
+            },
+        )
+    }
 }
 
-/** "Original", "Free", "4:5". */
+/** Custom Ratio: a typed shape for the crop, set only when the engine reads it. */
 @Composable
-private fun name(aspect: CropAspect): String = when (aspect) {
-    CropAspect.Original -> stringResource(R.string.adjust_crop_original)
-    CropAspect.Free -> stringResource(R.string.adjust_crop_free)
-    is CropAspect.Ratio -> stringResource(R.string.adjust_crop_ratio, aspect.width.toInt(), aspect.height.toInt())
+private fun RatioDialog(initial: String, onDismiss: () -> Unit, onSet: (CropAspect) -> Unit) {
+    var typed by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
+    }
+    val read = cropAspectParse(typed.text)
+    val focus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.adjust_crop_custom_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.adjust_crop_custom_text))
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text(stringResource(R.string.adjust_crop_custom_field)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { read?.let(onSet) }),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { read?.let(onSet) }, enabled = read != null) {
+                Text(stringResource(R.string.adjust_crop_custom_set))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/** The lines drawn over the crop, remembered. */
+@Composable
+private fun GuideMenu(model: AppModel, enabled: Boolean) {
+    val words = model.words ?: return
+    var open by remember { mutableStateOf(false) }
+    val now = model.preferences.crop.guide
+    Box {
+        ToolButton(R.drawable.ic_grid, R.string.adjust_crop_guide, enabled) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (guide in cropGuides()) {
+                DropdownMenuItem(
+                    text = { Text(words.cropGuideLabel(guide)) },
+                    modifier = Modifier.semantics { selected = guide == now },
+                    trailingIcon = if (guide == now) ({ Icon(painterResource(R.drawable.ic_check), null) }) else null,
+                    onClick = {
+                        open = false
+                        model.preferences.setCrop(model.preferences.crop.copy(guide = guide))
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** "Original", "Free", "4:5", "2.39:1". */
+@Composable
+private fun name(aspect: CropAspect): String {
+    val sides = cropAspectSides(aspect)
+    return when {
+        sides != null -> stringResource(R.string.adjust_crop_ratio, sides.width, sides.height)
+        aspect == CropAspect.Free -> stringResource(R.string.adjust_crop_free)
+        else -> stringResource(R.string.adjust_crop_original)
+    }
 }
 
 @Composable

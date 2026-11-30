@@ -56,6 +56,7 @@ enum CrashKind::Fault
 enum CrashKind::Panic
 enum CrashKind::ThreadPanic
 enum CropAspect
+enum CropAspect::Custom { width: u32, height: u32 }
 enum CropAspect::Free
 enum CropAspect::Original
 enum CropAspect::Ratio { width: u32, height: u32 }
@@ -115,6 +116,11 @@ enum Group::Sharpening
 enum Group::Tone
 enum Group::Vignette
 enum Group::WhiteBalance
+enum Guide
+enum Guide::Diagonal
+enum Guide::Golden
+enum Guide::Grid
+enum Guide::Thirds
 enum LibraryDeletable
 enum LibraryDeletable::Busy
 enum LibraryDeletable::Empty
@@ -336,9 +342,15 @@ fn bundled_samples() -> Vec<BundledSample>
 fn chooses_raw_decoder(request: Arc<Request>, paths: Vec<PathBuf>) async -> bool throws EngineError
 fn crash_on_purpose(kind: CrashKind)
 fn crop_aspect_opening(reframe: Reframe) -> CropAspect
+fn crop_aspect_parse(text: String) -> Option<CropAspect>
+fn crop_aspect_sides(aspect: CropAspect) -> Option<CropAspectSides>
 fn crop_aspect_swaps(aspect: CropAspect) -> bool
 fn crop_aspect_turned(aspect: CropAspect) -> CropAspect
 fn crop_aspects() -> Vec<CropAspect>
+fn crop_guide_from_key(key: String) -> Option<Guide>
+fn crop_guide_key(guide: Guide) -> String
+fn crop_guide_lines(guide: Guide, area: CropArea) -> Vec<CropLine>
+fn crop_guides() -> Vec<Guide>
 fn default_preferences() -> SharedPreferences
 fn enabled_now(now: AppNow) -> Enabled
 fn enter_foreground()
@@ -576,6 +588,7 @@ method Words.algorithm_description(algorithm: Algorithm) -> String
 method Words.algorithm_summary(algorithm: Algorithm) -> String
 method Words.align_method_label(method: AlignMode) -> String
 method Words.batch_label(batch: Batch) -> String
+method Words.crop_guide_label(guide: Guide) -> String
 method Words.delete_library_question(stacks: u32, renders: u32, frees: Option<String>) -> DeleteLibraryQuestion
 method Words.deleted_days_left(item: DeletedInfo) -> String
 method Words.deleted_footer() -> String
@@ -774,6 +787,16 @@ record CropArea.bottom: f64
 record CropArea.left: f64
 record CropArea.right: f64
 record CropArea.top: f64
+record CropAspectSides
+record CropAspectSides.height: String
+record CropAspectSides.width: String
+record CropLine
+record CropLine.x0: f64
+record CropLine.x1: f64
+record CropLine.y0: f64
+record CropLine.y1: f64
+record CropPreferences
+record CropPreferences.guide: Guide
 record DeleteLibraryQuestion
 record DeleteLibraryQuestion.button: String
 record DeleteLibraryQuestion.message: String
@@ -1029,6 +1052,7 @@ record SetupSectionInfo.rows: Vec<SetupRowInfo>
 record SetupSectionInfo.title: String
 record SharedPreferences
 record SharedPreferences.alignment: AlignmentPreferences
+record SharedPreferences.crop: CropPreferences
 record SharedPreferences.export: ExportPreferences
 record ShowingInfo
 record ShowingInfo.base: Option<u32>

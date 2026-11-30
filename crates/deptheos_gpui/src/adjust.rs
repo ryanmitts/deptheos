@@ -30,6 +30,7 @@ use image::{Frame, RgbaImage};
 
 use crate::images::TiledImage;
 use crate::viewer::Viewer;
+use crate::words::say;
 
 /// A slider's track runs 0 to 1, the engine's track position
 /// (`SliderSpec::position`), so the Kelvin track is the engine's.
@@ -52,6 +53,8 @@ pub enum AdjustEvent {
     },
     /// Render `key`'s thumbnail was drawn again: the strip reads it again.
     Rewritten(RenderId),
+    /// A ratio typed for the crop.
+    Ratio(Aspect),
     Notice(String),
 }
 
@@ -222,6 +225,12 @@ struct Typing {
     _events: Subscription,
 }
 
+/// A ratio being typed for the crop.
+struct TypingRatio {
+    input: Entity<InputState>,
+    _events: Subscription,
+}
+
 pub struct Adjust {
     session: AdjustSession,
     engine: Arc<Engine>,
@@ -236,6 +245,7 @@ pub struct Adjust {
     /// The slider the arrow keys move: the last one touched.
     selected: Option<Slider>,
     typing: Option<Typing>,
+    typing_ratio: Option<TypingRatio>,
     tool: AdjustTool,
     /// The stored picture with its paint, unadjusted, for Before; made as
     /// Adjust opens, then turned as the value shown is.
@@ -280,6 +290,7 @@ impl Adjust {
             alt: false,
             selected: None,
             typing: None,
+            typing_ratio: None,
             tool: AdjustTool::Sliders,
             _before: None,
             before: None,
@@ -645,8 +656,58 @@ impl Adjust {
         if self.tool != tool {
             tracing::debug!(from = ?self.tool, to = ?tool, "adjust: tool");
             self.tool = tool;
+            if !matches!(tool, AdjustTool::Crop { .. }) {
+                self.typing_ratio = None;
+            }
             cx.notify();
         }
+    }
+
+    /// The field a ratio is being typed into.
+    pub fn typing_ratio(&self) -> Option<&Entity<InputState>> {
+        self.typing_ratio.as_ref().map(|t| &t.input)
+    }
+
+    /// Start typing a ratio for the crop, from the one now, if it is one.
+    pub fn start_typing_ratio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let AdjustTool::Crop { aspect, .. } = self.tool else { return };
+        self.finish_typing(true, window, cx);
+        let example = say!(cx, "adjust-aspect-custom-placeholder");
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(example));
+        if let Some((w, h)) = aspect.sides() {
+            input.update(cx, |input, cx| {
+                input.set_value(format!("{w}:{h}"), window, cx);
+                input.select_all(window, cx);
+            });
+        }
+        let _events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.take_ratio(window, cx),
+            InputEvent::Blur => this.typing_ratio = None,
+            _ => {}
+        });
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        self.typing_ratio = Some(TypingRatio { input, _events });
+        cx.notify();
+    }
+
+    /// Return: the ratio typed taken, or left to be typed again with a
+    /// notice when Crop can't take it.
+    fn take_ratio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(typing) = &self.typing_ratio else { return };
+        match Aspect::parse(&typing.input.read(cx).value()) {
+            Some(aspect) => {
+                self.drop_ratio(window, cx);
+                cx.emit(AdjustEvent::Ratio(aspect));
+            }
+            None => cx.emit(AdjustEvent::Notice(say!(cx, "adjust-aspect-custom-refused"))),
+        }
+    }
+
+    /// Done typing a ratio, the window's keys back in charge.
+    pub fn drop_ratio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing_ratio = None;
+        window.focus(&self.home, cx);
+        cx.notify();
     }
 
     /// A click with the eyedropper at stored pixel `at`: the white balance

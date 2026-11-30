@@ -19,11 +19,14 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.AlignmentPreferences
+import uniffi.deptheos_ffi.CropPreferences
 import uniffi.deptheos_ffi.ExportFormat
 import uniffi.deptheos_ffi.ExportPreferences
 import uniffi.deptheos_ffi.ExportSpace
 import uniffi.deptheos_ffi.SharedPreferences
 import uniffi.deptheos_ffi.TiffCompression
+import uniffi.deptheos_ffi.cropGuideFromKey
+import uniffi.deptheos_ffi.cropGuideKey
 import uniffi.deptheos_ffi.defaultPreferences
 import uniffi.deptheos_ffi.sanitizedPreferences
 
@@ -31,7 +34,8 @@ private val log = AppLog("settings")
 
 /**
  * The preferences Android shares with the desktop and iOS (ADR-150):
- * exports and Grid search, with the engine's defaults, ranges and words;
+ * exports, Grid search and the Crop tool's guide, with the engine's
+ * defaults, ranges and words;
  * and the app's own, the Export sheet's format per kind of stack. Kept in
  * DataStore under iOS's keys, read once at launch (`load`), clamped as
  * read (`sanitizedPreferences`), and written on the background lane, the
@@ -58,6 +62,7 @@ class AppPreferences(file: File) {
     val shared: SharedPreferences get() = stored.shared
     val export: ExportPreferences get() = stored.shared.export
     val alignment: AlignmentPreferences get() = stored.shared.alignment
+    val crop: CropPreferences get() = stored.shared.crop
 
     init {
         scope.launch {
@@ -90,6 +95,10 @@ class AppPreferences(file: File) {
         if (alignment != this.alignment) save(stored.copy(shared = shared.copy(alignment = alignment)))
     }
 
+    fun setCrop(crop: CropPreferences) {
+        if (crop != this.crop) save(stored.copy(shared = shared.copy(crop = crop)))
+    }
+
     fun lastFormat(kind: ExportKind): ExportFormat? = stored.formats[kind]
 
     fun remember(format: ExportFormat, kind: ExportKind) {
@@ -112,6 +121,7 @@ class AppPreferences(file: File) {
         val gridRotation = floatPreferencesKey("GridRotationDegrees")
         val gridMagnification = floatPreferencesKey("GridMagnificationPercent")
         val exposureCompensation = booleanPreferencesKey("ExposureCompensation")
+        val cropGuide = stringPreferencesKey("CropGuide")
 
         fun format(kind: ExportKind) = stringPreferencesKey("ExportFormat-${kind.stored}")
     }
@@ -141,7 +151,8 @@ class AppPreferences(file: File) {
         val formats = ExportKind.entries.mapNotNull { kind ->
             from[Key.format(kind)]?.let(::exportFormat)?.let { kind to it }
         }.toMap()
-        return Stored(sanitizedPreferences(SharedPreferences(export, alignment)), formats)
+        val crop = CropPreferences(from[Key.cropGuide]?.let(::cropGuideFromKey) ?: defaults.crop.guide)
+        return Stored(sanitizedPreferences(SharedPreferences(export, alignment, crop)), formats)
     }
 
     private fun write(to: MutablePreferences, from: Stored) {
@@ -157,6 +168,7 @@ class AppPreferences(file: File) {
         to[Key.gridRotation] = alignment.gridRotationDeg
         to[Key.gridMagnification] = alignment.gridMagnificationPct
         to[Key.exposureCompensation] = alignment.exposureCompensation
+        to[Key.cropGuide] = cropGuideKey(from.shared.crop.guide)
         from.formats.forEach { (kind, format) -> to[Key.format(kind)] = format.stored }
     }
 }

@@ -5,17 +5,20 @@
 //! drag is set while it moves and committed on release; each turn, flip,
 //! reset or shape is one commit.
 
-use deptheos_app::adjust::crop::{Aspect, CropFrame};
+use deptheos_app::adjust::crop::{Aspect, CropFrame, Guide};
 use deptheos_app::reframe::Reframe;
 use gpui::prelude::*;
-use gpui::{Context, FontWeight, div};
+use gpui::{Context, FontWeight, div, px};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Escape as InputEscape, Input};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 
 use super::AppView;
 use super::actions::*;
 use crate::adjust::AdjustTool;
-use crate::words::say;
+use crate::prefs::{prefs, update_prefs};
+use crate::words::{Wording as _, say};
 
 impl AppView {
     /// The value's reframe now, while Adjust is open on a render.
@@ -115,6 +118,20 @@ impl AppView {
         }
     }
 
+    /// O: the next of the crop's guides, remembered.
+    pub(super) fn next_guide(&mut self, cx: &mut Context<Self>) {
+        if self.crop_aspect(cx).is_some() {
+            self.set_guide(prefs(cx).crop.guide.next(), cx);
+        }
+    }
+
+    /// The lines drawn over the crop, remembered.
+    fn set_guide(&mut self, guide: Guide, cx: &mut Context<Self>) {
+        update_prefs(cx, |p| p.crop.guide = guide);
+        self.viewer.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// A crop handle dragged: the reframe shown, a change going on.
     pub(super) fn crop_moved(&mut self, reframe: Reframe, cx: &mut Context<Self>) {
         if self.crop_aspect(cx).is_some() {
@@ -149,24 +166,40 @@ impl AppView {
         for (i, choice) in Aspect::CHOICES.into_iter().enumerate() {
             // A ratio shows the way it is turned now.
             let shown = if choice.same_choice(chosen) { chosen } else { choice };
-            let label = match shown {
-                Aspect::Original => say!(cx, "adjust-aspect-original"),
-                Aspect::Free => say!(cx, "adjust-aspect-free"),
-                Aspect::Ratio(w, h) => {
-                    say!(cx, "adjust-aspect-ratio", width = w.to_string(), height = h.to_string())
-                }
-            };
             aspects = aspects.child(
                 Button::new(("adjust-aspect", i))
-                    .label(label)
+                    .label(aspect_label(shown, cx))
                     .xsmall()
                     .ghost()
                     .selected(choice.same_choice(chosen))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_aspect(shown, cx))),
             );
         }
-        let swappable = matches!(chosen, Aspect::Ratio(w, h) if w != h);
-        aspects = aspects.when(swappable, |row| {
+        let custom = matches!(chosen, Aspect::Custom(..));
+        aspects = aspects.child(match self.adjust.read(cx).typing_ratio().cloned() {
+            Some(input) => div()
+                .w(px(72.0))
+                .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
+                    this.adjust.update(cx, |a, cx| a.drop_ratio(window, cx))
+                }))
+                .child(Input::new(&input).xsmall())
+                .into_any_element(),
+            None => Button::new("adjust-aspect-custom")
+                .label(if custom {
+                    aspect_label(chosen, cx)
+                } else {
+                    say!(cx, "adjust-aspect-custom")
+                })
+                .xsmall()
+                .ghost()
+                .selected(custom)
+                .tooltip(say!(cx, "adjust-aspect-custom-tooltip"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.adjust.update(cx, |a, cx| a.start_typing_ratio(window, cx))
+                }))
+                .into_any_element(),
+        });
+        aspects = aspects.when(chosen.swaps(), |row| {
             row.child(
                 Button::new("adjust-aspect-swap")
                     .label("⇄")
@@ -199,6 +232,31 @@ impl AppView {
                 button("adjust-flip-vertical", say!(cx, "adjust-flip-vertical"))
                     .on_click(cx.listener(|this, _, _, cx| this.flip(true, cx))),
             );
+        let now = prefs(cx).crop.guide;
+        let weak = cx.weak_entity();
+        let guides = h_flex().child(
+            Button::new("adjust-guide")
+                .label(say!(cx, "adjust-guide", guide = now.label(cx.wording().shared())))
+                .xsmall()
+                .outline()
+                .dropdown_caret(true)
+                .tooltip_with_action(say!(cx, "adjust-guide-tooltip"), &NextGuide, ctx)
+                .dropdown_menu(move |mut menu, _, cx| {
+                    let words = cx.wording().clone();
+                    let now = prefs(cx).crop.guide;
+                    for guide in Guide::ALL {
+                        let weak = weak.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(guide.label(words.shared()))
+                                .checked(guide == now)
+                                .on_click(move |_, _, cx| {
+                                    weak.update(cx, |this, cx| this.set_guide(guide, cx)).ok();
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        );
         let ends = h_flex()
             .justify_between()
             .child(
@@ -216,6 +274,15 @@ impl AppView {
                     .tooltip_with_action(say!(cx, "adjust-crop-done-tooltip"), &CropDone, ctx)
                     .on_click(cx.listener(|this, _, _, cx| this.crop_done(cx))),
             );
-        v_flex().gap_2().child(heading).child(aspects).child(turns).child(ends)
+        v_flex().gap_2().child(heading).child(aspects).child(guides).child(turns).child(ends)
+    }
+}
+
+/// "Original", "Free", "4:5", "2.39:1".
+fn aspect_label(aspect: Aspect, cx: &gpui::App) -> String {
+    match aspect.sides() {
+        Some((w, h)) => say!(cx, "adjust-aspect-ratio", width = w, height = h),
+        None if aspect == Aspect::Free => say!(cx, "adjust-aspect-free"),
+        None => say!(cx, "adjust-aspect-original"),
     }
 }

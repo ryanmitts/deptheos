@@ -234,6 +234,7 @@ impl AppView {
             AdjustEvent::Rewritten(id) => {
                 self.renders.update(cx, |r, cx| r.thumbnail_rewritten(id, cx))
             }
+            AdjustEvent::Ratio(aspect) => self.set_aspect(*aspect, cx),
             AdjustEvent::Notice(text) => {
                 self.post(Kind::Info, Subject::Alone, text.clone(), Vec::new(), window, cx)
             }

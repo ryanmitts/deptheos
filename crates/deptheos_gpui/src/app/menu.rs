@@ -84,6 +84,7 @@ fn shortcuts(w: &DesktopWords) -> Vec<(String, Vec<(String, String)>)> {
                 (keys("C"), say!(w, "shortcut-adjust-crop")),
                 (keys("↩"), say!(w, "shortcut-adjust-crop-done")),
                 (keys("X"), say!(w, "shortcut-adjust-aspect-swap")),
+                (keys("O"), say!(w, "shortcut-adjust-guide")),
                 (keys("⌘[ / ⌘]"), say!(w, "shortcut-adjust-turn")),
                 (keys("⌘Z / ⇧⌘Z"), say!(w, "shortcut-undo")),
                 (keys("⇧⌘C / ⇧⌘V"), say!(w, "shortcut-adjust-copy-paste")),

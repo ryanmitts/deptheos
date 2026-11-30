@@ -446,6 +446,8 @@ shortcut-adjust-crop-done
     Keep the crop
 shortcut-adjust-aspect-swap
     Swap the crop's width and height
+shortcut-adjust-guide
+    Next crop guide
 shortcut-adjust-turn
     Turn left / Turn right
 shortcut-adjust-copy-paste
@@ -2198,6 +2200,8 @@ adjust-key-turn
     turn left or right
 adjust-key-aspect-swap
     swap the crop's width and height
+adjust-key-guide
+    next crop guide
 adjust-key-crop-done
     keep the crop
 adjust-key-crop-cancel
@@ -2216,6 +2220,18 @@ adjust-aspect-ratio
     <width>:<height>
 adjust-aspect-swap-tooltip
     Swap the crop's width and height
+adjust-aspect-custom
+    Custom…
+adjust-aspect-custom-tooltip
+    Type a ratio, such as 2.39:1
+adjust-aspect-custom-placeholder
+    2.39:1
+adjust-aspect-custom-refused
+    Type a ratio as width:height, such as 5:7 or 2.39:1, no longer than 20:1.
+adjust-guide
+    Guide: <guide>
+adjust-guide-tooltip
+    The lines drawn over the crop
 adjust-turn-left
     Turn Left
 adjust-turn-right

@@ -3,8 +3,9 @@
 //! them to every stack and export, and clamps what it reads through
 //! [`sanitized_preferences`]. Defined in `deptheos_app::preferences`.
 
+use deptheos_app::adjust::crop::Guide;
 pub use deptheos_app::preferences::ExportPreferences;
-use deptheos_app::preferences::{AlignmentPreferences, Preference};
+use deptheos_app::preferences::{AlignmentPreferences, CropPreferences, Preference};
 use deptheos_app::{ExportSpace, TiffCompression};
 
 use crate::SettingRange;
@@ -66,11 +67,20 @@ pub struct AlignmentPreferences {
     pub exposure_compensation: bool,
 }
 
+/// How Adjust's Crop tool is drawn
+/// (`deptheos_app::preferences::CropPreferences`).
+#[uniffi::remote(Record)]
+pub struct CropPreferences {
+    /// The lines over the crop: the Crop tool's last choice.
+    pub guide: Guide,
+}
+
 /// Every preference the apps share.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct SharedPreferences {
     pub export: ExportPreferences,
     pub alignment: AlignmentPreferences,
+    pub crop: CropPreferences,
 }
 
 /// The defaults, as on the desktop.
@@ -79,6 +89,7 @@ pub fn default_preferences() -> SharedPreferences {
     SharedPreferences {
         export: ExportPreferences::default(),
         alignment: AlignmentPreferences::default(),
+        crop: CropPreferences::default(),
     }
 }
 
@@ -89,6 +100,7 @@ pub fn sanitized_preferences(preferences: SharedPreferences) -> SharedPreference
     SharedPreferences {
         export: preferences.export.sanitized(),
         alignment: preferences.alignment.sanitized(),
+        crop: preferences.crop,
     }
 }
 

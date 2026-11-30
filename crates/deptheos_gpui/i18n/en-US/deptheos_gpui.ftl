@@ -368,6 +368,8 @@ shortcut-adjust-crop = Crop, turn and flip / Keep the crop
 # Return while cropping.
 shortcut-adjust-crop-done = Keep the crop
 shortcut-adjust-aspect-swap = Swap the crop's width and height
+# The guide: the lines drawn over the crop to compose by.
+shortcut-adjust-guide = Next crop guide
 shortcut-adjust-turn = Turn left / Turn right
 shortcut-adjust-copy-paste = Copy Adjustments / Paste Adjustments
 # Esc: while cropping it puts the crop back; with the eyedropper on, it
@@ -1955,6 +1957,8 @@ adjust-key-done = Done Adjusting
 adjust-key-crop = crop, turn and flip
 adjust-key-turn = turn left or right
 adjust-key-aspect-swap = swap the crop's width and height
+# The guide: the lines drawn over the crop to compose by.
+adjust-key-guide = next crop guide
 adjust-key-crop-done = keep the crop
 adjust-key-crop-cancel = put the crop back as it was
 # The panel's Crop section.
@@ -1966,6 +1970,17 @@ adjust-aspect-free = Free
 # An aspect ratio; $width and $height: its sides, as text ("4", "5").
 adjust-aspect-ratio = { $width }:{ $height }
 adjust-aspect-swap-tooltip = Swap the crop's width and height
+# The button that takes a typed aspect ratio, after the ready-made ones.
+adjust-aspect-custom = Custom…
+adjust-aspect-custom-tooltip = Type a ratio, such as 2.39:1
+# In the empty field a ratio is typed into: an example.
+adjust-aspect-custom-placeholder = 2.39:1
+# A notice: the ratio typed can't be used.
+adjust-aspect-custom-refused = Type a ratio as width:height, such as 5:7 or 2.39:1, no longer than 20:1.
+# The button that opens the menu of crop guides. $guide: the one drawn now,
+# named as the menu names it ("Thirds").
+adjust-guide = Guide: { $guide }
+adjust-guide-tooltip = The lines drawn over the crop
 adjust-turn-left = Turn Left
 adjust-turn-right = Turn Right
 adjust-flip-horizontal = Flip Horizontal

@@ -81,8 +81,20 @@
     <string name="adjust_crop_original">Original</string>
     <!-- Adjust's Crop tool: the crop takes any shape. -->
     <string name="adjust_crop_free">Free</string>
-    <!-- Adjust's Crop tool: a crop shape. %1$d and %2$d: its sides, as in 4:5. -->
-    <string name="adjust_crop_ratio">%1$d:%2$d</string>
+    <!-- Adjust's Crop tool: a crop shape. %1$s and %2$s: its sides, as in 4:5 or 2.39:1. -->
+    <string name="adjust_crop_ratio">%1$s:%2$s</string>
+    <!-- Adjust's Crop tool: opens a dialog that takes a typed shape, such as 2.39:1. -->
+    <string name="adjust_crop_custom">Custom…</string>
+    <!-- Title of the dialog that takes a typed shape for Adjust's crop. -->
+    <string name="adjust_crop_custom_title">Custom Ratio</string>
+    <!-- Custom Ratio dialog: what can be typed. -->
+    <string name="adjust_crop_custom_text">Type a ratio as width:height, such as 5:7 or 2.39:1, no longer than 20:1.</string>
+    <!-- Custom Ratio dialog: its field's label. -->
+    <string name="adjust_crop_custom_field">Width:Height</string>
+    <!-- Custom Ratio dialog: gives the crop the shape typed. -->
+    <string name="adjust_crop_custom_set">Set</string>
+    <!-- Adjust's Crop tool: opens the menu of the lines drawn over the crop, such as Thirds. -->
+    <string name="adjust_crop_guide">Guide</string>
     <!-- Adjust's Crop tool: turns the crop's shape, 4:5 to 5:4. -->
     <string name="adjust_crop_swap">Swap Width and Height</string>
     <!-- Adjust's Crop tool: a quarter turn counterclockwise. -->

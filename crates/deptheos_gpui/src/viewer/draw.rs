@@ -8,11 +8,11 @@ use std::time::Instant;
 use gpui::{
     BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Entity, Hitbox,
     HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, PinchEvent, Pixels, Point, RenderImage, ScrollWheelEvent, Window, fill, point,
-    px, quad, size, transparent_black,
+    MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, RenderImage, ScrollWheelEvent, Window,
+    fill, point, px, quad, size, transparent_black,
 };
 
-use deptheos_app::adjust::crop::Handle;
+use deptheos_app::adjust::crop::{Area, Guide, Handle};
 
 use super::input::{CROP_REACH, Gesture};
 use super::transform::{PANE_GAP, SplitLayout, split_pane};
@@ -57,8 +57,9 @@ pub(super) struct Frame {
     flat: Option<(Bounds<Pixels>, Bounds<Pixels>, Arc<RenderImage>)>,
     /// The crop marked over each pane that marks it: the pane, the crop.
     marks: Vec<(Bounds<Pixels>, Bounds<Pixels>)>,
-    /// The crop tool's crop, its handles drawn: the pane, the crop.
-    handles: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    /// The crop tool's crop, its handles and guide drawn: the pane, the
+    /// crop, the guide.
+    handles: Option<(Bounds<Pixels>, Bounds<Pixels>, Guide)>,
     /// The crop's edges and corners, each with its resize cursor.
     crop_grabs: Vec<(Hitbox, CursorStyle)>,
     /// The resize cursor of the crop handle being dragged.
@@ -139,7 +140,7 @@ impl Viewer {
             };
             let mark = Bounds::from_corners(at(area.left, area.top), at(area.right, area.bottom));
             frame.marks = vec![(clip, mark)];
-            frame.handles = Some((clip, mark));
+            frame.handles = Some((clip, mark, crate::prefs::prefs(cx).crop.guide));
             match self.gesture {
                 Gesture::Crop { handle, .. } => frame.crop_dragging = resize_cursor(handle),
                 _ if !self.held_keys.space => {
@@ -450,7 +451,8 @@ impl Viewer {
             for &(clip, mark) in &frame.marks {
                 paint_crop_mark(window, clip, mark);
             }
-            if let Some((clip, mark)) = frame.handles {
+            if let Some((clip, mark, guide)) = frame.handles {
+                paint_crop_guide(window, clip, mark, guide);
                 paint_crop_handles(window, clip, mark);
             }
             if let Some(p) = &frame.preview {
@@ -759,19 +761,43 @@ fn crop_grabs(clip: Bounds<Pixels>, mark: Bounds<Pixels>) -> Vec<(Bounds<Pixels>
     .collect()
 }
 
-/// The crop tool's thirds and its eight handles over `mark`, each handle
-/// white with a dark edge, as the brush ring is, to show on any picture.
+/// `guide`'s lines over `mark`: upright ones as 1 px quads, which stay
+/// crisp, others as strokes.
+fn paint_crop_guide(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pixels>, guide: Guide) {
+    let color: Hsla = gpui::opaque_grey(1.0, 0.35);
+    let area = Area {
+        left: f64::from(f32::from(mark.left())),
+        top: f64::from(f32::from(mark.top())),
+        right: f64::from(f32::from(mark.right())),
+        bottom: f64::from(f32::from(mark.bottom())),
+    };
+    let at = |(x, y): (f64, f64)| point(px(x as f32), px(y as f32));
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        for line in guide.lines(area) {
+            let (from, to) = (at(line.from), at(line.to));
+            if from.x == to.x || from.y == to.y {
+                let length = size((to.x - from.x).max(px(1.0)), (to.y - from.y).max(px(1.0)));
+                window.paint_quad(fill(Bounds { origin: from, size: length }, color));
+                continue;
+            }
+            let mut path = PathBuilder::stroke(px(1.0));
+            path.move_to(from);
+            path.line_to(to);
+            match path.build() {
+                Ok(path) => window.paint_path(path, color),
+                Err(e) => tracing::warn!("a crop guide's line wasn't painted: {e}"),
+            }
+        }
+    });
+}
+
+/// The crop tool's eight handles over `mark`, each white with a dark edge,
+/// as the brush ring is, to show on any picture.
 fn paint_crop_handles(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pixels>) {
-    let thirds: Hsla = gpui::opaque_grey(1.0, 0.35);
     let handle: Hsla = gpui::white();
     let edge: Hsla = gpui::opaque_grey(0.0, 0.7);
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         let (l, t, w, h) = (mark.origin.x, mark.origin.y, mark.size.width, mark.size.height);
-        for k in [1.0 / 3.0, 2.0 / 3.0] {
-            let (x, y) = (l + w * k, t + h * k);
-            window.paint_quad(fill(Bounds { origin: point(x, t), size: size(px(1.0), h) }, thirds));
-            window.paint_quad(fill(Bounds { origin: point(l, y), size: size(w, px(1.0)) }, thirds));
-        }
         let side = px(8.0);
         let at = [
             (0.0, 0.0),

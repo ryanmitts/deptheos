@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use deptheos_app::adjust::crop::{self, Area};
+use deptheos_app::adjust::crop::{self, Area, Guide};
 use deptheos_render::Reframe;
 use deptheos_render::reframe::Size;
 
@@ -20,6 +20,37 @@ pub enum CropAspect {
         width: u32,
         height: u32,
     },
+    /// A typed ratio as shown ([`crop_aspect_parse`]), its sides in
+    /// thousandths.
+    Custom {
+        width: u32,
+        height: u32,
+    },
+}
+
+/// A ratio's sides as text: "2.39" and "1".
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CropAspectSides {
+    pub width: String,
+    pub height: String,
+}
+
+/// The lines drawn over the crop (`deptheos_app::adjust::crop::Guide`).
+#[uniffi::remote(Enum)]
+pub enum Guide {
+    Thirds,
+    Grid,
+    Golden,
+    Diagonal,
+}
+
+/// One straight line of a guide, in shown pixels.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct CropLine {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
 }
 
 impl From<CropAspect> for crop::Aspect {
@@ -28,6 +59,7 @@ impl From<CropAspect> for crop::Aspect {
             CropAspect::Free => Self::Free,
             CropAspect::Original => Self::Original,
             CropAspect::Ratio { width, height } => Self::Ratio(width, height),
+            CropAspect::Custom { width, height } => Self::Custom(width, height),
         }
     }
 }
@@ -38,6 +70,7 @@ impl From<crop::Aspect> for CropAspect {
             crop::Aspect::Free => Self::Free,
             crop::Aspect::Original => Self::Original,
             crop::Aspect::Ratio(width, height) => Self::Ratio { width, height },
+            crop::Aspect::Custom(width, height) => Self::Custom { width, height },
         }
     }
 }
@@ -180,7 +213,45 @@ pub fn crop_aspect_opening(reframe: Reframe) -> CropAspect {
 /// Whether swapping width and height changes `aspect`: a ratio not square.
 #[uniffi::export]
 pub fn crop_aspect_swaps(aspect: CropAspect) -> bool {
-    crop_aspect_turned(aspect) != aspect
+    crop::Aspect::from(aspect).swaps()
+}
+
+/// The ratio typed as "W:H"; `None` for one Crop can't take.
+#[uniffi::export]
+pub fn crop_aspect_parse(text: String) -> Option<CropAspect> {
+    crop::Aspect::parse(&text).map(Into::into)
+}
+
+/// A ratio's sides as text; `None` for Free and Original.
+#[uniffi::export]
+pub fn crop_aspect_sides(aspect: CropAspect) -> Option<CropAspectSides> {
+    let (width, height) = crop::Aspect::from(aspect).sides()?;
+    Some(CropAspectSides { width, height })
+}
+
+/// The guides Crop offers, in order.
+#[uniffi::export]
+pub fn crop_guides() -> Vec<Guide> {
+    Guide::ALL.to_vec()
+}
+
+/// What the app stores `guide` as, the desktop's key: never changes.
+#[uniffi::export]
+pub fn crop_guide_key(guide: Guide) -> String {
+    guide.key().into()
+}
+
+/// The guide stored as `key`, if there is one.
+#[uniffi::export]
+pub fn crop_guide_from_key(key: String) -> Option<Guide> {
+    Guide::from_key(&key)
+}
+
+/// `guide`'s lines over `area`.
+#[uniffi::export]
+pub fn crop_guide_lines(guide: Guide, area: CropArea) -> Vec<CropLine> {
+    let line = |l: crop::Line| CropLine { x0: l.from.0, y0: l.from.1, x1: l.to.0, y1: l.to.1 };
+    guide.lines(area.into()).into_iter().map(line).collect()
 }
 
 /// `reframe` turned a quarter as shown, right (clockwise) or left.

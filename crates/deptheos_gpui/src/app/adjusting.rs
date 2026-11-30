@@ -423,6 +423,7 @@ impl AppView {
         let keys: Vec<(&[&'static str], String)> = if cropping {
             vec![
                 (&["X"], say!(cx, "adjust-key-aspect-swap")),
+                (&["O"], say!(cx, "adjust-key-guide")),
                 (&["⌘[", "⌘]"], say!(cx, "adjust-key-turn")),
                 (&["↩"], say!(cx, "adjust-key-crop-done")),
                 (&["Esc"], say!(cx, "adjust-key-crop-cancel")),

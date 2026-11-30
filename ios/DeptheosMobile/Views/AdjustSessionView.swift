@@ -163,7 +163,8 @@ struct AdjustSessionView: View {
         let shown = frame.area()
         guard CGFloat(PaneFraming(width: stored.width, height: stored.height, reframe: value.reframe(), pane: .uncropped).size().x) == size.width
         else { return nil }
-        return CropTool(frame: frame, area: shown, aspect: aspect) { [adjust] reframe, ended in
+        let guide = model.preferences.crop.guide
+        return CropTool(frame: frame, area: shown, aspect: aspect, guide: guide) { [adjust] reframe, ended in
             adjust.setReframe(reframe)
             if ended { adjust.commit() }
         }

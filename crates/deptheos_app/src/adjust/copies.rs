@@ -5,6 +5,7 @@
 //! and thumbnails draw from the stored pixels. The preview's two tiers
 //! draw from them ([`GpuCopies::draw_preview`], ADR-138).
 
+use deptheos_core::cancel::Cancel;
 use deptheos_core::io;
 use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
@@ -139,6 +140,17 @@ impl GpuCopies {
     /// tone's planes kept for the next draw and its values gathered for the
     /// fit tier, so a drag after it starts from this draw's planes.
     pub fn draw_full(&mut self, engine: &Engine, constants: &Constants) -> PooledTexture {
+        self.draw_full_until(engine, constants, &Cancel::root()).expect("a draw never canceled")
+    }
+
+    /// [`Self::draw_full`] until `cancel` is canceled, which is an error
+    /// and keeps nothing of what it drew.
+    pub fn draw_full_until(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        cancel: &Cancel,
+    ) -> Result<PooledTexture> {
         let (color, ctx) = (engine.color(), engine.gpu());
         let frame = self.frame();
         // The region's values go first, so the redraw has their memory.
@@ -151,12 +163,12 @@ impl GpuCopies {
         match constants.planes_key(frame) {
             Some(key) => {
                 let mut grid = GridPlanes::new(frame, self.grid_size());
-                color.draw_gathering(ctx, &prepared, source, &output, &mut grid);
+                color.draw_until(ctx, &prepared, source, &output, Some(&mut grid), cancel)?;
                 self.set_grid(key, grid.texture(ctx));
             }
-            None => color.draw(ctx, &prepared, source, Region::whole(frame[0], frame[1]), &output),
+            None => color.draw_until(ctx, &prepared, source, &output, None, cancel)?,
         }
-        output
+        Ok(output)
     }
 
     /// One tick of the drag preview, or with [`Draft::Settled`] the

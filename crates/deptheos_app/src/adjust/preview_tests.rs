@@ -572,6 +572,31 @@ fn the_histogram_counts_as_the_cpu_does_and_before_the_picture() {
     }
 }
 
+/// A canceled full draw keeps nothing, and the next draws as one on fresh
+/// copies, in its picture and at fit.
+#[test]
+fn a_canceled_full_draw_keeps_nothing() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let (value, reframe) = every_slider();
+    let stack = standard(scene(SIZE));
+    let make = || GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+    let drawn = constants(&stack, &value, reframe);
+    let (mut copies, mut fresh) = (make(), make());
+    let cancel = Cancel::root();
+    cancel.cancel();
+    let canceled = copies.draw_full_until(&engine, &drawn, &cancel);
+    assert!(matches!(canceled, Err(Error::Core(deptheos_core::CoreError::Canceled))));
+    assert!(copies.grid.is_none());
+    let (after, clean) = (full(&engine, &mut copies, &drawn), full(&engine, &mut fresh, &drawn));
+    assert!(after.pixels == clean.pixels);
+    let shown = Shown { zoom: 0.25, visible: Region::whole(SIZE[0], SIZE[1]) };
+    let slot = FlatSlot::default();
+    let mut fit = |copies: &mut GpuCopies| {
+        copies.draw_preview(&engine, &drawn, shown, Draft::Settled, &slot).unwrap().pixels
+    };
+    assert!(fit(&mut copies) == fit(&mut fresh));
+}
+
 /// A release counts once: the full picture's histogram is the settled
 /// view's, and what a new draw would count. Another value, crop or space is
 /// counted again, and a tick's is never kept.

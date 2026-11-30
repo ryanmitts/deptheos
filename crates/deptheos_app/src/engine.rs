@@ -52,7 +52,7 @@ use crate::engine::orient::Orient;
 use look::Look;
 use present::{
     PresentedImage, ToDisplay, conversion, display_space, present_map, present_rgb, present_rgb16,
-    present_texture,
+    present_texture, present_texture_until,
 };
 
 type Result<T> = std::result::Result<T, Error>;
@@ -827,6 +827,16 @@ impl Engine {
         to: &ToDisplay,
     ) -> Result<PresentedImage> {
         present_texture(&self.gpu, texture, to)
+    }
+
+    /// [`Self::present`] until `cancel` is canceled, which is an error.
+    pub(crate) fn present_until(
+        &self,
+        texture: &wgpu::Texture,
+        to: &ToDisplay,
+        cancel: &deptheos_core::Cancel,
+    ) -> Result<PresentedImage> {
+        present_texture_until(&self.gpu, texture, to, cancel)
     }
 
     /// The display and map for `stack` under `adjustments`. A rendered

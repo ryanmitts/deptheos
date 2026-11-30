@@ -1,5 +1,7 @@
 //! Shared GPU utilities: bind groups, dispatch helpers, clears, downloads.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::context::GpuContext;
 use crate::error::{GpuError, Result};
 use wgpu::{ComputePipeline, Texture};
@@ -272,8 +274,22 @@ pub fn download_texture_rows(
     texture: &Texture,
     origin: [u32; 2],
     size: [u32; 2],
-    mut rows: impl FnMut(u32, &[u8], usize, usize),
+    rows: impl FnMut(u32, &[u8], usize, usize),
 ) -> Result<()> {
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    download_texture_rows_until(ctx, texture, origin, size, &NEVER, rows).map(drop)
+}
+
+/// [`download_texture_rows`], read no further once `stop` is set: whether
+/// every band was read.
+pub fn download_texture_rows_until(
+    ctx: &GpuContext,
+    texture: &Texture,
+    origin: [u32; 2],
+    size: [u32; 2],
+    stop: &AtomicBool,
+    mut rows: impl FnMut(u32, &[u8], usize, usize),
+) -> Result<bool> {
     let format = texture.format();
     let bpp = texel_bytes(format)?;
     let [x, y] = origin;
@@ -338,6 +354,9 @@ pub fn download_texture_rows(
     let mut next = Some(copy(0));
     let mut arrived = 0;
     for (i, &(top, count)) in bands.iter().enumerate() {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
         let sub = next.take();
         // The next band copies while this one is read.
         if i + 1 < bands.len() {
@@ -364,5 +383,5 @@ pub fn download_texture_rows(
     if arrived != height {
         return Err(GpuError::ShortReadback { arrived, rows: height });
     }
-    Ok(())
+    Ok(true)
 }

@@ -18,9 +18,10 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use deptheos_core::cancel::Cancel;
 use deptheos_core::{FramePlane, PlaneRamp, UNLIT, io};
 use deptheos_gpu::GpuContext;
-use deptheos_gpu::gpu_utils::download_texture_rows;
+use deptheos_gpu::gpu_utils::{download_texture_rows, download_texture_rows_until};
 use deptheos_render::OutputSpace;
 use deptheos_render::reframe::Size;
 use image::GrayImage;
@@ -642,6 +643,16 @@ pub fn present_texture(
     texture: &wgpu::Texture,
     to: &ToDisplay,
 ) -> Result<PresentedImage> {
+    present_texture_until(ctx, texture, to, &Cancel::root())
+}
+
+/// [`present_texture`] until `cancel` is canceled, which is an error.
+pub(crate) fn present_texture_until(
+    ctx: &GpuContext,
+    texture: &wgpu::Texture,
+    to: &ToDisplay,
+    cancel: &Cancel,
+) -> Result<PresentedImage> {
     let to_srgb = to.convert.as_ref();
     let source = texture.format();
     let texel = match source {
@@ -653,14 +664,18 @@ pub fn present_texture(
     };
     let (w, h) = (texture.width() as usize, texture.height() as usize);
     let mut levels = Levels::new(w, h, MAX_LEVELS);
-    download_texture_rows(
+    download_texture_rows_until(
         ctx,
         texture,
         [0, 0],
         [w as u32, h as u32],
+        cancel.flag(),
         |_, mapped, stride, bytes| {
             levels.fill(mapped.len() / stride, |dst| {
                 dst.par_chunks_mut(w * 4).zip(mapped.par_chunks(stride)).for_each(|(d, s)| {
+                    if cancel.is_canceled() {
+                        return;
+                    }
                     let rgb: Vec<u16> =
                         s[..bytes].chunks_exact(texel).flat_map(source_rgb).collect();
                     display_rgb16(&rgb, d, to_srgb);
@@ -669,6 +684,7 @@ pub fn present_texture(
         },
     )
     .map_err(|e| Error::Core(e.into()))?;
+    cancel.check().map_err(Error::Core)?;
     Ok(levels.finish().in_space(to.space))
 }
 

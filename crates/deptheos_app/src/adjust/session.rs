@@ -20,6 +20,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use deptheos_core::cancel::Cancel;
 use deptheos_render::reframe::{Size, Tilt};
 use deptheos_render::{Adjustments, Reframe};
 
@@ -221,6 +222,10 @@ struct Core {
     /// The latest upload and its copies' epoch, until freed.
     upload: Option<(RequestId, u64)>,
     epoch: u64,
+    /// The last full draw asked for, the full picture's or its marks':
+    /// canceled once the machine no longer wants it, so a tick doesn't
+    /// wait for the copies until it ends.
+    full: Option<(RequestId, Cancel)>,
     drawn: HashMap<RequestId, Drawn>,
     writes: HashMap<RenderId, Writes>,
     eyedrops: u64,
@@ -241,6 +246,25 @@ impl Core {
         let framing = Framing::of(size_of(&open.stack), value.reframe, Pane::Crop);
         let pin = self.machine.pin().filter(|_| self.machine.is_on(&open.key));
         pin.map_or(framing, |pin| framing.pinned(pin))
+    }
+
+    /// The token of full draw `id`, which the machine asks for now.
+    fn begin_full(&mut self, id: RequestId) -> Cancel {
+        let cancel = work::root().child();
+        if let Some((_, last)) = self.full.replace((id, cancel.clone())) {
+            last.cancel();
+        }
+        cancel
+    }
+
+    /// Cancel the last full draw once it isn't wanted.
+    fn drop_unwanted(&mut self) {
+        let machine = &self.machine;
+        let unwanted = |id: RequestId| !machine.wants_full(id) && !machine.is_marking(id);
+        if let Some((id, cancel)) = self.full.take_if(|(id, _)| unwanted(*id)) {
+            tracing::debug!("adjust: full draw {id:?} over or canceled");
+            cancel.cancel();
+        }
     }
 
     /// Let go of the marks kept; a layer of them being made is stale.
@@ -300,6 +324,7 @@ impl AdjustSession {
                 layers: 0,
                 upload: None,
                 epoch: 0,
+                full: None,
                 drawn: HashMap::new(),
                 writes: HashMap::new(),
                 eyedrops: 0,
@@ -611,6 +636,7 @@ impl Inner {
         for action in actions {
             self.act(core, action, updates);
         }
+        core.drop_unwanted();
     }
 
     /// A change of the value shown made by `to` from it and the panel,
@@ -698,12 +724,14 @@ impl Inner {
                 // Leaving, the view on screen is not shown.
                 let shown = core.shown.filter(|_| core.machine.is_settling(id));
                 let shown = shown.map(|viewed| viewed.on(&core.framing(&open, &value)));
-                self.settle(id, open, value, shown, marks);
+                let cancel = core.begin_full(id);
+                self.settle(id, open, value, shown, marks, cancel);
             }
             Action::DrawMarks { id, value } => {
                 core.let_go_of_marks();
                 let Some(open) = core.current.clone() else { return };
-                self.mark(id, open, value);
+                let cancel = core.begin_full(id);
+                self.mark(id, open, value, cancel);
             }
             Action::ClearMarks => {
                 core.let_go_of_marks();
@@ -998,12 +1026,15 @@ impl Inner {
 
     /// Find marks `id` over the full picture of `value` of `open` on the
     /// pool, those of the view first, from its own draw.
-    fn mark(&self, id: RequestId, open: Opened, value: RenderAdjustments) {
+    fn mark(&self, id: RequestId, open: Opened, value: RenderAdjustments, cancel: Cancel) {
         let me = self.me.clone();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-marks", id), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
-                let found = match inner.marks(id, &open, &value) {
+                let found = match inner.marks(id, &open, &value, &cancel) {
+                    Err(_) if cancel.is_canceled() => {
+                        return tracing::debug!("adjust: marks canceled");
+                    }
                     Ok(None) => return tracing::debug!("adjust: stale marks not found"),
                     Ok(Some(laid)) => Ok(laid),
                     Err(e) => Err(e),
@@ -1038,6 +1069,7 @@ impl Inner {
         id: RequestId,
         open: &Opened,
         value: &RenderAdjustments,
+        cancel: &Cancel,
     ) -> crate::Result<Option<Laid>> {
         let engine = &self.engine;
         let orient = Self::orient(open, value);
@@ -1062,7 +1094,7 @@ impl Inner {
         let marks = {
             let mut gpu = crate::lock(&self.copies);
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
-            let full = copies.draw_full(engine, &drawing.counted);
+            let full = copies.draw_full_until(engine, &drawing.counted, cancel)?;
             let bits = GpuCopies::find_marks(engine, &full, drawing.counted.tilt())?;
             Marks { bits, space: drawing.shown.output(), orient }
         };
@@ -1130,6 +1162,7 @@ impl Inner {
         value: RenderAdjustments,
         shown: Option<Shown>,
         marks: bool,
+        cancel: Cancel,
     ) {
         let me = self.me.clone();
         let mut laps = Laps::start();
@@ -1141,7 +1174,11 @@ impl Inner {
                     inner.on_screen(id, &open, &value, shown, marks);
                 }
                 let on_screen = laps.lap();
-                let drawn = match inner.drawing(id, &open, &value, marks) {
+                let drawn = match inner.drawing(id, &open, &value, marks, &cancel) {
+                    Err(_) if cancel.is_canceled() => {
+                        inner.observer.timed(Timing::FullDropped);
+                        return tracing::debug!("adjust: a full picture canceled");
+                    }
                     Ok(None) => {
                         inner.observer.timed(Timing::FullDropped);
                         return tracing::debug!("adjust: a stale full picture not drawn");
@@ -1275,6 +1312,7 @@ impl Inner {
         open: &Opened,
         value: &RenderAdjustments,
         marks: bool,
+        cancel: &Cancel,
     ) -> crate::Result<Option<Drawn>> {
         let engine = &self.engine;
         let crop = value.reframe.crop;
@@ -1297,11 +1335,11 @@ impl Inner {
             waited = laps.lap();
             self.observer.timed(Timing::FullBegan);
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
-            let full = copies.draw_full(engine, &drawing.shown);
+            let full = copies.draw_full_until(engine, &drawing.shown, cancel)?;
             drew = laps.lap();
             let to = ToDisplay::drawn(drawing.shown.output());
             let picture = match drawing.shown.tilt() {
-                None => engine.present(&full, &to)?,
+                None => engine.present_until(&full, &to, cancel)?,
                 Some(_) => {
                     let window = straightened::canvas(value.reframe, size_of(&open.stack));
                     let limit = crate::engine::memory::limit();
@@ -1327,7 +1365,7 @@ impl Inner {
         let (clipping, bits) = match counted {
             Some(counted) => counted,
             None => {
-                let full = copies.draw_full(engine, &drawing.counted);
+                let full = copies.draw_full_until(engine, &drawing.counted, cancel)?;
                 count(&full, drawing.counted.tilt())?
             }
         };

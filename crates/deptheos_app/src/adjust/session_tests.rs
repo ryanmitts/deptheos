@@ -210,6 +210,33 @@ fn a_settle_shows_the_view_on_screen_before_the_whole() {
     }
 }
 
+/// A change made while the full picture is drawn cancels that draw, so its
+/// tick doesn't wait for it; a release while it is wanted doesn't.
+#[test]
+fn a_change_cancels_the_full_draw_it_makes_stale() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([30000, 24000, 18000]);
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    let at = heard.wait_for(0, "histogram");
+    session.set_slider(Slider::Clarity, 40.0);
+    let at = heard.wait_for(at, "preview");
+    // No draw gets the copies until let go.
+    let gpu = crate::lock(&session.inner.copies);
+    session.commit();
+    let full = || crate::lock(&session.inner.core).full.clone();
+    let (_, cancel) = full().expect("a full draw");
+    session.commit();
+    assert!(!cancel.is_canceled(), "still wanted");
+    session.set_slider(Slider::Clarity, 60.0);
+    assert!(cancel.is_canceled() && full().is_none());
+    drop(gpu);
+    let at = heard.wait_for(at, "preview");
+    session.commit();
+    heard.wait_for(at, "settled 96x64");
+    wait_until(|| full().is_none());
+}
+
 #[test]
 fn the_eyedropper_sets_the_spot_gray_and_refuses_a_clipped_one() {
     let Some(engine) = crate::test_support::engine() else { return };

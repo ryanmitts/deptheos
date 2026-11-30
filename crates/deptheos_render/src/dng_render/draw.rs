@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use deptheos_core::cancel::Cancel;
 use deptheos_gpu::gpu_utils::{
-    WORKGROUP_SIZE, create_bind_group, dispatch_compute_with, download_texture_with, tex,
+    WORKGROUP_SIZE, create_bind_group, dispatch_compute_with, download_texture_rows_until, tex,
 };
 use deptheos_gpu::{GpuContext, PooledTexture};
 
@@ -15,6 +16,11 @@ use crate::local_tone::{self, Patch, Plane, Rect};
 /// The side of a tile, in pixels: one dispatch and one submit each, so no
 /// single GPU command runs long on a large picture.
 pub const TILE: u32 = 2048;
+
+/// The rows of a full picture's strip ([`DngRenderPipeline::draw_until`]):
+/// fewer than a tile's, so its local tone's values take less memory and
+/// canceling waits for fewer of them to upload.
+pub const FULL_STRIP: u32 = 512;
 
 /// A rectangle of the frame, in its pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,15 +174,32 @@ impl KeptPlanes {
 
 /// The local tone's values of `region`, uploaded for a draw to read; a
 /// placeholder texel without local tone.
-fn upload_values(ctx: &GpuContext, region: Region, values: Option<Vec<[f32; 4]>>) -> PooledTexture {
+fn upload_values(
+    ctx: &GpuContext,
+    region: Region,
+    values: Option<Vec<[f32; 4]>>,
+    cancel: &Cancel,
+) -> deptheos_core::Result<PooledTexture> {
     let (width, height, values) = match values {
         None => (1, 1, vec![[0.0f32; 4]]),
         Some(values) => (region.width, region.height, values),
     };
     let texture = values_texture(ctx, width, height);
-    write_values(ctx, &texture, [0, 0], Region::whole(width, height), &values);
-    texture
+    // In parts, so canceling doesn't wait for all of them to be copied.
+    for part in Region::whole(width, height).strips(UPLOAD_ROWS) {
+        cancel.check()?;
+        let from = part.y as usize * width as usize;
+        let values = &values[from..][..part.height as usize * width as usize];
+        write_values(ctx, &texture, [0, part.y], part, values);
+    }
+    Ok(texture)
 }
+
+/// The rows of values uploaded between looks at a cancel token.
+const UPLOAD_ROWS: u32 = 64;
+
+/// What draws whose caller can't cancel them give.
+const NEVER: &str = "a draw never canceled";
 
 fn values_texture(ctx: &GpuContext, width: u32, height: u32) -> PooledTexture {
     ctx.pooled_texture(
@@ -406,7 +429,9 @@ impl DngRenderPipeline {
         prepared: &PreparedRender,
         source: Source<'_>,
         region: Region,
-    ) -> Plane {
+        cancel: &Cancel,
+    ) -> deptheos_core::Result<Plane> {
+        cancel.check()?;
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
         let _drawing = ctx.drawing();
         let output = ctx.pooled_texture(
@@ -480,17 +505,24 @@ impl DngRenderPipeline {
         }
         let count = region.width as usize * region.height as usize;
         let mut data = Vec::with_capacity(count);
-        let read =
-            download_texture_with(ctx, &output, [0, 0], [region.width, region.height], |row| {
-                data.extend(row.as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)));
-            });
+        let size = [region.width, region.height];
+        let add = |_, mapped: &[u8], stride: usize, bytes: usize| {
+            for row in mapped.chunks_exact(stride) {
+                if cancel.is_canceled() {
+                    return;
+                }
+                data.extend(row[..bytes].as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)));
+            }
+        };
+        let read = download_texture_rows_until(ctx, &output, [0, 0], size, cancel.flag(), add);
+        cancel.check()?;
         // Zeros, the fault kept for the caller's check.
         if let Err(fault) = read {
             tracing::warn!("log brightness not read back: {fault}");
             ctx.record(fault);
             data = vec![0.0; count];
         }
-        Plane { width: region.width as usize, height: region.height as usize, data }
+        Ok(Plane { width: region.width as usize, height: region.height as usize, data })
     }
 
     /// `prepared` with the local tone's planes of `source`'s whole frame,
@@ -506,7 +538,8 @@ impl DngRenderPipeline {
         let Planes::Needed(needs) = prepared.planes else { return prepared };
         let frame = [source.frame[0] as usize, source.frame[1] as usize];
         let planes = local_tone::Planes::new(frame, band as usize, needs, |rect| {
-            self.log_brightness(ctx, &prepared, source, Region::of(rect))
+            self.log_brightness(ctx, &prepared, source, Region::of(rect), &Cancel::root())
+                .expect(NEVER)
         });
         tracing::debug!("local tone planes: {needs:?} built");
         prepared.planes = Planes::Built(Arc::new(planes));
@@ -570,14 +603,18 @@ impl DngRenderPipeline {
         prepared: &PreparedRender,
         source: Source<'_>,
         region: Region,
-    ) -> Option<Vec<[f32; 4]>> {
+        cancel: &Cancel,
+    ) -> deptheos_core::Result<Option<Vec<[f32; 4]>>> {
         match &prepared.planes {
-            Planes::None => None,
+            Planes::None => Ok(None),
             Planes::Needed(_) => panic!("local tone draws with its planes (`with_planes`)"),
             Planes::Built(planes) => {
                 let around = planes.around(region.rect());
-                let plane = self.log_brightness(ctx, prepared, source, Region::of(around));
-                Some(planes.at(&Patch { rect: around, plane }, region.rect()))
+                let plane =
+                    self.log_brightness(ctx, prepared, source, Region::of(around), cancel)?;
+                let patch = Patch { rect: around, plane };
+                let values = planes.at(&patch, region.rect(), cancel.flag());
+                values.ok_or(deptheos_core::CoreError::Canceled).map(Some)
             }
         }
     }
@@ -592,8 +629,9 @@ impl DngRenderPipeline {
         source: Source<'_>,
         region: Region,
     ) -> PooledTexture {
-        let values = self.region_values(ctx, prepared, source, region);
-        upload_values(ctx, region, values)
+        let never = Cancel::root();
+        let values = self.region_values(ctx, prepared, source, region, &never);
+        values.and_then(|v| upload_values(ctx, region, v, &never)).expect(NEVER)
     }
 
     /// [`Self::region_planes`] of constants with local tone, made `rows`
@@ -632,7 +670,8 @@ impl DngRenderPipeline {
         let rows_of = |part: &Region| rows * (region.width / part.width).max(1);
         let missing = missing.into_iter().filter(|part| part.width > 0);
         for strip in missing.flat_map(|part| part.strips(rows_of(&part))) {
-            if let Some(values) = self.region_values(ctx, prepared, source, strip) {
+            let values = self.region_values(ctx, prepared, source, strip, &Cancel::root());
+            if let Some(values) = values.expect(NEVER) {
                 let at = [strip.x - region.x, strip.y - region.y];
                 write_values(ctx, &texture, at, strip, &values);
                 // Each strip's upload goes before the next is made.
@@ -653,25 +692,29 @@ impl DngRenderPipeline {
     ) {
         let whole = Region::whole(source.frame[0], source.frame[1]);
         for strip in whole.strips(TILE) {
-            if let Some(values) = self.region_values(ctx, prepared, source, strip) {
+            let values = self.region_values(ctx, prepared, source, strip, &Cancel::root());
+            if let Some(values) = values.expect(NEVER) {
                 grid.add(strip, &values);
             }
         }
     }
 
-    /// [`Self::draw`] over the whole frame, its local tone's values also
-    /// gathered into `grid`, so a reduced draw reads the planes this draw
-    /// did.
-    pub fn draw_gathering(
+    /// [`Self::draw`] over the whole frame, [`FULL_STRIP`] rows at a time,
+    /// until `cancel` is canceled, which leaves `output` and `grid`
+    /// unfinished. Its local tone's values are also gathered into `grid`,
+    /// so a reduced draw reads the planes this draw did.
+    pub fn draw_until(
         &self,
         ctx: &GpuContext,
         prepared: &PreparedRender,
         source: Source<'_>,
         output: &wgpu::Texture,
-        grid: &mut GridPlanes,
-    ) {
+        grid: Option<&mut GridPlanes>,
+        cancel: &Cancel,
+    ) -> deptheos_core::Result<()> {
         let whole = Region::whole(source.frame[0], source.frame[1]);
-        self.draw_strips(ctx, prepared, source, whole, output, TILE, Some(grid));
+        let sides = [TILE, FULL_STRIP];
+        self.draw_strips(ctx, prepared, source, whole, output, sides, grid, cancel)
     }
 
     /// Frame `region` of `source` through `prepared` into `output`'s
@@ -740,9 +783,12 @@ impl DngRenderPipeline {
         output: &wgpu::Texture,
         side: u32,
     ) {
-        self.draw_strips(ctx, prepared, source, region, output, side, None);
+        let never = Cancel::root();
+        self.draw_strips(ctx, prepared, source, region, output, [side; 2], None, &never)
+            .expect(NEVER);
     }
 
+    /// In tiles `side` wide of strips of `rows`, until `cancel` is canceled.
     #[allow(clippy::too_many_arguments)]
     fn draw_strips(
         &self,
@@ -751,21 +797,23 @@ impl DngRenderPipeline {
         source: Source<'_>,
         region: Region,
         output: &wgpu::Texture,
-        side: u32,
+        [side, rows]: [u32; 2],
         mut grid: Option<&mut GridPlanes>,
-    ) {
+        cancel: &Cancel,
+    ) -> deptheos_core::Result<()> {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
         assert!(region.width <= output.width() && region.height <= output.height());
         let _drawing = ctx.drawing();
         let views = self.views(source, output);
         // The local tone's planes are made a strip of tiles at a time, so a
         // whole picture never holds them at once.
-        for strip in region.strips(side) {
-            let values = self.region_values(ctx, prepared, source, strip);
+        for strip in region.strips(rows) {
+            cancel.check()?;
+            let values = self.region_values(ctx, prepared, source, strip, cancel)?;
             if let (Some(grid), Some(values)) = (grid.as_deref_mut(), &values) {
                 grid.add(strip, values);
             }
-            let planes = upload_values(ctx, strip, values);
+            let planes = upload_values(ctx, strip, values, cancel)?;
             let planes_view = planes.create_view(&Default::default());
             let at = [strip.x, strip.y];
             self.draw_strip_tiles(
@@ -780,6 +828,7 @@ impl DngRenderPipeline {
                 at,
             );
         }
+        Ok(())
     }
 
     /// The tiles of `side` of `strip`, frame pixel `planes_at` at the
@@ -914,6 +963,7 @@ impl DngRenderPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use deptheos_gpu::gpu_utils::download_texture_with;
 
     #[test]
     fn tiles_cover_a_region_once() {

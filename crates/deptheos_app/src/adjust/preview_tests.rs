@@ -402,7 +402,7 @@ fn preview_times_at_45mp() {
 
 /// `picture`'s window `r` as 8-bit RGB rows.
 fn rgb_window(picture: &FlatPicture, r: Region) -> Vec<u8> {
-    window(picture, r).as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect()
+    window(picture, r).as_chunks::<4>().0.iter().flat_map(|p| rgb_of_display(*p)).collect()
 }
 
 /// How far apart two histograms are: the mean of each channel, and the

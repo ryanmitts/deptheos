@@ -6,14 +6,14 @@ import Param from "../../../components/Param.astro";
 <DocsLayout
   docKey="adjust"
   title="Adjust"
-  description="How to set a stacked render's white balance, exposure, tone, color, sharpening and vignette in Deptheos, crop, turn and flip it, and what exports keep."
+  description="How to set a stacked render's white balance, exposure, tone, color, sharpening and vignette in Deptheos, crop, straighten, turn and flip it, and what exports keep."
 >
   <div class="prose">
     <h1>Adjust</h1>
     <p class="lede">
       Adjust sets a render's look: its white balance, exposure, tone, color, sharpening and vignette, and its
-      Crop, with quarter-turns and flips. The adjustments are kept beside the render and drawn over it, never
-      written into its pixels, so every slider can go back to where it started at any time.
+      Crop, with straightening, quarter-turns and flips. The adjustments are kept beside the render and drawn
+      over it, never written into its pixels, so every slider can go back to where it started at any time.
     </p>
   </div>
 
@@ -124,7 +124,7 @@ import Param from "../../../components/Param.astro";
 
   <section id="crop">
     <div class="prose">
-      <h2>Crop, turn and flip</h2>
+      <h2>Crop, straighten, turn and flip</h2>
       <p>
         Click <em>Crop</em> in the inspector or press <em>C</em>. The whole picture shows, with the Crop
         marked. Drag a corner or an edge to resize it, or inside it to move it. The aspect choices are
@@ -132,19 +132,27 @@ import Param from "../../../components/Param.astro";
         such as 2.39:1; <em>X</em> swaps the Crop's width and height. The guide drawn over the Crop can be
         Thirds, Grid, Golden Section or Diagonal; <em>O</em> steps through them. <em>Turn
         Left</em> and <em>Turn Right</em> (⌘[ and ⌘]) turn the picture a quarter at a time, and <em>Flip
-        Horizontal</em> and <em>Flip Vertical</em> mirror it. <em>Reset Crop</em> takes off the Crop, the turn
-        and the flip.
+        Horizontal</em> and <em>Flip Vertical</em> mirror it. <em>Reset Crop</em> takes off the Crop, the angle,
+        the turn and the flip.
       </p>
       <p>
-        Return or <em>Done</em> keeps the Crop; Esc puts it back as it was when you opened the tool. Outside the
-        Crop tool, the result shows cropped, turned and flipped, and the Library's thumbnail follows once you
-        leave Adjust. Cropping keeps the pixels: the Crop can always be widened again. It is Adjust's Crop, not
-        stacking's <a href="/docs/alignment/#settings">Crop to the area every frame covers</a>.
+        <em>Straighten</em> turns the picture up to 45° either way: positive is clockwise, as you see it. Set
+        its slider, type an angle, or drag outside the Crop to turn the picture under it. The Crop stays
+        upright, and shrinks or moves as needed to stay inside the picture, so there are never empty corners.
+        Turning away and back in one drag leaves the Crop as it was. On iPhone, iPad and Android, drag with one
+        finger outside the Crop to turn; two fingers still move and zoom the photo.
+      </p>
+      <p>
+        Return or <em>Done</em> keeps the Crop; Esc puts it and the angle back as they were when you opened the
+        tool, as Back does on Android. Outside the Crop tool, the result shows cropped, straightened, turned and
+        flipped, and the Library's thumbnail follows once you leave Adjust. Cropping keeps the pixels: the Crop
+        can always be widened again. It is Adjust's Crop, not stacking's
+        <a href="/docs/alignment/#settings">Crop to the area every frame covers</a>.
       </p>
       <p>
         The turn and flip show in every view of the render: source frames, the depth map, comparisons and
-        Retouch, so a click on any of them still lands on the right spot. Only the result is cropped; the
-        others show the whole picture.
+        Retouch, so a click on any of them still lands on the right spot. Only the result is cropped and
+        straightened; the others show the whole picture, and comparisons show the result unstraightened too.
       </p>
     </div>
   </section>
@@ -164,7 +172,7 @@ import Param from "../../../components/Param.astro";
       <h2>Copy and Paste Adjustments</h2>
       <p>
         Edit ▸ Copy Adjustments (⇧⌘C) takes the sliders of the render shown, and Edit ▸ Paste Adjustments
-        (⇧⌘V) sets another render's sliders to them, in Adjust or not. The Crop, turn and flip stay with each
+        (⇧⌘V) sets another render's sliders to them, in Adjust or not. The Crop, angle, turn and flip stay with each
         render, since one picture's framing rarely fits another.
       </p>
       <p>
@@ -195,7 +203,7 @@ import Param from "../../../components/Param.astro";
       <h2>What exports keep</h2>
       <p>
         A TIFF, PNG or JPEG of an adjusted render is the picture Adjust shows, with every slider and the Crop,
-        turn and flip, and its retouching. A RAW render can be saved in sRGB, Display P3, Adobe RGB or ProPhoto
+        angle, turn and flip, and its retouching. A RAW render can be saved in sRGB, Display P3, Adobe RGB or ProPhoto
         RGB (ProPhoto at 16 bits only), and 16 bits per channel is offered for any adjusted render, even from 8-bit
         frames. A render of JPEG, PNG or TIFF frames keeps their color space, unless its profile is one that
         can't take adjustments, which is saved as sRGB, and the sheet says so.
@@ -204,7 +212,8 @@ import Param from "../../../components/Param.astro";
       <p>
         A DNG keeps every pixel as it was stacked. Of the adjustments it carries only the white balance and the
         Crop, turn and flip, written as settings your RAW editor reads and can change; the other sliders don't
-        reach it.
+        reach it. A DNG isn't straightened: its crop is the upright box around the straightened one, and the
+        Export sheet says so.
       </p>
       <p>
         Retouch shows the render without its adjustments, so you paint on the picture as it was stacked;
@@ -232,7 +241,7 @@ import Param from "../../../components/Param.astro";
           <tr><th scope="row"><kbd>J</kbd></th><td>Show or hide clipping on the photo.</td></tr>
           <tr><th scope="row"><kbd>⌥</kbd> (held in a drag)</th><td>Exposure, Whites or Blacks: show only what clips.</td></tr>
           <tr><th scope="row"><kbd>W</kbd></th><td>The white balance eyedropper.</td></tr>
-          <tr><th scope="row"><kbd>C</kbd></th><td>Crop, turn and flip.</td></tr>
+          <tr><th scope="row"><kbd>C</kbd></th><td>Crop, straighten, turn and flip.</td></tr>
           <tr><th scope="row"><kbd>⌘[</kbd>, <kbd>⌘]</kbd></th><td>Turn left or right.</td></tr>
           <tr><th scope="row"><kbd>X</kbd></th><td>Swap the Crop's width and height.</td></tr>
           <tr><th scope="row"><kbd>O</kbd></th><td>The Crop's next guide.</td></tr>

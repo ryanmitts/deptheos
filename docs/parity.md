@@ -19,6 +19,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | A slider's number dragged | `gpui/src/adjust.rs` | none | none | none | `web/src/pages/docs/adjust/` |
 | Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustDeck.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
 | Crop, turn and flip | `gpui/src/app/cropping.rs` | `Views/AdjustCropDeck.swift` | `ui/adjust/AdjustCropDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| Straighten | `gpui/src/adjust.rs`, `gpui/src/app/cropping.rs` (a drag outside the Crop) | `Views/AdjustCropDeck.swift`, `Views/CropOverlay.swift` (the drag) | `ui/adjust/AdjustCropDeck.kt`, `ui/adjust/AdjustPhoto.kt` (the drag) | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | Export: format, quality, bit depth, color space | `gpui/src/export_dialog.rs` | `Views/ExportSheet.swift` | `ui/ExportSheet.kt` | `cli/src/args.rs` | `web/src/pages/docs/export/` |
 | Compare: split, side by side, flicker | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/compare/` |
 | Contribution and the depth map | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewerDeck.kt` | ADR-103 | `web/src/pages/docs/depth-map/` |

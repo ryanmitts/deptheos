@@ -5,7 +5,7 @@
 //! are counted again on the GPU over the full redraw ([`clipping`]), so a
 //! highlight a pixel wide, which the reduced copy averages away, counts.
 
-use deptheos_render::dng_render::{Clipped, Region, STRAIGHTENED_TILE};
+use deptheos_render::dng_render::{Clipped, Region};
 use deptheos_render::reframe::{Rect, Tilt};
 
 use crate::engine::Engine;
@@ -136,8 +136,8 @@ pub fn clipping(
     })
 }
 
-/// [`clipping`] of `window` of the canvas `tilt` turns `full` on, its tiles
-/// those of the whole canvas, so every count draws a pixel alike.
+/// [`clipping`] of `window` of the canvas `tilt` turns `full` on, a tile
+/// at a time.
 fn straightened_clipping(
     engine: &Engine,
     full: &wgpu::Texture,
@@ -147,17 +147,10 @@ fn straightened_clipping(
     if !tilt.holds_crop(window) {
         return Err(Error::InvalidState(format!("crop {window:?} outside the turned picture")));
     }
-    let aligned = |at: u32| at / STRAIGHTENED_TILE * STRAIGHTENED_TILE;
-    let (x, y) = (aligned(window.x), aligned(window.y));
-    let (right, bottom) = (window.x + window.width, window.y + window.height);
-    let around = Rect { x, y, width: right - x, height: bottom - y };
     let mut counts = Ok(([0u64; 3], [0u64; 3]));
-    engine.color().render_straightened(engine.gpu(), full, None, tilt, around, |tile, drawn| {
+    engine.color().render_straightened(engine.gpu(), full, None, tilt, window, |tile, drawn| {
         let Ok((shadows, highlights)) = &mut counts else { return };
-        // The window's part of the tile, in the tile's pixels.
-        let from = |tile: u32, window: u32| window.saturating_sub(tile);
-        let (left, top) = (from(x + tile.x, window.x), from(y + tile.y, window.y));
-        let part = Region { x: left, y: top, width: tile.width - left, height: tile.height - top };
+        let part = Region::whole(tile.width, tile.height);
         match engine.color().clipped(engine.gpu(), drawn, part) {
             Ok(clipped) => {
                 for c in 0..3 {

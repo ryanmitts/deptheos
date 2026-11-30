@@ -20,11 +20,13 @@ struct Ends {
     highlights: vec3<bool>,
 }
 
-// The clipped channels of the picture's pixel at `at`.
+// The clipped channels of the picture's pixel at `at`: none past a
+// straightened picture's edges, where it has no alpha.
 fn ends(at: vec2u) -> Ends {
-    let v = textureLoad(picture, vec2i(at), 0).rgb;
-    let code = vec3u(clamp(v, vec3f(0.0), vec3f(1.0)) * 65535.0 + 0.5);
-    return Ends(code <= vec3u(BLACK), code >= vec3u(WHITE));
+    let v = textureLoad(picture, vec2i(at), 0);
+    let code = vec3u(clamp(v.rgb, vec3f(0.0), vec3f(1.0)) * 65535.0 + 0.5);
+    let drawn = vec3<bool>(v.a > 0.0);
+    return Ends(drawn & (code <= vec3u(BLACK)), drawn & (code >= vec3u(WHITE)));
 }
 
 var<workgroup> local: array<atomic<u32>, 6>;

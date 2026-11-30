@@ -30,6 +30,7 @@ Neither is a change: nothing is written and there is nothing to undo. A tick dra
 - **A flat picture is painted.** A drag's tick and the view settled on screen (ADR-138) are Adjust's own and go with it, so the overlay is painted into them, and a view of only what clips replaces their pixels. They take no more memory, and the apps show them as any other.
 - **The settled picture is never painted.** Its marks are a transparent flat picture over it, in the same colors and from the same slot. It comes with the settled picture, so the two change together, or alone when the overlay is turned on with nothing moving or the view moves. A preview takes it off.
 - **The layer is made for the view.** The full-size marks are kept packed, 22.7 MB at 45 megapixels. The part in view is reduced by keeping a mark wherever any pixel under a screen pixel clips, so one clipped pixel still shows at fit. The layer is made on the pool, and one made for an earlier view is dropped. It is turned and flipped as a preview is.
+- **At an angle** (ADR-136) the pixels tested are the straightened sRGB draw's, in the lights, the painted previews and the layer alike. A region tick, the full picture's tiles and the count sample each pixel bit for bit alike, so past half zoom all three mark the same pixels. The kept marks are the canvas's. They keep the framing they were found with, and each view is moved onto it, so a layer lies where its picture does. Past the picture's edges the canvas has no alpha, and `ends` finds nothing there: an empty corner is neither marked nor counted, and shows as not clipped in a view of only what clips.
 - **Turned on at rest**, the overlay first shows the marks of the view's own small draw, then the full-size ones.
 
 Before never has marks over it. The engine sends the marks again once its copies are back.
@@ -46,7 +47,7 @@ An unmarked preview stays on the desktop. The phones drop any preview as they go
 
 ### Memory
 
-The kept marks go before any draw of a preview, a full picture or new marks, and when the copies are freed, so they are never held beside a redraw's strips. `RenderMemory` counts the larger of the two. The marks are read back from the GPU in bands.
+The kept marks go before any draw of a preview, a full picture or new marks, and when the copies are freed, so they are never held beside a redraw's strips. `RenderMemory` counts the larger of the two, the marks at their largest, those of the canvas at 45° (47 MB at 45 megapixels), beside both displays of a swap. The marks are read back from the GPU in bands.
 
 ## Alternatives considered
 

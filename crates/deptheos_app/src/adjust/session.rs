@@ -1005,7 +1005,8 @@ impl Inner {
         let marks = {
             let mut gpu = crate::lock(&self.copies);
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
-            let bits = GpuCopies::find_marks(engine, &copies.draw_full(engine, &drawing.counted))?;
+            let full = copies.draw_full(engine, &drawing.counted);
+            let bits = GpuCopies::find_marks(engine, &full, drawing.counted.tilt())?;
             Marks { bits, space: drawing.shown.output(), orient }
         };
         Ok(Some(self.laid(open, value, marks)))
@@ -1210,7 +1211,10 @@ impl Inner {
         }
         let count = |full: &wgpu::Texture, tilt: Option<&Tilt>| -> crate::Result<_> {
             let clipping = histogram::clipping(engine, full, tilt, crop)?;
-            let bits = if marks { Some(GpuCopies::find_marks(engine, full)?) } else { None };
+            let bits = match marks {
+                true => Some(GpuCopies::find_marks(engine, full, tilt)?),
+                false => None,
+            };
             Ok((clipping, bits))
         };
         let (picture, counted) = {

@@ -238,7 +238,7 @@ fn main() {
         let texture = copies.draw_full(&engine, &constants(&stack, &nudged(&per_pixel, i + 1)));
         wait(&engine);
         let start = Instant::now();
-        GpuCopies::find_marks(&engine, &texture).expect("marks found");
+        GpuCopies::find_marks(&engine, &texture, None).expect("marks found");
         ms.push(start.elapsed().as_secs_f64() * 1e3);
     }
     row("the overlay adds to a full redraw", &mut ms, None);

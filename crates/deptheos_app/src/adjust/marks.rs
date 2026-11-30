@@ -108,7 +108,8 @@ impl End {
 
 /// The settled picture's marks, from which the layer of any view is made.
 pub(crate) struct Marks {
-    /// The whole stored picture's, as [`ClipTest::Either`] says.
+    /// The whole stored picture's, or at an angle its canvas's, as
+    /// [`ClipTest::Either`] says.
     pub bits: ClipBits,
     /// The space of the picture they are over.
     pub space: OutputSpace,

@@ -33,44 +33,46 @@ mod params {
         pub(super) steps: Vec4,
         pub(super) edges: Vec4,
         pub(super) size: UVec4,
+        pub(super) first: UVec4,
     }
 }
 
 /// How a draw's pixels lie on its input.
 struct Place<'a> {
     tilt: &'a Tilt,
-    /// The canvas point at the draw's top left, and the canvas pixels one
-    /// of its pixels takes each way.
+    /// The canvas point at its cell's top left, and the canvas pixels one
+    /// of the draw's pixels takes each way.
     canvas: (f64, f64),
     step: (f64, f64),
-    /// The stored point at the input's top left, and its texels per stored
-    /// pixel each way.
-    stored: (f64, f64),
+    /// The whole picture's texel at the input's top left, and its texels
+    /// per stored pixel each way.
+    origin: [u32; 2],
     scale: (f64, f64),
 }
 
 impl Place<'_> {
-    /// `tile` of the canvas at full size, from an input whose first texel
-    /// is stored pixel `origin`.
-    fn full(tilt: &Tilt, tile: Region, [x, y]: [u32; 2]) -> Place<'_> {
+    /// The cell of the canvas whose first pixel is `cell`, at full size,
+    /// from an input whose first texel is stored pixel `origin`.
+    fn full(tilt: &Tilt, cell: [u32; 2], origin: [u32; 2]) -> Place<'_> {
         Place {
             tilt,
-            canvas: (f64::from(tile.x), f64::from(tile.y)),
+            canvas: (f64::from(cell[0]), f64::from(cell[1])),
             step: (1.0, 1.0),
-            stored: (f64::from(x), f64::from(y)),
+            origin,
             scale: (1.0, 1.0),
         }
     }
 
-    /// Stored point `p` on the input, a texel's center at its index.
+    /// Stored point `p` among the whole picture's texels, a texel's center
+    /// at its index.
     fn texel(&self, p: (f64, f64)) -> (f64, f64) {
-        let on = |p: f64, origin: f64, scale: f64| (p - origin) * scale - 0.5;
-        (on(p.0, self.stored.0, self.scale.0), on(p.1, self.stored.1, self.scale.1))
+        (p.0 * self.scale.0 - 0.5, p.1 * self.scale.1 - 0.5)
     }
 
-    /// The uniform of a `size` draw at `to` of its output. In f64 from the
-    /// draw's corner, so the shader's f32 spans only the draw.
-    fn params(&self, size: [u32; 2], to: [u32; 2]) -> params::StraightenParams {
+    /// The uniform of a `size` draw at `to` of its output, from pixel
+    /// `first` of its cell. In f64 from the cell's corner, so the shader's
+    /// f32 spans only the cell, and the same whatever the input's origin.
+    fn params(&self, first: [u32; 2], size: [u32; 2], to: [u32; 2]) -> params::StraightenParams {
         let under = |x: f64, y: f64| {
             let (cx, cy) = self.canvas;
             self.texel(self.tilt.to_stored((cx + x * self.step.0, cy + y * self.step.1)))
@@ -80,11 +82,14 @@ impl Place<'_> {
         let least = self.texel((0.0, 0.0));
         let greatest = self.texel((f64::from(picture.width), f64::from(picture.height)));
         let vec = |v: [f64; 4]| Vec4::from_array(v.map(|v| v as f32));
+        let whole = (at.0.floor(), at.1.floor());
+        let [x, y] = self.origin.map(f64::from);
         params::StraightenParams {
-            at: vec([at.0, at.1, 0.0, 0.0]),
+            at: vec([at.0 - whole.0, at.1 - whole.1, whole.0 - x, whole.1 - y]),
             steps: vec([across.0 - at.0, across.1 - at.1, down.0 - at.0, down.1 - at.1]),
-            edges: vec([least.0, least.1, greatest.0, greatest.1]),
+            edges: vec([least.0 - x, least.1 - y, greatest.0 - x, greatest.1 - y]),
             size: UVec4::new(size[0], size[1], to[0], to[1]),
+            first: UVec4::new(first[0], first[1], 0, 0),
         }
     }
 }
@@ -107,17 +112,40 @@ impl Straighten {
         Self { pipeline, thresholds }
     }
 
-    /// `size` pixels of `input`, placed by `place`, into `output` at `to`.
+    /// `tile` of the canvas at full size, from `input`, whose first texel
+    /// is stored pixel `origin`, into `output` at `to`. Drawn by the cells
+    /// of a grid fixed on the canvas, so a pixel is the same bit for bit
+    /// whatever the tile and the input.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tile(
+        &self,
+        ctx: &GpuContext,
+        input: &wgpu::Texture,
+        tilt: &Tilt,
+        tile: Region,
+        origin: [u32; 2],
+        output: &wgpu::Texture,
+        to: [u32; 2],
+    ) {
+        for part in by_cell(tile) {
+            let first = [part.x % STRAIGHTENED_TILE, part.y % STRAIGHTENED_TILE];
+            let place = Place::full(tilt, [part.x - first[0], part.y - first[1]], origin);
+            let to = [to[0] + part.x - tile.x, to[1] + part.y - tile.y];
+            let params = place.params(first, [part.width, part.height], to);
+            self.draw(ctx, input, &params, output);
+        }
+    }
+
+    /// `params`' draw of `input` into `output`.
     fn draw(
         &self,
         ctx: &GpuContext,
         input: &wgpu::Texture,
-        place: &Place<'_>,
-        size: [u32; 2],
+        params: &params::StraightenParams,
         output: &wgpu::Texture,
-        to: [u32; 2],
     ) {
-        let params = ctx.create_uniform_buffer(&place.params(size, to), "straighten_params");
+        let size = params.size;
+        let params = ctx.create_uniform_buffer(params, "straighten_params");
         let (from, to) =
             (input.create_view(&Default::default()), output.create_view(&Default::default()));
         let group = create_bind_group(
@@ -135,12 +163,27 @@ impl Straighten {
             &self.pipeline,
             &groups,
             "straighten",
-            size[0],
-            size[1],
+            size.x,
+            size.y,
             WORKGROUP_SIZE,
         );
         ctx.submit(encoder);
     }
+}
+
+/// `tile` cut where the canvas's grid of [`STRAIGHTENED_TILE`] cells is.
+fn by_cell(tile: Region) -> impl Iterator<Item = Region> {
+    let spans = |at: u32, len: u32| {
+        let (cell, end) = (STRAIGHTENED_TILE, at + len);
+        (at / cell..end.div_ceil(cell)).map(move |i| {
+            let start = at.max(i * cell);
+            (start, end.min((i + 1) * cell) - start)
+        })
+    };
+    let columns = spans(tile.x, tile.width);
+    spans(tile.y, tile.height).flat_map(move |(y, height)| {
+        columns.clone().map(move |(x, width)| Region { x, y, width, height })
+    })
 }
 
 /// The part of the picture under `tile` of the canvas, with what the
@@ -199,9 +242,8 @@ impl DngRenderPipeline {
             if touches(tilt, tile) {
                 self.draw(ctx, prepared, source, part, &drawn);
             }
-            let place = Place::full(tilt, tile, [part.x, part.y]);
             let to = [tile.x - region.x, tile.y - region.y];
-            self.straighten.draw(ctx, &drawn, &place, [tile.width, tile.height], output, to);
+            self.straighten.draw_tile(ctx, &drawn, tilt, tile, [part.x, part.y], output, to);
         }
     }
 
@@ -222,11 +264,11 @@ impl DngRenderPipeline {
             tilt,
             canvas: (f64::from(covers.x), f64::from(covers.y)),
             step: (per(covers.width, size[0]), per(covers.height, size[1])),
-            stored: (0.0, 0.0),
+            origin: [0, 0],
             scale: (per(drawn.width(), picture.width), per(drawn.height(), picture.height)),
         };
         let output = Self::pooled_output(ctx, size[0], size[1]);
-        self.straighten.draw(ctx, drawn, &place, size, &output, [0, 0]);
+        self.straighten.draw(ctx, drawn, &place.params([0, 0], size, [0, 0]), &output);
         output
     }
 
@@ -269,8 +311,7 @@ impl DngRenderPipeline {
                 }
                 None => (input, [0, 0]),
             };
-            let on = Place::full(tilt, tile, origin);
-            self.straighten.draw(ctx, from, &on, [tile.width, tile.height], &output, [0, 0]);
+            self.straighten.draw_tile(ctx, from, tilt, tile, origin, &output, [0, 0]);
             sink(place, &output);
         }
     }
@@ -311,6 +352,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_tile_is_cut_where_the_canvass_cells_are() {
+        let tile = Region { x: 1000, y: 2040, width: 1100, height: 20 };
+        let parts: Vec<_> = by_cell(tile).collect();
+        let part = |x, y, width, height| Region { x, y, width, height };
+        let rows = [(2040, 8), (2048, 12)];
+        let columns = [(1000, 24), (1024, 1024), (2048, 52)];
+        let want = rows.iter().flat_map(|&(y, h)| columns.map(|(x, w)| part(x, y, w, h)));
+        assert_eq!(parts, want.collect::<Vec<_>>());
+        let cell = part(1024, 0, 1024, 1024);
+        assert_eq!(by_cell(cell).collect::<Vec<_>>(), [cell]);
     }
 
     #[test]

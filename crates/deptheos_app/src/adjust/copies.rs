@@ -216,11 +216,32 @@ impl GpuCopies {
     }
 
     /// The clipped pixels of `full`, a full redraw of the picture through
-    /// the sRGB constants the histogram counts.
-    pub fn find_marks(engine: &Engine, full: &wgpu::Texture) -> Result<ClipBits> {
-        let whole = Region::whole(full.width(), full.height());
-        let bits = engine.color().clip_bits(engine.gpu(), full, whole, ClipTest::Either);
-        bits.map_err(|e| Error::Core(e.into()))
+    /// the sRGB constants the histogram counts. With a `tilt` they are the
+    /// straightened picture's, over its canvas.
+    pub fn find_marks(
+        engine: &Engine,
+        full: &wgpu::Texture,
+        tilt: Option<&Tilt>,
+    ) -> Result<ClipBits> {
+        let (color, ctx) = (engine.color(), engine.gpu());
+        let find = |texture: &wgpu::Texture, window| {
+            let bits = color.clip_bits(ctx, texture, window, ClipTest::Either);
+            bits.map_err(|e| Error::Core(e.into()))
+        };
+        let Some(tilt) = tilt else {
+            return find(full, Region::whole(full.width(), full.height()));
+        };
+        let Size { width, height } = tilt.canvas();
+        let canvas = Rect { x: 0, y: 0, width, height };
+        let mut found = Ok(ClipBits::none(width, height));
+        color.render_straightened(ctx, full, None, tilt, canvas, |tile, drawn| {
+            let Ok(bits) = &mut found else { return };
+            match find(drawn, Region::whole(tile.width, tile.height)) {
+                Ok(part) => bits.put([tile.x, tile.y], &part),
+                Err(e) => found = Err(e),
+            }
+        });
+        found
     }
 
     /// The draw of `shown` as its tier draws it, its size and the part of
@@ -615,9 +636,10 @@ pub struct RenderMemory {
     /// The two flat pictures of the preview's slot, the largest region's,
     /// which the overlay's layers are made in too (CPU).
     pub flat: u64,
-    /// The overlay's marks of the settled picture (CPU): found once a
-    /// redraw's strips are done and let go before the next, so never held
-    /// with a strip.
+    /// The overlay's marks of the settled picture (CPU), those of the
+    /// canvas of a picture straightened by 45°, the largest: found once a
+    /// redraw's strips are done, with both displays of a swap held, and
+    /// let go before the next, so never held with a strip.
     pub marks: u64,
     /// The frame map, u16 (CPU).
     pub frame_map: u64,
@@ -668,7 +690,7 @@ impl RenderMemory {
             strip,
             pixels: 6 * n,
             flat: 2 * 4 * region.max(fitted),
-            marks: ClipBits::bytes(width, height),
+            marks: ClipBits::bytes(canvas.width, canvas.height),
             frame_map: 2 * n,
             display: display(n),
             turning: 4 * n,

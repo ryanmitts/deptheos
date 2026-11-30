@@ -622,8 +622,8 @@ fn settled_canvas(
     }
 }
 
-/// At an angle, a region tick is that window of the settled canvas within
-/// a code, its empty corner too, with every slider.
+/// At an angle, a region tick is that window of the settled canvas bit
+/// for bit, its empty corner too, with every slider.
 #[test]
 fn a_straightened_region_tick_is_that_window_of_the_canvas() {
     let Some(engine) = crate::test_support::engine() else { return };
@@ -644,11 +644,7 @@ fn a_straightened_region_tick_is_that_window_of_the_canvas() {
                 .draw_preview(&engine, &constants, shown, Draft::Settled, &FlatSlot::default())
                 .unwrap();
             assert_eq!(tick.covers, visible, "{kind}");
-            let want = window(&settled, visible);
-            let off = |(a, b): (&u8, &u8)| a.abs_diff(*b) > 1;
-            let differ = tick.pixels.iter().zip(&want).filter(|p| off(*p)).count();
-            // Right on the picture's edge, rounding decides what is black.
-            assert!(differ <= 8, "{kind} {visible:?}: {differ} values differ");
+            assert!(tick.pixels == window(&settled, visible), "{kind} {visible:?}");
         }
     }
 }
@@ -726,14 +722,8 @@ fn straightened_counts_are_the_pixels_under_the_crop() {
             let settled = settled_canvas(&engine, &mut copies, &constants, reframe);
             let rgb = rgb_window(&settled, under);
             let want = Histogram::count(rgb.chunks_exact(under.width as usize * 3));
-            for c in 0..3 {
-                // A tile drawn from another corner rounds a value across
-                // an end now and then.
-                let near = |a: u64, b: u64| a.abs_diff(b) <= 2 + b / 1000;
-                let (low, high) = (want.clipping.shadows[c], want.clipping.highlights[c]);
-                assert!(near(counted.shadows[c], low), "{kind}: {counted:?} {low}");
-                assert!(near(counted.highlights[c], high), "{kind}: {counted:?} {high}");
-            }
+            assert_eq!(counted.shadows, want.clipping.shadows, "{kind}");
+            assert_eq!(counted.highlights, want.clipping.highlights, "{kind}");
             let draft = Draft::Settled;
             let small = copies.histogram(&engine, &constants, reframe.crop, draft).unwrap();
             let (mean, _) = histograms_apart(&small, &want);
@@ -934,7 +924,9 @@ fn each_clip_view_draws_over_the_same_picture() {
             )
             .unwrap();
         let plain = copies.draw_preview(&engine, &constants, shown, Draft::Tick, &slot).unwrap();
-        let bits = GpuCopies::find_marks(&engine, &copies.draw_full(&engine, &constants)).unwrap();
+        let full = copies.draw_full(&engine, &constants);
+        let bits = GpuCopies::find_marks(&engine, &full, None).unwrap();
+        drop(full);
         let found = marks::Marks {
             bits,
             space: constants.output(),
@@ -1004,4 +996,128 @@ fn a_p3_picture_is_marked_where_srgb_clips() {
         differs += u32::from(clips(srgb) != clips(wide));
     }
     assert!(differs > 0, "some pixels clip in sRGB alone");
+}
+
+/// `pixel` with the overlay's mark where `counted`, its sRGB pixel, clips.
+fn overlaid(pixel: [u8; 4], counted: [u8; 3]) -> [u8; 4] {
+    if counted.contains(&255) {
+        display_pixel([255, 0, 0])
+    } else if counted.contains(&0) {
+        display_pixel([0, 0, 255])
+    } else {
+        pixel
+    }
+}
+
+/// At an angle, flipped and turned, the lights, the painted previews and
+/// the settled layer mark the same pixels of the straightened picture, on
+/// an sRGB screen and a Display P3 one, and no empty corner.
+#[test]
+fn straightened_marks_are_the_pixels_the_lights_count() {
+    use crate::engine::orient::Orient;
+    use deptheos_render::reframe::{Flip, Turn};
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let picture = Size { width: SIZE[0], height: SIZE[1] };
+    let slot = FlatSlot::default();
+    let turns = [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)];
+    for (kind, stack) in stacks(dir.path(), clipping_scene()) {
+        for (flip, turn) in turns {
+            let reframe = Reframe { flip, turn, ..tilted() };
+            let tilt = reframe.tilt(picture);
+            let clipped = clipped_at_both_ends();
+            let wide = Look::redrawn(&stack, &clipped, reframe, OutputSpace::DisplayP3);
+            let p3 = wide.constants().unwrap();
+            let srgb =
+                Look::adjusting(&stack, &clipped_at_both_ends(), reframe).in_srgb().constants();
+            let srgb = srgb.unwrap();
+            let mut copies =
+                GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+            let full = copies.draw_full(&engine, &srgb);
+            let bits = GpuCopies::find_marks(&engine, &full, Some(&tilt)).unwrap();
+            let crop = reframe.crop;
+            let lights =
+                crate::adjust::histogram::clipping(&engine, &full, Some(&tilt), crop).unwrap();
+            drop(full);
+            let settled = settled_canvas(&engine, &mut copies, &srgb, reframe);
+            assert_eq!([bits.width(), bits.height()], [settled.width, settled.height]);
+
+            // Every pixel of the canvas, and the lights' count of the crop.
+            let crop = crop.unwrap();
+            let (mut empty, mut low, mut high) = (0, [0u64; 3], [0u64; 3]);
+            for (i, p) in settled.pixels.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i as u32 % settled.width, i as u32 / settled.width);
+                let rgb = rgb_of_display(*p);
+                let mark = if rgb.contains(&255) { ClipBits::HIGHLIGHT } else { 0 }
+                    | if rgb.contains(&0) { ClipBits::SHADOW } else { 0 };
+                let (sx, sy) = tilt.to_stored((f64::from(x) + 0.5, f64::from(y) + 0.5));
+                let depth = sx.min(sy).min(f64::from(SIZE[0]) - sx).min(f64::from(SIZE[1]) - sy);
+                if depth < -0.01 {
+                    empty += 1;
+                    assert_eq!(bits.at(x, y), 0, "{kind} ({x}, {y}) is empty");
+                } else if depth > 0.01 {
+                    assert_eq!(bits.at(x, y), mark, "{kind} ({x}, {y})");
+                }
+                let inside = (crop.x..crop.x + crop.width).contains(&x)
+                    && (crop.y..crop.y + crop.height).contains(&y);
+                for c in 0..3 {
+                    low[c] += u64::from(inside && rgb[c] == 0);
+                    high[c] += u64::from(inside && rgb[c] == 255);
+                }
+            }
+            assert!(empty > 10_000, "{kind}: {empty}");
+            assert_eq!((lights.shadows, lights.highlights), (low, high), "{kind}");
+            assert!(lights.shadows_clipped() && lights.highlights_clipped(), "{kind}");
+
+            let orient = Orient::canvas(reframe, picture);
+            let visible = Region { x: 0, y: 0, width: 620, height: 420 };
+            for shown_in in [&srgb, &p3] {
+                let space = shown_in.output();
+                let region = Shown { zoom: 1.0, visible };
+                for shown in [region, Shown { zoom: 0.4, visible }] {
+                    let mut draw = |c: &Constants, clips| {
+                        let draft = Draft::Settled;
+                        copies
+                            .draw_clipped(&engine, c, &srgb, shown, draft, clips, &slot)
+                            .unwrap()
+                            .oriented(&orient, &slot)
+                    };
+                    let plain = draw(shown_in, ClipView::Off);
+                    let over = draw(shown_in, ClipView::Overlay);
+                    let counted = draw(&srgb, ClipView::Off);
+                    assert_eq!((over.angle, over.covers), (reframe.angle, plain.covers));
+                    let pixels = |p: &FlatPicture| p.pixels.as_chunks::<4>().0.to_vec();
+                    let (plain_px, over_px) = (pixels(&plain), pixels(&over));
+                    let mut unmarked_black = 0;
+                    for (i, counted) in pixels(&counted).iter().enumerate() {
+                        let rgb = rgb_of_display(*counted);
+                        let want = overlaid(plain_px[i], rgb);
+                        // Only an empty corner's black goes unmarked.
+                        if rgb == [0; 3] && over_px[i] == plain_px[i] {
+                            unmarked_black += 1;
+                        } else {
+                            assert_eq!(over_px[i], want, "{kind} {} {i}", shown.zoom);
+                        }
+                    }
+                    assert!(unmarked_black > 1_000, "{kind} {}", shown.zoom);
+                    if shown != region {
+                        continue;
+                    }
+                    let found = marks::Marks { bits: copy_of(&bits), space, orient };
+                    let layer = found.layer(found.placed(shown), &slot);
+                    assert_eq!((layer.angle, layer.covers), (over.angle, over.covers), "{kind}");
+                    let composed: Vec<[u8; 4]> = pixels(&layer)
+                        .iter()
+                        .zip(&plain_px)
+                        .map(|(mark, under)| if mark[3] == 0 { *under } else { *mark })
+                        .collect();
+                    assert!(composed == over_px, "{kind} {space:?}: the layer is the drag's");
+                }
+            }
+        }
+    }
+}
+
+fn copy_of(bits: &ClipBits) -> ClipBits {
+    ClipBits::from_fn(bits.width(), bits.height(), |x, y| bits.at(x, y))
 }

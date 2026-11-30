@@ -70,6 +70,24 @@ impl ClipBits {
         Self { width, height, words }
     }
 
+    /// No pixel of a `width`×`height` window marked.
+    pub fn none(width: u32, height: u32) -> Self {
+        Self { width, height, words: vec![0; (width.div_ceil(8) * height) as usize] }
+    }
+
+    /// Put `part`, the bits of the pixels from (`x`, `y`), in these. `x` is
+    /// a multiple of eight, and `part` ends at one or at the right edge.
+    pub fn put(&mut self, [x, y]: [u32; 2], part: &Self) {
+        let right = x + part.width;
+        assert!(x.is_multiple_of(8) && (right.is_multiple_of(8) || right == self.width));
+        let (stride, from) = (self.width.div_ceil(8) as usize, (x / 8) as usize);
+        for row in 0..part.height {
+            let words = part.row(row);
+            let at = (y + row) as usize * stride + from;
+            self.words[at..][..words.len()].copy_from_slice(words);
+        }
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

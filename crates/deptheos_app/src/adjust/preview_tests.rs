@@ -952,7 +952,7 @@ fn clipping_scene() -> Vec<u16> {
 }
 
 fn srgb_constants(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
-    Look::adjusting(stack, adjustments, Reframe::NONE).in_srgb().constants().unwrap()
+    Look::redrawn(stack, adjustments, Reframe::NONE, OutputSpace::Srgb).constants().unwrap()
 }
 
 fn clipped_at_both_ends() -> Adjustments {
@@ -1174,9 +1174,9 @@ fn straightened_marks_are_the_pixels_the_lights_count() {
             let clipped = clipped_at_both_ends();
             let wide = Look::redrawn(&stack, &clipped, reframe, OutputSpace::DisplayP3);
             let p3 = wide.constants().unwrap();
-            let srgb =
-                Look::adjusting(&stack, &clipped_at_both_ends(), reframe).in_srgb().constants();
-            let srgb = srgb.unwrap();
+            let srgb = Look::redrawn(&stack, &clipped, reframe, OutputSpace::Srgb);
+            let srgb = srgb.constants().unwrap();
+            assert!(p3.clone().in_srgb() == srgb, "{kind}: as resolved");
             let mut copies =
                 GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
             let full = copies.draw_full(&engine, &srgb);

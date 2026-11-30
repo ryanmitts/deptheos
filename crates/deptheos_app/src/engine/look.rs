@@ -132,12 +132,6 @@ impl<'a> Look<'a> {
         Self { stack, adjusted: Adjusted::Redrawn(adjustments), reframe, target: Target::Display }
     }
 
-    /// It drawn into sRGB whatever the screen's space: what Adjust's
-    /// histogram counts.
-    pub fn in_srgb(self) -> Self {
-        Self { target: Target::File(OutputSpace::Srgb), ..self }
-    }
-
     /// The shader's constants it draws with, when it draws on the GPU (an
     /// Adjust look always does): for benches and probes.
     pub fn constants(&self) -> Option<Constants> {

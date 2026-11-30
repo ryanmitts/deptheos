@@ -4,6 +4,8 @@
 //! (`tests/integration/dng_render.rs`; ADR-130). An adjusted standard
 //! stack: its stored values through its profile (`standard.rs`; ADR-135).
 
+use std::sync::LazyLock;
+
 use deptheos_gpu::{GpuContext, PooledTexture};
 use glam::{Mat3, UVec4, Vec4};
 
@@ -18,6 +20,8 @@ pub(crate) use stages::{Exposure, LocalTone, Stages};
 pub use standard::{Linearizer, adjusted_in_srgb};
 pub use straighten::{STRAIGHTENED_TILE, straightened_reads};
 
+use tables::Table;
+
 mod clip;
 mod draw;
 mod reduce;
@@ -26,6 +30,7 @@ mod reference;
 mod stages;
 mod standard;
 mod straighten;
+mod tables;
 
 mod place {
     #![allow(dead_code)] // encase derive emits layout-check fns flagged as unused
@@ -221,10 +226,10 @@ enum Kind {
     /// profile's tables.
     Linear {
         uniform: params::DngColorParams,
-        tone: Vec<f32>,
+        tone: Table,
         /// Empty when the profile has none (or an incomplete one).
-        hsm: Vec<f32>,
-        look: Vec<f32>,
+        hsm: Table,
+        look: Table,
         /// Contrast, Whites and Blacks.
         curve: Option<crate::curve::Curve>,
         /// sRGB or a wide space.
@@ -239,8 +244,8 @@ impl Constants {
     /// space, else sRGB.
     pub(crate) fn linear(rp: &RenderParams, stages: &Stages, output: crate::OutputSpace) -> Self {
         let lut = |map: Option<&HueSatMap>| match map {
-            Some(map) if lut_is_complete(map) => map.data.clone(),
-            _ => Vec::new(),
+            Some(map) if lut_is_complete(map) => Table::from(&map.data[..]),
+            _ => Table::default(),
         };
         // The ramp and the darkening curve take the exposure the stage
         // leaves them, else the baseline.
@@ -264,7 +269,8 @@ impl Constants {
             output,
             curve: stages.curve.clone(),
             uniform,
-            tone: precompose_tone_curve(&rp.tone_curve, exposure_tone(ramp), TONE_CURVE_SAMPLES),
+            tone: precompose_tone_curve(&rp.tone_curve, exposure_tone(ramp), TONE_CURVE_SAMPLES)
+                .into(),
             hsm: lut(rp.hue_sat_map.as_ref()),
             look: lut(rp.look_table.as_ref()),
         };
@@ -280,6 +286,23 @@ impl Constants {
     ) -> Self {
         let kind = Kind::Standard(standard::StandardConstants::new(profile, output, stages));
         Self { kind, local: stages.local_tone.map(|l| l.needs()), tilt: None }
+    }
+
+    /// These constants drawing into sRGB, all else the same: what Adjust's
+    /// histogram counts on a Display P3 screen.
+    pub fn in_srgb(mut self) -> Self {
+        let srgb = crate::OutputSpace::Srgb;
+        self.kind = match self.kind {
+            Kind::Standard(standard) => Kind::Standard(standard.into_space(srgb)),
+            Kind::Linear { mut uniform, tone, hsm, look, curve, .. } => {
+                let (output, (matrix, power)) = output_encoding(srgb);
+                uniform.pro_to_output_c0 = (matrix.x_axis, power).into();
+                uniform.pro_to_output_c1 = (matrix.y_axis, 0.0).into();
+                uniform.pro_to_output_c2 = (matrix.z_axis, 0.0).into();
+                Kind::Linear { uniform, tone, hsm, look, curve, output }
+            }
+        };
+        self
     }
 
     /// These constants with the vignette centered on `crop`, the
@@ -405,32 +428,30 @@ impl Constants {
     /// decode). `None` without local tone.
     pub fn planes_key(&self, frame: [u32; 2]) -> Option<PlanesKey> {
         let needs = self.local?;
-        let bits = |values: &[f32]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-        let vecs = |vs: &[Vec4]| vs.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>();
-        let inputs = match &self.kind {
+        let bits = |vs: &[Vec4]| -> Vec<u32> {
+            vs.iter().flat_map(|v| v.to_array().map(f32::to_bits)).collect()
+        };
+        let (inputs, table) = match &self.kind {
             Kind::Linear { uniform: u, hsm, .. } => {
-                let mut inputs = bits(&vecs(&[
+                let mut inputs = bits(&[
                     u.range_inv,
                     u.cam_to_prophoto_c0,
                     u.cam_to_prophoto_c1,
                     u.cam_to_prophoto_c2,
                     u.camera_white,
                     u.base_exposure,
-                ]));
+                ]);
                 inputs.extend([u.flags.x, u.hsm_dims.x, u.hsm_dims.y, u.hsm_dims.z, u.hsm_dims.w]);
-                inputs.extend(bits(hsm));
-                inputs
+                (inputs, hsm)
             }
             Kind::Standard(standard) => {
                 let u = &standard.uniform;
-                let mut inputs =
-                    bits(&vecs(&[u.to_prophoto_c0, u.to_prophoto_c1, u.to_prophoto_c2]));
+                let mut inputs = bits(&[u.to_prophoto_c0, u.to_prophoto_c1, u.to_prophoto_c2]);
                 inputs.push(u.flags.x);
-                inputs.extend(bits(&standard.decode));
-                inputs
+                (inputs, &standard.decode)
             }
         };
-        Some(PlanesKey { needs, frame, inputs })
+        Some(PlanesKey { needs, frame, inputs, table: table.clone() })
     }
 
     /// Whether the draw has a slider that reads neighbors, so it needs
@@ -444,7 +465,7 @@ impl Constants {
     /// included); `None` for a linear stack.
     pub fn stored_in_prophoto(&self, rgb: [u16; 3]) -> Option<[f64; 3]> {
         let Kind::Standard(standard) = &self.kind else { return None };
-        if let Some(linearizer) = &standard.linearizer {
+        if let Some(linearizer) = &standard.input.linearizer {
             let rgba = linearizer.linearize(&rgb);
             return Some(std::array::from_fn(|c| f64::from(rgba[c])));
         }
@@ -461,7 +482,7 @@ impl Constants {
     pub fn linearizer(&self) -> Option<&Linearizer> {
         match &self.kind {
             Kind::Linear { .. } => None,
-            Kind::Standard(standard) => standard.linearizer.as_ref(),
+            Kind::Standard(standard) => standard.input.linearizer.as_ref(),
         }
     }
 }
@@ -473,6 +494,8 @@ pub struct PlanesKey {
     needs: crate::local_tone::Needs,
     frame: [u32; 2],
     inputs: Vec<u32>,
+    /// The camera's table, or the decode.
+    table: Table,
 }
 
 impl PlanesKey {
@@ -629,9 +652,22 @@ fn lut_is_complete(map: &HueSatMap) -> bool {
 /// own, or a wide space's profile, its matrix adapted through D50 and its
 /// curve a pure power (Display P3's is sRGB's).
 fn output_encoding(output: crate::OutputSpace) -> (crate::OutputSpace, (Mat3, f32)) {
-    let Some(profile) = output.wide_profile() else {
-        return (crate::OutputSpace::Srgb, (prophoto_to_srgb(), 0.0));
+    // A screen's, so every tick's.
+    static P3: LazyLock<Option<(Mat3, f32)>> =
+        LazyLock::new(|| wide_encoding(crate::OutputSpace::DisplayP3));
+    let wide = match output {
+        crate::OutputSpace::DisplayP3 => *P3,
+        output => wide_encoding(output),
     };
+    match wide {
+        Some(encoding) => (output, encoding),
+        None => (crate::OutputSpace::Srgb, (prophoto_to_srgb(), 0.0)),
+    }
+}
+
+/// A wide space's matrix and encoding, for [`output_encoding`].
+fn wide_encoding(output: crate::OutputSpace) -> Option<(Mat3, f32)> {
+    let profile = output.wide_profile()?;
     let m = moxcms::ColorProfile::new_pro_photo_rgb().transform_matrix(&profile).v;
     let matrix =
         Mat3::from_cols_array(&std::array::from_fn(|i| m[i / 3][i % 3] as f32)).transpose();
@@ -640,7 +676,7 @@ fn output_encoding(output: crate::OutputSpace) -> (crate::OutputSpace, (Mat3, f3
         Some(moxcms::ToneReprCurve::Lut(ref v)) if v.len() == 1 => 256.0 / f32::from(v[0]),
         _ => 0.0,
     };
-    (output, (matrix, power))
+    Some((matrix, power))
 }
 
 /// ProPhoto RGB → linear sRGB (both D50 PCS): inverse(sRGB→XYZ) ·

@@ -1404,11 +1404,11 @@ impl Inner {
             _ => return Err(crate::Error::InvalidState("no GPU copies to draw from".into())),
         };
         let look = Look::adjusting(&open.stack, &value.adjustments, value.reframe);
-        let (Some(shown), Some(srgb)) = (look.constants(), look.in_srgb().constants()) else {
+        let Some(shown) = look.constants() else {
             return Err(crate::Error::InvalidState("Adjust draws on the GPU".into()));
         };
         let counted = match shown.output() {
-            deptheos_render::OutputSpace::DisplayP3 => srgb,
+            deptheos_render::OutputSpace::DisplayP3 => shown.clone().in_srgb(),
             _ => shown.clone(),
         };
         Ok((copies, Drawing { shown, counted }))

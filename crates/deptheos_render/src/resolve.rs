@@ -379,4 +379,28 @@ mod tests {
             assert!(constants.linearizer().is_none());
         }
     }
+
+    /// Constants taken into sRGB are those resolved for it, from every
+    /// space and for each kind.
+    #[test]
+    fn constants_taken_into_srgb_are_those_resolved_for_it() {
+        let (params, profile) = (params(), IccProfile::adobe_rgb_compatible());
+        let adjustments = Adjustments {
+            exposure: 0.7,
+            contrast: 20.0,
+            shadows: 30.0,
+            saturation: 10.0,
+            ..Adjustments::NEUTRAL
+        };
+        let outputs = [OutputSpace::Srgb, OutputSpace::StackProfile, OutputSpace::DisplayP3];
+        for color in
+            [Color::Linear(&params), Color::Standard(None), Color::Standard(Some(&profile))]
+        {
+            let srgb = resolve_adjusted(color, &adjustments, OutputSpace::Srgb);
+            for output in outputs {
+                let taken = resolve_adjusted(color, &adjustments, output).in_srgb();
+                assert_eq!(taken, *srgb, "{output:?}");
+            }
+        }
+    }
 }

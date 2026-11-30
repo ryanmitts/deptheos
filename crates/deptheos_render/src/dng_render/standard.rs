@@ -4,7 +4,7 @@
 //! its pixels are linearized on the CPU by moxcms ([`Linearizer`]).
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use deptheos_core::io::IccProfile;
 use deptheos_gpu::GpuContext;
@@ -12,6 +12,7 @@ use glam::{UVec4, Vec4};
 use moxcms::{ColorProfile, Matrix3d, ToneReprCurve};
 
 use super::Stages;
+use super::tables::Table;
 use crate::OutputSpace;
 
 /// Codes a 16-bit channel holds, each with its entry in the decode table.
@@ -46,10 +47,10 @@ pub(super) mod params {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StandardConstants {
     pub(crate) uniform: params::StandardParams,
-    /// Each channel's linear value for every code, red's, green's then
-    /// blue's; empty when the input is linearized.
-    pub(crate) decode: Vec<f32>,
-    pub(crate) linearizer: Option<Linearizer>,
+    /// [`Input::decode`]; empty also where nothing reads it
+    /// ([`super::Constants::reduced`]).
+    pub(crate) decode: Table,
+    pub(crate) input: Arc<Input>,
     /// Contrast, Whites and Blacks.
     pub(crate) curve: Option<crate::curve::Curve>,
     /// The space the drawn values are in.
@@ -61,60 +62,28 @@ impl StandardConstants {
     /// drawn into `output` through `stages`. A table-based profile draws in
     /// sRGB: its own space has no curves to encode back through.
     pub(crate) fn new(profile: Option<&IccProfile>, output: OutputSpace, stages: &Stages) -> Self {
-        let prophoto = ColorProfile::new_pro_photo_rgb();
-        let srgb = ColorProfile::new_srgb();
-        let parsed = profile.and_then(|p| Some((p, ColorProfile::new_from_slice(p.bytes()).ok()?)));
-        let input = match parsed {
-            Some((profile, parsed)) if is_table_based(&parsed) => {
-                match Linearizer::new(profile.clone(), &parsed) {
-                    Some(linearizer) => Input::Linearized(linearizer),
-                    None => Input::Curves(Box::new(srgb.clone())),
-                }
-            }
-            Some((_, parsed)) => Input::Curves(Box::new(parsed)),
-            None => Input::Curves(Box::new(srgb.clone())),
-        };
-        let (to_prophoto, decode, own) = match &input {
-            Input::Curves(source) => {
-                (source.transform_matrix(&prophoto), decode_table(source), Some(source))
-            }
-            Input::Linearized(_) => (Matrix3d::IDENTITY, Vec::new(), None),
-        };
+        let input = Input::shared(profile);
         // White balance follows with no clamp between, so it joins the matrix.
         let to_prophoto = match stages.white_balance {
             Some(balance) => {
-                let m = crate::white::mul(&balance, &to_prophoto.v.map(|row| row.map(f64::from)));
+                let m = input.to_prophoto.v.map(|row| row.map(f64::from));
+                let m = crate::white::mul(&balance, &m);
                 Matrix3d { v: m.map(|row| row.map(|v| v as _)) }
             }
-            None => to_prophoto,
+            None => input.to_prophoto,
         };
         let (late_stages, late) = stages.late();
-        let (output, from_prophoto, own_curves) = match (output, own) {
-            (OutputSpace::StackProfile, Some(source)) => {
-                (output, prophoto.transform_matrix(source), true)
-            }
-            // Display P3 shares sRGB's curve, so only the matrix differs.
-            (OutputSpace::DisplayP3, _) => {
-                let p3 = OutputSpace::DisplayP3.wide_profile().expect("moxcms makes Display P3");
-                (output, prophoto.transform_matrix(&p3), false)
-            }
-            (OutputSpace::StackProfile | OutputSpace::Srgb, _)
-            | (OutputSpace::AdobeRgb | OutputSpace::ProPhoto, _) => {
-                (OutputSpace::Srgb, prophoto.transform_matrix(&srgb), false)
-            }
-        };
         let [t0, t1, t2] = columns(&to_prophoto);
-        let [f0, f1, f2] = columns(&from_prophoto);
         let uniform = params::StandardParams {
             to_prophoto_c0: t0,
             to_prophoto_c1: t1,
             to_prophoto_c2: t2,
-            from_prophoto_c0: f0,
-            from_prophoto_c1: f1,
-            from_prophoto_c2: f2,
+            from_prophoto_c0: Vec4::ZERO,
+            from_prophoto_c1: Vec4::ZERO,
+            from_prophoto_c2: Vec4::ZERO,
             flags: UVec4::new(
-                u32::from(decode.is_empty()),
-                u32::from(own_curves),
+                u32::from(input.decode.is_empty()),
+                0,
                 u32::from(stages.exposure.is_some()) | stages.local_tone.map_or(0, |l| l.terms()),
                 late_stages,
             ),
@@ -129,19 +98,104 @@ impl StandardConstants {
             vignette_x: Vec4::ZERO,
             vignette_y: Vec4::ZERO,
         };
-        let linearizer = match input {
-            Input::Linearized(linearizer) => Some(linearizer),
-            Input::Curves(_) => None,
+        let (decode, curve) = (input.decode.clone(), stages.curve.clone());
+        Self { uniform, decode, input, curve, output }.into_space(output)
+    }
+
+    /// These constants drawing into `output`, as [`Self::new`] takes it.
+    pub(super) fn into_space(mut self, output: OutputSpace) -> Self {
+        let (output, from_prophoto, own_curves) = match (output, self.input.from_prophoto) {
+            (OutputSpace::StackProfile, Some(own)) => (output, own, true),
+            // Display P3 shares sRGB's curve, so only the matrix differs.
+            (OutputSpace::DisplayP3, _) => (output, *PROPHOTO_TO_P3, false),
+            (OutputSpace::StackProfile | OutputSpace::Srgb, _)
+            | (OutputSpace::AdobeRgb | OutputSpace::ProPhoto, _) => {
+                (OutputSpace::Srgb, *PROPHOTO_TO_SRGB, false)
+            }
         };
-        Self { uniform, decode, linearizer, output, curve: stages.curve.clone() }
+        let [f0, f1, f2] = columns(&from_prophoto);
+        let u = &mut self.uniform;
+        (u.from_prophoto_c0, u.from_prophoto_c1, u.from_prophoto_c2) = (f0, f1, f2);
+        u.flags.y = u32::from(own_curves);
+        Self { output, ..self }
     }
 }
 
-/// What the shader reads: stored values through these curves, or values
-/// linearized on the CPU.
-enum Input {
-    Curves(Box<ColorProfile>),
-    Linearized(Linearizer),
+static PROPHOTO_TO_SRGB: LazyLock<Matrix3d> =
+    LazyLock::new(|| ColorProfile::new_pro_photo_rgb().transform_matrix(&ColorProfile::new_srgb()));
+
+static PROPHOTO_TO_P3: LazyLock<Matrix3d> = LazyLock::new(|| {
+    let p3 = OutputSpace::DisplayP3.wide_profile().expect("moxcms makes Display P3");
+    ColorProfile::new_pro_photo_rgb().transform_matrix(&p3)
+});
+
+/// What every draw of one profile's stored values shares, whatever the
+/// adjustments: all that is made from the profile.
+#[derive(Debug)]
+pub(crate) struct Input {
+    profile: Option<IccProfile>,
+    to_prophoto: Matrix3d,
+    /// From linear ProPhoto back to the profile's linear values; `None`
+    /// when the input is linearized.
+    from_prophoto: Option<Matrix3d>,
+    /// Each channel's linear value for every code, red's, green's then
+    /// blue's; empty when the input is linearized.
+    decode: Table,
+    pub(super) linearizer: Option<Linearizer>,
+}
+
+/// One profile makes one input.
+impl PartialEq for Input {
+    fn eq(&self, other: &Self) -> bool {
+        self.profile == other.profile
+    }
+}
+
+/// The inputs in use, for [`Input::shared`].
+static INPUTS: Mutex<Vec<Weak<Input>>> = Mutex::new(Vec::new());
+
+impl Input {
+    /// `profile`'s, made once for as long as any constants hold it. Adjust
+    /// holds some while a render is open, so its ticks make none.
+    fn shared(profile: Option<&IccProfile>) -> Arc<Self> {
+        let mut inputs = INPUTS.lock().unwrap_or_else(|e| e.into_inner());
+        inputs.retain(|input| input.strong_count() > 0);
+        let mut held = inputs.iter().filter_map(Weak::upgrade);
+        if let Some(input) = held.find(|i| i.profile.as_ref() == profile) {
+            return input;
+        }
+        let input = Arc::new(Self::new(profile));
+        inputs.push(Arc::downgrade(&input));
+        input
+    }
+
+    fn new(profile: Option<&IccProfile>) -> Self {
+        let parsed = profile.and_then(|p| Some((p, ColorProfile::new_from_slice(p.bytes()).ok()?)));
+        let source = match parsed {
+            Some((icc, parsed)) if is_table_based(&parsed) => {
+                if let Some(linearizer) = Linearizer::new(icc.clone(), &parsed) {
+                    return Self {
+                        profile: Some(icc.clone()),
+                        to_prophoto: Matrix3d::IDENTITY,
+                        from_prophoto: None,
+                        decode: Table::default(),
+                        linearizer: Some(linearizer),
+                    };
+                }
+                ColorProfile::new_srgb()
+            }
+            Some((_, parsed)) => parsed,
+            None => ColorProfile::new_srgb(),
+        };
+        let prophoto = ColorProfile::new_pro_photo_rgb();
+        Self {
+            profile: profile.cloned(),
+            to_prophoto: source.transform_matrix(&prophoto),
+            from_prophoto: Some(prophoto.transform_matrix(&source)),
+            decode: decode_table(&source).into(),
+            linearizer: None,
+        }
+    }
 }
 
 /// Whether an adjusted picture in `profile` is drawn, and written, in
@@ -276,5 +330,24 @@ impl Linearizer {
             out.extend(dst.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 1.0]));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A profile's input is made once while anything holds it, and its
+    /// planes are keyed by the same table; another profile has its own.
+    #[test]
+    fn one_profile_shares_one_input() {
+        let profile = IccProfile::adobe_rgb_compatible();
+        let held = Input::shared(Some(&profile));
+        let read_again = IccProfile::from_bytes(profile.bytes().to_vec()).unwrap();
+        assert!(Arc::ptr_eq(&held, &Input::shared(Some(&read_again))));
+        let srgb = Input::shared(None);
+        assert!(!Arc::ptr_eq(&held, &srgb));
+        assert!(held.decode != srgb.decode);
+        assert!(held.decode == Table::from(&held.decode[..]), "by its bits");
     }
 }

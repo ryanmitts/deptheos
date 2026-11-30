@@ -31,6 +31,9 @@ use crate::{Error, Look, Result};
 /// One open render's GPU copies.
 pub struct GpuCopies {
     generation: Generation,
+    /// Held so the profile is read and its decode table made once an open:
+    /// every draw's constants share them.
+    _constants: Box<Constants>,
     /// The stored picture with paint, as the draw takes it.
     source: wgpu::Texture,
     /// At most 4096 on the long side, linear, in 16-bit float.
@@ -68,6 +71,7 @@ impl GpuCopies {
         engine.gpu().check().map_err(deptheos_core::CoreError::from)?;
         let copies = Self {
             generation,
+            _constants: constants,
             source,
             reduced,
             encoding,

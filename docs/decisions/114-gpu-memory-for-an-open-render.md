@@ -19,7 +19,8 @@ While Adjust is open on a render, `GpuCopies` keeps these resources for one gene
 - **The full-size source:** stored pixels with paint, uploaded as `Rgba16Unorm` (or `Rgba32Float` for a table-based profile linearized on the CPU; ADR-135).
 - **The reduced copy:** long side at most 4,096 px, `Rgba16Float`, linear. Each texel averages the display-referred values of the source area it covers (weighting edge texels by coverage) and converts back to linear (ADR-138), so drag previews match the viewer's brightness without ringing. Standard-stack codes decode through their transfer curves first. The reduced copy is never saved, and exports and thumbnails never read it.
 - **The fit preview's copies (ADR-138):** the reduced copy at display size, plus whole-frame local-tone values on a grid and at that size.
-- **The local tone's planes (ADR-137):** cached alongside a key holding which planes are needed and every parameter log brightness depends on (white balance, camera matrix and hue-saturation table, baseline exposure, and standard-stack decode). Dragging exposure, the tone curve or a local slider's amount reuses the planes; changing white balance rebuilds them.
+- **The local tone's planes (ADR-137):** cached alongside a key holding which planes are needed and every parameter log brightness depends on (white balance, camera matrix and hue-saturation table, baseline exposure, and standard-stack decode). Dragging exposure, the tone curve or a local slider's amount reuses the planes; changing white balance rebuilds them. The key shares the decode or hue-saturation table with the constants, so comparing keys doesn't copy it.
+- **What a standard stack's profile makes (under 1 MB, CPU):** its matrices and its decode table of every 16-bit code. Every draw's constants of one profile share them (`Input::shared`) for as long as any hold them. `GpuCopies` holds some constants, so they are made once an open.
 
 ### Generations
 
@@ -68,6 +69,8 @@ At the same time, the CPU holds the stored pixels, frame map, display levels, ca
 - `crates/deptheos_render/src/dng_render/reduce.wgsl`
 - `crates/deptheos_render/src/dng_render/draw.rs`
 - `crates/deptheos_render/src/dng_render/mod.rs`
+- `crates/deptheos_render/src/dng_render/standard.rs`
+- `crates/deptheos_render/src/dng_render/tables.rs`
 - `crates/deptheos_app/src/adjust/copies.rs`
 - `crates/deptheos_app/src/engine/generation.rs`
 - `crates/deptheos_app/src/paint/worker.rs`

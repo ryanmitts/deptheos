@@ -70,17 +70,11 @@ fn constants(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
     Look::adjusting(stack, adjustments, Reframe::NONE).constants().expect("drawn on the GPU")
 }
 
-/// [`constants`] in sRGB, which clipping is found in.
-fn counted(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
-    let look = Look::adjusting(stack, adjustments, Reframe::NONE).in_srgb();
-    look.constants().expect("drawn on the GPU")
-}
-
 /// What the session resolves for a tick: the constants shown and counted.
 fn resolved(stack: &CompletedStack, adjustments: &Adjustments) -> (Constants, Constants) {
-    let (shown, srgb) = (constants(stack, adjustments), counted(stack, adjustments));
+    let shown = constants(stack, adjustments);
     let counted = match shown.output() {
-        deptheos_render::OutputSpace::DisplayP3 => srgb,
+        deptheos_render::OutputSpace::DisplayP3 => shown.clone().in_srgb(),
         _ => shown.clone(),
     };
     (shown, counted)
@@ -187,7 +181,7 @@ fn main() {
             let mut ms = Vec::new();
             for i in 0..TICKS {
                 let value = nudged(base, i + 1);
-                let (c, srgb) = (constants(&stack, &value), counted(&stack, &value));
+                let (c, srgb) = resolved(&stack, &value);
                 let start = Instant::now();
                 let picture = copies
                     .draw_clipped(&engine, &c, &srgb, shown, Draft::Tick, clips, &slot)
@@ -381,9 +375,8 @@ fn main() {
             let mut ms = Vec::new();
             for i in 0..=TICKS {
                 let angle = 5.0 + 0.1 * i as f64;
-                let look = Look::adjusting(&stack, base, at(angle)).in_srgb();
-                let srgb = look.constants().expect("drawn on the GPU");
                 let (c, view) = (turned(base, angle), on_canvas(region, angle));
+                let srgb = c.clone().in_srgb();
                 let draft = if i == 0 { Draft::Settled } else { Draft::Tick };
                 let start = Instant::now();
                 let drawn =

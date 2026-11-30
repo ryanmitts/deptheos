@@ -25,7 +25,7 @@ impl Renders {
         let failed = say!(cx, "render-open-failed");
         let load = cx.spawn_in(window, async move |this, cx| {
             let loaded = work::interactive("render-open", move || {
-                let stack = store.load_render(&render.id).map_err(deptheos_app::Error::Store)?;
+                let stack = store.open_render(&render.id).map_err(deptheos_app::Error::Store)?;
                 work::current().check()?;
                 // Under what it was saved with, after its pending writes; as
                 // stored if that can't be read (an export of it fails).

@@ -735,6 +735,13 @@ impl History {
         load_stack(&dir, file, paths)
     }
 
+    /// [`Self::load_render`] to show in the viewer: its decodes share every
+    /// core, not a pool job's few, since one open runs at a time (ADR-143).
+    pub fn open_render(&self, id: &RenderId) -> Result<CompletedStack> {
+        use crate::engine::work::{cores, current, within};
+        within(&current(), cores(), || self.load_render(id))
+    }
+
     /// [`Self::load_render`] without decoding pixels or map, for a replay of
     /// its frames.
     pub fn load_settings(&self, id: &RenderId) -> Result<CompletedStack> {

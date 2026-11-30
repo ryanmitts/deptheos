@@ -26,7 +26,7 @@ The UI thread owns state and never blocks. The engine owns every blocking thread
 - **Serial store thread:** runs every Library write in FIFO order (saves, renames, picks, deletes, restores, relinks, `sources.json`, working versions, paint commits, adjustments, desktop preferences). Debounced writes coalesce rapid edits and drop when superseded. JPEG XL encodes on the pool into `.partial` folders; the store thread only writes manifests and renames into place.
 - **Bounded two-lane pool:** `clamp(cores / 2, 2, 8)` workers serving **interactive** (opens, previews, tiles, preflights, Adjust draws) and **background** (thumbnails, conversions, exports, sequences, sizing) lanes. Interactive runs first; background never takes the last free worker; platform QoS/priority follows the lane. Same-kind interactive slots are latest-wins.
 - **Unstoppable OS calls stay off the pool:** bookmark resolution runs on a dedicated timed-out thread so a hung share cannot pin a worker (ADR-145).
-- **Shared CPU budget:** rayon uses `cores` threads for inner loops; concurrent codecs divide cores across active workers or read-ahead decodes, reading thread count and cancel token from thread-local work context.
+- **Shared CPU budget:** rayon uses `cores` threads for inner loops; concurrent codecs divide cores across the pool's workers or read-ahead decodes, reading thread count and cancel token from thread-local work context. A render opened in the viewer decodes on every core (`History::open_render`): its slot runs one at a time.
 
 ### Unified cancel tree and codec cancellation
 

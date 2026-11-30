@@ -305,7 +305,7 @@ impl Engine {
         let open = Ask::Latest("render-open", &self.engine);
         self.pool(&request, Lane::Interactive, open, move |e| {
             let key = e.render_id(&id)?;
-            let stack = e.read_render(&id)?;
+            let stack = e.told(e.history.open_render(&key))?;
             // Shown under what it was saved with, after its pending writes;
             // as stored if that can't be read (an export of it fails).
             let saved = e.history.adjustments_to_export(&key).unwrap_or_else(|err| {

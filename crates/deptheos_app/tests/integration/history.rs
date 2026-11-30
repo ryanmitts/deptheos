@@ -284,7 +284,25 @@ fn a_render_opened_within_canceled_work_is_canceled() {
     );
     let live = deptheos_app::Cancel::root();
     let loaded = deptheos_core::cancel::within(&live, 2, || history.load_render(&render.id));
-    assert_eq!(loaded.unwrap().pixels, srgb_stack(listed).pixels);
+    let loaded = loaded.unwrap();
+    assert_eq!(loaded.pixels, srgb_stack(listed).pixels);
+
+    // As the viewer opens it: the same token, the same picture, and the
+    // job's own codec threads after.
+    let opened = deptheos_core::cancel::within(&canceled, 2, || history.open_render(&render.id));
+    assert!(
+        matches!(opened, Err(deptheos_app::StoreError::Dng(deptheos_dng::DngError::Canceled))),
+        "{:?}",
+        opened.err()
+    );
+    let (opened, threads) = deptheos_core::cancel::within(&live, 2, || {
+        (history.open_render(&render.id), deptheos_core::cancel::codec_threads())
+    });
+    let opened = opened.unwrap();
+    assert_eq!(opened.pixels, loaded.pixels);
+    assert_eq!(opened.frame_map, loaded.frame_map);
+    assert_eq!(opened.frame_contributions(), loaded.frame_contributions());
+    assert_eq!(threads, 2);
 }
 
 #[test]

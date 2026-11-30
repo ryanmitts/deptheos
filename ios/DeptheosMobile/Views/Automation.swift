@@ -375,7 +375,7 @@ nonisolated final class AutomationStackResult: StackResult, @unchecked Sendable 
         switch of {
         case .display, .map: nil
         case .litMap: fakeLit.map { Pictured(picture: AutomationPicture($0), base: $0) }
-        case .comparedFrame, .comparedRender: throw NoPixels()
+        case .comparedFrame, .comparedRender, .comparedResult: throw NoPixels()
         }
     }
 

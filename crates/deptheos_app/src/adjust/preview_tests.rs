@@ -649,6 +649,152 @@ fn a_straightened_region_tick_is_that_window_of_the_canvas() {
     }
 }
 
+/// As the picture turns, a region tick reads the values kept for every
+/// angle, and is bit for bit the tick that makes its own, over the
+/// picture's middle and over its corners.
+#[test]
+fn a_turning_region_tick_reads_the_values_kept() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let (adjustments, _) = every_slider();
+    let slot = FlatSlot::default();
+    let size = Size { width: SIZE[0], height: SIZE[1] };
+    for (kind, stack) in stacks(dir.path(), scene(SIZE)) {
+        let make = || GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK);
+        let mut copies = make().unwrap();
+        for whole in [false, true] {
+            let mut held = None;
+            for angle in [-13.0, -12.9, 4.0, 30.0] {
+                let reframe = Reframe { angle, ..Reframe::NONE };
+                let constants = constants(&stack, &adjustments, reframe);
+                let canvas = reframe.tilt(size).canvas();
+                let visible = match whole {
+                    true => Region::whole(canvas.width, canvas.height),
+                    false => Region {
+                        x: canvas.width / 2 - 100,
+                        y: canvas.height / 2 - 80,
+                        width: 200,
+                        height: 160,
+                    },
+                };
+                let shown = Shown { zoom: 1.0, visible };
+                let draw = |copies: &mut GpuCopies, draft| {
+                    copies.draw_preview(&engine, &constants, shown, draft, &slot).unwrap()
+                };
+                let tick = draw(&mut copies, Draft::Tick);
+                let (region, _, values) = copies.region.as_ref().expect("values kept");
+                let now = (*region, (**values).clone());
+                let kept = held.get_or_insert_with(|| now.clone());
+                assert!(*kept == now, "{kind} at {angle}: made again");
+
+                let mut fresh = make().unwrap();
+                let alone = draw(&mut fresh, Draft::Settled);
+                let mut made = make().unwrap();
+                let output = color_output(&engine, visible.width, visible.height);
+                let (prepared, _) = made.prepared(&engine, &constants, Draft::Settled);
+                let tilt = constants.tilt().unwrap();
+                let source = Source::whole(&made.source);
+                engine.color().draw_straightened(
+                    engine.gpu(),
+                    &prepared,
+                    source,
+                    tilt,
+                    visible,
+                    None,
+                    &output,
+                );
+                let size = [visible.width, visible.height];
+                let space = constants.output();
+                let by_tile =
+                    read_flat(engine.gpu(), &output, size, visible, space, &slot).unwrap();
+                assert!(tick.pixels == alone.pixels, "{kind} at {angle}: not a fresh tick");
+                assert!(tick.pixels == by_tile.pixels, "{kind} at {angle}: not made by tile");
+            }
+        }
+    }
+}
+
+/// As a turning view crosses the picture, the values kept move with it,
+/// those they shared copied, and each tick is bit for bit a fresh one.
+#[test]
+fn the_values_kept_move_with_the_view() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let (adjustments, _) = every_slider();
+    let slot = FlatSlot::default();
+    for (kind, stack) in stacks(dir.path(), scene(SIZE)) {
+        let make = || GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK);
+        let mut copies = make().unwrap();
+        let mut moves = 0;
+        let mut last = None;
+        let canvas = Tilt::of(Size { width: SIZE[0], height: SIZE[1] }, 10.0).canvas();
+        let middle = [(canvas.width - 96) / 2, (canvas.height - 64) / 2];
+        let steps = [(0i32, 0i32), (40, 0), (40, 30), (-30, 30), (-30, -40), (60, -40)];
+        for (i, (dx, dy)) in steps.into_iter().enumerate() {
+            let reframe = Reframe { angle: 10.0 + 0.1 * i as f64, ..Reframe::NONE };
+            let constants = constants(&stack, &adjustments, reframe);
+            let x = middle[0].saturating_add_signed(dx);
+            let y = middle[1].saturating_add_signed(dy);
+            let visible = Region { x, y, width: 96, height: 64 };
+            let shown = Shown { zoom: 1.0, visible };
+            let draw = |copies: &mut GpuCopies, draft| {
+                copies.draw_preview(&engine, &constants, shown, draft, &slot).unwrap()
+            };
+            let tick = draw(&mut copies, Draft::Tick);
+            let alone = draw(&mut make().unwrap(), Draft::Settled);
+            assert!(tick.pixels == alone.pixels, "{kind}, step {i}");
+            let held = copies.region.as_ref().expect("values kept").0;
+            moves += usize::from(last.is_some_and(|last| last != held));
+            last = Some(held);
+        }
+        assert!(moves >= 2, "{kind}: the values moved {moves} times");
+    }
+}
+
+#[test]
+fn the_values_kept_move_no_further_than_the_view() {
+    let at = |x, y, width, height| Region { x, y, width, height };
+    let (last, frame) = (at(1000, 1000, 800, 800), [4000, 3000]);
+    let around = at(1500, 1200, 800, 800);
+    // Off the right, then off the top left, half the margin further.
+    let moved = moved_onto(last, at(1300, 1100, 600, 600), around, frame);
+    assert_eq!(moved, at(1116, 1000, 800, 800));
+    let moved = moved_onto(last, at(950, 900, 600, 600), around, frame);
+    assert_eq!(moved, at(934, 884, 800, 800));
+    // At the picture's edge, and past what can be held.
+    let moved = moved_onto(at(3200, 2200, 800, 800), at(3390, 2390, 610, 610), around, frame);
+    assert_eq!(moved, at(3200, 2200, 800, 800));
+    assert_eq!(moved_onto(last, at(900, 900, 900, 600), around, frame), around);
+}
+
+/// The values kept hold what the view reads at any angle turned around its
+/// middle, are fewer when they don't fit, and none when those don't.
+#[test]
+fn the_values_kept_hold_every_angle_of_the_view() {
+    let picture = Size { width: 8256, height: 5504 };
+    let view = |angle: f64| {
+        let tilt = Tilt::of(picture, angle);
+        let canvas = tilt.canvas();
+        let (width, height) = (2560, 1600);
+        let (x, y) = ((canvas.width - width) / 2, (canvas.height - height) / 2);
+        let region = Region { x, y, width, height };
+        (tilt, region, straightened_reads(&tilt, region).unwrap())
+    };
+    let (tilt, region, reads) = view(5.0);
+    let held = turning_region(&tilt, region, reads, u64::MAX).unwrap();
+    for angle in -45..=45 {
+        let (_, _, reads) = view(f64::from(angle));
+        assert!(held.contains(reads), "{angle}: {reads:?} outside {held:?}");
+    }
+    let count = |r: Region| pixels(r.width, r.height);
+    // A budget's screen, with what else a tick takes and a move's copy.
+    let memory = RenderMemory::of(picture.width, picture.height, 8);
+    assert!(memory.turning(8 * pixels(2560, 1600) + (96 << 20)) >= 2 * count(held));
+    assert!(count(reads) < count(held));
+    assert_eq!(turning_region(&tilt, region, reads, count(held) - 1), Some(reads));
+    assert_eq!(turning_region(&tilt, region, reads, count(reads) - 1), None);
+}
+
 /// At an angle, a fit tick is the settled canvas at its zoom: the picture
 /// and its vignette where the settled ones are.
 #[test]

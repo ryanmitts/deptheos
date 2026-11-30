@@ -140,7 +140,7 @@ fn the_canvas_is_black_past_the_picture() {
         ] {
             let output = DngRenderPipeline::create_output(&ctx, region.width, region.height);
             let source = Source::whole(&input);
-            pipeline.draw_straightened(&ctx, &prepared, source, &tilt, region, &output);
+            pipeline.draw_straightened(&ctx, &prepared, source, &tilt, region, None, &output);
             let drawn = download_rgba(&ctx, &output);
             let mut worst = 0.0f32;
             for y in 0..region.height {

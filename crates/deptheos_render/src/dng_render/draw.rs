@@ -45,9 +45,30 @@ impl Region {
         [self.x + self.width, self.y + self.height]
     }
 
-    fn contains(self, inner: Region) -> bool {
+    /// Whether all of `inner` is in this region.
+    pub fn contains(self, inner: Region) -> bool {
         let ([x1, y1], [ix1, iy1]) = (self.end(), inner.end());
         inner.x >= self.x && inner.y >= self.y && ix1 <= x1 && iy1 <= y1
+    }
+
+    /// What both regions hold, if anything.
+    pub fn overlap(self, other: Region) -> Option<Region> {
+        let ([x1, y1], [ox1, oy1]) = (self.end(), other.end());
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (x_end, y_end) = (x1.min(ox1), y1.min(oy1));
+        (x < x_end && y < y_end).then(|| Region { x, y, width: x_end - x, height: y_end - y })
+    }
+
+    /// This region without `inner`, which it holds: above, below, left and
+    /// right of it, any of them empty.
+    fn around(self, inner: Region) -> [Region; 4] {
+        let ([x1, y1], [ix1, iy1]) = (self.end(), inner.end());
+        [
+            Region { height: inner.y - self.y, ..self },
+            Region { y: iy1, height: y1 - iy1, ..self },
+            Region { x: self.x, width: inner.x - self.x, ..inner },
+            Region { x: ix1, width: x1 - ix1, ..inner },
+        ]
     }
 
     /// Grown by `margin` on every side, kept within `bounds`.
@@ -152,16 +173,38 @@ fn upload_values(ctx: &GpuContext, region: Region, values: Option<Vec<[f32; 4]>>
         None => (1, 1, vec![[0.0f32; 4]]),
         Some(values) => (region.width, region.height, values),
     };
-    let texture = ctx.pooled_texture(
+    let texture = values_texture(ctx, width, height);
+    write_values(ctx, &texture, [0, 0], Region::whole(width, height), &values);
+    texture
+}
+
+fn values_texture(ctx: &GpuContext, width: u32, height: u32) -> PooledTexture {
+    ctx.pooled_texture(
         width,
         height,
         wgpu::TextureFormat::Rgba32Float,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
         "local_planes",
-    );
+    )
+}
+
+/// `values`, `region`'s row by row, into `texture` at its texel (x, y).
+fn write_values(
+    ctx: &GpuContext,
+    texture: &wgpu::Texture,
+    [x, y]: [u32; 2],
+    region: Region,
+    values: &[[f32; 4]],
+) {
+    let Region { width, height, .. } = region;
     ctx.queue.write_texture(
-        texture.as_image_copy(),
-        bytemuck::cast_slice(&values),
+        wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            ..texture.as_image_copy()
+        },
+        bytemuck::cast_slice(values),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(width * 16),
@@ -169,7 +212,6 @@ fn upload_values(ctx: &GpuContext, region: Region, values: Option<Vec<[f32; 4]>>
         },
         wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
     );
-    texture
 }
 
 /// The local tone's values of a whole frame, each texel of a smaller
@@ -551,6 +593,52 @@ impl DngRenderPipeline {
         upload_values(ctx, region, values)
     }
 
+    /// [`Self::region_planes`] of constants with local tone, made `rows`
+    /// at a time, so only a strip of them is ever held beside the texture.
+    /// Those `kept` has, the values of its region by the same planes, are
+    /// copied from it.
+    pub fn region_planes_by(
+        &self,
+        ctx: &GpuContext,
+        prepared: &PreparedRender,
+        source: Source<'_>,
+        region: Region,
+        rows: u32,
+        kept: Option<(Region, &wgpu::Texture)>,
+    ) -> PooledTexture {
+        let texture = values_texture(ctx, region.width, region.height);
+        let shared = kept.and_then(|(held, from)| Some((region.overlap(held)?, held, from)));
+        if let Some((both, held, from)) = shared {
+            let place = |texture, of: Region| wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: both.x - of.x, y: both.y - of.y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            };
+            let size =
+                wgpu::Extent3d { width: both.width, height: both.height, depth_or_array_layers: 1 };
+            let mut encoder = ctx.device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_texture(place(from, held), place(&texture, region), size);
+            ctx.queue.submit([encoder.finish()]);
+        }
+        let missing = match shared {
+            Some((both, ..)) => region.around(both).to_vec(),
+            None => vec![region],
+        };
+        // Each strip reads back once, so a narrow part's are taller.
+        let rows_of = |part: &Region| rows * (region.width / part.width).max(1);
+        let missing = missing.into_iter().filter(|part| part.width > 0);
+        for strip in missing.flat_map(|part| part.strips(rows_of(&part))) {
+            if let Some(values) = self.region_values(ctx, prepared, source, strip) {
+                let at = [strip.x - region.x, strip.y - region.y];
+                write_values(ctx, &texture, at, strip, &values);
+                // Each strip's upload goes before the next is made.
+                ctx.queue.submit([]);
+            }
+        }
+        texture
+    }
+
     /// The local tone's values of `source`'s whole frame gathered into
     /// `grid`, a strip of [`TILE`] rows at a time.
     pub fn gather_planes(
@@ -597,13 +685,31 @@ impl DngRenderPipeline {
         planes: &wgpu::Texture,
         output: &wgpu::Texture,
     ) {
+        self.draw_reading_in(ctx, prepared, source, region, region, (region, planes), output);
+    }
+
+    /// [`Self::draw_reading`] of `only` within `region`, which lies in
+    /// `output` as if all of it were drawn, from the planes of `held`,
+    /// which holds `only`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_reading_in(
+        &self,
+        ctx: &GpuContext,
+        prepared: &PreparedRender,
+        source: Source<'_>,
+        region: Region,
+        only: Region,
+        (held, planes): (Region, &wgpu::Texture),
+        output: &wgpu::Texture,
+    ) {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
+        assert!(region.contains(only) && held.contains(only), "{only:?}: {region:?}, {held:?}");
         assert!(region.width <= output.width() && region.height <= output.height());
         let _drawing = ctx.drawing();
         let views = self.views(source, output);
         let planes_view = planes.create_view(&Default::default());
-        for strip in region.strips(TILE) {
-            let at = [region.x, region.y];
+        let at = [held.x, held.y];
+        for strip in only.strips(TILE) {
             self.draw_strip_tiles(
                 ctx,
                 prepared,

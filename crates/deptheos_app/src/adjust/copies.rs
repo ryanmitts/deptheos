@@ -10,7 +10,8 @@ use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::dng_render::{
     ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, PlanesKey,
-    PreparedRender, REDUCED_FORMAT, Region, Source, TILE, reduced_size,
+    PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE, Source, TILE, reduced_size,
+    straightened_reads,
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
@@ -46,7 +47,8 @@ pub struct GpuCopies {
     /// their planes were made from.
     grid: Option<(PlanesKey, wgpu::Texture)>,
     /// The region tier's: the local tone's values of the region last
-    /// drawn.
+    /// drawn, or at an angle of the stored pixels it reads and those it
+    /// turns onto ([`turning_region`]).
     region: Option<(Region, PlanesKey, PooledTexture)>,
 }
 
@@ -414,16 +416,48 @@ impl GpuCopies {
         let output = color_output(engine, region.width, region.height);
         let (prepared, made) = self.prepared(engine, constants, draft);
         let source = Source::whole(&self.source);
+        let frame = self.frame();
+        let key = constants.planes_key(frame);
+        let fits = |held: &PlanesKey, key: &PlanesKey| {
+            *held == *key || draft == Draft::Tick && held.same_sliders(key)
+        };
         if let Some(tilt) = constants.tilt() {
-            self.region = None;
-            color.draw_straightened(ctx, &prepared, source, tilt, region, &output);
+            // The values are the stored pixels', so those kept are read
+            // however the picture turns.
+            let wanted = made.zip(key).zip(straightened_reads(tilt, region));
+            let kept = self.region.as_ref().is_some_and(|(r, k, _)| {
+                wanted.as_ref().is_some_and(|((_, key), reads)| r.contains(*reads) && fits(k, key))
+            });
+            if !kept {
+                let most = self.memory().turning(turning_work(frame, &output));
+                let last = self.region.take();
+                self.region = wanted.and_then(|((made, _), reads)| {
+                    let around = turning_region(tilt, region, reads, most)?;
+                    // The same planes' values are moved along and copied,
+                    // when both fit.
+                    let count = |r: Region| pixels(r.width, r.height);
+                    let last = last.filter(|(r, k, _)| {
+                        *k == made
+                            && r.overlap(reads).is_some()
+                            && count(*r) + count(around) <= most
+                    });
+                    let held = last
+                        .as_ref()
+                        .map_or(around, |(r, ..)| moved_onto(*r, reads, around, frame));
+                    let shared = last.as_ref().map(|(r, _, values)| (*r, &**values));
+                    let values =
+                        color.region_planes_by(ctx, &prepared, source, held, TURNING_STRIP, shared);
+                    Some((held, made, values))
+                });
+            }
+            let kept = self.region.as_ref().map(|(r, _, values)| (*r, &**values));
+            color.draw_straightened(ctx, &prepared, source, tilt, region, kept, &output);
             return output;
         }
-        match (made, constants.planes_key(self.frame())) {
+        match (made, key) {
             (Some(made), Some(key)) => {
-                let kept = self.region.as_ref().is_some_and(|(r, k, _)| {
-                    *r == region && (*k == key || draft == Draft::Tick && k.same_sliders(&key))
-                });
+                let kept =
+                    self.region.as_ref().is_some_and(|(r, k, _)| *r == region && fits(k, &key));
                 if !kept {
                     self.region = None;
                     let values = color.region_planes(ctx, &prepared, source, region);
@@ -587,6 +621,66 @@ fn scaled_size(part: Rect, frame: [u32; 2], size: [u32; 2]) -> [u32; 2] {
     [side(part.width, 0), side(part.height, 1)]
 }
 
+/// How far past what the view reads at every angle its values are kept, in
+/// pixels: turning around a crop moves the stored point under a view not
+/// centered on it. Small, so the values that point moves onto are few
+/// enough to make in a tick.
+const TURNING_MARGIN: u32 = 32;
+
+/// The rows of those values made at a time.
+const TURNING_STRIP: u32 = 256;
+
+/// What a straightened region tick of a `frame`-sized picture into
+/// `output` takes beside the values it keeps: its output, the part drawn
+/// for a tile, and a strip of values as they are made, with their log
+/// brightness.
+fn turning_work([w, h]: [u32; 2], output: &wgpu::Texture) -> u64 {
+    let texel = u64::from(output.format().block_copy_size(None).unwrap_or(16));
+    let part = STRAIGHTENED_TILE * 3 / 2;
+    texel * (pixels(output.width(), output.height()) + pixels(w.min(part), h.min(part)))
+        + (16 + 4) * pixels(w, h.min(TURNING_STRIP))
+}
+
+/// The stored pixels whose values are kept for `region` of the canvas,
+/// which reads `reads` of them: what it reads at any angle, turned around
+/// its middle, if those are at most `most` pixels, else `reads`, if they
+/// are.
+fn turning_region(tilt: &Tilt, region: Region, reads: Region, most: u64) -> Option<Region> {
+    let half = |v: u32| f64::from(v) / 2.0;
+    let (w, h) = (half(region.width), half(region.height));
+    let middle = tilt.to_stored((f64::from(region.x) + w, f64::from(region.y) + h));
+    // Always as large for a view, so its textures are reused as it moves.
+    let reach = w.hypot(h).ceil() as u32 + TURNING_MARGIN;
+    let span = |middle: f64, side: u32| {
+        let len = (2 * reach).min(side);
+        ((middle.max(0.0) as u32).saturating_sub(reach).min(side - len), len)
+    };
+    let picture = tilt.picture();
+    let ((x, width), (y, height)) = (span(middle.0, picture.width), span(middle.1, picture.height));
+    [Region { x, y, width, height }, reads]
+        .into_iter()
+        .find(|r| r.contains(reads) && pixels(r.width, r.height) <= most)
+}
+
+/// `last` moved just far enough to hold `reads` and half the margin past
+/// them, as large as `around` and within the `frame`-sized picture: each
+/// tick makes only what the view moved onto. `around` where `reads` is as
+/// large.
+fn moved_onto(last: Region, reads: Region, around: Region, [w, h]: [u32; 2]) -> Region {
+    let span = |last: (u32, u32), reads: (u32, u32), len: u32, side: u32| {
+        let from = reads.0.saturating_sub(TURNING_MARGIN / 2);
+        let to = (reads.0 + reads.1 + TURNING_MARGIN / 2).min(side);
+        let least = to.saturating_sub(len);
+        last.0.clamp(least.min(from), from).min(side - len)
+    };
+    let held = Region {
+        x: span((last.x, last.width), (reads.x, reads.width), around.width, w),
+        y: span((last.y, last.height), (reads.y, reads.height), around.height, h),
+        ..around
+    };
+    if held.contains(reads) { held } else { around }
+}
+
 /// `region` within a `frame`-sized picture, at least one pixel.
 pub(super) fn within(region: Region, [w, h]: [u32; 2]) -> Region {
     let x = region.x.min(w - 1);
@@ -624,7 +718,8 @@ pub struct RenderMemory {
     /// local tone's values on their grid and at that size.
     pub fit: u64,
     /// A region tick past half zoom: its output and its local tone's
-    /// values, which a full redraw lets go first.
+    /// values, which a full redraw lets go first. At an angle it keeps more
+    /// of them, within what a redraw takes ([`Self::turning`]).
     pub region: u64,
     /// A full redraw's output, in flight.
     pub redraw: u64,
@@ -704,6 +799,13 @@ impl RenderMemory {
     /// either.
     pub fn gpu(&self) -> u64 {
         self.source + self.reduced + self.fit + (self.redraw + self.strip / 2).max(self.region)
+    }
+
+    /// How many pixels' local tone values a straightened region tick that
+    /// takes `drawing` bytes else may keep, so that [`Self::gpu`] covers
+    /// it.
+    fn turning(&self, drawing: u64) -> u64 {
+        (self.redraw + self.strip / 2).max(self.region).saturating_sub(drawing) / 16
     }
 
     /// What Adjust adds to the app's memory at its height, beyond the

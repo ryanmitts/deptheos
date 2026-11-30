@@ -16,7 +16,7 @@ pub use draw::{GridPlanes, KeptPlanes, NeighborStage, Region, Source, TILE};
 pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};
 pub(crate) use stages::{Exposure, LocalTone, Stages};
 pub use standard::{Linearizer, adjusted_in_srgb};
-pub use straighten::STRAIGHTENED_TILE;
+pub use straighten::{STRAIGHTENED_TILE, straightened_reads};
 
 mod clip;
 mod draw;

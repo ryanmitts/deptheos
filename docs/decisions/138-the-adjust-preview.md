@@ -36,7 +36,7 @@ The viewer's mip levels average display-encoded values, whereas averaging linear
 ### Vignette, histogram and thumbnails
 
 - **Vignette:** Fit-tier draws scale the reframe rectangle to the reduced copy; region-tier draws run in frame coordinates unchanged.
-- **Straightening:** At an angle (ADR-136) both tiers draw the canvas. The fit tier straightens the fitted draw; the region tier resamples the part on screen by tiles, so it is that window of the settled picture bit for bit. The app says what it shows on the canvas of the picture it holds, with that canvas's angle. The session moves this onto the canvas of each value it draws (`Framing::over`), so a turning picture is never a tick behind.
+- **Straightening:** At an angle (ADR-136) both tiers draw the canvas. The fit tier straightens the fitted draw; the region tier resamples the part on screen by tiles, so it is that window of the settled picture bit for bit. The app says what it shows on the canvas of the picture it holds, with that canvas's angle. The session moves this onto the canvas of each value it draws (`Framing::over`), so a turning picture is never a tick behind. The local-tone values belong to stored pixels, so a region tick keeps those the view reads at every angle, within what a full redraw takes (ADR-114). When the view leaves them they move just far enough: the values they share are copied on the GPU, and only the new edge is made.
 - **Histogram and clipping:** The histogram renders a separate 512 px draw from the reduced copy under the crop in the engine for all apps, keeping it zoom-independent without forcing fit-tier resamples. Exact clipping flags are recounted on the GPU over every full-resolution pixel under the crop at settle, reading back only six counts. At an angle both count straightened pixels, clipping a tile at a time, and no empty corner is counted. The clipping overlay and the view of only what clips (ADR-177) use the same test, on the same sRGB draw.
 - **Thumbnails:** Drawn from the reduced copy (without Texture and Sharpening) sized for the reframed window, then windowed, flipped and turned on the CPU in sRGB (falling back to full-size source for very small crops).
 
@@ -56,6 +56,7 @@ Because a full 45 MP redraw with local tone misses the 250 ms budget, drag end s
 
 - Because a linear stack's reduced copy bakes its encoding response at creation time, a large exposure drag can end with a small brightness step at settle (bounded by integration tests).
 - Dragging white balance with local tone active reuses the starting white's planes until settle.
+- Past half zoom with local tone, turning a view far from the crop's center can make new values in a tick, which can miss the budget. Texture costs most: its blur reads whole rows of the frame, so even a narrow new column reads them all. Reading less would no longer match the settled picture bit for bit.
 - Front ends must return replaced flat pictures to the slot or ticks resume allocating.
 - Live drag histograms slightly narrow fine-detail distributions while preserving overall level; thumbnails omit Texture and Sharpening.
 

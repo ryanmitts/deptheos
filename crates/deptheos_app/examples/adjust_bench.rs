@@ -291,6 +291,68 @@ fn main() {
         }
     }
 
+    // A view off the middle the picture turns around crosses it as it
+    // turns, so the values kept for it run out.
+    for (name, _, base, fine_detail) in &ticks[2..] {
+        let aside = |angle: f64| {
+            let mut view = on_canvas(region, angle);
+            view.visible.x += w / 4;
+            view
+        };
+        let budget = Some(Tier::Region.budget(*fine_detail));
+        let drawn =
+            copies.draw_preview(&engine, &turned(base, 5.0), aside(5.0), Draft::Settled, &slot);
+        slot.give_back(drawn.expect("a draw"));
+        let mut ms = Vec::new();
+        for i in 0..TICKS {
+            let angle = 5.0 + 0.5 * (i + 1) as f64;
+            let (c, view) = (turned(base, angle), aside(angle));
+            let start = Instant::now();
+            let drawn = copies.draw_preview(&engine, &c, view, Draft::Tick, &slot);
+            ms.push(start.elapsed().as_secs_f64() * 1e3);
+            slot.give_back(drawn.expect("a tick"));
+        }
+        row(&format!("{name}, turning off-center"), &mut ms, budget);
+        println!("  slowest {:.1}", ms.last().expect("ticks"));
+
+        // A slider's ticks at an angle, and turning with clipping shown.
+        let view = on_canvas(region, 5.0);
+        let mut ms = Vec::new();
+        for i in 0..=TICKS {
+            let c = turned(&nudged(base, i), 5.0);
+            let draft = if i == 0 { Draft::Settled } else { Draft::Tick };
+            let start = Instant::now();
+            let drawn = copies.draw_preview(&engine, &c, view, draft, &slot);
+            if i > 0 {
+                ms.push(start.elapsed().as_secs_f64() * 1e3);
+            }
+            slot.give_back(drawn.expect("a tick"));
+        }
+        row(&format!("{name}, at 5°"), &mut ms, budget);
+        for (label, space) in
+            [("overlay", ScreenSpace::Srgb), ("overlay, P3", ScreenSpace::DisplayP3)]
+        {
+            set_screen(space);
+            let mut ms = Vec::new();
+            for i in 0..=TICKS {
+                let angle = 5.0 + 0.1 * i as f64;
+                let look = Look::adjusting(&stack, base, at(angle)).in_srgb();
+                let srgb = look.constants().expect("drawn on the GPU");
+                let (c, view) = (turned(base, angle), on_canvas(region, angle));
+                let draft = if i == 0 { Draft::Settled } else { Draft::Tick };
+                let start = Instant::now();
+                let drawn =
+                    copies.draw_clipped(&engine, &c, &srgb, view, draft, ClipView::Overlay, &slot);
+                if i > 0 {
+                    ms.push(start.elapsed().as_secs_f64() * 1e3);
+                }
+                slot.give_back(drawn.expect("a tick"));
+            }
+            row(&format!("{name}, turning ({label})"), &mut ms, budget);
+        }
+        set_screen(ScreenSpace::Srgb);
+    }
+
     for angle in [0.0, 5.0, 45.0] {
         let tilt = (angle != 0.0).then(|| at(angle).tilt(picture));
         drop(copies.draw_full(&engine, &turned(&fine, angle)));

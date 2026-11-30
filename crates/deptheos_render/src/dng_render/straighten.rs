@@ -11,7 +11,7 @@ use deptheos_gpu::gpu_utils::{
 use deptheos_gpu::{GpuContext, PooledTexture};
 use glam::{UVec4, Vec4};
 
-use super::{Constants, DngRenderPipeline, PreparedRender, Region, Source, TILE};
+use super::{Constants, DngRenderPipeline, Planes, PreparedRender, Region, Source, TILE};
 use crate::reframe::{Rect, Tilt};
 
 /// The side of a tile of the straightened picture.
@@ -205,6 +205,24 @@ fn under(tilt: &Tilt, picture: [u32; 2], size: [u32; 2], tile: Region) -> Region
     }
 }
 
+/// The stored pixels the sampler reads for `region` of the canvas, no more
+/// than [`under`]'s size for a tile; `None` when none are on the picture.
+pub fn straightened_reads(tilt: &Tilt, region: Region) -> Option<Region> {
+    let (x, y) = (f64::from(region.x), f64::from(region.y));
+    let (r, b) = (x + f64::from(region.width), y + f64::from(region.height));
+    let corners = [(x, y), (r, y), (r, b), (x, b)].map(|p| tilt.to_stored(p));
+    let span = |of: fn((f64, f64)) -> f64, side: u32| {
+        let least = corners.iter().map(|&p| of(p)).fold(f64::INFINITY, f64::min);
+        let most = corners.iter().map(|&p| of(p)).fold(f64::NEG_INFINITY, f64::max);
+        let within = |v: f64| v.clamp(0.0, f64::from(side)) as u32;
+        let (from, to) = (within((least - REACH).floor()), within((most + REACH).ceil()));
+        (from < to).then_some((from, to - from))
+    };
+    let picture = tilt.picture();
+    let ((x, width), (y, height)) = (span(|p| p.0, picture.width)?, span(|p| p.1, picture.height)?);
+    Some(Region { x, y, width, height })
+}
+
 /// Whether any of `tile` of the canvas may be on the picture.
 fn touches(tilt: &Tilt, tile: Region) -> bool {
     let rect = Rect { x: tile.x, y: tile.y, width: tile.width, height: tile.height };
@@ -224,7 +242,11 @@ impl DngRenderPipeline {
     /// `region` of the canvas `tilt` turns `source`'s whole picture on,
     /// drawn through `prepared` and resampled into `output`'s top-left a
     /// tile at a time, as [`Self::render_straightened`] draws: black past
-    /// the picture's edges.
+    /// the picture's edges. The local tone's values are read from `kept`,
+    /// the stored region its texture holds ([`Self::region_planes_by`]),
+    /// which holds what `region` reads ([`straightened_reads`]), or made
+    /// for each tile without it: the same picture bit for bit.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_straightened(
         &self,
         ctx: &GpuContext,
@@ -232,15 +254,28 @@ impl DngRenderPipeline {
         source: Source<'_>,
         tilt: &Tilt,
         region: Region,
+        kept: Option<(Region, &wgpu::Texture)>,
         output: &wgpu::Texture,
     ) {
         let picture = [tilt.picture().width, tilt.picture().height];
         let size = part_size(picture);
         let drawn = Self::pooled_output(ctx, size[0], size[1]);
+        // Without local tone, the placeholder serves anywhere.
+        let whole = Region::whole(picture[0], picture[1]);
+        let none = (kept.is_none() && matches!(prepared.planes, Planes::None))
+            .then(|| self.region_planes(ctx, prepared, source, whole));
+        let kept = kept.or(none.as_ref().map(|planes| (whole, &**planes)));
         for tile in region.tiles(STRAIGHTENED_TILE) {
             let part = under(tilt, picture, size, tile);
             if touches(tilt, tile) {
-                self.draw(ctx, prepared, source, part, &drawn);
+                match kept.zip(straightened_reads(tilt, tile)) {
+                    // Only what is read, where the part has it: the part's
+                    // edges stay the ones that cut the sampler short.
+                    Some((kept, reads)) => {
+                        self.draw_reading_in(ctx, prepared, source, part, reads, kept, &drawn);
+                    }
+                    None => self.draw(ctx, prepared, source, part, &drawn),
+                }
             }
             let to = [tile.x - region.x, tile.y - region.y];
             self.straighten.draw_tile(ctx, &drawn, tilt, tile, [part.x, part.y], output, to);

@@ -29,7 +29,7 @@ use super::eyedropper::eyedrop;
 use super::histogram::{self, Histogram};
 use super::machine::{Action, AdjustClosed, Event, Machine, Phase, Report, RequestId, Status};
 use super::marks::{ClipView, End, Marks};
-use super::preview::{Draft, FlatPicture, FlatSlot, Region, Shown};
+use super::preview::{Draft, FlatPicture, FlatSlot, Region, Shown, Tier};
 use super::sliders::{Panel, Slider};
 use crate::engine::orient::Orient;
 use crate::engine::present::ToDisplay;
@@ -95,6 +95,24 @@ pub enum Update {
     /// Something to tell the user: a refused eyedropper, a damaged file,
     /// a failed write.
     Notice(String),
+}
+
+impl Update {
+    /// Its name in a log line.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Status(_) => "status",
+            Self::Preview { .. } => "preview",
+            Self::OnScreen { .. } => "on screen",
+            Self::Settled { .. } => "settled",
+            Self::Marks(_) => "marks",
+            Self::DropMarked => "drop marked",
+            Self::Histogram { .. } => "histogram",
+            Self::Closed { .. } => "closed",
+            Self::Rewritten(_) => "rewritten",
+            Self::Notice(_) => "notice",
+        }
+    }
 }
 
 /// A drawing waiting for the machine's [`Action::Show`].
@@ -1057,14 +1075,17 @@ impl Inner {
         clips: ClipView,
     ) {
         let me = self.me.clone();
+        let mut laps = Laps::start();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-draw", id), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
+                let queued = laps.lap();
                 let shown = match inner.hot.load(Ordering::Relaxed) {
                     true => shown.hot(open.stack.width, open.stack.height),
                     false => shown,
                 };
                 let drawn = inner.drawing_shown(&open, &value, shown, Draft::Tick, clips);
+                let drew = laps.lap();
                 let mut updates = Vec::new();
                 {
                     let mut core = crate::lock(&inner.core);
@@ -1085,6 +1106,7 @@ impl Inner {
                 }
                 inner.changed.notify_all();
                 inner.deliver();
+                tracing::debug!(queued, drew, delivered = laps.lap(), "adjust: a tick, ms");
             })
             .detach();
     }
@@ -1102,17 +1124,21 @@ impl Inner {
         marks: bool,
     ) {
         let me = self.me.clone();
+        let mut laps = Laps::start();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-settle", id), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
+                let queued = laps.lap();
                 if let Some(shown) = shown {
                     inner.on_screen(id, &open, &value, shown, marks);
                 }
+                let on_screen = laps.lap();
                 let drawn = match inner.drawing(id, &open, &value, marks) {
                     Ok(None) => return tracing::debug!("adjust: a stale full picture not drawn"),
                     Ok(Some(drawn)) => Ok(drawn),
                     Err(e) => Err(e),
                 };
+                let full = laps.lap();
                 let mut updates = Vec::new();
                 {
                     let mut core = crate::lock(&inner.core);
@@ -1133,6 +1159,8 @@ impl Inner {
                 }
                 inner.changed.notify_all();
                 inner.deliver();
+                let delivered = laps.lap();
+                tracing::debug!(queued, on_screen, full, delivered, "adjust: a settle, ms");
             })
             .detach();
     }
@@ -1251,10 +1279,14 @@ impl Inner {
             };
             Ok((clipping, bits))
         };
+        let mut laps = Laps::start();
+        let (waited, drew, presented, clipped);
         let (picture, counted) = {
             let mut gpu = crate::lock(&self.copies);
+            waited = laps.lap();
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
             let full = copies.draw_full(engine, &drawing.shown);
+            drew = laps.lap();
             let to = ToDisplay::drawn(drawing.shown.output());
             let picture = match drawing.shown.tilt() {
                 None => engine.present(&full, &to)?,
@@ -1264,16 +1296,21 @@ impl Inner {
                     straightened::present(engine, &full, &to, value.reframe, window, limit)?
                 }
             };
+            presented = laps.lap();
             let counted = match drawing.counted == drawing.shown {
                 true => Some(count(&full, drawing.shown.tilt())?),
                 false => None,
             };
+            clipped = laps.lap();
             (picture, counted)
         };
         if counted.is_none() && !wanted() {
             return Ok(None);
         }
+        let draws = if counted.is_none() { 2 } else { 1 };
+        laps.lap();
         let mut gpu = crate::lock(&self.copies);
+        let waited_again = laps.lap();
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
         let (clipping, bits) = match counted {
             Some(counted) => counted,
@@ -1282,6 +1319,7 @@ impl Inner {
                 count(&full, drawing.counted.tilt())?
             }
         };
+        let again = laps.lap();
         let orient = Self::orient(open, value);
         // At an angle it was turned and flipped as it was straightened.
         let picture = match drawing.shown.tilt() {
@@ -1291,6 +1329,20 @@ impl Inner {
         let histogram = copies
             .histogram(engine, &drawing.counted, crop, Draft::Settled)?
             .with_clipping(clipping);
+        let histogram_ms = laps.lap();
+        tracing::debug!(
+            width = open.stack.width,
+            height = open.stack.height,
+            draws,
+            waited,
+            drew,
+            presented,
+            clipped,
+            waited_again,
+            again,
+            histogram = histogram_ms,
+            "adjust: the full picture drawn, ms"
+        );
         let space = drawing.shown.output();
         drop(gpu);
         let laid = bits.map(|bits| self.laid(open, value, Marks { bits, space, orient }));
@@ -1308,13 +1360,31 @@ impl Inner {
         clips: ClipView,
     ) -> crate::Result<(FlatPicture, Histogram)> {
         let engine = &self.engine;
+        let mut laps = Laps::start();
         let mut gpu = crate::lock(&self.copies);
+        let waited = laps.lap();
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
+        let resolved = laps.lap();
         let Drawing { shown: constants, counted } = &drawing;
         let picture =
             copies.draw_clipped(engine, constants, counted, shown, draft, clips, &self.slot)?;
+        let drew = laps.lap();
         let picture = picture.oriented(&Self::orient(open, value), &self.slot);
+        let turned = laps.lap();
         let histogram = copies.histogram(engine, &drawing.counted, value.reframe.crop, draft)?;
+        tracing::debug!(
+            ?draft,
+            tier = ?Tier::of(shown.zoom),
+            ?clips,
+            width = picture.width,
+            height = picture.height,
+            waited,
+            resolved,
+            drew,
+            turned,
+            histogram = laps.lap(),
+            "adjust: a view drawn, ms"
+        );
         Ok((picture, histogram))
     }
 
@@ -1443,7 +1513,9 @@ impl Inner {
                     }
                 }
             };
+            let (what, mut laps) = (next.name(), Laps::start());
             self.observer.update(next);
+            tracing::debug!(what, ms = laps.lap(), "adjust: an update delivered");
         }
     }
 }
@@ -1461,6 +1533,23 @@ fn whole(stack: &CompletedStack, reframe: Reframe) -> Shown {
 
 fn size_of(stack: &CompletedStack) -> Size {
     Size { width: stack.width, height: stack.height }
+}
+
+/// Times a draw's steps for its log line.
+struct Laps(Instant);
+
+impl Laps {
+    fn start() -> Self {
+        Self(Instant::now())
+    }
+
+    /// Milliseconds since the last lap, or the start.
+    fn lap(&mut self) -> f64 {
+        let now = Instant::now();
+        let ms = (now.duration_since(self.0).as_secs_f64() * 1e4).round() / 10.0;
+        self.0 = now;
+        ms
+    }
 }
 
 /// Frees the outbox if its deliverer unwinds.

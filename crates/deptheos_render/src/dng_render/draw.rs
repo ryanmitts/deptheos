@@ -289,16 +289,22 @@ impl GridPlanes {
                 out
             })
             .collect();
-        for (dy, row) in rows.iter().enumerate() {
-            for &(gy, share) in &self.down[region.y as usize + dy] {
-                let line = &mut self.sums[gy * gw..][..gw];
-                for (o, v) in line.iter_mut().zip(row) {
+        // Each grid row adds its frame rows in order.
+        let mut into: Vec<Vec<(usize, f32)>> = vec![Vec::new(); self.size[1] as usize];
+        for (dy, shares) in self.down[region.y as usize..][..rows.len()].iter().enumerate() {
+            for &(gy, share) in shares {
+                into[gy].push((dy, share));
+            }
+        }
+        self.sums.par_chunks_mut(gw).zip(&into).for_each(|(line, from)| {
+            for &(dy, share) in from {
+                for (o, v) in line.iter_mut().zip(&rows[dy]) {
                     for c in 0..4 {
                         o[c] += v[c] * share;
                     }
                 }
             }
-        }
+        });
     }
 
     /// The means, as a texture [`DngRenderPipeline::draw_reading`] takes.

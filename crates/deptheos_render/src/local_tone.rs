@@ -19,7 +19,6 @@
 //! the whole plane's, so a region, a band and the whole picture agree bit
 //! for bit.
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -468,19 +467,22 @@ impl Planes {
             return None;
         }
         let mut out = vec![[0.0; 4]; rect.width * rect.height];
-        for (i, (o, l)) in out.iter_mut().zip(&own.data).enumerate() {
-            o[0] = base.as_ref().map_or(*l, |b| b.data[i]);
-            if let Some(c) = &clarity {
-                o[1] = l - c.data[i];
+        out.par_chunks_mut(rect.width).enumerate().for_each(|(y, row)| {
+            for (i, o) in (y * rect.width..).zip(row) {
+                let l = own.data[i];
+                o[0] = base.as_ref().map_or(l, |b| b.data[i]);
+                if let Some(c) = &clarity {
+                    o[1] = l - c.data[i];
+                }
+                if let Some(t) = &texture {
+                    o[2] = l - t.data[i];
+                }
+                if let Some(b) = &sharpen {
+                    o[3] = l - b.data[i];
+                }
             }
-            if let Some(t) = &texture {
-                o[2] = l - t.data[i];
-            }
-            if let Some(b) = &sharpen {
-                o[3] = l - b.data[i];
-            }
-        }
-        Some(out)
+        });
+        (!stopped(stop)).then_some(out)
     }
 }
 
@@ -667,25 +669,32 @@ impl DetailFree {
         }
         let median = median_hv(around, self.frame, rect, r, stop);
         let Some(coarse) = &self.coarse else { return median };
-        let mut wide_rows = HashMap::new();
+        let down = &coarse.down[rect.rows()];
+        let first = down.iter().map(|(y0, _)| *y0).min().unwrap_or(0);
+        let end = down.iter().map(|(y0, ws)| y0 + ws.len()).max().unwrap_or(0);
+        let wide: Vec<Vec<f32>> = (first..end)
+            .into_par_iter()
+            .map(|y| match stopped(stop) {
+                true => vec![0.0; rect.width],
+                false => coarse.wide_row(y, rect),
+            })
+            .collect();
         let mut out = median;
-        for (i, y) in rect.rows().enumerate() {
+        out.data.par_chunks_mut(rect.width).zip(rect.rows()).for_each(|(row, y)| {
             if stopped(stop) {
-                break;
+                return;
             }
             let (y0, ws) = &coarse.down[y];
             let mut c = vec![0.0f32; rect.width];
-            for (k, &wt) in ws.iter().enumerate() {
-                let wide = wide_rows.entry(y0 + k).or_insert_with(|| coarse.wide_row(y0 + k, rect));
-                for (c, &v) in c.iter_mut().zip(wide.iter()) {
+            for (wide, &wt) in wide[y0 - first..].iter().zip(ws) {
+                for (c, &v) in c.iter_mut().zip(wide) {
                     *c += v * wt;
                 }
             }
-            let row = &mut out.data[i * rect.width..(i + 1) * rect.width];
             for ((o, x), c) in row.iter_mut().zip(rect.columns()).zip(c) {
                 *o = clamp_between(around.at(x, y), *o, c);
             }
-        }
+        });
         out
     }
 }
@@ -714,10 +723,9 @@ impl Coarse {
 /// `around`'s values over `rect`.
 fn crop(around: &Patch, rect: Rect) -> Plane {
     let mut out = Plane::new(rect.width, rect.height);
-    for (i, y) in rect.rows().enumerate() {
-        for (j, x) in rect.columns().enumerate() {
-            out.data[i * rect.width + j] = around.at(x, y);
-        }
+    let left = rect.x - around.rect.x;
+    for (row, y) in out.data.chunks_mut(rect.width).zip(rect.rows()) {
+        row.copy_from_slice(&around.plane.row(y - around.rect.y)[left..][..rect.width]);
     }
     out
 }
@@ -823,14 +831,14 @@ fn shrink(
                     .collect()
             })
             .collect();
-        for (y, (lo, ws)) in down.iter().enumerate().take(end).skip(top) {
-            let row = &mut out.data[y * lw..(y + 1) * lw];
+        let made = &mut out.data[top * lw..end * lw];
+        made.par_chunks_mut(lw).zip(&down[top..end]).for_each(|(row, (lo, ws))| {
             for (k, wt) in ws.iter().enumerate() {
                 for (o, s) in row.iter_mut().zip(&narrow[lo + k - first]) {
                     *o += s * wt;
                 }
             }
-        }
+        });
         top = end;
     }
     out
@@ -893,6 +901,9 @@ fn running_median(src: &[f32], r: usize, out: &mut [f32]) {
     }
 }
 
+/// The columns a median is taken of at once.
+const COLUMNS: usize = 16;
+
 /// The separable median (`2r + 1` along each row, then each column, edges
 /// clamped to the `frame`) over `rect`, from values over `rect` grown by
 /// `r` within the frame.
@@ -919,26 +930,37 @@ fn median_hv(around: &Patch, frame: [usize; 2], rect: Rect, r: usize, stop: &Ato
             out
         })
         .collect();
-    let columns: Vec<Vec<f32>> = (0..rect.width)
+    // A few columns at a time, so each of `across`'s rows is read in runs.
+    let len = rect.height + 2 * r;
+    let columns: Vec<Vec<f32>> = (0..rect.width.div_ceil(COLUMNS))
         .into_par_iter()
-        .map(|x| {
-            let mut out = vec![0.0; rect.height];
+        .map(|block| {
+            let mut out = vec![0.0; COLUMNS * rect.height];
             if stopped(stop) {
                 return out;
             }
-            let src: Vec<f32> = (0..rect.height + 2 * r)
-                .map(|i| across[clamp(rect.y as isize + i as isize - r as isize, h) - first][x])
-                .collect();
-            running_median(&src, r, &mut out);
+            let x = block * COLUMNS;
+            let mut src = vec![0.0; COLUMNS * len];
+            for i in 0..len {
+                let row = &across[clamp(rect.y as isize + i as isize - r as isize, h) - first];
+                for (c, v) in row[x..].iter().take(COLUMNS).enumerate() {
+                    src[c * len + i] = *v;
+                }
+            }
+            let count = COLUMNS.min(rect.width - x);
+            let columns = src.chunks(len).zip(out.chunks_mut(rect.height));
+            columns.take(count).for_each(|(src, out)| running_median(src, r, out));
             out
         })
         .collect();
     let mut out = Plane::new(rect.width, rect.height);
-    for (x, column) in columns.iter().enumerate() {
-        for (y, v) in column.iter().enumerate() {
-            out.data[y * rect.width + x] = *v;
+    out.data.par_chunks_mut(rect.width).enumerate().for_each(|(y, row)| {
+        for (row, block) in row.chunks_mut(COLUMNS).zip(&columns) {
+            for (c, o) in row.iter_mut().enumerate() {
+                *o = block[c * rect.height + y];
+            }
         }
-    }
+    });
     out
 }
 

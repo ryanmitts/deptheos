@@ -1014,7 +1014,7 @@ fn overlaid(pixel: [u8; 4], counted: [u8; 3]) -> [u8; 4] {
 /// an sRGB screen and a Display P3 one, and no empty corner.
 #[test]
 fn straightened_marks_are_the_pixels_the_lights_count() {
-    use crate::engine::orient::Orient;
+    use crate::engine::{orient::Orient, present::PixelRect};
     use deptheos_render::reframe::{Flip, Turn};
     let Some(engine) = crate::test_support::engine() else { return };
     let dir = tempfile::tempdir().unwrap();
@@ -1071,6 +1071,19 @@ fn straightened_marks_are_the_pixels_the_lights_count() {
 
             let orient = Orient::canvas(reframe, picture);
             let visible = Region { x: 0, y: 0, width: 620, height: 420 };
+            // How far inside the stored picture pixel `i` of `flat` is.
+            let depth_of = |flat: &FlatPicture, i: usize| {
+                let (x, y) = (i as u32 % flat.width, i as u32 / flat.width);
+                let on = |v: u32, n: u32, from: u32, span: u32| {
+                    from + ((f64::from(v) + 0.5) * f64::from(span) / f64::from(n)) as u32
+                };
+                let c = flat.covers;
+                let (x, y) = (on(x, flat.width, c.x, c.width), on(y, flat.height, c.y, c.height));
+                let at = orient.to_stored(PixelRect { x, y, width: 1, height: 1 });
+                let p = (f64::from(at.x) + 0.5, f64::from(at.y) + 0.5);
+                let (sx, sy) = tilt.to_stored(p);
+                sx.min(sy).min(f64::from(SIZE[0]) - sx).min(f64::from(SIZE[1]) - sy)
+            };
             for shown_in in [&srgb, &p3] {
                 let space = shown_in.output();
                 let region = Shown { zoom: 1.0, visible };
@@ -1092,20 +1105,43 @@ fn straightened_marks_are_the_pixels_the_lights_count() {
                     for (i, counted) in pixels(&counted).iter().enumerate() {
                         let rgb = rgb_of_display(*counted);
                         let want = overlaid(plain_px[i], rgb);
-                        // Only an empty corner's black goes unmarked.
+                        // Only an empty corner's black goes unmarked, give
+                        // or take the pixels of its edge.
                         if rgb == [0; 3] && over_px[i] == plain_px[i] {
+                            let depth = depth_of(&over, i);
+                            assert!(depth < 2.0 / f64::from(shown.zoom), "{kind} {i}: {depth}");
                             unmarked_black += 1;
                         } else {
                             assert_eq!(over_px[i], want, "{kind} {} {i}", shown.zoom);
                         }
                     }
                     assert!(unmarked_black > 1_000, "{kind} {}", shown.zoom);
-                    if shown != region {
-                        continue;
-                    }
                     let found = marks::Marks { bits: copy_of(&bits), space, orient };
                     let layer = found.layer(found.placed(shown), &slot);
                     assert_eq!((layer.angle, layer.covers), (over.angle, over.covers), "{kind}");
+                    if shown != region {
+                        // At fit, a pixel of the layer is marked when any
+                        // pixel of the canvas under it is.
+                        let (lw, lh) = (layer.width as usize, layer.height as usize);
+                        let (cw, ch) = (layer.covers.width as usize, layer.covers.height as usize);
+                        let mut want = vec![false; lw * lh];
+                        for (i, _) in settled.pixels.as_chunks::<4>().0.iter().enumerate() {
+                            let (x, y) = (i as u32 % settled.width, i as u32 / settled.width);
+                            if bits.at(x, y) == 0 {
+                                continue;
+                            }
+                            let at = orient.to_shown(PixelRect { x, y, width: 1, height: 1 });
+                            let (x, y) = (at.x as usize, at.y as usize);
+                            for ly in y * lh / ch..((y + 1) * lh).div_ceil(ch) {
+                                for lx in x * lw / cw..((x + 1) * lw).div_ceil(cw) {
+                                    want[ly * lw + lx] = true;
+                                }
+                            }
+                        }
+                        let got: Vec<bool> = pixels(&layer).iter().map(|p| p[3] != 0).collect();
+                        assert!(got == want, "{kind} {space:?}: the layer at fit");
+                        continue;
+                    }
                     let composed: Vec<[u8; 4]> = pixels(&layer)
                         .iter()
                         .zip(&plain_px)

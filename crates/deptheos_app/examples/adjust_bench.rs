@@ -2,7 +2,9 @@
 //! tick at each tier, the histogram, and the full redraw a drag settles
 //! on, each with the clipping overlay off and on (and on a Display P3
 //! screen, where it needs a second draw), median and 95th percentile, and
-//! the open render's GPU memory.
+//! the open render's GPU memory. Then the ticks as the picture turns, and
+//! the redraw, its marks and the display level and at two angles, with the
+//! peaks of the device's memory (ADR-136).
 //!
 //! `cargo run --release -p deptheos_app --features examples --example adjust_bench -- [RAW]`
 //!
@@ -10,6 +12,7 @@
 //! with one, that RAW decoded as a linear stack at its own size.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use deptheos_app::adjust::copies::{GPU_BUDGET_45MP, VIEWPORT};
@@ -20,6 +23,7 @@ use deptheos_app::engine::generation::Generation;
 use deptheos_app::engine::present::{ScreenSpace, set_screen};
 use deptheos_app::{CompletedStack, Engine, Look, Platform, StackColor, Words};
 use deptheos_render::dng_render::{Constants, Region};
+use deptheos_render::reframe::Size;
 use deptheos_render::{Adjustments, Reframe, Sharpening};
 
 const SYNTHETIC: [u32; 2] = [8256, 5504];
@@ -247,7 +251,104 @@ fn main() {
     let (gpu, budget) = (memory.gpu() >> 20, GPU_BUDGET_45MP >> 20);
     let verdict = if memory.gpu() <= GPU_BUDGET_45MP { "PASS" } else { "MISS" };
     println!("memory: {memory}; budget {budget} MB: {verdict} ({gpu} MB)");
+
+    // Last, so what comes before draws the same with or without it.
+    let picture = Size { width: w, height: h };
+    let at = |angle: f64| Reframe { angle, ..Reframe::NONE };
+    let turned = |base: &Adjustments, angle| {
+        let look = Look::adjusting(&stack, base, at(angle));
+        look.constants().expect("drawn on the GPU")
+    };
+    // The whole canvas at the level fit's zoom, or the middle of it.
+    let on_canvas = |shown: Shown, angle: f64| {
+        let Size { width, height } = at(angle).tilt(picture).canvas();
+        let [vw, vh] = [shown.visible.width, shown.visible.height];
+        match shown.zoom < 1.0 {
+            true => Shown { visible: Region::whole(width, height), ..shown },
+            false => {
+                let (x, y) = ((width - vw) / 2, (height - vh) / 2);
+                Shown { visible: Region { x, y, width: vw, height: vh }, ..shown }
+            }
+        }
+    };
+    for (name, shown, base, fine_detail) in ticks {
+        for from in [5.0, 42.0] {
+            let first = turned(base, from);
+            let view = on_canvas(shown, from);
+            let drawn = copies.draw_preview(&engine, &first, view, Draft::Settled, &slot);
+            slot.give_back(drawn.expect("a draw"));
+            let mut ms = Vec::new();
+            for i in 0..TICKS {
+                let angle = from + 0.1 * (i + 1) as f64;
+                let (c, view) = (turned(base, angle), on_canvas(shown, angle));
+                let start = Instant::now();
+                let drawn = copies.draw_preview(&engine, &c, view, Draft::Tick, &slot);
+                ms.push(start.elapsed().as_secs_f64() * 1e3);
+                slot.give_back(drawn.expect("a tick"));
+            }
+            let budget = Tier::of(shown.zoom).budget(fine_detail);
+            row(&format!("{name}, turning from {from}°"), &mut ms, Some(budget));
+        }
+    }
+
+    for angle in [0.0, 5.0, 45.0] {
+        let tilt = (angle != 0.0).then(|| at(angle).tilt(picture));
+        drop(copies.draw_full(&engine, &turned(&fine, angle)));
+        wait(&engine);
+        let before = engine.gpu().allocated_bytes().unwrap_or(0);
+        let (mut redraws, mut marks, mut shows) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut counting, mut showing) = (0, 0);
+        for i in 0..REDRAWS {
+            let value = nudged(&fine, i + 1);
+            let c = turned(&value, angle);
+            counting = counting.max(peak(&engine, || {
+                let start = Instant::now();
+                let full = copies.draw_full(&engine, &c);
+                clipping(&engine, &full, tilt.as_ref(), None).expect("clipping counted");
+                wait(&engine);
+                redraws.push(start.elapsed().as_secs_f64() * 1e3);
+                let start = Instant::now();
+                GpuCopies::find_marks(&engine, &full, tilt.as_ref()).expect("marks found");
+                marks.push(start.elapsed().as_secs_f64() * 1e3);
+            }));
+            let look = Look::adjusting(&stack, &value, at(angle));
+            showing = showing.max(peak(&engine, || {
+                let start = Instant::now();
+                drop(engine.present_result(look, &stack.pixels).expect("a display"));
+                shows.push(start.elapsed().as_secs_f64() * 1e3);
+            }));
+        }
+        row(&format!("full redraw, every slider, at {angle}°"), &mut redraws, None);
+        row(&format!("the overlay adds, at {angle}°"), &mut marks, None);
+        row(&format!("the display made from the stack, at {angle}°"), &mut shows, None);
+        println!(
+            "GPU memory at {angle}°: {} MB held, peaks of {} MB redrawing and counting, \
+             {} MB making the display",
+            before >> 20,
+            counting >> 20,
+            showing >> 20
+        );
+    }
     println!(
         "ticks and redraws are wall clock, readback included; a full redraw includes its clipping count"
     );
+}
+
+/// The most the device has allocated while `work` runs, sampled: 0 where
+/// the platform doesn't say.
+fn peak(engine: &Engine, work: impl FnOnce()) -> u64 {
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let sampler = s.spawn(|| {
+            let mut most = 0;
+            while !done.load(Ordering::Relaxed) {
+                most = most.max(engine.gpu().allocated_bytes().unwrap_or(0));
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            most
+        });
+        work();
+        done.store(true, Ordering::Relaxed);
+        sampler.join().expect("the sampler")
+    })
 }

@@ -1366,12 +1366,15 @@ impl Inner {
         let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
         let resolved = laps.lap();
         let Drawing { shown: constants, counted } = &drawing;
+        // Submitted first, so it is counted by the time the picture is read.
+        let counting = copies.start_histogram(engine, counted, value.reframe.crop, draft);
+        let submitted = laps.lap();
         let picture =
             copies.draw_clipped(engine, constants, counted, shown, draft, clips, &self.slot)?;
         let drew = laps.lap();
         let picture = picture.oriented(&Self::orient(open, value), &self.slot);
         let turned = laps.lap();
-        let histogram = copies.histogram(engine, &drawing.counted, value.reframe.crop, draft)?;
+        let histogram = copies.finish_histogram(engine, counting)?;
         tracing::debug!(
             ?draft,
             tier = ?Tier::of(shown.zoom),
@@ -1380,6 +1383,7 @@ impl Inner {
             height = picture.height,
             waited,
             resolved,
+            submitted,
             drew,
             turned,
             histogram = laps.lap(),

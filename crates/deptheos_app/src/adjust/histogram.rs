@@ -1,11 +1,11 @@
-//! The live histogram (ADR-138): counted on the CPU from a small draw of
+//! The live histogram (ADR-138): counted on the GPU from a small draw of
 //! the whole picture under the crop, from the reduced copy, so it is the
 //! same at any zoom or pan ([`super::GpuCopies::histogram`]). Its clipping
 //! counts the pixels at 8-bit 0 or 255 per channel; when a drag ends they
 //! are counted again on the GPU over the full redraw ([`clipping`]), so a
 //! highlight a pixel wide, which the reduced copy averages away, counts.
 
-use deptheos_render::dng_render::{Clipped, Region};
+use deptheos_render::dng_render::{Bins, Clipped, Region};
 use deptheos_render::reframe::{Rect, Tilt};
 
 use crate::engine::Engine;
@@ -60,7 +60,21 @@ impl Clipping {
 }
 
 impl Histogram {
-    /// Counted from `rows` of 8-bit RGB.
+    /// The small draw's `bins`: every pixel is in one of luma's, and the
+    /// channels' end bins are its clipping.
+    pub(crate) fn of(Bins { channels, luminance }: Bins) -> Self {
+        let clipping = Clipping {
+            shadows: channels.map(|c| u64::from(c[0])),
+            highlights: channels.map(|c| u64::from(c[BINS - 1])),
+            counted: Counted::Small,
+        };
+        let pixels = luminance.iter().map(|&n| u64::from(n)).sum();
+        Self { channels, luminance, pixels, clipping }
+    }
+
+    /// Counted on the CPU from `rows` of 8-bit RGB, which the GPU's counts
+    /// must equal.
+    #[cfg(test)]
     pub(crate) fn count<'a>(rows: impl IntoIterator<Item = &'a [u8]>) -> Self {
         let mut histogram = Self {
             channels: [[0; BINS]; 3],

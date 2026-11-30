@@ -225,10 +225,11 @@ fn main() {
                 let draft = if i == 0 { Draft::Settled } else { Draft::Tick };
                 let start = Instant::now();
                 let (c, srgb) = resolved(&stack, &value);
+                let counting = copies.start_histogram(&engine, &srgb, None, draft);
                 let picture = copies
                     .draw_clipped(&engine, &c, &srgb, shown, draft, ClipView::Off, &slot)
                     .expect("a tick");
-                copies.histogram(&engine, &srgb, None, draft).expect("a histogram");
+                copies.finish_histogram(&engine, counting).expect("a histogram");
                 if i > 0 {
                     ms.push(start.elapsed().as_secs_f64() * 1e3);
                 }

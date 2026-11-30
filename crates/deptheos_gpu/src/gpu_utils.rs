@@ -190,22 +190,45 @@ fn map_read_blocking(
 /// The first `size` bytes of `buffer` (made with `COPY_SRC`), read back
 /// once the queue reaches them.
 pub fn download_buffer(ctx: &GpuContext, buffer: &wgpu::Buffer, size: u64) -> Result<Vec<u8>> {
-    let staging = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("download_buffer"),
-        size,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let mut encoder = ctx.encoder("download_buffer");
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
-    let sub = ctx.submit(encoder);
-    let slice = staging.slice(..);
-    let mapped = map_read_blocking(&ctx.device, &slice, Some(sub));
-    ctx.check()?;
-    mapped?;
-    let bytes = slice.get_mapped_range().to_vec();
-    staging.unmap();
-    Ok(bytes)
+    Download::submit(ctx, ctx.encoder("download_buffer"), buffer, size).read(ctx)
+}
+
+/// A buffer's bytes, their copy submitted and not yet read back.
+pub struct Download {
+    staging: wgpu::Buffer,
+    submission: wgpu::SubmissionIndex,
+}
+
+impl Download {
+    /// Submit `encoder`, then in the same submission a copy of the first
+    /// `size` bytes of `buffer` (made with `COPY_SRC`).
+    pub fn submit(
+        ctx: &GpuContext,
+        mut encoder: wgpu::CommandEncoder,
+        buffer: &wgpu::Buffer,
+        size: u64,
+    ) -> Self {
+        let staging = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("download_buffer"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
+        let submission = ctx.submit(encoder);
+        Self { staging, submission }
+    }
+
+    /// Wait for the copy and read it.
+    pub fn read(self, ctx: &GpuContext) -> Result<Vec<u8>> {
+        let slice = self.staging.slice(..);
+        let mapped = map_read_blocking(&ctx.device, &slice, Some(self.submission));
+        ctx.check()?;
+        mapped?;
+        let bytes = slice.get_mapped_range().to_vec();
+        self.staging.unmap();
+        Ok(bytes)
+    }
 }
 
 /// Bytes per texel of an uncompressed single-plane format; an error for

@@ -10,8 +10,8 @@ use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::dng_render::{
     ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, KeptTables,
-    PlanesKey, PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE, Source, TILE,
-    reduced_size, straightened_reads,
+    PendingBins, PlanesKey, PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE, Source,
+    TILE, reduced_size, straightened_reads,
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
@@ -56,6 +56,27 @@ pub struct GpuCopies {
     /// drawn, or at an angle of the stored pixels it reads and those it
     /// turns onto ([`turning_region`]).
     region: Option<(Region, PlanesKey, PooledTexture)>,
+    /// The last settled histogram and what it was drawn through and under:
+    /// the settled view's is the full picture's. A tick's, which can read
+    /// another value's planes, is never kept.
+    settled: Option<(CountOf, Histogram)>,
+}
+
+/// What a settled histogram of one [`GpuCopies`] depends on.
+#[derive(Clone, PartialEq)]
+pub struct CountOf {
+    constants: Constants,
+    crop: Option<Rect>,
+}
+
+/// A histogram asked for ([`GpuCopies::start_histogram`]).
+pub enum Counting {
+    /// The settled one kept.
+    Kept(Box<Histogram>),
+    /// A settled one being counted, kept once read.
+    Settled(Box<CountOf>, PendingBins),
+    /// A tick's, being counted.
+    Tick(PendingBins),
 }
 
 impl GpuCopies {
@@ -84,6 +105,7 @@ impl GpuCopies {
             small: Fitted::default(),
             grid: None,
             region: None,
+            settled: None,
         };
         tracing::debug!("adjust: GPU copies made, {}", copies.memory());
         Ok(copies)
@@ -290,8 +312,9 @@ impl GpuCopies {
     }
 
     /// The picture under `crop` from a `size` draw of the whole, at an
-    /// angle straightened to the same scale, as 8-bit RGB rows and their
-    /// size. `crop` is in stored pixels, or at an angle on the canvas.
+    /// angle straightened to the same scale: the texture it is drawn in
+    /// and its part of it. `crop` is in stored pixels, or at an angle on
+    /// the canvas.
     fn draw_small(
         &mut self,
         engine: &Engine,
@@ -299,17 +322,16 @@ impl GpuCopies {
         crop: Option<Rect>,
         size: [u32; 2],
         draft: Draft,
-    ) -> Result<(Vec<u8>, [u32; 2])> {
+    ) -> (PooledTexture, Region) {
         let frame = self.frame();
         let output = self.draw_fitted(engine, constants, size, draft, Fit::Small);
         let Some(tilt) = constants.tilt() else {
-            let window = scaled_window(crop, frame, size);
-            return Ok((read_rgb8(engine, &output, window)?, [window.width, window.height]));
+            return (output, scaled_window(crop, frame, size));
         };
         let crop = crop.unwrap_or_else(|| tilt.largest());
         let size = scaled_size(crop, frame, size);
         let turned = engine.color().straighten_reduced(engine.gpu(), &output, tilt, crop, size);
-        Ok((read_rgb8(engine, &turned, Region::whole(size[0], size[1]))?, size))
+        (turned, Region::whole(size[0], size[1]))
     }
 
     /// The histogram of the picture through `constants` under `crop`
@@ -324,11 +346,50 @@ impl GpuCopies {
         crop: Option<Rect>,
         draft: Draft,
     ) -> Result<Histogram> {
+        let counting = self.start_histogram(engine, constants, crop, draft);
+        self.finish_histogram(engine, counting)
+    }
+
+    /// Submit [`Self::histogram`]'s draw and count, without waiting for
+    /// them; a settled one already counted is taken as it is.
+    pub fn start_histogram(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        crop: Option<Rect>,
+        draft: Draft,
+    ) -> Counting {
+        let of = (draft == Draft::Settled).then(|| CountOf { constants: constants.clone(), crop });
+        if let (Some(of), Some((held, histogram))) = (&of, &self.settled)
+            && held == of
+        {
+            return Counting::Kept(Box::new(histogram.clone()));
+        }
         let [w, h] = self.frame();
         let zoom = SMALL_LONG as f32 / w.max(h) as f32;
         let size = fit_size(w, h, zoom, [self.reduced.width(), self.reduced.height()]);
-        let (rgb, [width, _]) = self.draw_small(engine, constants, crop, size, draft)?;
-        Ok(Histogram::count(rgb.chunks_exact(width as usize * 3)))
+        let (output, window) = self.draw_small(engine, constants, crop, size, draft);
+        let bins = engine.color().count_bins(engine.gpu(), &output, window);
+        match of {
+            Some(of) => Counting::Settled(Box::new(of), bins),
+            None => Counting::Tick(bins),
+        }
+    }
+
+    /// Wait for the histogram `counting` asked for, and keep a settled one.
+    pub fn finish_histogram(&mut self, engine: &Engine, counting: Counting) -> Result<Histogram> {
+        let read = |bins: PendingBins| {
+            bins.read(engine.gpu()).map(Histogram::of).map_err(|e| Error::Core(e.into()))
+        };
+        match counting {
+            Counting::Kept(histogram) => Ok(*histogram),
+            Counting::Tick(bins) => read(bins),
+            Counting::Settled(of, bins) => {
+                let histogram = read(bins)?;
+                self.settled = Some((*of, histogram.clone()));
+                Ok(histogram)
+            }
+        }
     }
 
     /// The picture through `constants` (a look's for a file, framed by
@@ -353,7 +414,9 @@ impl GpuCopies {
         let size = fit_size(w, h, scale, [self.reduced.width(), self.reduced.height()]);
         let reached = size[0].max(size[1]) as f32 / w.max(h) as f32;
         let (rgb, drawn) = if reached >= scale * 0.999 {
-            self.draw_small(engine, constants, Some(crop), size, Draft::Settled)?
+            let (output, window) =
+                self.draw_small(engine, constants, Some(crop), size, Draft::Settled);
+            (read_rgb8(engine, &output, window)?, [window.width, window.height])
         } else {
             let region = Region { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
             let output = self.region_texture(engine, constants, region, Draft::Settled);

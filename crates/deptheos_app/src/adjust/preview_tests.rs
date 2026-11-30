@@ -467,6 +467,146 @@ fn the_histogram_is_the_settled_pictures() {
     }
 }
 
+/// What an Adjust look draws through into `space`. A file's look is never
+/// in Display P3 for a standard stack, so its constants for a screen in it
+/// are resolved and framed here as the look's are.
+fn drawn_into(
+    stack: &CompletedStack,
+    adjustments: &Adjustments,
+    reframe: Reframe,
+    space: OutputSpace,
+) -> Constants {
+    let drawn = match (&stack.color, space) {
+        (StackColor::Srgb { profile, .. }, OutputSpace::DisplayP3) => {
+            let color = deptheos_render::Color::Standard(profile.as_ref());
+            let drawn = *deptheos_render::resolve_adjusted(color, adjustments, space);
+            let picture = Size { width: stack.width, height: stack.height };
+            match (reframe.angle != 0.0, reframe.crop) {
+                (true, _) => {
+                    drawn.straightened(&reframe.tilt(picture), reframe.window(picture).unwrap())
+                }
+                (false, Some(crop)) => drawn.framed(crop),
+                (false, None) => drawn,
+            }
+        }
+        _ => Look::redrawn(stack, adjustments, reframe, space).constants().unwrap(),
+    };
+    assert_eq!(drawn.output() == OutputSpace::DisplayP3, space == OutputSpace::DisplayP3);
+    drawn
+}
+
+/// The histogram's GPU counts are the CPU's of the same draw, exactly, and
+/// starting it before the picture changes neither, tick or settled, at
+/// both tiers: for both kinds of stack and one with a profile, into sRGB,
+/// from Display P3 and into the stack's profile, cropped and at an angle.
+#[test]
+fn the_histogram_counts_as_the_cpu_does_and_before_the_picture() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut pixels = scene(SIZE);
+    pixels[..3000].fill(65535);
+    pixels[3000..6000].fill(0);
+    let mut profiled = standard(pixels.clone());
+    let profile = Some(deptheos_core::io::IccProfile::adobe_rgb_compatible());
+    profiled.color = StackColor::Srgb { sixteen_bit: true, profile };
+    let [standard, linear] = stacks(dir.path(), pixels);
+    let visible = Region { x: 290, y: 90, width: 300, height: 200 };
+    let [fit, region] = [0.4, 1.0].map(|zoom| Shown { zoom, visible });
+    let (first, _) = every_slider();
+    let white = WhiteBalance::Relative { temperature: 40.0, tint: -20.0 };
+    let moved = Adjustments { exposure: -0.4, white_balance: white, ..first.clone() };
+    let steps = [
+        (&first, fit, Draft::Settled),
+        (&moved, fit, Draft::Tick),
+        (&moved, region, Draft::Tick),
+        (&moved, region, Draft::Settled),
+        (&first, region, Draft::Tick),
+    ];
+    let crop = Some(Rect { x: 120, y: 0, width: 500, height: 400 });
+    let reframes = [Reframe::NONE, Reframe { crop, ..Reframe::NONE }, tilted()];
+    let spaces = [OutputSpace::Srgb, OutputSpace::DisplayP3, OutputSpace::StackProfile];
+    for (kind, stack) in [standard, linear, ("profiled", profiled)] {
+        for (reframe, space) in reframes.iter().flat_map(|r| spaces.map(|s| (*r, s))) {
+            let make =
+                || GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+            let (mut before, mut after) = (make(), make());
+            let slot = FlatSlot::default();
+            for (i, (value, shown, draft)) in steps.into_iter().enumerate() {
+                let name = format!("{kind} {space:?} {reframe:?} step {i}");
+                let shown_in = drawn_into(&stack, value, reframe, space);
+                let counted = match space {
+                    OutputSpace::DisplayP3 => {
+                        let srgb = drawn_into(&stack, value, reframe, OutputSpace::Srgb);
+                        assert!(shown_in.clone().in_srgb() == srgb, "{name}: as resolved");
+                        srgb
+                    }
+                    _ => shown_in.clone(),
+                };
+                let draw = |copies: &mut GpuCopies| {
+                    let off = ClipView::Off;
+                    let drawn =
+                        copies.draw_clipped(&engine, &shown_in, &counted, shown, draft, off, &slot);
+                    drawn.unwrap()
+                };
+
+                let picture = draw(&mut before);
+                let zoom = SMALL_LONG as f32 / SIZE[0] as f32;
+                let size = fit_size(
+                    SIZE[0],
+                    SIZE[1],
+                    zoom,
+                    [before.reduced.width(), before.reduced.height()],
+                );
+                let (small, under) =
+                    before.draw_small(&engine, &counted, reframe.crop, size, draft);
+                let rgb = read_rgb8(&engine, &small, under).unwrap();
+                let want = Histogram::count(rgb.chunks_exact(under.width as usize * 3));
+
+                let counting = after.start_histogram(&engine, &counted, reframe.crop, draft);
+                let same = draw(&mut after);
+                let got = after.finish_histogram(&engine, counting).unwrap();
+                assert!(got == want, "{name}: the counts");
+                assert!(same.pixels == picture.pixels, "{name}: the picture");
+            }
+        }
+    }
+}
+
+/// A release counts once: the full picture's histogram is the settled
+/// view's, and what a new draw would count. Another value, crop or space is
+/// counted again, and a tick's is never kept.
+#[test]
+fn a_settled_histogram_is_counted_once() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let (value, reframe) = every_slider();
+    let stack = standard(scene(SIZE));
+    let make = || GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+    let mut copies = make();
+    let drawn = drawn_into(&stack, &value, reframe, OutputSpace::Srgb);
+    let crop = reframe.crop;
+    let kept = |copies: &mut GpuCopies, constants: &Constants, crop, draft| {
+        let counting = copies.start_histogram(&engine, constants, crop, draft);
+        matches!(counting, Counting::Kept(_))
+    };
+    copies.histogram(&engine, &drawn, crop, Draft::Tick).unwrap();
+    assert!(!kept(&mut copies, &drawn, crop, Draft::Settled), "a tick's isn't kept");
+    let on_screen = copies.histogram(&engine, &drawn, crop, Draft::Settled).unwrap();
+    drop(copies.draw_full(&engine, &drawn));
+    assert!(kept(&mut copies, &drawn, crop, Draft::Settled));
+    assert!(copies.histogram(&engine, &drawn, crop, Draft::Settled).unwrap() == on_screen);
+    let mut fresh = make();
+    drop(fresh.draw_full(&engine, &drawn));
+    assert!(fresh.histogram(&engine, &drawn, crop, Draft::Settled).unwrap() == on_screen);
+
+    assert!(!kept(&mut copies, &drawn, crop, Draft::Tick));
+    assert!(!kept(&mut copies, &drawn, None, Draft::Settled), "another crop");
+    let other = Adjustments { exposure: 0.1, ..value.clone() };
+    let other = drawn_into(&stack, &other, reframe, OutputSpace::Srgb);
+    assert!(!kept(&mut copies, &other, crop, Draft::Settled), "another value");
+    let p3 = drawn_into(&stack, &value, reframe, OutputSpace::DisplayP3);
+    assert!(!kept(&mut copies, &p3, crop, Draft::Settled), "another space");
+}
+
 /// How far the histogram may be from the settled picture's, in 8-bit
 /// codes: its channels' means on the fine-detail scene, whose lines a
 /// pixel or two wide the small draw averages, so its spread narrows; and
@@ -998,7 +1138,7 @@ fn the_marks_are_the_pixels_the_clipping_counts() {
             assert!(counted.shadows_clipped() && counted.highlights_clipped(), "{kind} {crop:?}");
             assert!(one_channel > 0, "{kind} {crop:?}: a channel clips alone");
         }
-        // The histogram's own count of the draw, on the CPU, is the same.
+        // A histogram of the draw has the same clipping.
         let whole = Region::whole(SIZE[0], SIZE[1]);
         let rgb = read_rgb8(&engine, &drawn, whole).unwrap();
         let histogram = Histogram::count(rgb.chunks(SIZE[0] as usize * 3));

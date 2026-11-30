@@ -15,6 +15,7 @@ use deptheos_core::pipelines::COLOR_MODULE;
 pub use clip::{ClipBits, ClipTest, Clipped};
 pub use deptheos_dng::{HueSatMap, RenderParams};
 pub use draw::{GridPlanes, KeptPlanes, NeighborStage, Region, Source, TILE};
+pub use histogram::{Bins, PendingBins};
 pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};
 pub(crate) use stages::{Exposure, LocalTone, Stages};
 pub use standard::{Linearizer, adjusted_in_srgb};
@@ -25,6 +26,7 @@ use tables::Table;
 
 mod clip;
 mod draw;
+mod histogram;
 mod reduce;
 #[cfg(test)]
 mod reference;
@@ -96,6 +98,7 @@ pub struct DngRenderPipeline {
     standard: Shader,
     reduce: reduce::Reduce,
     clip: clip::Clip,
+    count: histogram::Count,
     straighten: straighten::Straighten,
 }
 
@@ -150,6 +153,7 @@ impl DngRenderPipeline {
             standard: Shader::new(ctx, include_str!("standard.wgsl"), "standard_render", 5),
             reduce: reduce::Reduce::new(ctx),
             clip: clip::Clip::new(ctx),
+            count: histogram::Count::new(ctx),
             straighten: straighten::Straighten::new(ctx),
         }
     }

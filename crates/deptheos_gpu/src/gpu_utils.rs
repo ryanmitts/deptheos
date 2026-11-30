@@ -226,6 +226,7 @@ impl Download {
         ctx.check()?;
         mapped?;
         let bytes = slice.get_mapped_range().to_vec();
+        crate::Traffic::add_read_back(bytes.len());
         self.staging.unmap();
         Ok(bytes)
     }
@@ -349,6 +350,7 @@ pub fn download_texture_rows(
         ctx.check()?;
         mapped?;
         let view = slice.get_mapped_range();
+        crate::Traffic::add_read_back(view.len());
         let whole = view.len() / padded_row_bytes as usize;
         if whole != count as usize {
             let arrived = arrived + whole as u32;

@@ -8,6 +8,7 @@ mod context;
 mod error;
 pub mod gpu_utils;
 pub mod profile;
+mod traffic;
 pub mod wgsl_mirror;
 
 pub use context::{
@@ -15,6 +16,7 @@ pub use context::{
     MemoryPool, POOL_LIMIT, PooledTexture, StagedFrames, clear_thread_faults, trim_pools,
 };
 pub use error::{FrameLimit, GpuError, Result};
+pub use traffic::Traffic;
 
 /// The longest any wait for the GPU blocks, a readback's included, before
 /// it fails with [`GpuError::TimedOut`]. No one submission comes near it.

@@ -405,11 +405,11 @@ impl GpuContext {
             mapped_at_creation: false,
         });
         if contents.len() == size {
-            self.queue.write_buffer(&buffer, 0, contents);
+            self.write_buffer(&buffer, contents);
         } else {
             let mut padded = contents.to_vec();
             padded.resize(size, 0);
-            self.queue.write_buffer(&buffer, 0, &padded);
+            self.write_buffer(&buffer, &padded);
         }
         buffer
     }
@@ -441,7 +441,27 @@ impl GpuContext {
         buffer: &wgpu::Buffer,
         data: &T,
     ) {
-        self.queue.write_buffer(buffer, 0, &uniform_bytes(data));
+        self.write_buffer(buffer, &uniform_bytes(data));
+    }
+
+    /// Write `contents` at the start of `buffer`, counted in
+    /// [`crate::Traffic`].
+    pub fn write_buffer(&self, buffer: &wgpu::Buffer, contents: &[u8]) {
+        crate::Traffic::add_uploaded(contents.len());
+        self.queue.write_buffer(buffer, 0, contents);
+    }
+
+    /// Write `contents`, laid out as `layout` says, to `size` of a
+    /// texture, counted in [`crate::Traffic`].
+    pub fn write_texture(
+        &self,
+        texture: wgpu::TexelCopyTextureInfo<'_>,
+        contents: &[u8],
+        layout: wgpu::TexelCopyBufferLayout,
+        size: wgpu::Extent3d,
+    ) {
+        crate::Traffic::add_uploaded(contents.len());
+        self.queue.write_texture(texture, contents, layout, size);
     }
 
     fn log_startup(&self) {

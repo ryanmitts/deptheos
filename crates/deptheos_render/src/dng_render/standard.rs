@@ -296,7 +296,7 @@ impl Linearizer {
             let rows = band.min(height - top);
             let (start, end) = ((top * width * 3) as usize, ((top + rows) * width * 3) as usize);
             let rgba = self.linearize(&rgb16[start..end]);
-            ctx.queue.write_texture(
+            ctx.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
                     mip_level: 0,

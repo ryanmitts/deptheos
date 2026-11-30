@@ -199,7 +199,7 @@ fn write_values(
     values: &[[f32; 4]],
 ) {
     let Region { width, height, .. } = region;
-    ctx.queue.write_texture(
+    ctx.write_texture(
         wgpu::TexelCopyTextureInfo {
             origin: wgpu::Origin3d { x, y, z: 0 },
             ..texture.as_image_copy()
@@ -291,7 +291,7 @@ impl GridPlanes {
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             "grid_planes",
         );
-        ctx.queue.write_texture(
+        ctx.write_texture(
             texture.as_image_copy(),
             bytemuck::cast_slice(&means),
             wgpu::TexelCopyBufferLayout {

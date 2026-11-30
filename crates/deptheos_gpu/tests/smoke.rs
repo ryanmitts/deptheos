@@ -384,3 +384,20 @@ fn programs_are_made_once_per_context() {
     assert_eq!(*ctx.programs(|_| 3u8), 3);
     assert_eq!(ctx.programs(|_| Kernel(9)).0, 7);
 }
+
+/// A thread's traffic is the bytes it wrote and read, not another's.
+#[test]
+fn traffic_is_what_this_thread_sent() {
+    use deptheos_gpu::Traffic;
+    use deptheos_gpu::gpu_utils::download_buffer;
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let before = Traffic::now();
+    let usage = wgpu::BufferUsages::COPY_SRC;
+    let buffer = ctx.create_buffer_with_data("traffic", &[7; 64], usage);
+    assert_eq!(before.since(), Traffic { uploaded: 64, read_back: 0 });
+    std::thread::scope(|s| {
+        s.spawn(|| drop(ctx.create_buffer_with_data("another thread's", &[7; 32], usage)));
+    });
+    assert_eq!(download_buffer(&ctx, &buffer, 16).unwrap(), [7; 16]);
+    assert_eq!(before.since(), Traffic { uploaded: 64, read_back: 16 });
+}

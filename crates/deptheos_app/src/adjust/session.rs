@@ -1360,6 +1360,7 @@ impl Inner {
         clips: ClipView,
     ) -> crate::Result<(FlatPicture, Histogram)> {
         let engine = &self.engine;
+        let sent = deptheos_gpu::Traffic::now();
         let mut laps = Laps::start();
         let mut gpu = crate::lock(&self.copies);
         let waited = laps.lap();
@@ -1375,6 +1376,8 @@ impl Inner {
         let picture = picture.oriented(&Self::orient(open, value), &self.slot);
         let turned = laps.lap();
         let histogram = copies.finish_histogram(engine, counting)?;
+        let counted = laps.lap();
+        let sent = sent.since();
         tracing::debug!(
             ?draft,
             tier = ?Tier::of(shown.zoom),
@@ -1386,7 +1389,9 @@ impl Inner {
             submitted,
             drew,
             turned,
-            histogram = laps.lap(),
+            histogram = counted,
+            uploaded_bytes = sent.uploaded,
+            read_back_bytes = sent.read_back,
             "adjust: a view drawn, ms"
         );
         Ok((picture, histogram))

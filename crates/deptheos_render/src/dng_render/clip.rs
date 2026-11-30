@@ -208,7 +208,7 @@ impl super::DngRenderPipeline {
             6 * 4,
             wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
         );
-        ctx.queue.write_buffer(&counts, 0, &[0; 24]);
+        ctx.write_buffer(&counts, &[0; 24]);
         let area = ctx.create_buffer_with_data(
             "clip_window",
             &words([window.x, window.y, window.width, window.height]),

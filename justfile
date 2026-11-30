@@ -124,8 +124,9 @@ adjust-bench *raw:
 
 # Fixed Adjust sessions replayed and timed into a results folder: this machine, or `android` for the connected phone, whose app it never touches
 [group('test')]
+[positional-arguments]
 adjust-replay out on='mac' *args:
-    script/adjust-replay.sh {{quote(out)}} {{on}} {{args}}
+    script/adjust-replay.sh "$@"
 
 # The benches, probes and iOS smoke run still build
 [group('test')]

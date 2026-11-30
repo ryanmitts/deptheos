@@ -31,6 +31,7 @@ use super::machine::{Action, AdjustClosed, Event, Machine, Phase, Report, Reques
 use super::marks::{ClipView, End, Marks};
 use super::preview::{Draft, FlatPicture, FlatSlot, Region, Shown, Tier};
 use super::sliders::{Panel, Slider};
+use super::timing::{FullDraw, Timing, ViewDraw};
 use crate::engine::orient::Orient;
 use crate::engine::present::ToDisplay;
 use crate::engine::store::store;
@@ -47,6 +48,10 @@ use crate::{CompletedStack, Engine, Look, PresentedImage, RenderId};
 /// Hears the session's updates, in order, each once.
 pub trait Observer: Send + Sync {
     fn update(&self, update: Update);
+
+    /// Hears what the session measured, for the replay; apps don't. Called
+    /// under the session's locks: it must not call back in.
+    fn timed(&self, _timing: Timing<'_>) {}
 }
 
 /// What the app hears.
@@ -1089,6 +1094,7 @@ impl Inner {
                 let mut updates = Vec::new();
                 {
                     let mut core = crate::lock(&inner.core);
+                    let ok = drawn.is_ok();
                     let event = match drawn {
                         Ok((picture, histogram)) => {
                             core.drawn.insert(id, Drawn::Preview { picture, histogram });
@@ -1101,6 +1107,8 @@ impl Inner {
                         }
                     };
                     inner.feed(&mut core, event, &mut updates);
+                    let shown = ok && !core.drawn.contains_key(&id);
+                    inner.observer.timed(Timing::Tick { value: &value, queued, drew, shown });
                     inner.discard(&mut core, id);
                     crate::lock(&inner.outbox).queue.extend(updates);
                 }
@@ -1134,7 +1142,10 @@ impl Inner {
                 }
                 let on_screen = laps.lap();
                 let drawn = match inner.drawing(id, &open, &value, marks) {
-                    Ok(None) => return tracing::debug!("adjust: a stale full picture not drawn"),
+                    Ok(None) => {
+                        inner.observer.timed(Timing::FullDropped);
+                        return tracing::debug!("adjust: a stale full picture not drawn");
+                    }
                     Ok(Some(drawn)) => Ok(drawn),
                     Err(e) => Err(e),
                 };
@@ -1284,6 +1295,7 @@ impl Inner {
         let (picture, counted) = {
             let mut gpu = crate::lock(&self.copies);
             waited = laps.lap();
+            self.observer.timed(Timing::FullBegan);
             let (copies, drawing) = Self::copies_for(&mut gpu, open, value)?;
             let full = copies.draw_full(engine, &drawing.shown);
             drew = laps.lap();
@@ -1343,6 +1355,15 @@ impl Inner {
             histogram = histogram_ms,
             "adjust: the full picture drawn, ms"
         );
+        self.observer.timed(Timing::Full(FullDraw {
+            waited,
+            drew,
+            presented,
+            clipped,
+            waited_again,
+            again,
+            histogram: histogram_ms,
+        }));
         let space = drawing.shown.output();
         drop(gpu);
         let laid = bits.map(|bits| self.laid(open, value, Marks { bits, space, orient }));
@@ -1394,6 +1415,15 @@ impl Inner {
             read_back_bytes = sent.read_back,
             "adjust: a view drawn, ms"
         );
+        self.observer.timed(Timing::View(ViewDraw {
+            draft,
+            waited,
+            resolved,
+            drew,
+            histogram: counted,
+            uploaded: sent.uploaded,
+            read_back: sent.read_back,
+        }));
         Ok((picture, histogram))
     }
 

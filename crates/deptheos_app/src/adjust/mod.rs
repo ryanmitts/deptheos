@@ -9,9 +9,11 @@ pub mod histogram;
 pub mod machine;
 pub mod marks;
 pub mod preview;
+pub mod replay;
 pub mod scrub;
 pub mod session;
 pub mod sliders;
+pub mod timing;
 
 pub use copies::{GpuCopies, RenderMemory};
 pub use histogram::{Clipping, Counted, Histogram};

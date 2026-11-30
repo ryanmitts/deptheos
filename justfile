@@ -122,6 +122,11 @@ test-words:
 adjust-bench *raw:
     cargo run --release -p deptheos_app --features examples --example adjust_bench -- {{raw}}
 
+# Fixed Adjust sessions replayed and timed into a results folder: this machine, or `android` for the connected phone, whose app it never touches
+[group('test')]
+adjust-replay out on='mac' *args:
+    script/adjust-replay.sh {{quote(out)}} {{on}} {{args}}
+
 # The benches, probes and iOS smoke run still build
 [group('test')]
 test-examples:

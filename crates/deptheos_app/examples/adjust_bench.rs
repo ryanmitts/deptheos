@@ -1,8 +1,9 @@
 //! Times Adjust at 45 MP against its budgets (ADR-138, ADR-114): a preview
 //! tick at each tier, the histogram, and the full redraw a drag settles
 //! on, each with the clipping overlay off and on (and on a Display P3
-//! screen, where it needs a second draw), median and 95th percentile, and
-//! the open render's GPU memory. Then the ticks as the picture turns, and
+//! screen, where it needs a second draw), a tick's constants and a whole
+//! tick, as the session draws it, median and 95th percentile, and the open
+//! render's GPU memory. Then the ticks as the picture turns, and
 //! the redraw, its marks and the display level and at two angles, with the
 //! peaks of the device's memory (ADR-136).
 //!
@@ -73,6 +74,16 @@ fn constants(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
 fn counted(stack: &CompletedStack, adjustments: &Adjustments) -> Constants {
     let look = Look::adjusting(stack, adjustments, Reframe::NONE).in_srgb();
     look.constants().expect("drawn on the GPU")
+}
+
+/// What the session resolves for a tick: the constants shown and counted.
+fn resolved(stack: &CompletedStack, adjustments: &Adjustments) -> (Constants, Constants) {
+    let (shown, srgb) = (constants(stack, adjustments), counted(stack, adjustments));
+    let counted = match shown.output() {
+        deptheos_render::OutputSpace::DisplayP3 => srgb,
+        _ => shown.clone(),
+    };
+    (shown, counted)
 }
 
 fn wait(engine: &Engine) {
@@ -200,6 +211,40 @@ fn main() {
         }
         row(name, &mut ms, None);
     }
+
+    // All a session's tick does: the constants, the picture and the
+    // histogram.
+    for (screen, space) in [("sRGB", ScreenSpace::Srgb), ("P3", ScreenSpace::DisplayP3)] {
+        set_screen(space);
+        let mut ms = Vec::new();
+        for i in 0..TICKS {
+            let value = nudged(&per_pixel, i);
+            let start = Instant::now();
+            std::hint::black_box(resolved(&stack, &value));
+            ms.push(start.elapsed().as_secs_f64() * 1e3);
+        }
+        row(&format!("a tick's constants ({screen} screen)"), &mut ms, None);
+        for (name, shown, base, fine_detail) in ticks {
+            let mut ms = Vec::new();
+            for i in 0..=TICKS {
+                let value = nudged(base, i);
+                let draft = if i == 0 { Draft::Settled } else { Draft::Tick };
+                let start = Instant::now();
+                let (c, srgb) = resolved(&stack, &value);
+                let picture = copies
+                    .draw_clipped(&engine, &c, &srgb, shown, draft, ClipView::Off, &slot)
+                    .expect("a tick");
+                copies.histogram(&engine, &srgb, None, draft).expect("a histogram");
+                if i > 0 {
+                    ms.push(start.elapsed().as_secs_f64() * 1e3);
+                }
+                slot.give_back(picture);
+            }
+            let budget = Tier::of(shown.zoom).budget(fine_detail);
+            row(&format!("whole {name} ({screen} screen)"), &mut ms, Some(budget));
+        }
+    }
+    set_screen(ScreenSpace::Srgb);
 
     // A settle hands the view on screen over first, then draws the whole.
     let settles = [

@@ -8,8 +8,9 @@ use deptheos_app::adjust::{Group, Slider};
 use deptheos_app::library::history::RenderId;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels,
-    SharedString, WeakEntity, Window, canvas, div, fill, point, px, relative, size,
+    App, Bounds, Context, DispatchPhase, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, WeakEntity, Window, canvas, div, fill,
+    point, px, relative, size,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -283,11 +284,37 @@ impl AppView {
             }
             panel = panel.child(rows);
         }
-        panel.child(self.render_adjust_keys(cx))
+        panel.child(self.render_adjust_keys(cx)).child(self.render_number_drag())
+    }
+
+    /// Hears the moves and release of a press on a slider's number wherever
+    /// the pointer goes.
+    fn render_number_drag(&self) -> impl IntoElement + use<> {
+        let adjust = self.adjust.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = adjust.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let (x, shift) = (f32::from(event.position.x), event.modifiers.shift);
+                        let held = event.pressed_button == Some(MouseButton::Left);
+                        moved.update(cx, |a, cx| a.move_number(x, shift, held, window, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        adjust.update(cx, |a, cx| a.release_number(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     /// One slider: its name (double-click resets it), its value (click to
-    /// type one) and its track.
+    /// type one, drag to scrub it) and its track.
     fn slider_row(
         &self,
         slider: Slider,
@@ -335,12 +362,17 @@ impl AppView {
                     move || format!("{id}-value")
                 })
                 .tabular()
-                .cursor_text()
+                .cursor_col_resize()
                 .text_color(if changed { fg } else { muted })
                 .child(text)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.adjust.update(cx, |a, cx| a.start_typing(slider, window, cx))
-                }))
+                // Its moves and release are `render_number_drag`'s.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let x = f32::from(event.position.x);
+                        this.adjust.update(cx, |a, _| a.press_number(slider, x))
+                    }),
+                )
                 .into_any_element(),
         };
         let name = div()

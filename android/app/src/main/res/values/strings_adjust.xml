@@ -50,6 +50,10 @@
     <string name="adjust_eyedropper_tap">Tap something neutral gray in the photo</string>
     <!-- TalkBack action on an Adjust slider, and its name's double tap: back to its start. -->
     <string name="adjust_reset">Reset</string>
+    <!-- TalkBack action on an Adjust slider, and its value's tap: types its value. -->
+    <string name="adjust_type_value">Type Value</string>
+    <!-- The button that sets a slider to the value typed. -->
+    <string name="adjust_type_value_set">Set</string>
     <!-- TalkBack label of Adjust's histogram. -->
     <string name="adjust_histogram">Histogram</string>
     <!-- TalkBack value of Adjust's histogram. -->

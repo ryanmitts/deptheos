@@ -10,6 +10,7 @@ use deptheos_app::adjust::crop::Aspect;
 use deptheos_app::adjust::histogram::Histogram;
 use deptheos_app::adjust::machine::{Phase, Status};
 use deptheos_app::adjust::preview::{FlatPicture, Region, Shown};
+use deptheos_app::adjust::scrub::{self, Scrub};
 use deptheos_app::adjust::{AdjustSession, Observer, Panel, Resting, Slider, Update};
 use deptheos_app::engine::orient::Orient;
 use deptheos_app::library::history::History;
@@ -156,9 +157,57 @@ impl Global for Copied {}
 struct Controls {
     panel: Panel,
     sliders: Vec<(Slider, Entity<SliderState>)>,
-    /// The slider dragged: its track isn't moved under the pointer.
-    dragging: Option<Slider>,
+    drag: Drag,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The pointer's drag of a slider, by its track or its number.
+///
+/// Lifecycle: idle, track, pressed or scrubbing, held by [`Controls`] and
+/// changed only by [`Controls::set_drag`]; it goes with Adjust, which
+/// commits its change.
+///
+/// Idle ──the track moved──▶ Track
+/// Idle ──a press on the number──▶ Pressed
+/// Pressed ──moved past the threshold──▶ Scrubbing
+/// Pressed ──let go──▶ Idle (the number is typed)
+/// Track, Scrubbing ──let go, or the window's focus lost──▶ Idle (the change committed)
+/// Pressed ──the focus lost──▶ Idle
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    Idle,
+    /// Its thumb is under the pointer, so no status moves it.
+    Track(Slider),
+    /// Its number was pressed at window x `x`.
+    Pressed {
+        slider: Slider,
+        x: f32,
+    },
+    /// Its number is dragged sideways.
+    Scrubbing {
+        slider: Slider,
+        scrub: Scrub,
+    },
+}
+
+impl Drag {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Track(_) => "track",
+            Self::Pressed { .. } => "pressed",
+            Self::Scrubbing { .. } => "scrubbing",
+        }
+    }
+}
+
+impl Controls {
+    fn set_drag(&mut self, to: Drag) {
+        if self.drag.name() != to.name() {
+            tracing::debug!(from = self.drag.name(), to = to.name(), "adjust: slider drag");
+        }
+        self.drag = to;
+    }
 }
 
 /// A value being typed into a slider's field.
@@ -275,16 +324,82 @@ impl Adjust {
         self.session.clip_only(slider.and_then(Slider::clip_end));
     }
 
-    /// The slider dragged.
+    /// The slider dragged, by its track or its number.
     pub fn dragging(&self) -> Option<Slider> {
-        self.controls.as_ref().and_then(|c| c.dragging)
+        match self.controls.as_ref()?.drag {
+            Drag::Track(slider) | Drag::Scrubbing { slider, .. } => Some(slider),
+            Drag::Idle | Drag::Pressed { .. } => None,
+        }
     }
 
     /// End a drag whose release went elsewhere: the window lost focus.
     pub fn end_drag(&mut self) {
         self.alt = false;
-        if self.controls.as_mut().is_some_and(|c| c.dragging.take().is_some()) {
+        let dragged = self.dragging().is_some();
+        if let Some(controls) = &mut self.controls {
+            controls.set_drag(Drag::Idle);
+        }
+        if dragged {
             self.commit();
+        }
+    }
+
+    /// `slider`'s number pressed at window x `x`: a click types it, a drag
+    /// scrubs it.
+    pub fn press_number(&mut self, slider: Slider, x: f32) {
+        if let Some(controls) = &mut self.controls {
+            controls.set_drag(Drag::Pressed { slider, x });
+        }
+    }
+
+    /// The pointer moved to window x `x`, with ⇧ down or not (`tenfold`)
+    /// and its button still `held`: a number pressed follows it.
+    pub fn move_number(
+        &mut self,
+        x: f32,
+        tenfold: bool,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = match &self.controls {
+            Some(controls) => controls.drag,
+            None => return,
+        };
+        let (slider, scrub) = match drag {
+            Drag::Idle | Drag::Track(_) => return,
+            // Let go where no release was heard.
+            _ if !held => return self.end_drag(),
+            Drag::Pressed { x: pressed, .. } if !scrub::starts(pressed, x) => return,
+            Drag::Pressed { slider, .. } => {
+                // Another's typed value is kept first, as a click keeps it.
+                self.finish_typing(true, window, cx);
+                let Some(value) = self.value(slider) else { return };
+                (slider, Scrub::new(value, x, tenfold))
+            }
+            Drag::Scrubbing { slider, scrub } => (slider, scrub),
+        };
+        let Some(controls) = &mut self.controls else { return };
+        let (scrub, value) = scrub.moved(x, tenfold, &slider.spec(&controls.panel));
+        controls.set_drag(Drag::Scrubbing { slider, scrub });
+        self.set(slider, value, cx);
+        self.sync_clip_only();
+    }
+
+    /// The button let go: a number pressed is typed, one scrubbed is one
+    /// change.
+    pub fn release_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(controls) = &mut self.controls else { return };
+        match controls.drag {
+            Drag::Idle | Drag::Track(_) => {}
+            Drag::Pressed { slider, .. } => {
+                controls.set_drag(Drag::Idle);
+                self.start_typing(slider, window, cx);
+            }
+            Drag::Scrubbing { .. } => {
+                controls.set_drag(Drag::Idle);
+                self.commit();
+            }
         }
     }
 
@@ -637,7 +752,7 @@ impl Adjust {
         let Some(controls) = &self.controls else { return };
         let panel = controls.panel;
         for (slider, state) in &controls.sliders {
-            if controls.dragging == Some(*slider) {
+            if controls.drag == Drag::Track(*slider) {
                 continue;
             }
             let value = slider.get(&status.value.adjustments, &panel);
@@ -654,13 +769,13 @@ impl Adjust {
         let spec = slider.spec(&panel);
         match event {
             SliderEvent::Change(at) => {
-                controls.dragging = Some(slider);
+                controls.set_drag(Drag::Track(slider));
                 let value = spec.snap(spec.value_at(f64::from(at.start())));
                 self.set(slider, value, cx);
                 self.sync_clip_only();
             }
             SliderEvent::Release(_) => {
-                controls.dragging = None;
+                controls.set_drag(Drag::Idle);
                 self.commit();
             }
         }
@@ -680,7 +795,7 @@ fn controls(panel: Panel, cx: &mut Context<Adjust>) -> Controls {
         }));
         sliders.push((slider, state));
     }
-    Controls { panel, sliders, dragging: None, _subscriptions: subscriptions }
+    Controls { panel, sliders, drag: Drag::Idle, _subscriptions: subscriptions }
 }
 
 /// Copy Adjustments: `adjustments`' sliders, for any window's Paste.

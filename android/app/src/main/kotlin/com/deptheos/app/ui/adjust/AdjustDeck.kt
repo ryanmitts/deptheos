@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -32,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -43,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -75,6 +83,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.deptheos.app.R
@@ -485,9 +498,9 @@ private fun EyedropperButton(model: AppModel, enabled: Boolean) {
 /**
  * One slider: its name, its value as the engine words it, and the track
  * in the engine's positions (the kelvin track's bend is its). A drag sets
- * until let go, then commits; a double tap on the name resets it.
- * TalkBack reads the value and steps it one step at a time, each step a
- * change.
+ * until let go, then commits; a double tap on the name resets it, and a
+ * tap on the value types one. TalkBack reads the value, types it, and
+ * steps it one step at a time, each step a change.
  */
 @Composable
 private fun SliderRow(
@@ -510,6 +523,22 @@ private fun SliderRow(
     DisposableEffect(info.slider) {
         onDispose { if (dragging) onDragging(false) }
     }
+    // Dropped with the render it was asked for.
+    var typing by remember(info.slider, adjust.render) { mutableStateOf(false) }
+    if (typing) {
+        adjust.render?.let { render ->
+            TypeValueDialog(
+                info.label,
+                text,
+                onSet = {
+                    typing = false
+                    adjust.type(it, info.slider, render)
+                },
+                onCancel = { typing = false },
+            )
+        }
+    }
+    val typeValue = stringResource(R.string.adjust_type_value)
     val reset = stringResource(R.string.adjust_reset)
     val steps = if (info.step > 0) ((info.max - info.min) / info.step).toInt() - 1 else 0
     Column(
@@ -528,7 +557,10 @@ private fun SliderRow(
                     adjust.commit()
                     true
                 }
-                customActions = listOf(CustomAccessibilityAction(reset) { adjust.reset(info.slider); true })
+                customActions = listOf(
+                    CustomAccessibilityAction(typeValue) { typing = true; true },
+                    CustomAccessibilityAction(reset) { adjust.reset(info.slider); true },
+                )
             }
         },
     ) {
@@ -543,6 +575,7 @@ private fun SliderRow(
             Spacer(Modifier.weight(1f))
             Text(
                 text,
+                Modifier.clickable(enabled = enabled) { typing = true }.padding(start = 24.dp),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = if (value.isDefault(info.slider)) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
@@ -568,6 +601,39 @@ private fun SliderRow(
             track = { if (neutral > 0.001f) NeutralTrack(it, neutral, enabled) else SliderDefaults.Track(it, enabled = enabled) },
         )
     }
+}
+
+/** Types a slider's value: the one it has, all selected. Left as it was, it sets nothing. */
+@Composable
+private fun TypeValueDialog(label: String, shown: String, onSet: (String) -> Unit, onCancel: () -> Unit) {
+    var typed by remember { mutableStateOf(TextFieldValue(shown, TextRange(0, shown.length))) }
+    // As it opened: the value may move behind the dialog.
+    val opened = remember { shown }
+    val focus = remember { FocusRequester() }
+    val set = { if (typed.text == opened) onCancel() else onSet(typed.text) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(label) },
+        text = {
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { typed = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
+                singleLine = true,
+                // Number keyboards may have no minus, or only one decimal separator.
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { set() }),
+            )
+        },
+        confirmButton = { TextButton(onClick = set) { Text(stringResource(R.string.adjust_type_value_set)) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 /**

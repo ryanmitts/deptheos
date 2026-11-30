@@ -369,7 +369,7 @@ fn j_and_the_lights_toggle_the_overlay(cx: &mut TestAppContext) {
 #[gpui::test]
 fn option_in_a_drag_shows_only_what_clips(cx: &mut TestAppContext) {
     use deptheos_app::adjust::{ClipView, End, Resting};
-    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    let Some((Fixture { dir: _dir, window, app, .. }, render)) = adjusting(cx) else { return };
     let clips = |cx: &mut TestAppContext| {
         app.read_with(cx, |app, cx| app.adjust.read(cx).session().status().unwrap().clips)
     };
@@ -435,7 +435,117 @@ fn option_in_a_drag_shows_only_what_clips(cx: &mut TestAppContext) {
     assert_eq!(clips(cx), highlights);
     act(cx, window, &app, |app, _, cx| app.adjust.update(cx, |a, _| a.end_drag()));
     assert_eq!(clips(cx), ClipView::Off);
-    wait_until(cx, "the drag ended", |cx| steps(cx, &app) == [4, 0]);
+    let store = crate::test_support::library(cx, &app);
+    wait_until(cx, "the drag's write", |_| {
+        store.adjustments_to_export(&render).is_ok_and(|a| a.adjustments.exposure > 0.0)
+    });
+    assert_eq!(steps(cx, &app), [4, 0]);
+}
+
+/// A slider's number dragged sideways sets it by its steps, ten times as
+/// far with ⇧, as one change; a press that hardly moves types it. Option
+/// shows only what clips. A release lost with the focus, or Adjust left,
+/// ends the change too.
+#[gpui::test]
+fn a_number_dragged_sideways_is_one_change(cx: &mut TestAppContext) {
+    use deptheos_app::adjust::{ClipView, End, Resting};
+    use gpui::{Modifiers, point};
+    let Some((Fixture { dir: _dir, window, app, .. }, render)) = adjusting(cx) else { return };
+    let number = |cx: &mut TestAppContext, id: &'static str| {
+        drawn(cx, window).debug_bounds(id).expect("its value").center()
+    };
+    let press = |cx: &mut TestAppContext, at| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_down(
+            at,
+            MouseButton::Left,
+            Modifiers::none(),
+        )
+    };
+    let drag = |cx: &mut TestAppContext, to, modifiers| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_move(
+            to,
+            Some(MouseButton::Left),
+            modifiers,
+        )
+    };
+    let release = |cx: &mut TestAppContext, at| {
+        VisualTestContext::from_window(window, cx).simulate_mouse_up(
+            at,
+            MouseButton::Left,
+            Modifiers::none(),
+        )
+    };
+    let typing = |cx: &mut TestAppContext, slider| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).typing(slider).is_some())
+    };
+    let set_to = |cx: &mut TestAppContext, slider, want: f64| {
+        wait_until(cx, "the value", |cx| {
+            value(cx, &app, slider).is_some_and(|v| (v - want).abs() < 1e-9)
+        })
+    };
+
+    // From where the drag began: past the threshold, two points a step.
+    let at = number(cx, "adjust-contrast-value");
+    let by = |x: f32| point(at.x + px(x), at.y);
+    press(cx, at);
+    drag(cx, by(4.0), Modifiers::none());
+    drag(cx, by(24.0), Modifiers::none());
+    set_to(cx, Slider::Contrast, 10.0);
+    drag(cx, by(24.0), Modifiers::shift());
+    drag(cx, by(28.0), Modifiers::shift());
+    set_to(cx, Slider::Contrast, 30.0);
+    let store = crate::test_support::library(cx, &app);
+    let saved = |slider: fn(&deptheos_app::Adjustments) -> f64| {
+        store.adjustments_to_export(&render).map(|a| slider(&a.adjustments)).unwrap()
+    };
+    assert_eq!(saved(|a| a.contrast), 0.0, "nothing written until let go");
+    release(cx, by(28.0));
+    wait_until(cx, "its write", |_| saved(|a| a.contrast) == 30.0);
+    cx.simulate_keystrokes(window, "cmd-z");
+    set_to(cx, Slider::Contrast, 0.0);
+    assert_eq!(steps(cx, &app), [0, 1], "one step back to where it was");
+    cx.simulate_keystrokes(window, "cmd-shift-z");
+    set_to(cx, Slider::Contrast, 30.0);
+    assert_eq!(steps(cx, &app), [1, 0]);
+    assert!(!typing(cx, Slider::Contrast), "not typed");
+    drag(cx, by(90.0), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(value(cx, &app, Slider::Contrast), Some(30.0), "let go");
+
+    // A press that moves less than the threshold is a click.
+    let at = number(cx, "adjust-contrast-value");
+    press(cx, at);
+    drag(cx, point(at.x + px(2.0), at.y), Modifiers::none());
+    release(cx, point(at.x + px(2.0), at.y));
+    assert!(typing(cx, Slider::Contrast));
+    cx.simulate_keystrokes(window, "escape");
+    assert_eq!(steps(cx, &app), [1, 0]);
+
+    // Option's view in a scrub, which the focus ends.
+    let at = number(cx, "adjust-whites-value");
+    press(cx, at);
+    drag(cx, point(at.x + px(4.0), at.y), Modifiers::none());
+    drag(cx, point(at.x + px(24.0), at.y), Modifiers::none());
+    VisualTestContext::from_window(window, cx).simulate_modifiers_change(Modifiers::alt());
+    let clips = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).session().status().unwrap().clips)
+    };
+    assert_eq!(clips(cx), ClipView::Only { end: End::Highlights, then: Resting::Off });
+    act(cx, window, &app, |app, _, cx| app.adjust.update(cx, |a, _| a.end_drag()));
+    assert_eq!(clips(cx), ClipView::Off);
+    wait_until(cx, "its write", |_| saved(|a| a.whites) == 10.0);
+    assert_eq!(steps(cx, &app), [2, 0]);
+    release(cx, at);
+    assert!(!typing(cx, Slider::Whites), "nothing pressed");
+
+    // Adjust left mid-scrub keeps its value.
+    let at = number(cx, "adjust-blacks-value");
+    press(cx, at);
+    drag(cx, point(at.x - px(4.0), at.y), Modifiers::none());
+    drag(cx, point(at.x - px(24.0), at.y), Modifiers::none());
+    set_to(cx, Slider::Blacks, -10.0);
+    act(cx, window, &app, |app, _, cx| app.leave_adjust(cx));
+    wait_until(cx, "its write", |_| saved(|a| a.blacks) == -10.0);
 }
 
 /// Copy Adjustments on one render and Paste Adjustments on another, in

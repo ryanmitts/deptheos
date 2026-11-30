@@ -15,13 +15,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -113,6 +115,8 @@ fun AdjustScreen(model: AppModel) {
         BoxWithConstraints(Modifier.fillMaxSize().background(ViewerBackground)) {
             val column = maxWidth > maxHeight
             val deckWidth = if (maxWidth >= 1000.dp) 340.dp else 300.dp
+            // Without the keyboard's: typing a value moves nothing.
+            val deckInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
             val adjustView = model.viewer.adjustView
             val holdingBefore = adjustView?.before == true
             val dockAlpha by animateFloatAsState(
@@ -166,7 +170,7 @@ fun AdjustScreen(model: AppModel) {
                     if (column) {
                         Surface(
                             Modifier.width(deckWidth).fillMaxHeight()
-                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+                                .windowInsetsPadding(deckInsets.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
                             color = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             AdjustDeck(model)
@@ -177,7 +181,7 @@ fun AdjustScreen(model: AppModel) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .windowInsetsPadding(deckInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                             .graphicsLayer { alpha = dockAlpha },
                         contentAlignment = Alignment.Center,
                     ) {

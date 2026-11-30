@@ -218,6 +218,13 @@ final class AdjustModel {
 
     func set(_ slider: Slider, to value: Double) { session?.setSlider(slider: slider, value: value) }
     func setReframe(_ reframe: Reframe) { session?.setReframe(reframe: reframe) }
+    /// `text` typed as `slider`'s value on render `id`, as one change.
+    /// Nothing changes if it isn't a number or another render is open.
+    func type(_ text: String, for slider: Slider, on id: String) {
+        guard renderID == id, let typed = value?.parse(slider: slider, text: text) else { return }
+        set(slider, to: typed)
+        commit()
+    }
     /// The change ends: written and undoable if the value moved.
     func commit() { session?.commit() }
     func undo() { session?.undo() }

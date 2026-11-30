@@ -8,6 +8,7 @@ pub mod histogram;
 pub mod machine;
 pub mod marks;
 pub mod preview;
+pub mod scrub;
 pub mod session;
 pub mod sliders;
 

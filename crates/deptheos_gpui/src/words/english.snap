@@ -2177,7 +2177,7 @@ adjust-clipping-show
 adjust-clipping-hide
     Click to hide clipping on the photo
 adjust-reset-hint
-    Double-click a slider's name to reset it; click its value to type one.
+    Double-click a slider's name to reset it; click its value to type one, or drag it sideways to change it.
 adjust-key-slider
     previous or next slider
 adjust-key-nudge

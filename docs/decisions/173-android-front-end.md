@@ -41,7 +41,7 @@ Android differs from iOS where those rules meet the platform: activities are rec
 
 ### Adjust, camera and checks
 
-- **Adjust** follows ADR-153, ADR-139 and ADR-171: `RenderMode.Adjusting`, aspect-driven deck, window crop in `TiledPicture`, single-copy preview, the clipping overlay by a tap on the histogram's lights (ADR-177), and `ProcessLifecycleOwner` plus thermal status for away/hot.
+- **Adjust** follows ADR-153, ADR-139 and ADR-171: `RenderMode.Adjusting`, aspect-driven deck, window crop in `TiledPicture`, single-copy preview, the clipping overlay by a tap on the histogram's lights (ADR-177), a slider's value typed in a dialog with the text keyboard (number keyboards may have no minus) while the deck ignores the keyboard's insets so the photo keeps its size, and `ProcessLifecycleOwner` plus thermal status for away/hot.
 - **Camera2 and GLES focus peaking.** Take Burst uses Camera2 so brackets can step `LENS_FOCUS_DISTANCE` per settled shot (unavailable in CameraX) alongside sweeps and `DngCreator` RAW (ADR-162). Focus peaking runs in GLES compute shaders on a dedicated `camera-peaking` thread for per-frame mean/variance reductions. Bursts save to `Captures/` and the preview texture lives on `AppModel`.
 - **Tests and notices.** `script/e2e-android.sh` injects config via `E2ERunner`, isolates Library/preferences, pushes fixtures via `run-as`, and checks exports against Android references. `preReleaseBuild` verifies `licenses/android-libraries.txt` matches the release classpath.
 

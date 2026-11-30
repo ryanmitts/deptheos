@@ -181,6 +181,11 @@ fn a_render_adjusted_through_the_bindings() {
     );
     let typed = value.parse(Slider::Exposure, "0.333".into()).unwrap();
     assert!((typed - 0.33).abs() < 1e-9, "{typed}");
+    assert_eq!(value.parse(Slider::Exposure, "\u{2212}0,5".into()), Some(-0.5));
+    assert_eq!(value.parse(Slider::Exposure, "9".into()), Some(5.0), "within the range");
+    for text in ["", "EV", "1,234.5"] {
+        assert_eq!(value.parse(Slider::Exposure, text.into()), None, "{text:?}");
+    }
     assert!(!value.is_default(Slider::Exposure) && value.is_default(Slider::Contrast));
 
     // Undo, then redo, each a whole value.
@@ -257,6 +262,33 @@ fn a_render_adjusted_through_the_bindings() {
     session.set_slider(Slider::Contrast, 30.0);
     now(engine.clone().delete_renders(vec![render.id.clone()], None)).unwrap();
     assert_eq!(session.adjusting(), None);
+}
+
+/// A typed value, set then committed as the phones do, is one undo step;
+/// the value there already is none.
+#[test]
+fn a_typed_value_is_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(engine) = engine(dir.path()) else { return };
+    let (result, render) = saved(&engine, dir.path(), &crate::new_stack_id());
+    let heard = Arc::new(Heard::default());
+    let session = engine.adjust_session(heard, 64);
+    session.open(result, render.id.clone()).unwrap();
+    while session.status().is_none_or(|s| s.phase != AdjustPhase::Ready) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..2 {
+        let value = session.status().unwrap().value;
+        let typed = value.parse(Slider::Exposure, "0,5".into()).unwrap();
+        session.set_slider(Slider::Exposure, typed);
+        session.commit();
+        let status = session.status().unwrap();
+        assert_eq!((status.value.get(Slider::Exposure), status.undo), (0.5, 1));
+    }
+    session.undo();
+    let status = session.status().unwrap();
+    assert_eq!((status.value.get(Slider::Exposure), status.undo), (0.0, 0));
+    session.leave();
 }
 
 /// The clipping overlay is on in the status and over the settled picture,

@@ -329,6 +329,18 @@ class AdjustModel(private val app: AppModel) {
     // ------------------------------------------------------------ changes
 
     fun set(slider: Slider, value: Double) = session?.setSlider(slider, value)
+
+    /**
+     * `text` typed as `slider`'s value on `render`, as one change. Nothing
+     * changes if it isn't a number or another render is open.
+     */
+    fun type(text: String, slider: Slider, render: String) {
+        if (this.render != render) return
+        val typed = value?.parse(slider, text) ?: return
+        set(slider, typed)
+        commit()
+    }
+
     fun setReframe(reframe: Reframe) = session?.setReframe(reframe)
 
     /** The change ends: written and undoable if the value moved. */

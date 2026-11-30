@@ -1187,7 +1187,7 @@
       "comment" : "Camera screen title when the camera couldn't start or a burst failed."
     },
     "Cancel" : {
-      "comment" : "Add Frames sheet: stops adding the frames picked in Files.\nButton beside a stack's or a batch's progress: stops it. What is made is kept.\nCancels an alert.\nKeep Every Nth Frame alert: closes it without excluding any.\nNew Batch: closes the sheet without starting a batch.\nRename Render alert: closes it without renaming.\nRename Stack alert: closes it without renaming.\nRevert's confirmation: closes it, and nothing changes.\nSettings ▸ Storage ▸ Folders: stops copying a folder's frames into Deptheos."
+      "comment" : "Add Frames sheet: stops adding the frames picked in Files.\nAdjust: in the alert that types a slider's value, closes it, and nothing changes.\nButton beside a stack's or a batch's progress: stops it. What is made is kept.\nCancels an alert.\nKeep Every Nth Frame alert: closes it without excluding any.\nNew Batch: closes the sheet without starting a batch.\nRename Render alert: closes it without renaming.\nRename Stack alert: closes it without renaming.\nRevert's confirmation: closes it, and nothing changes.\nSettings ▸ Storage ▸ Folders: stops copying a folder's frames into Deptheos."
     },
     "Cancel Bracket" : {
       "comment" : "VoiceOver label of the camera's shutter while a bracket counts down or is taken."
@@ -2650,6 +2650,9 @@
     "Server Not Connected" : {
       "comment" : "The badge at the head of the Frames list: the server with no name its frames are on isn't connected."
     },
+    "Set" : {
+      "comment" : "Adjust: in the alert that types a slider's value, sets it."
+    },
     "Settings" : {
       "comment" : "The Library's gear button, and the title of the sheet it opens: the app's options."
     },
@@ -3084,6 +3087,9 @@
     },
     "Turn Right" : {
       "comment" : "Adjust's Crop tool: a quarter turn clockwise."
+    },
+    "Type Value" : {
+      "comment" : "VoiceOver action on an Adjust slider: types its value."
     },
     "uncropped" : {
       "comment" : "New Batch: in the line of settings every stack uses ('Pyramid · S4 · aligned · uncropped'). Lowercase.\niPhone Settings, beside Alignment, after the aligner's name: the result isn't cropped."

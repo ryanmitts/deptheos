@@ -94,6 +94,8 @@ struct AdjustSessionView: View {
                 }
             }
             .measure("adjust deck place", for: DeckPlace.self) { DeckPlace(for: $0.size) } action: { place = $0 }
+            // A typed value's keyboard covers the deck: nothing moves.
+            .ignoresSafeArea(.keyboard)
             #if DEBUG
             .background { if E2E.adjusting != nil { E2EAdjustHook() } }
             #endif
@@ -648,10 +650,20 @@ private struct AdjustEyedropperButton: View {
     }
 }
 
+/// A slider's value being typed, on the render it was asked for.
+@Observable
+private final class TypedValue {
+    let renderID: String
+    var text = ""
+
+    init(renderID: String) { self.renderID = renderID }
+}
+
 /// One slider: its label, its value as the engine words it, and the track
 /// in the engine's positions (the kelvin track's bend is its). A change
 /// goes on until let go, then commits; a double tap on the label resets
-/// it. VoiceOver reads the value and steps it.
+/// it, and a tap on the value types one. VoiceOver reads the value, steps
+/// it and types it.
 struct AdjustSliderRow: View {
     @Environment(AppModel.self) private var model
     let info: AdjustSliderInfo
@@ -660,8 +672,15 @@ struct AdjustSliderRow: View {
     /// The finger's place while dragging, so the thumb doesn't wait on the
     /// engine's status.
     @State private var dragging: Double?
+    /// The value being typed, in an alert.
+    @State private var typing: TypedValue?
 
     private var adjust: AdjustModel { model.adjust }
+
+    private func startTyping() {
+        guard adjust.status?.phase == .ready, let id = adjust.renderID else { return }
+        typing = TypedValue(renderID: id)
+    }
 
     var body: some View {
         let current = value.get(slider: info.slider)
@@ -679,9 +698,17 @@ struct AdjustSliderRow: View {
                     .font(.subheadline)
                     .onTapGesture(count: 2) { adjust.reset(info.slider) }
                 Spacer()
-                Text(value.text(slider: info.slider))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(value.isDefault(slider: info.slider) ? .secondary : .primary)
+                Button(action: startTyping) {
+                    Text(value.text(slider: info.slider))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(value.isDefault(slider: info.slider) ? .secondary : .primary)
+                        // A finger's room, the row as tall as its text.
+                        .padding(.vertical, 12)
+                        .padding(.leading, 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -12)
             }
             Slider(
                 value: position,
@@ -713,7 +740,28 @@ struct AdjustSliderRow: View {
         .accessibilityAction(named: LocalizedStringResource("Reset", comment: "VoiceOver action on an Adjust slider: back to its start.")) {
             adjust.reset(info.slider)
         }
+        .accessibilityAction(named: LocalizedStringResource("Type Value", comment: "VoiceOver action on an Adjust slider: types its value.")) {
+            startTyping()
+        }
         .accessibilityIdentifier("adjust-slider-\(String(describing: info.slider))")
+        .alert(
+            Text(info.label),
+            isPresented: Binding(get: { typing != nil }, set: { if !$0 { typing = nil } }),
+            presenting: typing
+        ) { typed in
+            // Empty, the value shown behind it. The decimal pad has no minus.
+            TextField(value.text(slider: info.slider), text: Bindable(typed).text)
+                .keyboardType(.numbersAndPunctuation)
+                .autocorrectionDisabled()
+            Button(LocalizedStringResource("Set", comment: "Adjust: in the alert that types a slider's value, sets it.")) {
+                adjust.type(typed.text, for: info.slider, on: typed.renderID)
+            }
+            Button(
+                LocalizedStringResource("Cancel", comment: "Adjust: in the alert that types a slider's value, closes it, and nothing changes."),
+                role: .cancel) {}
+        }
+        // Another render's value isn't this one's to set.
+        .onChange(of: adjust.renderID) { typing = nil }
     }
 }
 

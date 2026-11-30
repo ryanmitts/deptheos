@@ -1943,7 +1943,7 @@ adjust-clipping-not-clipped = Not clipped
 # What a click on either light does, under its tooltip.
 adjust-clipping-show = Click to show clipping on the photo
 adjust-clipping-hide = Click to hide clipping on the photo
-adjust-reset-hint = Double-click a slider's name to reset it; click its value to type one.
+adjust-reset-hint = Double-click a slider's name to reset it; click its value to type one, or drag it sideways to change it.
 adjust-key-slider = previous or next slider
 adjust-key-nudge = move the slider; with Shift, ten steps
 adjust-key-before = held, see Before

@@ -353,13 +353,22 @@ impl Slider {
     }
 
     /// A value typed into the panel: a number, with or without its sign,
-    /// its unit ("EV", "K", "px") or a typographic minus. `None` if it
-    /// isn't one; the caller clamps and snaps.
+    /// its unit ("EV", "K", "px") or a typographic minus, its decimal
+    /// separator a point or a comma. In a Temperature, a separator before
+    /// exactly three last digits groups thousands ("5,200"). `None` if it
+    /// isn't a number; the caller clamps and snaps.
     pub fn parse(self, text: &str) -> Option<f64> {
         let text = text.trim().replace('\u{2212}', "-");
         let number = text
             .trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace())
             .trim_start_matches('+');
+        let number = match number.split_once([',', '.']) {
+            Some((_, rest)) if rest.contains([',', '.']) => return None,
+            Some((whole, rest)) if self == Self::Temperature && groups(whole, rest) => {
+                format!("{whole}{rest}")
+            }
+            _ => number.replace(',', "."),
+        };
         number.parse::<f64>().ok().filter(|v| v.is_finite())
     }
 
@@ -411,6 +420,15 @@ impl Slider {
             Self::VignetteMidpoint => say!(words, "adjust-vignette-midpoint-help"),
         }
     }
+}
+
+/// Whether a separator between `whole` and `rest` groups thousands.
+fn groups(whole: &str, rest: &str) -> bool {
+    let digits = whole.trim_start_matches('-');
+    (1..=3).contains(&digits.len())
+        && !digits.starts_with('0')
+        && rest.len() == 3
+        && rest.bytes().all(|b| b.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -525,12 +543,39 @@ mod tests {
             ("\u{2212}1.25", Some(-1.25)),
             ("5200 K", Some(5200.0)),
             ("1.5px", Some(1.5)),
+            ("0,5", Some(0.5)),
+            ("\u{2212}1,25 EV", Some(-1.25)),
+            (",5", Some(0.5)),
+            ("-,5", Some(-0.5)),
+            ("1,", Some(1.0)),
+            (" 2 ", Some(2.0)),
+            ("0,125", Some(0.125)),
+            ("1,250", Some(1.25)),
+            ("1,2,3", None),
+            ("1,234.5", None),
+            ("1.234,5", None),
+            (",", None),
+            ("-", None),
+            ("+", None),
+            ("EV", None),
+            ("5 5", None),
             ("", None),
             ("warm", None),
             ("inf", None),
         ];
         for (text, want) in cases {
             assert_eq!(Slider::Exposure.parse(text), want, "{text:?}");
+        }
+        let kelvins = [
+            ("5,200", Some(5200.0)),
+            ("5.200 K", Some(5200.0)),
+            ("12,500K", Some(12500.0)),
+            ("5200,5", Some(5200.5)),
+            ("0,500", Some(0.5)),
+            ("5,20", Some(5.2)),
+        ];
+        for (text, want) in kelvins {
+            assert_eq!(Slider::Temperature.parse(text), want, "{text:?}");
         }
     }
 

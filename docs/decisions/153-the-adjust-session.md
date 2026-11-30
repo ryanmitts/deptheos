@@ -18,7 +18,7 @@ Adjust modifies a render's sliders and reframe (ADR-136, ADR-137) without alteri
 
 ### Set then commit, one preview in flight
 
-- **`Set` updates the displayed value; `Commit` ends the change.** Drags send repeated sets then one commit on release; discrete edits (arrow keys, typed values, eyedropper, crop, paste, reset) send one set and one commit. Every control writes and undoes identically without the machine knowing which control spoke.
+- **`Set` updates the displayed value; `Commit` ends the change.** Drags, of a slider or on the desktop of its number (`crates/deptheos_app/src/adjust/scrub.rs`), send repeated sets then one commit on release, or when the window loses focus; discrete edits (arrow keys, typed values, eyedropper, crop, paste, reset) send one set and one commit. Every control writes and undoes identically without the machine knowing which control spoke.
 - **A commit that changed the value writes once and records one undo step** through the store thread (ADR-152); a no-op commit does neither. No write happens per drag tick.
 - **How clipping is shown is the machine's too** (`ClipView`, ADR-177): kept for the launch, never written, and no undo step. A view of only what clips ends with the change.
 - **At most one preview is in flight.** A `Set` during a preview queues only the newest value and runs when that preview lands. A `Commit` waits for any in-flight preview before requesting the full-size settle, keeping rapid edits (such as a held arrow key) responsive. A `Set` during a settle starts a preview and invalidates the settle.
@@ -34,7 +34,7 @@ Adjust modifies a render's sliders and reframe (ADR-136, ADR-137) without alteri
 
 - **`AdjustSession` drives the machine** on the engine's store thread and interactive pool (ADR-143), pulling painted pixels from the paint worker so copies, the eyedropper, and thumbnails include retouching. Damaged files open neutral with a notice; unreadable files refuse to open.
 - **On both phones (iOS and Android)**, GPU copies allocate only if `engine::memory::limit()` holds them; otherwise open fails with a worded reason.
-- **The UniFFI bridge keeps Swift and Kotlin slider-free**: panel metadata and per-slider formatting, parsing, and normalized track positions live in the engine, and previews cross as in-place buffers (ADR-139).
+- **The UniFFI bridge keeps Swift and Kotlin slider-free**: panel metadata and per-slider formatting, parsing (a decimal point or comma), and normalized track positions live in the engine, and previews cross as in-place buffers (ADR-139).
 - **The eyedropper** maps clicks back through the reframe to painted stored pixels, averages a small patch, rejects clipped or near-black samples, and commits the neutralizing white balance.
 - **Mode exclusivity stays with each front end**: desktop, iOS, and Android close Retouch before opening Adjust and vice versa. Preview tiers belong to ADR-135 and ADR-138; viewer presentation belongs to ADR-149.
 

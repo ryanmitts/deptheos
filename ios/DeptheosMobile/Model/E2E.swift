@@ -84,7 +84,7 @@ nonisolated enum E2E {
                 quarter = (quarter + 2) % 4
             default: break
             }
-            return Reframe(crop: crop, flip: flip, turn: turns[quarter])
+            return Reframe(angle: 0, crop: crop, flip: flip, turn: turns[quarter])
         }
 
         /// Each slider set and committed, then the reframe.

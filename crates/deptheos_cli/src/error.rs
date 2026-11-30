@@ -140,6 +140,24 @@ impl fmt::Display for Refusal {
             ),
             Self::CropOutside(outside) => {
                 let (c, p) = (outside.crop, outside.picture);
+                if outside.angle != 0.0 {
+                    let canvas = deptheos_app::reframe::Tilt::of(p, outside.angle).canvas();
+                    return write!(
+                        f,
+                        "--reframe {},{},{},{} doesn't fit on the render, {} × {}, straightened \
+                         by {}°: its corners must be on the picture, in the {} × {} box around \
+                         it; leave out --reframe to keep the largest crop that fits",
+                        c.x,
+                        c.y,
+                        c.width,
+                        c.height,
+                        p.width,
+                        p.height,
+                        outside.angle.abs(),
+                        canvas.width,
+                        canvas.height
+                    );
+                }
                 write!(
                     f,
                     "--reframe {},{},{},{} reaches outside the render, which is {} × {}",
@@ -304,6 +322,12 @@ mod tests {
             Refusal::CropOutside(deptheos_app::reframe::OutsidePicture {
                 crop: deptheos_app::reframe::Rect { x: 0, y: 0, width: 9, height: 9 },
                 picture: deptheos_app::reframe::Size { width: 8, height: 8 },
+                angle: 0.0,
+            }),
+            Refusal::CropOutside(deptheos_app::reframe::OutsidePicture {
+                crop: deptheos_app::reframe::Rect { x: 0, y: 0, width: 9, height: 9 },
+                picture: deptheos_app::reframe::Size { width: 8, height: 8 },
+                angle: -3.0,
             }),
             Refusal::SliderRange { flag: "--tint", min: -150.0, max: 150.0 },
             Refusal::NoColor("--vibrance"),

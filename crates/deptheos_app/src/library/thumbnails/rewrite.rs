@@ -255,7 +255,7 @@ fn unadjusted(
     let target = |v: u32| ((v as f64 * scale).round() as u32).max(1);
     let (tw, th) = (target(window.width), target(window.height));
     let cut = if (tw, th) == (w, h) { cut } else { image::imageops::thumbnail(&cut, tw, th) };
-    let turned = Reframe { crop: None, ..reframe };
+    let turned = reframe.oriented();
     let (pixels, out) = turned
         .apply(cut.as_raw(), Size { width: tw, height: th }, 3)
         .expect("the whole picture is inside it");

@@ -126,6 +126,17 @@ fn vignette_window(window: vec4f, frame: vec4u) -> vec4f {
     return vec4f(0.0, 0.0, vec2f(frame.zw));
 }
 
+// Frame pixel `pixel` (its index) in the vignette's window's coordinates:
+// itself, or at an angle (`x.w` is 1) its center on the canvas through
+// rows `x` and `y`, as an index.
+fn vignette_pixel(x: vec4f, y: vec4f, pixel: vec2f) -> vec2f {
+    if (x.w == 0.0) {
+        return pixel;
+    }
+    let center = vec3f(pixel + 0.5, 1.0);
+    return vec2f(dot(x.xyz, center), dot(y.xyz, center)) - 0.5;
+}
+
 // The vignette at frame pixel `pixel` (its index): `v` holds its amount
 // (-1 to 1), start, width and aspect mix, `window` the rectangle it is
 // centered on. An ellipse halfway to the window's shape, darkening by a

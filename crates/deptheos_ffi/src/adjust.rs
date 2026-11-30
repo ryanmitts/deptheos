@@ -85,10 +85,12 @@ pub struct Rect {
     pub height: u32,
 }
 
-/// A render's reframe: the rectangle kept (`None`: the whole picture),
-/// then the flip and the turn.
+/// A render's reframe: the angle the stored picture is turned by, the
+/// rectangle kept of its canvas (`None`: the most of the picture), then
+/// the flip and the turn.
 #[uniffi::remote(Record)]
 pub struct Reframe {
+    pub angle: f64,
     pub crop: Option<Rect>,
     pub flip: Flip,
     pub turn: Turn,

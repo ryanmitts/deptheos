@@ -995,6 +995,7 @@ record Rect.width: u32
 record Rect.x: u32
 record Rect.y: u32
 record Reframe
+record Reframe.angle: f64
 record Reframe.crop: Option<Rect>
 record Reframe.flip: Flip
 record Reframe.turn: Turn

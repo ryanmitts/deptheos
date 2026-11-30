@@ -39,7 +39,7 @@ The resolved stages cover:
 - **Contrast, Whites and Blacks:** Resolved into one GPU lookup-table buffer. Standard stacks apply all three through a Rec. 2020 luminance tone map; camera RAW applies Whites there after the profile tone curve, followed by fitted Contrast and Blacks operators on sRGB-encoded ProPhoto.
 - **Vibrance and Saturation:** Scale chroma in OkLab (with skin-hue protection for positive Vibrance and a white-aligned cone matrix so gray stays neutral). Colorless stacks omit color sliders.
 - **Local tone (Highlights, Shadows, Clarity, Texture, Sharpening):** Combined into one gain in stops from precomputed whole-frame log-brightness planes (guided filters and blurs), evaluated per tile strip so regions, bands and whole frames agree bit for bit (ADR-135).
-- **Vignette:** Post-crop radial falloff around the reframe rectangle's center.
+- **Vignette:** Post-crop radial falloff around the reframe rectangle's center, turned with it at an angle.
 
 ### Following lightcraft
 

@@ -1,9 +1,8 @@
-//! The reframe: a rectangle of the stored picture, then a flip and a
-//! quarter-turn, applied last as an output window with no resample (on
-//! screen it is Crop). Paint, the frame map and compares stay in stored
-//! coordinates; this maps between the two.
-//!
-//! An angle, when it comes, is a field the rectangle is measured after.
+//! The reframe: the stored picture turned by an angle onto a canvas that
+//! holds it ([`Tilt`]), a rectangle of that canvas, then a flip and a
+//! quarter-turn (on screen it is Crop). At angle 0 the canvas is the
+//! stored picture and nothing is resampled. Paint, the frame map and
+//! compares stay in stored coordinates; this maps between the two.
 
 /// A picture's size in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +11,7 @@ pub struct Size {
     pub height: u32,
 }
 
-/// A rectangle of the stored picture, in pixels.
+/// A rectangle of the canvas (at angle 0 the stored picture), in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: u32,
@@ -40,20 +39,143 @@ pub enum Flip {
     Horizontal,
 }
 
+/// The largest angle either way, in degrees.
+pub const MAX_ANGLE: f64 = 45.0;
+
 /// A render's reframe.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Reframe {
-    /// The rectangle kept; `None` keeps the whole picture.
+    /// Degrees the stored picture is turned clockwise, before the flip:
+    /// -[`MAX_ANGLE`] to [`MAX_ANGLE`].
+    pub angle: f64,
+    /// The rectangle of the canvas kept; `None` keeps the whole picture,
+    /// or at an angle [`Tilt::largest`].
     pub crop: Option<Rect>,
     pub flip: Flip,
     pub turn: Turn,
 }
 
-/// A crop that isn't inside the picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A crop that isn't inside the picture at its angle, or an angle out of
+/// range.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutsidePicture {
     pub crop: Rect,
     pub picture: Size,
+    pub angle: f64,
+}
+
+/// How far outside the picture a crop's corner may come out, in pixels:
+/// the mapping's rounding.
+const SLACK: f64 = 1e-6;
+
+/// A stored picture turned clockwise about its center, onto the smallest
+/// whole-pixel canvas that holds it, the two centers together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tilt {
+    picture: Size,
+    angle: f64,
+    sin: f64,
+    cos: f64,
+}
+
+impl Tilt {
+    /// `picture` turned `angle` degrees.
+    pub fn of(picture: Size, angle: f64) -> Self {
+        let (sin, cos) = if angle == 0.0 { (0.0, 1.0) } else { angle.to_radians().sin_cos() };
+        Self { picture, angle, sin, cos }
+    }
+
+    /// The sides of the box around a `w`×`h` rectangle turned.
+    fn extent(&self, w: f64, h: f64) -> (f64, f64) {
+        let (s, c) = (self.sin.abs(), self.cos);
+        (w * c + h * s, w * s + h * c)
+    }
+
+    /// The canvas's size: the picture's own at angle 0.
+    pub fn canvas(&self) -> Size {
+        let (w, h) = self.extent(f64::from(self.picture.width), f64::from(self.picture.height));
+        let whole = |v: f64| (v - SLACK).ceil() as u32;
+        Size { width: whole(w), height: whole(h) }
+    }
+
+    fn centers(&self) -> ((f64, f64), (f64, f64)) {
+        let half = |s: Size| (f64::from(s.width) / 2.0, f64::from(s.height) / 2.0);
+        (half(self.picture), half(self.canvas()))
+    }
+
+    /// The stored point under canvas point `p`, both continuous.
+    pub fn to_stored(&self, p: (f64, f64)) -> (f64, f64) {
+        if self.angle == 0.0 {
+            return p;
+        }
+        let (stored, canvas) = self.centers();
+        let (x, y) = (p.0 - canvas.0, p.1 - canvas.1);
+        (stored.0 + x * self.cos + y * self.sin, stored.1 - x * self.sin + y * self.cos)
+    }
+
+    /// The canvas point over stored point `p`: the inverse of
+    /// [`Self::to_stored`].
+    pub fn to_canvas(&self, p: (f64, f64)) -> (f64, f64) {
+        if self.angle == 0.0 {
+            return p;
+        }
+        let (stored, canvas) = self.centers();
+        let (x, y) = (p.0 - stored.0, p.1 - stored.1);
+        (canvas.0 + x * self.cos - y * self.sin, canvas.1 + x * self.sin + y * self.cos)
+    }
+
+    /// Whether all four corners of the canvas rectangle from `(x0, y0)` to
+    /// `(x1, y1)` are on the picture.
+    pub fn holds(&self, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> bool {
+        let (w, h) = (f64::from(self.picture.width), f64::from(self.picture.height));
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].into_iter().all(|corner| {
+            let (x, y) = self.to_stored(corner);
+            (-SLACK..=w + SLACK).contains(&x) && (-SLACK..=h + SLACK).contains(&y)
+        })
+    }
+
+    /// Whether `crop` has pixels, all of them on the picture.
+    pub fn holds_crop(&self, crop: Rect) -> bool {
+        let (x, y) = (f64::from(crop.x), f64::from(crop.y));
+        crop.width > 0
+            && crop.height > 0
+            && self.holds((x, y), (x + f64::from(crop.width), y + f64::from(crop.height)))
+    }
+
+    /// The largest rectangle of the picture's own shape centered on the
+    /// canvas and on the picture: the whole picture at angle 0.
+    pub fn largest(&self) -> Rect {
+        let canvas = self.canvas();
+        let (w, h) = (f64::from(self.picture.width), f64::from(self.picture.height));
+        let (ew, eh) = self.extent(w, h);
+        let scale = (w / ew).min(h / eh);
+        // Whole pixels inward, by an even number from the canvas's so that
+        // it stays centered.
+        let side = |v: f64, canvas: u32| {
+            let side = ((v * scale + SLACK).floor() as u32).min(canvas);
+            side - (canvas - side) % 2 * u32::from(side > 0)
+        };
+        let (width, height) = (side(w, canvas.width), side(h, canvas.height));
+        Rect { x: (canvas.width - width) / 2, y: (canvas.height - height) / 2, width, height }
+    }
+
+    /// The smallest whole-pixel rectangle of the stored picture that holds
+    /// `crop`.
+    pub fn stored_bounds(&self, crop: Rect) -> Rect {
+        let (x0, y0) = (f64::from(crop.x), f64::from(crop.y));
+        let (x1, y1) = (x0 + f64::from(crop.width), y0 + f64::from(crop.height));
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|p| self.to_stored(p));
+        let span = |of: fn((f64, f64)) -> f64, side: u32| {
+            let lo = corners.iter().map(|&p| of(p)).fold(f64::INFINITY, f64::min);
+            let hi = corners.iter().map(|&p| of(p)).fold(f64::NEG_INFINITY, f64::max);
+            let side = f64::from(side);
+            let lo = (lo + SLACK).floor().clamp(0.0, side);
+            (lo as u32, ((hi - SLACK).ceil().clamp(lo, side) - lo) as u32)
+        };
+        let (x, width) = span(|p| p.0, self.picture.width);
+        let (y, height) = span(|p| p.1, self.picture.height);
+        Rect { x, y, width, height }
+    }
 }
 
 impl Turn {
@@ -82,10 +204,30 @@ impl Turn {
 }
 
 impl Reframe {
-    pub const NONE: Self = Self { crop: None, flip: Flip::None, turn: Turn::None };
+    pub const NONE: Self = Self { angle: 0.0, crop: None, flip: Flip::None, turn: Turn::None };
 
     pub fn is_none(&self) -> bool {
         *self == Self::NONE
+    }
+
+    /// Its flip and turn alone.
+    pub fn oriented(self) -> Self {
+        Self { angle: 0.0, crop: None, ..self }
+    }
+
+    /// The angle as the person sees it, positive turning the shown picture
+    /// clockwise: a flip after the angle turns it the other way.
+    pub fn shown_angle(&self) -> f64 {
+        match self.flip {
+            Flip::None => self.angle,
+            // Not -0.0.
+            Flip::Horizontal => 0.0 - self.angle,
+        }
+    }
+
+    /// The stored angle that shows as `shown`.
+    pub fn stored_angle(&self, shown: f64) -> f64 {
+        Self { angle: shown, ..*self }.shown_angle()
     }
 
     /// Turned a quarter clockwise as shown; the crop is kept.
@@ -114,15 +256,28 @@ impl Reframe {
         Self { turn: mirrored.turn.then(Turn::Half), ..mirrored }
     }
 
-    /// The rectangle kept of a `picture`-sized stored picture.
+    /// A `picture`-sized stored picture turned by the angle.
+    pub fn tilt(&self, picture: Size) -> Tilt {
+        Tilt::of(picture, self.angle)
+    }
+
+    /// The rectangle kept of a `picture`-sized stored picture's canvas. An
+    /// angle that leaves no whole pixel of the picture is refused.
     pub fn window(&self, picture: Size) -> Result<Rect, OutsidePicture> {
+        let angle = self.angle;
         let whole = Rect { x: 0, y: 0, width: picture.width, height: picture.height };
-        let Some(crop) = self.crop else { return Ok(whole) };
-        let inside = crop.width > 0
-            && crop.height > 0
-            && u64::from(crop.x) + u64::from(crop.width) <= u64::from(picture.width)
-            && u64::from(crop.y) + u64::from(crop.height) <= u64::from(picture.height);
-        if inside { Ok(crop) } else { Err(OutsidePicture { crop, picture }) }
+        // False for NaN too.
+        let in_range = angle.abs() <= MAX_ANGLE;
+        let crop = match self.crop {
+            None if angle == 0.0 => return Ok(whole),
+            None if in_range => self.tilt(picture).largest(),
+            crop => crop.unwrap_or(whole),
+        };
+        if in_range && self.tilt(picture).holds_crop(crop) {
+            Ok(crop)
+        } else {
+            Err(OutsidePicture { crop, picture, angle })
+        }
     }
 
     /// The size drawn from a `picture`-sized stored picture.
@@ -154,17 +309,18 @@ impl Reframe {
             Flip::None => fx,
             Flip::Horizontal => cw - fx,
         };
-        Ok((wx + f64::from(w.x), fy + f64::from(w.y)))
+        Ok(self.tilt(picture).to_stored((wx + f64::from(w.x), fy + f64::from(w.y))))
     }
 
-    /// The output point over stored point `(x, y)`: the inverse of
+    /// The output point over point `stored`: the inverse of
     /// [`Self::to_stored`].
     pub fn to_output(
         &self,
         picture: Size,
-        (x, y): (f64, f64),
+        stored: (f64, f64),
     ) -> Result<(f64, f64), OutsidePicture> {
         let w = self.window(picture)?;
+        let (x, y) = self.tilt(picture).to_canvas(stored);
         let (cw, ch) = (f64::from(w.width), f64::from(w.height));
         let (wx, wy) = (x - f64::from(w.x), y - f64::from(w.y));
         let fx = match self.flip {
@@ -196,12 +352,15 @@ impl Reframe {
 
     /// `pixels` (a `picture`-sized stored picture of `channels` values a
     /// pixel, rows top first) as this reframe draws them, with their size.
+    /// It copies whole pixels, so the angle is 0: a straightened picture
+    /// is resampled to its window first, then [`Self::oriented`].
     pub fn apply<T: Copy>(
         &self,
         pixels: &[T],
         picture: Size,
         channels: usize,
     ) -> Result<(Vec<T>, Size), OutsidePicture> {
+        assert!(self.angle == 0.0, "an angle needs a resample");
         let w = self.window(picture)?;
         let size = self.output_size(picture)?;
         let stride = picture.width as usize * channels;
@@ -260,7 +419,7 @@ mod tests {
         };
         for turn in [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
             for flip in [Flip::None, Flip::Horizontal] {
-                let r = Reframe { crop: None, flip, turn };
+                let r = Reframe { flip, turn, ..Reframe::NONE };
                 assert_eq!(shown(r.turned_right()), turn_right(shown(r)), "{r:?} right");
                 let left = turn_right(turn_right(turn_right(shown(r))));
                 assert_eq!(shown(r.turned_left()), left, "{r:?} left");
@@ -285,7 +444,7 @@ mod tests {
         for crop in crops {
             for flip in [Flip::None, Flip::Horizontal] {
                 for turn in turns {
-                    all.push(Reframe { crop, flip, turn });
+                    all.push(Reframe { crop, flip, turn, ..Reframe::NONE });
                 }
             }
         }
@@ -352,7 +511,145 @@ mod tests {
             Rect { x: u32::MAX, y: 0, width: 2, height: 2 },
         ] {
             let reframe = Reframe { crop: Some(crop), ..Reframe::NONE };
-            assert_eq!(reframe.window(PICTURE), Err(OutsidePicture { crop, picture: PICTURE }));
+            let outside = OutsidePicture { crop, picture: PICTURE, angle: 0.0 };
+            assert_eq!(reframe.window(PICTURE), Err(outside));
+        }
+    }
+
+    const ANGLES: [f64; 11] = [-45.0, -30.0, -7.3, -0.01, 0.0, 0.01, 1.0, 5.5, 22.5, 44.99, 45.0];
+    const SIZES: [(u32, u32); 6] =
+        [(400, 300), (301, 400), (500, 500), (2000, 100), (99, 1501), (8256, 5504)];
+
+    fn tilts() -> impl Iterator<Item = (Size, f64)> {
+        SIZES.into_iter().flat_map(|(width, height)| {
+            ANGLES.into_iter().map(move |angle| (Size { width, height }, angle))
+        })
+    }
+
+    /// The canvas holds the picture's corners, and no side of it has a
+    /// pixel to spare.
+    #[test]
+    fn the_canvas_is_the_box_around_the_turned_picture() {
+        for (picture, angle) in tilts() {
+            let tilt = Tilt::of(picture, angle);
+            let canvas = tilt.canvas();
+            let (w, h) = (f64::from(picture.width), f64::from(picture.height));
+            let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|p| tilt.to_canvas(p));
+            let (cw, ch) = (f64::from(canvas.width), f64::from(canvas.height));
+            for (x, y) in corners {
+                assert!((-1e-5..=cw + 1e-5).contains(&x), "{picture:?} {angle}");
+                assert!((-1e-5..=ch + 1e-5).contains(&y), "{picture:?} {angle}");
+            }
+            let right = corners.iter().map(|p| p.0).fold(0.0, f64::max);
+            let bottom = corners.iter().map(|p| p.1).fold(0.0, f64::max);
+            assert!(cw - right <= 0.5 && ch - bottom <= 0.5, "{picture:?} {angle}");
+            if angle == 0.0 {
+                assert_eq!(canvas, picture);
+            }
+        }
+    }
+
+    /// With no crop, the whole picture at angle 0; else a centered
+    /// rectangle of its shape on the picture that can't grow.
+    #[test]
+    fn the_largest_crop_is_centered_and_on_the_picture() {
+        for (picture, angle) in tilts() {
+            let tilt = Tilt::of(picture, angle);
+            let (canvas, r) = (tilt.canvas(), tilt.largest());
+            let what = format!("{picture:?} {angle}: {r:?}");
+            assert!(tilt.holds_crop(r), "{what}");
+            assert_eq!((2 * r.x + r.width, 2 * r.y + r.height), (canvas.width, canvas.height));
+            assert_eq!(Reframe { angle, ..Reframe::NONE }.window(picture), Ok(r), "{what}");
+            if angle == 0.0 {
+                assert_eq!((r.width, r.height), (picture.width, picture.height));
+            }
+            // Its shape, to the pixels given up for centering and whole sides.
+            let ratio = f64::from(picture.width) / f64::from(picture.height);
+            let off = f64::from(r.width) - f64::from(r.height) * ratio;
+            assert!(off.abs() <= 2.0 * ratio.max(1.0), "{what}");
+            // Two pixels more each way, and it leaves the picture.
+            if angle != 0.0 && r.x >= 2 && r.y >= 2 {
+                let (width, height) = (r.width + 4, r.height + 4);
+                assert!(!tilt.holds_crop(Rect { x: r.x - 2, y: r.y - 2, width, height }), "{what}");
+            }
+        }
+    }
+
+    /// Points go to the stored picture and back at every angle, flip and
+    /// turn.
+    #[test]
+    fn points_round_trip_at_an_angle() {
+        for (picture, angle) in tilts() {
+            for of in every().into_iter().filter(|r| r.crop.is_none()) {
+                let reframe = Reframe { angle, ..of };
+                let size = reframe.output_size(picture).unwrap();
+                let (w, h) = (f64::from(size.width), f64::from(size.height));
+                for p in [(0.0, 0.0), (w, h), (w / 3.0, h / 7.0)] {
+                    let stored = reframe.to_stored(picture, p).unwrap();
+                    let back = reframe.to_output(picture, stored).unwrap();
+                    let near = (back.0 - p.0).abs() < 1e-6 && (back.1 - p.1).abs() < 1e-6;
+                    assert!(near, "{reframe:?} {p:?}: {back:?}");
+                }
+            }
+        }
+    }
+
+    /// A positive shown angle turns the shown picture clockwise under
+    /// every flip and turn.
+    #[test]
+    fn the_shown_angle_is_clockwise_on_screen() {
+        let picture = Size { width: 400, height: 300 };
+        for of in every().into_iter().filter(|r| r.crop.is_none()) {
+            let flat = of;
+            let tilted = Reframe { angle: of.stored_angle(10.0), ..of };
+            assert_eq!(tilted.shown_angle(), 10.0);
+            // The way a stored step points on screen, by each.
+            let way = |r: Reframe| {
+                let at = |p| r.to_output(picture, p).unwrap();
+                let (a, b) = (at((200.0, 150.0)), at((201.0, 150.0)));
+                (b.1 - a.1).atan2(b.0 - a.0).to_degrees()
+            };
+            let by = (way(tilted) - way(flat)).rem_euclid(360.0);
+            assert!((by - 10.0).abs() < 1e-6, "{of:?}: {by}");
+            assert_eq!(tilted.flipped_horizontally().shown_angle(), -10.0);
+            assert_eq!(tilted.turned_right().shown_angle(), 10.0);
+        }
+    }
+
+    #[test]
+    fn an_angle_out_of_range_and_a_crop_off_the_turned_picture_are_refused() {
+        let picture = Size { width: 400, height: 300 };
+        for angle in [45.01, -90.0, f64::NAN, f64::INFINITY] {
+            assert!(Reframe { angle, ..Reframe::NONE }.window(picture).is_err(), "{angle}");
+            let crop = Some(Rect { x: 150, y: 100, width: 50, height: 50 });
+            assert!(Reframe { angle, crop, ..Reframe::NONE }.window(picture).is_err(), "{angle}");
+        }
+        // The canvas's corner is empty.
+        let corner = Some(Rect { x: 0, y: 0, width: 100, height: 100 });
+        assert!(Reframe { angle: 10.0, crop: corner, ..Reframe::NONE }.window(picture).is_err());
+    }
+
+    /// The stored rectangle around a tilted crop holds it, and stays on
+    /// the picture.
+    #[test]
+    fn the_stored_bounds_hold_a_tilted_crop() {
+        for (picture, angle) in tilts() {
+            let tilt = Tilt::of(picture, angle);
+            let crop = tilt.largest();
+            let b = tilt.stored_bounds(crop);
+            assert!(b.x + b.width <= picture.width && b.y + b.height <= picture.height);
+            let (x, y) = (f64::from(crop.x), f64::from(crop.y));
+            let (r, d) = (x + f64::from(crop.width), y + f64::from(crop.height));
+            for corner in [(x, y), (r, y), (r, d), (x, d)] {
+                let (sx, sy) = tilt.to_stored(corner);
+                let within = |v: f64, at: u32, len: u32| {
+                    v >= f64::from(at) - 1e-5 && v <= f64::from(at + len) + 1e-5
+                };
+                assert!(within(sx, b.x, b.width) && within(sy, b.y, b.height), "{angle}");
+            }
+            if angle == 0.0 {
+                assert_eq!(b, crop);
+            }
         }
     }
 

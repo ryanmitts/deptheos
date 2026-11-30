@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use crate::engine::present::{CpuImage, PixelRect, PresentedImage};
 
 /// The turn and flip of a `picture`-sized stored picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orient {
     reframe: Reframe,
     picture: Size,
@@ -21,7 +21,7 @@ pub struct Orient {
 impl Orient {
     /// `reframe`'s turn and flip; its crop is left to the app.
     pub fn of(reframe: Reframe, picture: Size) -> Self {
-        Self { reframe: Reframe { crop: None, ..reframe }, picture }
+        Self { reframe: reframe.oriented(), picture }
     }
 
     /// Turned and flipped nowhere.
@@ -71,7 +71,7 @@ impl Orient {
 
     /// The size of a `size`-sized part of the stored picture once turned.
     pub fn turned(&self, size: Size) -> Size {
-        Reframe { crop: None, ..self.reframe }.output_size(size).unwrap_or(size)
+        self.reframe.output_size(size).unwrap_or(size)
     }
 
     /// `pixels`, four bytes a pixel of a `size`-sized part of the stored
@@ -162,7 +162,9 @@ mod tests {
         let crop = Some(Rect { x: 10, y: 20, width: 100, height: 50 });
         turns
             .iter()
-            .flat_map(|&turn| flips.iter().map(move |&flip| Reframe { crop, flip, turn }))
+            .flat_map(|&turn| {
+                flips.iter().map(move |&flip| Reframe { crop, flip, turn, ..Reframe::NONE })
+            })
             .collect()
     }
 

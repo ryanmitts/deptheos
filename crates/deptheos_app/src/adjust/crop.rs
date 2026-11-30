@@ -500,7 +500,12 @@ mod tests {
         [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters]
             .into_iter()
             .flat_map(|turn| {
-                [Flip::None, Flip::Horizontal].map(|flip| Reframe { crop, flip, turn })
+                [Flip::None, Flip::Horizontal].map(|flip| Reframe {
+                    crop,
+                    flip,
+                    turn,
+                    ..Reframe::NONE
+                })
             })
             .collect()
     }

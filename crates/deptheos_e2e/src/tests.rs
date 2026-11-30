@@ -463,7 +463,7 @@ fn a_reframed_export_is_the_crops_size_turned() {
     use deptheos_adjust::{Flip, Turn};
     let frames = (1000, 800);
     let crop = Some(Rect { x: 100, y: 50, width: 600, height: 400 });
-    let reframe = |crop, turn| Reframe { crop, flip: Flip::None, turn };
+    let reframe = |crop, turn| Reframe { angle: 0.0, crop, flip: Flip::None, turn };
     let cases = [
         (reframe(None, Turn::None), (950, 760), true),
         (reframe(None, Turn::None), (760, 950), false),
@@ -499,7 +499,7 @@ fn a_flip_and_turn_are_undone() {
     let size = Size { width: 5, height: 3 };
     for flip in [Flip::None, Flip::Horizontal] {
         for turn in [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
-            let reframe = Reframe { crop: None, flip, turn };
+            let reframe = Reframe { flip, turn, ..Reframe::NONE };
             let (px, out) = reframe.apply(&stored.px, size, 1).unwrap();
             let export = Small { w: out.width as usize, h: out.height as usize, px };
             let back = upright(&export, &reframe);

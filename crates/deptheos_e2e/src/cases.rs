@@ -302,7 +302,7 @@ impl CaseReframe {
             Some(CaseFlip::Horizontal) => (Flip::Horizontal, turn),
             Some(CaseFlip::Vertical) => (Flip::Horizontal, Turn::Half.then(turn)),
         };
-        Reframe { crop, flip, turn }
+        Reframe { angle: 0.0, crop, flip, turn }
     }
 
     /// The reframe on frames of `to` pixels, its crop given on frames of
@@ -754,6 +754,7 @@ mod tests {
         assert_eq!(
             expect.reframe,
             Reframe {
+                angle: 0.0,
                 crop: Some(Rect { x: 10, y: 20, width: 300, height: 200 }),
                 flip: Flip::Horizontal,
                 turn: Turn::ThreeQuarters,

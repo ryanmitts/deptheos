@@ -140,7 +140,7 @@ fn marks_flat(marks: FlatPicture) -> (Flat, FlatPicture) {
 /// the reframe it opened on; back by C, Done or Return (the crop kept), Esc
 /// (the reframe it opened on put back), or Adjust leaving. `Crop` → `Crop`
 /// when its aspect changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AdjustTool {
     /// Clicks and drags pan.
     Sliders,

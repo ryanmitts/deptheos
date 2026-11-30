@@ -846,7 +846,8 @@ fn a_turned_flipped_cropped_render_is_painted_where_the_pointer_is(cx: &mut Test
         width: stack.width / 2,
         height: stack.height / 2,
     };
-    let reframe = Reframe { crop: Some(crop), flip: Flip::Horizontal, turn: Turn::Quarter };
+    let reframe =
+        Reframe { angle: 0.0, crop: Some(crop), flip: Flip::Horizontal, turn: Turn::Quarter };
 
     // Reframed in Adjust, then left.
     cx.simulate_keystrokes(window, "a");

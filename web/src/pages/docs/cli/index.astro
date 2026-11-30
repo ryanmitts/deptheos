@@ -186,7 +186,8 @@ import Param from "../../../components/Param.astro";
             <tr><th scope="row"><code>--sharpening</code></th><td><Param path="adjust.sharpening.min" /> to <Param path="adjust.sharpening.max" /></td><td>Sharpening's Amount.</td></tr>
             <tr><th scope="row"><code>--sharpen-radius</code>, <code>--sharpen-detail</code>, <code>--sharpen-masking</code></th><td><Param path="adjust.sharpen_radius.min" /> to <Param path="adjust.sharpen_radius.max" /> px; <Param path="adjust.sharpen_detail.min" /> to <Param path="adjust.sharpen_detail.max" /></td><td>Its Radius (from <Param path="adjust.sharpen_radius.default" />), Detail (from <Param path="adjust.sharpen_detail.default" />) and Masking (from <Param path="adjust.sharpen_masking.default" />).</td></tr>
             <tr><th scope="row"><code>--vignette</code>, <code>--vignette-midpoint</code></th><td><Param path="adjust.vignette.min" /> to <Param path="adjust.vignette.max" />; <Param path="adjust.vignette_midpoint.min" /> to <Param path="adjust.vignette_midpoint.max" /></td><td>The vignette, centered on <code>--reframe</code>, and where it starts (from <Param path="adjust.vignette_midpoint.default" />).</td></tr>
-            <tr><th scope="row"><code>--reframe</code></th><td><code>X,Y,W,H</code></td><td>Adjust's Crop: the rectangle kept, in the stored picture's pixels. Not stacking's <code>--no-crop</code>.</td></tr>
+            <tr><th scope="row"><code>--reframe</code></th><td><code>X,Y,W,H</code></td><td>Adjust's Crop: the rectangle kept, in the stored picture's pixels. With <code>--straighten</code> it is measured on the box around the turned picture, and all four corners must be on the picture. Not stacking's <code>--no-crop</code>.</td></tr>
+            <tr><th scope="row"><code>--straighten</code></th><td>-45 to 45</td><td>Straightens the picture by this many degrees; positive turns what you see clockwise. Without <code>--reframe</code> it keeps the largest rectangle of the picture's shape.</td></tr>
             <tr><th scope="row"><code>--turn</code>, <code>--flip</code></th><td><code>90</code>, <code>180</code>, <code>270</code>; <code>horizontal</code>, <code>vertical</code></td><td>Turn clockwise, after any flip; mirror.</td></tr>
             <tr><th scope="row"><code>--space</code></th><td><code>srgb</code>, <code>own</code>, <code>display-p3</code>, <code>adobe-rgb</code>, <code>prophoto</code></td><td>The color space written: <code>own</code> (the frames') for standard images, <code>srgb</code> for camera RAW at first. The wide spaces are for camera RAW; <code>prophoto</code> writes 16 bits only.</td></tr>
             <tr><th scope="row"><code>--process</code></th><td>a number</td><td>The process version the values are read in, the latest at first.</td></tr>
@@ -198,7 +199,8 @@ import Param from "../../../components/Param.astro";
         <code>--jpeg-quality</code> and <code>--tiff-compression</code>. A <code>.dng</code>, from a camera RAW
         render only, keeps every pixel and takes only the white balance, <code>--reframe</code>,
         <code>--turn</code> and <code>--flip</code>, as settings a RAW editor reads; it refuses the other
-        sliders and <code>--space</code>.
+        sliders and <code>--space</code>. A DNG isn't straightened: with <code>--straighten</code>, its crop
+        is the box around the tilted one.
       </p>
     </div>
   </section>

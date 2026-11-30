@@ -112,6 +112,7 @@ mod tests {
                 ..Adjustments::NEUTRAL
             },
             reframe: Reframe {
+                angle: 0.0,
                 crop: Some(Rect { x: 10, y: 20, width: 300, height: 200 }),
                 turn: Turn::Quarter,
                 flip: Flip::Horizontal,
@@ -178,7 +179,7 @@ mod tests {
         let copied = set().adjustments;
         let onto = RenderAdjustments {
             adjustments: Adjustments { exposure: -1.0, ..Adjustments::NEUTRAL },
-            reframe: Reframe { crop: None, turn: Turn::Half, flip: Flip::None },
+            reframe: Reframe { turn: Turn::Half, ..Reframe::NONE },
         };
         let pasted = pasted(&copied, &onto, StackKind::CameraRaw);
         assert_eq!(pasted.reframe, onto.reframe);

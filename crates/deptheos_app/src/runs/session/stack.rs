@@ -497,7 +497,8 @@ pub(crate) fn export(
     let sixteen = match &stack.color {
         StackColor::Linear { metadata, .. } if io::is_dng(path) => {
             // Every pixel is kept: the reframe is the file's user crop and
-            // orientation, which a raw editor can undo.
+            // orientation, which a raw editor can undo. It can't hold an
+            // angle, so the user crop is the box around the tilted one.
             let reframe = look.reframe();
             let picture = deptheos_render::reframe::Size { width, height };
             let crop = reframe.window(picture).map_err(|e| {
@@ -506,7 +507,9 @@ pub(crate) fn export(
                     e.crop
                 ))
             })?;
-            let user_crop = reframe.crop.map(|_| deptheos_dng::DngRect {
+            let crop = reframe.tilt(picture).stored_bounds(crop);
+            let cropped = reframe.crop.is_some() || reframe.angle != 0.0;
+            let user_crop = cropped.then_some(deptheos_dng::DngRect {
                 x: crop.x,
                 y: crop.y,
                 width: crop.width,
@@ -538,18 +541,110 @@ pub(crate) fn export(
     if look.resolve().output() == deptheos_render::OutputSpace::ProPhoto && (jpeg || !sixteen) {
         return Err(Error::InvalidState("ProPhoto exports at 16 bits".into()));
     }
-    let drawn = export_pixels(engine, look, pixels, (width, height))?;
     let reframe = look.reframe();
+    let outside = |e: deptheos_render::reframe::OutsidePicture| {
+        Error::InvalidState(format!("{:?} is outside the {width} × {height} picture", e.crop))
+    };
+    let picture = deptheos_render::reframe::Size { width, height };
     if reframe.is_none() {
+        let drawn = export_pixels(engine, look, pixels, (width, height))?;
         io::save_rgb16(path, &drawn, width, height, sixteen, encoding, tags)?;
     } else {
-        let picture = deptheos_render::reframe::Size { width, height };
-        let (framed, size) = reframe.apply(&drawn, picture, 3).map_err(|e| {
-            Error::InvalidState(format!("{:?} is outside the {width} × {height} picture", e.crop))
-        })?;
+        let (framed, size) = if reframe.angle == 0.0 {
+            let drawn = export_pixels(engine, look, pixels, (width, height))?;
+            reframe.apply(&drawn, picture, 3).map_err(outside)?
+        } else {
+            let window = reframe.window(picture).map_err(outside)?;
+            let drawn = straightened_pixels(engine, look, pixels, picture, window)?;
+            let size =
+                deptheos_render::reframe::Size { width: window.width, height: window.height };
+            let turned = reframe.oriented();
+            if turned.is_none() {
+                (drawn, size)
+            } else {
+                turned.apply(&drawn, size, 3).map_err(outside)?
+            }
+        };
         io::save_rgb16(path, &framed, size.width, size.height, sixteen, encoding, tags)?;
     }
     Ok(())
+}
+
+/// `window` of the canvas `look`'s angle turns `pixels` on: what
+/// [`export_pixels`] draws, resampled once.
+fn straightened_pixels(
+    engine: &Engine,
+    look: Look<'_>,
+    pixels: &[u16],
+    picture: deptheos_render::reframe::Size,
+    window: deptheos_render::reframe::Rect,
+) -> Result<Vec<u16>> {
+    let (width, height) = (picture.width, picture.height);
+    let (input, constants) = match look.resolve() {
+        Draw::Rendered(constants) => {
+            (upload_for(engine, pixels, width, height, &constants)?, Some(constants))
+        }
+        Draw::Stored { .. } => {
+            let drawn = export_pixels(engine, look, pixels, (width, height))?;
+            (upload_once(engine, &drawn, width, height)?, None)
+        }
+    };
+    let row = window.width as usize * 3;
+    let mut out = vec![0u16; row * window.height as usize];
+    let mut failed = None;
+    let tilt = look.reframe().tilt(picture);
+    engine.color().render_straightened(
+        engine.gpu(),
+        &input,
+        constants.as_deref(),
+        &tilt,
+        window,
+        |place, texture| {
+            if failed.is_some() {
+                return;
+            }
+            let rect = Rect { x: 0, y: 0, width: place.width, height: place.height };
+            match download_rgb(engine.gpu(), texture, rect) {
+                Ok(tile) => {
+                    for (y, from) in tile.chunks_exact(place.width as usize * 3).enumerate() {
+                        let at = (place.y as usize + y) * row + place.x as usize * 3;
+                        out[at..at + from.len()].copy_from_slice(from);
+                    }
+                }
+                Err(e) => failed = Some(e),
+            }
+        },
+    );
+    failed.map_or(Ok(out), Err)
+}
+
+/// `pixels` as a texture, with no staging buffer kept.
+fn upload_once(engine: &Engine, pixels: &[u16], width: u32, height: u32) -> Result<wgpu::Texture> {
+    // A one-off: its frame-sized staging buffer is not kept.
+    let mut uploader = engine.common().uploader();
+    let input = crate::engine::preview::upload_rgb16_texture(
+        engine.gpu(),
+        &mut uploader,
+        pixels,
+        width,
+        height,
+    );
+    uploader.release_resources();
+    Ok(input?)
+}
+
+/// `pixels` as the texture `constants` draws from.
+fn upload_for(
+    engine: &Engine,
+    pixels: &[u16],
+    width: u32,
+    height: u32,
+    constants: &Constants,
+) -> Result<wgpu::Texture> {
+    match constants.linearizer() {
+        Some(linearizer) => Ok(linearizer.upload(engine.gpu(), pixels, width, height)),
+        None => upload_once(engine, pixels, width, height),
+    }
 }
 
 /// `pixels` (`width`×`height`, of `look`'s stack or a region or snapshot
@@ -585,22 +680,7 @@ fn render_pixels(
     constants: &Constants,
 ) -> Result<Vec<u16>> {
     let ctx = engine.gpu();
-    let input = match constants.linearizer() {
-        Some(linearizer) => linearizer.upload(ctx, pixels, width, height),
-        None => {
-            // A one-off: its frame-sized staging buffer is not kept.
-            let mut uploader = engine.common().uploader();
-            let input = crate::engine::preview::upload_rgb16_texture(
-                ctx,
-                &mut uploader,
-                pixels,
-                width,
-                height,
-            );
-            uploader.release_resources();
-            input?
-        }
-    };
+    let input = upload_for(engine, pixels, width, height, constants)?;
     if !constants.has_local_tone() {
         let rendered = engine.color().render(ctx, &input, constants);
         return download_rgb(ctx, &rendered, Rect { x: 0, y: 0, width, height });

@@ -1130,6 +1130,7 @@ mod tests {
         let f = fixture(cx);
         let picture = Size { width: 400, height: 300 };
         let framed = |x: u32| Reframe {
+            angle: 0.0,
             crop: Some(Rect { x, y: 50, width: 200, height: 150 }),
             flip: Flip::Horizontal,
             turn: Turn::Quarter,

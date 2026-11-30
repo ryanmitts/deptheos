@@ -69,7 +69,7 @@ pub(crate) fn upright(small: &Small, reframe: &Reframe) -> Small {
     // A mirror and a turn undo themselves; a turn alone undoes by the
     // turn that makes a whole one.
     let undo = match reframe.flip {
-        Flip::Horizontal => Reframe { crop: None, ..*reframe },
+        Flip::Horizontal => reframe.oriented(),
         Flip::None => Reframe {
             turn: match reframe.turn {
                 Turn::Quarter => Turn::ThreeQuarters,

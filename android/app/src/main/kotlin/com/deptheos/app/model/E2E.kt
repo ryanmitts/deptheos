@@ -111,7 +111,7 @@ object E2E {
                     quarter = (quarter + 2) % 4
                 }
             }
-            model.setReframe(Reframe(crop, flip, Turn.entries[quarter]))
+            model.setReframe(Reframe(0.0, crop, flip, Turn.entries[quarter]))
             model.commit()
         }
     }

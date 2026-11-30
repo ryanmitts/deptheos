@@ -506,6 +506,7 @@ fn every_adjustment_set() -> RenderAdjustments {
             vignette: Vignette { amount: -25.0, midpoint: 40.0 },
         },
         reframe: Reframe {
+            angle: 0.0,
             crop: Some(Rect { x: 4, y: 2, width: 30, height: 18 }),
             flip: Flip::Horizontal,
             turn: Turn::Quarter,

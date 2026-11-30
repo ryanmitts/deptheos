@@ -74,9 +74,15 @@ fn parse(path: &Path, bytes: &[u8], picture: Size) -> Result<RenderAdjustments, 
 
 /// Write `value` as the adjustments of the render in `dir`, setting a
 /// file not of this format aside first. Values that aren't finite numbers are
-/// written as their sliders' defaults.
+/// written as their sliders' defaults. The file holds no angle, and a crop
+/// read without its angle is another part of the picture, so a reframe
+/// with one is refused.
 pub(crate) fn write(dir: &Path, value: &RenderAdjustments) -> Result<(), StoreError> {
     let path = dir.join(ADJUSTMENTS_FILE);
+    if value.reframe.angle != 0.0 {
+        let refused = std::io::Error::new(std::io::ErrorKind::InvalidInput, "an angle isn't kept");
+        return Err(crate::fsutil::io_error(&path)(refused));
+    }
     if let Ok(Some(bytes)) = read_if_present(&path)
         && parse_versioned::<AdjustmentsFile>(&path, &bytes).ok().and_then(|f| f.value()).is_none()
     {
@@ -242,7 +248,8 @@ impl AdjustmentsFile {
                 tint: at(slider::TINT_RELATIVE, tint),
             },
         };
-        let Reframe { crop, flip, turn } = value.reframe;
+        // `write` refuses an angle.
+        let Reframe { angle: _, crop, flip, turn } = value.reframe;
         Self {
             schema: ADJUSTMENTS_SCHEMA,
             process: a.process.number(),
@@ -313,6 +320,7 @@ impl AdjustmentsFile {
         };
         let ReframeFile { crop, flip, turn } = self.reframe;
         let reframe = Reframe {
+            angle: 0.0,
             crop: crop.map(|CropFile { x, y, width, height }| Rect { x, y, width, height }),
             flip: match flip {
                 FlipFile::None => Flip::None,
@@ -355,6 +363,7 @@ mod tests {
                 vignette: Vignette { amount: -25.0, midpoint: 40.0 },
             },
             reframe: Reframe {
+                angle: 0.0,
                 crop: Some(Rect { x: 4, y: 2, width: 40, height: 30 }),
                 flip: Flip::Horizontal,
                 turn: Turn::Quarter,
@@ -366,6 +375,16 @@ mod tests {
     fn no_file_is_neutral_with_no_reframe() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(read(dir.path(), PICTURE), Ok(RenderAdjustments::NONE));
+    }
+
+    #[test]
+    fn an_angle_is_refused_and_the_file_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut value = every_slider_set();
+        write(dir.path(), &value).unwrap();
+        value.reframe = Reframe { angle: 5.0, ..Reframe::NONE };
+        assert!(write(dir.path(), &value).is_err());
+        assert_eq!(read(dir.path(), PICTURE), Ok(every_slider_set()));
     }
 
     #[test]

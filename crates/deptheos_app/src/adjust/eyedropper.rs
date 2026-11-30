@@ -286,6 +286,7 @@ mod tests {
     fn a_click_on_a_reframed_view_samples_the_stored_pixel_under_it() {
         let stack = standard([20000; 3], [0, 0, 0]);
         let reframe = Reframe {
+            angle: 0.0,
             crop: Some(Rect { x: 20, y: 2, width: 16, height: 12 }),
             flip: Flip::Horizontal,
             turn: Turn::Quarter,

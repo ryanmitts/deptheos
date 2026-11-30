@@ -7,6 +7,7 @@
 use deptheos_core::io;
 use deptheos_dng::{RenderParams, Temperature, WhiteXy};
 use deptheos_render::dng_render::Constants;
+use deptheos_render::reframe::Size;
 use deptheos_render::{Adjustments, Color, Draw, OutputSpace, Reframe, WhiteBalance, resolve};
 use deptheos_render::{resolve_adjusted, slider};
 
@@ -180,13 +181,22 @@ impl<'a> Look<'a> {
     }
 
     /// How this look draws the stack's pixels, a vignette centered on the
-    /// reframe's rectangle.
+    /// reframe's rectangle and turned with it.
     pub(crate) fn resolve(&self) -> Draw<'a> {
-        match (self.drawn(), self.reframe.crop) {
-            (Draw::Rendered(constants), Some(crop)) => {
-                Draw::Rendered(Box::new(constants.framed(crop)))
+        let reframe = self.reframe;
+        let picture = Size { width: self.stack.width, height: self.stack.height };
+        match self.drawn() {
+            Draw::Rendered(constants) if reframe.angle != 0.0 => {
+                Draw::Rendered(match reframe.window(picture) {
+                    Ok(window) => Box::new(constants.straightened(&reframe.tilt(picture), window)),
+                    Err(_) => constants,
+                })
             }
-            (draw, _) => draw,
+            Draw::Rendered(constants) => Draw::Rendered(match reframe.crop {
+                Some(crop) => Box::new(constants.framed(crop)),
+                None => constants,
+            }),
+            draw => draw,
         }
     }
 

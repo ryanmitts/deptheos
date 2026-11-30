@@ -26,7 +26,7 @@ fn a_reframed_export_is_the_window_of_the_whole() {
     let whole = draw(Reframe::NONE, "whole.tif");
     let crop = Rect { x: 13, y: 7, width: 41, height: 29 };
     for (flip, turn) in [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)] {
-        let reframe = Reframe { crop: Some(crop), flip, turn };
+        let reframe = Reframe { angle: 0.0, crop: Some(crop), flip, turn };
         let framed = draw(reframe, "framed.tif");
         let size = reframe.output_size(picture).unwrap();
         assert_eq!(framed.dimensions(), (size.width, size.height));
@@ -68,9 +68,68 @@ fn a_reframed_vignette_is_the_crops_own() {
     let own = draw(&alone, Reframe::NONE, "alone.tif");
     let size = Size { width: crop.width, height: crop.height };
     for (flip, turn) in [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)] {
-        let framed = draw(&stack, Reframe { crop: Some(crop), flip, turn }, "framed.tif");
-        let (expected, _) =
-            Reframe { crop: None, flip, turn }.apply(own.as_raw(), size, 3).unwrap();
+        let reframe = Reframe { angle: 0.0, crop: Some(crop), flip, turn };
+        let framed = draw(&stack, reframe, "framed.tif");
+        let (expected, _) = reframe.oriented().apply(own.as_raw(), size, 3).unwrap();
         assert!(framed.as_raw() == &expected, "{flip:?} {turn:?}");
+    }
+}
+
+/// A straightened export is the window of its canvas, flipped and turned,
+/// each pixel the picture's at the stored point under it: no corner is
+/// empty. An unadjusted 16-bit stack keeps its values between 8-bit steps.
+#[test]
+fn a_straightened_export_is_the_picture_at_its_angle() {
+    if GpuContext::new_or_skip().is_none() {
+        return;
+    }
+    let engine = deptheos_app::test_support::engine().unwrap();
+    let picture = Size { width: 211, height: 143 };
+    let at =
+        |x: f64, y: f64| [12_000.0 + 150.0 * x, 20_000.0 + 120.0 * y, 30_000.0 + 40.0 * (x + y)];
+    let pixels = (0..picture.width * picture.height)
+        .flat_map(|i| {
+            let (x, y) = (i % picture.width, i / picture.width);
+            at(f64::from(x) + 0.5, f64::from(y) + 0.5).map(|v| v.round() as u16)
+        })
+        .collect();
+    let stack = deptheos_app::CompletedStack::srgb(picture.width, picture.height, pixels, vec![]);
+    let saved = |reframe| deptheos_app::library::adjustments::RenderAdjustments {
+        adjustments: Adjustments::NEUTRAL,
+        reframe,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("straightened.tif");
+    let turns = [Turn::None, Turn::Quarter, Turn::Half, Turn::ThreeQuarters];
+    for (flip, turn) in
+        [Flip::None, Flip::Horizontal].into_iter().flat_map(|f| turns.map(|t| (f, t)))
+    {
+        for angle in [-31.0, 4.5] {
+            let whole = Reframe { angle, crop: None, flip, turn };
+            let w = whole.window(picture).unwrap();
+            let crop = Rect { x: w.x + 3, y: w.y, width: w.width - 9, height: w.height - 20 };
+            for reframe in [whole, Reframe { crop: Some(crop), ..whole }] {
+                let saved = saved(reframe);
+                engine.save(Look::saved(&stack, &saved), &path, SaveOptions::default()).unwrap();
+                let out = image::open(&path).unwrap();
+                let out = out.into_rgb16();
+                let size = reframe.output_size(picture).unwrap();
+                assert_eq!(out.dimensions(), (size.width, size.height));
+                for (x, y, px) in out.enumerate_pixels() {
+                    let p = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    let (sx, sy) = reframe.to_stored(picture, p).unwrap();
+                    // At the picture's own edge the sampler leans on its
+                    // last pixels.
+                    let inside = sx.min(sy) >= 3.0
+                        && sx <= f64::from(picture.width) - 3.0
+                        && sy <= f64::from(picture.height) - 3.0;
+                    let bound = if inside { 150.0 } else { 600.0 };
+                    for (got, want) in px.0.into_iter().zip(at(sx, sy)) {
+                        let off = (f64::from(got) - want).abs();
+                        assert!(off <= bound, "{reframe:?} ({x}, {y}): {got}, not {want}");
+                    }
+                }
+            }
+        }
     }
 }

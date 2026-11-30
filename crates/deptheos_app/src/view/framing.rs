@@ -44,10 +44,11 @@ impl Pane {
 
 /// A pane's picture: the stored picture (`picture` pixels) through the
 /// part of `reframe` the pane draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Framing {
     picture: Size,
-    /// The render's reframe, a crop outside the picture dropped.
+    /// The render's reframe, a crop outside the picture dropped with its
+    /// angle.
     reframe: Reframe,
     pane: Pane,
 }
@@ -58,7 +59,7 @@ impl Framing {
             Ok(_) => reframe,
             Err(outside) => {
                 tracing::warn!("crop {:?} outside {:?}: shown uncropped", outside.crop, picture);
-                Reframe { crop: None, ..reframe }
+                reframe.oriented()
             }
         };
         Self { picture, reframe, pane }
@@ -75,7 +76,7 @@ impl Framing {
 
     /// What is applied at the hand-off: the crop only for the result.
     pub fn drawn(&self) -> Reframe {
-        if self.pane.cropped() { self.reframe } else { Reframe { crop: None, ..self.reframe } }
+        if self.pane.cropped() { self.reframe } else { self.reframe.oriented() }
     }
 
     /// The size shown.
@@ -162,7 +163,7 @@ mod tests {
     const PICTURE: Size = Size { width: 40, height: 30 };
     const CROP: Rect = Rect { x: 10, y: 5, width: 20, height: 12 };
     const TURNED: Reframe =
-        Reframe { crop: Some(CROP), flip: Flip::Horizontal, turn: Turn::Quarter };
+        Reframe { angle: 0.0, crop: Some(CROP), flip: Flip::Horizontal, turn: Turn::Quarter };
 
     #[test]
     fn each_pane_draws_its_part_of_the_reframe() {
@@ -231,7 +232,8 @@ mod tests {
         let map = vec![0, 65535, 65535, 65535, 0, 65535, 65535, 65535];
         stack.frame_map = Some(crate::Gray16Image::from_raw(4, 2, map).unwrap());
         let picture = Size { width: 4, height: 2 };
-        let reframe = Reframe { crop: None, flip: Flip::Horizontal, turn: Turn::Quarter };
+        let reframe =
+            Reframe { angle: 0.0, crop: None, flip: Flip::Horizontal, turn: Turn::Quarter };
         let f = Framing::of(picture, reframe, Pane::Result);
         assert_eq!(f.size(), Size { width: 2, height: 4 });
         // Flipped, the left column is on the right; turned a quarter

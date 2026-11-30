@@ -66,7 +66,8 @@ import uniffi.deptheos_ffi.reframeTurned
 @Composable
 internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
     val adjust = model.adjust
-    val reframe = adjust.value?.reframe() ?: Reframe(null, Flip.NONE, Turn.NONE)
+    val whole = Reframe(0.0, null, Flip.NONE, Turn.NONE)
+    val reframe = adjust.value?.reframe() ?: whole
     val aspect = adjust.aspect
     var typing by rememberSaveable { mutableStateOf(false) }
     fun change(to: Reframe) {
@@ -125,13 +126,12 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
             }
             GuideMenu(model, enabled)
             Spacer(Modifier.weight(1f))
-            val whole = reframe.crop == null && reframe.flip == Flip.NONE && reframe.turn == Turn.NONE
             OutlinedButton(
                 onClick = {
                     adjust.aspect = CropAspect.Original
-                    change(Reframe(null, Flip.NONE, Turn.NONE))
+                    change(whole)
                 },
-                enabled = enabled && !whole,
+                enabled = enabled && reframe != whole,
             ) { Text(stringResource(R.string.adjust_reset_crop)) }
         }
     }

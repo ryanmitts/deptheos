@@ -278,7 +278,7 @@ final class AdjustModel {
         guard let session else { return }
         let request = BeforeAsked(ticket: beforeLoad.ticket(), turn: reframe.turn, flip: reframe.flip)
         let (result, id) = (open.result, open.renderID)
-        let asked = Reframe(crop: nil, flip: reframe.flip, turn: reframe.turn)
+        let asked = Reframe(angle: 0, crop: nil, flip: reframe.flip, turn: reframe.turn)
         whileOpen { $0.before = $0.before.asking(request, keeping: { _ in false }) }
         stateLog.debug("adjust: Before asked \(request.ticket.number)")
         beforeLoad.load(

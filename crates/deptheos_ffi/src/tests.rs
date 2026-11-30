@@ -1568,7 +1568,12 @@ fn a_turned_results_maps_are_turned() {
         )
     };
     let saved = deptheos_app::library::adjustments::RenderAdjustments {
-        reframe: deptheos_render::Reframe { crop: None, flip: Flip::None, turn: Turn::Quarter },
+        reframe: deptheos_render::Reframe {
+            angle: 0.0,
+            crop: None,
+            flip: Flip::None,
+            turn: Turn::Quarter,
+        },
         ..deptheos_app::library::adjustments::RenderAdjustments::NONE
     };
     let result = StackResult::new(

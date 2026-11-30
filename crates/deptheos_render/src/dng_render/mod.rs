@@ -24,6 +24,7 @@ mod reduce;
 mod reference;
 mod stages;
 mod standard;
+mod straighten;
 
 mod place {
     #![allow(dead_code)] // encase derive emits layout-check fns flagged as unused
@@ -71,6 +72,11 @@ mod params {
         /// The reframe's rectangle the vignette is centered on: left,
         /// top, width and height; a width of 0 is the whole frame.
         pub(super) vignette_window: Vec4,
+        /// Where a pixel is on the canvas a straightened picture is turned
+        /// on, the window's coordinates: its x and y, each a row of
+        /// (x, y, 1). `vignette_x.w` is 1 at an angle, else 0.
+        pub(super) vignette_x: Vec4,
+        pub(super) vignette_y: Vec4,
     }
 }
 
@@ -83,6 +89,7 @@ pub struct DngRenderPipeline {
     standard: Shader,
     reduce: reduce::Reduce,
     clip: clip::Clip,
+    straighten: straighten::Straighten,
 }
 
 /// One kind's compiled shader.
@@ -136,6 +143,7 @@ impl DngRenderPipeline {
             standard: Shader::new(ctx, include_str!("standard.wgsl"), "standard_render", 5),
             reduce: reduce::Reduce::new(ctx),
             clip: clip::Clip::new(ctx),
+            straighten: straighten::Straighten::new(ctx),
         }
     }
 
@@ -283,23 +291,54 @@ impl Constants {
         self
     }
 
+    /// [`Self::framed`] on `window` of the canvas `tilt` turns the picture
+    /// on, so the vignette turns with the crop.
+    pub fn straightened(self, tilt: &crate::reframe::Tilt, window: crate::reframe::Rect) -> Self {
+        let mut constants = self.framed(window);
+        let origin = tilt.to_canvas((0.0, 0.0));
+        let (across, down) = (tilt.to_canvas((1.0, 0.0)), tilt.to_canvas((0.0, 1.0)));
+        let row = |of: fn((f64, f64)) -> f64, w: f32| {
+            let o = of(origin);
+            Vec4::new((of(across) - o) as f32, (of(down) - o) as f32, o as f32, w)
+        };
+        let [_, x, y] = constants.vignette_place();
+        (*x, *y) = (row(|p| p.0, 1.0), row(|p| p.1, 0.0));
+        constants
+    }
+
+    /// The vignette's window, and its canvas's x and y.
+    fn vignette_place(&mut self) -> [&mut Vec4; 3] {
+        match &mut self.kind {
+            Kind::Linear { uniform: u, .. } => {
+                [&mut u.vignette_window, &mut u.vignette_x, &mut u.vignette_y]
+            }
+            Kind::Standard(standard) => {
+                let u = &mut standard.uniform;
+                [&mut u.vignette_window, &mut u.vignette_x, &mut u.vignette_y]
+            }
+        }
+    }
+
     /// These constants with the vignette on the whole frame.
     fn without_window(mut self) -> Self {
-        match &mut self.kind {
-            Kind::Linear { uniform, .. } => uniform.vignette_window = Vec4::ZERO,
-            Kind::Standard(standard) => standard.uniform.vignette_window = Vec4::ZERO,
+        for place in self.vignette_place() {
+            *place = Vec4::ZERO;
         }
         self
     }
 
     /// These constants drawn on a copy `sx` × `sy` the stored picture's
-    /// size: the vignette's rectangle scaled to its pixels, so it stays
-    /// where the stored picture has it.
+    /// size: the vignette's rectangle scaled to its pixels, or at an angle
+    /// its pixels placed on the full-size canvas, so it stays where the
+    /// stored picture has it.
     pub fn scaled(mut self, sx: f32, sy: f32) -> Self {
-        let scale = Vec4::new(sx, sy, sx, sy);
-        match &mut self.kind {
-            Kind::Linear { uniform, .. } => uniform.vignette_window *= scale,
-            Kind::Standard(standard) => standard.uniform.vignette_window *= scale,
+        let [window, x, y] = self.vignette_place();
+        if x.w > 0.0 {
+            let per_pixel = Vec4::new(1.0 / sx, 1.0 / sy, 1.0, 1.0);
+            *x *= per_pixel;
+            *y *= per_pixel;
+        } else {
+            *window *= Vec4::new(sx, sy, sx, sy);
         }
         self
     }
@@ -550,6 +589,8 @@ fn pack_params(rp: &RenderParams, ramp: f64, to_output: (Mat3, f32)) -> params::
         local_detail: Vec4::ZERO,
         vignette: Vec4::ZERO,
         vignette_window: Vec4::ZERO,
+        vignette_x: Vec4::ZERO,
+        vignette_y: Vec4::ZERO,
     }
 }
 

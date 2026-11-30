@@ -9,4 +9,5 @@ mod local_tone;
 mod reduced;
 mod regions;
 mod standard;
+mod straighten;
 mod vignette;

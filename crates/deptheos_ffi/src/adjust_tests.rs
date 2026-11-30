@@ -205,7 +205,7 @@ fn a_render_adjusted_through_the_bindings() {
 
     // A crop, committed.
     let crop = Rect { x: 8, y: 4, width: 64, height: 40 };
-    session.set_reframe(Reframe { crop: Some(crop), flip: Flip::None, turn: Turn::Quarter });
+    session.set_reframe(Reframe { crop: Some(crop), turn: Turn::Quarter, ..Reframe::NONE });
     session.commit();
     let at = heard.wait_for(at, "settled");
 
@@ -358,6 +358,7 @@ fn adjust_views_and_panes_through_the_bindings() {
     assert!(view.on(ViewEvent::Adjust { on: false }).adjust.is_none());
 
     let reframe = Reframe {
+        angle: 0.0,
         crop: Some(Rect { x: 10, y: 5, width: 20, height: 12 }),
         flip: Flip::Horizontal,
         turn: Turn::Quarter,
@@ -432,7 +433,7 @@ fn a_display_made_again_after_the_background_keeps_the_adjustments() {
     }
     let plain = result.picture_of(&crate::PictureOf::Display).unwrap().unwrap();
     session.set_slider(Slider::Exposure, 1.0);
-    session.set_reframe(Reframe { crop: None, flip: Flip::None, turn: Turn::Quarter });
+    session.set_reframe(Reframe { turn: Turn::Quarter, ..Reframe::NONE });
     session.commit();
     session.leave();
     heard.wait_for(0, "closed");

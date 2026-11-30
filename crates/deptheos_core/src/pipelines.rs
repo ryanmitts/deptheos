@@ -15,12 +15,16 @@ use crate::warp::TextureWarper;
 /// The sRGB curves (`deptheos::color`), shared with the color render.
 pub const COLOR_MODULE: (&str, &str) = (include_str!("shaders/color.wgsl"), "deptheos::color");
 
+/// The stackers' samplers (`deptheos::warp`), shared with the color
+/// render, which straightens a drawn picture with them.
+pub const WARP_MODULE: (&str, &str) = (include_str!("shaders/warp_common.wgsl"), "deptheos::warp");
+
 /// Shared composable shader modules registered for `#import` resolution.
 /// A module comes after the modules it imports.
 pub(crate) const SHARED_SHADER_MODULES: &[(&str, &str)] = &[
     COLOR_MODULE,
     (include_str!("shaders/metric.wgsl"), "deptheos::metric"),
-    (include_str!("shaders/warp_common.wgsl"), "deptheos::warp"),
+    WARP_MODULE,
     (include_str!("shaders/resample.wgsl"), "deptheos::resample"),
     (include_str!("shaders/focus.wgsl"), "deptheos::focus"),
     (include_str!("shaders/laplacian.wgsl"), "deptheos::laplacian"),

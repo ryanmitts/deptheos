@@ -325,7 +325,7 @@ fn a_turned_render_is_painted_turned() {
     let renders = Renders::new();
     let a = stack(1300, 700, 4);
     renders.dir(1);
-    let reframe = Reframe { crop: None, flip: Flip::Horizontal, turn: Turn::Quarter };
+    let reframe = Reframe { angle: 0.0, crop: None, flip: Flip::Horizontal, turn: Turn::Quarter };
     let saved = RenderAdjustments { reframe, ..RenderAdjustments::NONE };
     renders.history.adjustment_writes(&key(1)).send(saved).save().unwrap();
     let orient = Orient::of(reframe, Size { width: 1300, height: 700 });

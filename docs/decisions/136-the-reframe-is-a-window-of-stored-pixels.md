@@ -17,10 +17,13 @@ Adjust's Crop cuts a render to a rectangle and rotates or mirrors it. Every othe
 - **Applied last as an output window.** `Look` carries the reframe (ADR-135), and exports render the whole picture before copying out the flipped, turned window. A reframed 16-bit export equals that exact window of the uncropped render.
 - **Vignette centers on the crop rectangle** (ADR-137): the render constants carry the rectangle (scaled for reduced preview draws, ADR-138), so the whole picture draws under the cropped vignette and any cropped window matches drawing the crop alone.
 - **Pure coordinate mapping and strict bounds:** `deptheos_adjust` provides continuous `to_stored` and `to_output` transforms that agree pixel-for-pixel with windowing so pointers map cleanly back to stored coordinates. A rectangle extending outside the image is refused rather than silently clipped.
-- **CLI and DNG export:** On `deptheos redraw` (ADR-103), the flags are `--reframe X,Y,W,H`, `--turn 90|180|270` and `--flip horizontal|vertical`, keeping them distinct from stacking's `--no-crop`; in the UI the tool is named Crop (ADR-161). DNG exports preserve every pixel and write the reframe as `DefaultUserCrop` and `Orientation` tags that raw editors can display and undo (ADR-133).
+- **CLI and DNG export:** On `deptheos redraw` (ADR-103), the flags are `--reframe X,Y,W,H`, `--straighten DEGREES`, `--turn 90|180|270` and `--flip horizontal|vertical`, keeping them distinct from stacking's `--no-crop`; in the UI the tool is named Crop (ADR-161). DNG exports preserve every pixel and write the reframe as `DefaultUserCrop` and `Orientation` tags that raw editors can display and undo (ADR-133).
 - **Shared crop interaction:** All apps share pure crop-frame logic in `deptheos_app` so dragging corners, edges or the interior behaves identically everywhere—keeping crops inside the image above a 16-pixel minimum, enforcing aspect ratios (Original, Free, 1:1, 4:5, 5:7, 4:3, 3:2, 16:10, 16:9 or a typed one), committing once on release or tool change, and excluding reframes from Paste Adjustments. A typed ratio is "W:H" in whole numbers or decimals, kept to thousandths; other text, sides that aren't above zero or are over 100,000, and shapes longer than 20:1 are refused.
 - **Guides are the engine's lines:** `Guide` (thirds, grid, golden section, diagonal) returns the line segments for a crop area, and the apps only draw them. The guide last chosen is remembered (ADR-150).
-- **Future straightening:** Arbitrary rotation angles require resampling and will be added as a separate field applied before the integer crop rectangle, leaving flip and quarter-turn unchanged.
+- **Straightening:** A reframe has an angle, -45° to 45°, applied first. The stored picture turns about its center on a canvas, the whole-pixel box around it, and the crop rectangle is measured on that canvas; at angle 0 the canvas is the picture and nothing is resampled. All four corners of a crop must be on the turned picture, so an export has no empty pixels. `crop: None` at an angle keeps the largest centered rectangle of the picture's shape. An angle is given as seen, positive clockwise, and a flip changes the stored angle's sign.
+- **One resample, a tile at a time:** A straightened export draws the part of the picture under each 1024-pixel tile, with its adjustments, and resamples it once with Lanczos-3 (`render_straightened`), so the GPU holds one drawn part, at most 1,458 pixels a side, and one tile instead of a second full-size picture. An unadjusted standard stack's 16-bit values are resampled as they are, in its own profile. The sampler is the stackers' `deptheos::warp` module, which `deptheos_render` imports as it does their `QUANTIZE_MODULE` (`WARP_MODULE`), with no new crate dependency. The vignette's uniform holds the canvas mapping, so it turns with the crop.
+- **A DNG is not straightened:** It can't hold an angle, so `DefaultUserCrop` is the smallest whole-pixel stored rectangle that holds the tilted crop.
+- **Where an angle is taken:** `deptheos redraw --straighten` only. The Library's adjustments file has no angle, and writing a reframe with one is refused (`library::adjustments::write`), since its crop without the angle is another part of the picture.
 
 ### Shared slider definitions
 
@@ -54,6 +57,9 @@ Adjust's Crop cuts a render to a rectangle and rotates or mirrors it. Every othe
 - `crates/deptheos_app/src/engine/look.rs`
 - `crates/deptheos_app/src/runs/session/stack.rs`
 - `crates/deptheos_app/tests/integration/reframe.rs`
+- `crates/deptheos_render/src/dng_render/straighten.rs`
+- `crates/deptheos_render/src/dng_render/straighten.wgsl`
+- `crates/deptheos_render/tests/integration/straighten.rs`
 - `crates/deptheos_cli/src/redraw.rs`
 - `crates/deptheos_dng/src/lib.rs`
 - `crates/deptheos_dng/native/dng_io.cpp`

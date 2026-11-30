@@ -430,7 +430,7 @@ class AdjustModel(private val app: AppModel) {
             set = { state -> whileOpen { it.copy(before = state) } },
             release = { it.picture.release() },
         ) {
-            val whole = Reframe(null, asked.flip, asked.turn)
+            val whole = Reframe(0.0, null, asked.flip, asked.turn)
             val pictured = Request().ask { session.before(it, result, id, whole, app.displaySide) }
             PanePicture.of(pictured)?.let { BeforeMade(asked.ticket, it, asked.turn, asked.flip) }
         }

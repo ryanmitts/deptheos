@@ -14,7 +14,8 @@ struct AdjustCropDeck: View {
     private var adjust: AdjustModel { model.adjust }
 
     var body: some View {
-        let reframe = adjust.value?.reframe() ?? Reframe(crop: nil, flip: .none, turn: .none)
+        let whole = Reframe(angle: 0, crop: nil, flip: .none, turn: .none)
+        let reframe = adjust.value?.reframe() ?? whole
         VStack(spacing: 10) {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
@@ -66,9 +67,9 @@ struct AdjustCropDeck: View {
                 Spacer(minLength: 0)
                 Button(LocalizedStringResource("Reset Crop", comment: "Adjust's Crop tool: the whole photo, unturned and unflipped.")) {
                     aspect = .original
-                    change(reframe, to: Reframe(crop: nil, flip: .none, turn: .none))
+                    change(reframe, to: whole)
                 }
-                .disabled(reframe.crop == nil && reframe.flip == .none && reframe.turn == .none)
+                .disabled(reframe == whole)
                 .accessibilityIdentifier("adjust-reset-crop")
             }
             .buttonStyle(.bordered)

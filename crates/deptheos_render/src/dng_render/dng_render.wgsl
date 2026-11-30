@@ -92,6 +92,11 @@ struct DngColorParams {
     // (adjust.wgsl).
     vignette: vec4f,
     vignette_window: vec4f,
+    // Where a pixel is on a straightened picture's canvas, the rectangle's
+    // coordinates: its x and y, each a row of (x, y, 1); vignette_x.w is 1
+    // at an angle.
+    vignette_x: vec4f,
+    vignette_y: vec4f,
 }
 
 // Clamped at white unless `open`, when the exposure stage takes what
@@ -379,7 +384,8 @@ fn dng_render(@builtin(global_invocation_id) gid: vec3u) {
     }
     if ((params.flags.w & 16u) != 0u) {
         let window = adjust::vignette_window(params.vignette_window, place.frame);
-        let pixel = vec2f(gid.xy + place.frame.xy);
+        let at_pixel = vec2f(gid.xy + place.frame.xy);
+        let pixel = adjust::vignette_pixel(params.vignette_x, params.vignette_y, at_pixel);
         prophoto = adjust::vignette(prophoto, params.vignette, window, pixel);
     }
     let srgb = encode_output(prophoto_to_output(prophoto));

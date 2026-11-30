@@ -71,7 +71,7 @@ impl Region {
     }
 
     /// The tiles of `side` covering this region, row by row.
-    fn tiles(self, side: u32) -> impl Iterator<Item = Region> {
+    pub(super) fn tiles(self, side: u32) -> impl Iterator<Item = Region> {
         let [x1, y1] = self.end();
         (self.y..y1).step_by(side as usize).flat_map(move |y| {
             (self.x..x1).step_by(side as usize).map(move |x| Region {

@@ -483,7 +483,8 @@ fn a_linear_display_renders_on_request() {
     // A reframed DNG keeps every pixel, its crop and turn as tags.
     use deptheos_app::reframe::{Flip, Rect, Reframe, Turn};
     let crop = Rect { x: 6, y: 4, width: 50, height: 30 };
-    let reframe = Reframe { crop: Some(crop), flip: Flip::Horizontal, turn: Turn::Quarter };
+    let reframe =
+        Reframe { angle: 0.0, crop: Some(crop), flip: Flip::Horizontal, turn: Turn::Quarter };
     let path = dir.path().join("framed.dng");
     let look = Look::redrawn(&output.stack, &Adjustments::NEUTRAL, reframe, p3);
     engine.save(look, &path, SaveOptions::default()).unwrap();
@@ -496,6 +497,27 @@ fn a_linear_display_renders_on_request() {
     assert_eq!(frame.orientation, u32::from(reframe.orientation()));
     let (wf, hf) = (f64::from(w), f64::from(h));
     let fractions = [4.0 / hf, 6.0 / wf, 34.0 / hf, 56.0 / wf];
+    assert_eq!(frame.user_crop, fractions, "top, left, bottom, right");
+    let read = deptheos_dng::DngImage::read_metadata(&path).unwrap();
+    assert_eq!((read.width(), read.height()), (h, w), "every pixel, turned");
+
+    // It can't hold an angle: its crop is the box around the tilted one,
+    // with every pixel and the turn as ever.
+    let picture = deptheos_app::reframe::Size { width: w, height: h };
+    let tilted = Reframe { angle: 12.0, crop: None, ..reframe };
+    let bounds = tilted.tilt(picture).stored_bounds(tilted.window(picture).unwrap());
+    let look = Look::redrawn(&output.stack, &Adjustments::NEUTRAL, tilted, p3);
+    let path = dir.path().join("tilted.dng");
+    engine.save(look, &path, SaveOptions::default()).unwrap();
+    let frame = deptheos_dng::sdk_frame_of(&path).unwrap();
+    assert_eq!(frame.orientation, u32::from(tilted.orientation()));
+    let of = |v: u32, side: f64| f64::from(v) / side;
+    let fractions = [
+        of(bounds.y, hf),
+        of(bounds.x, wf),
+        of(bounds.y + bounds.height, hf),
+        of(bounds.x + bounds.width, wf),
+    ];
     assert_eq!(frame.user_crop, fractions, "top, left, bottom, right");
     let read = deptheos_dng::DngImage::read_metadata(&path).unwrap();
     assert_eq!((read.width(), read.height()), (h, w), "every pixel, turned");

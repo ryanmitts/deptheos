@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use clap::{Args, ValueEnum};
 use deptheos_app::library::export::ExportFormat;
 use deptheos_app::library::render_folder::RenderFolder;
-use deptheos_app::reframe::{Flip, Rect, Reframe, Size, Turn};
+use deptheos_app::reframe::{Flip, MAX_ANGLE, Rect, Reframe, Size, Turn};
 use deptheos_app::slider::{self, SliderSpec};
 use deptheos_app::{
     Adjustments, Engine, Look, OutputSpace, ProcessVersion, Sharpening, Temperature, Vignette,
@@ -38,9 +38,18 @@ pub(crate) struct RedrawArgs {
     space: Option<Space>,
 
     /// Keep this rectangle of the stored picture, in its pixels: left, top,
-    /// width, height. Adjust's Crop, not stacking's --no-crop
+    /// width, height. With --straighten it is measured on the box around
+    /// the turned picture. Adjust's Crop, not stacking's --no-crop
     #[arg(long, value_name = "X,Y,W,H", value_parser = parse_rect, help_heading = "Reframe")]
     reframe: Option<Rect>,
+
+    /// Straighten the picture by this angle, in degrees, -45 to 45:
+    /// positive turns what you see clockwise. Without --reframe it keeps
+    /// the largest rectangle of the picture's shape. A DNG isn't
+    /// straightened: its crop is the box around the tilted one
+    #[arg(long, value_name = "DEGREES", allow_hyphen_values = true, value_parser = parse_angle,
+          help_heading = "Reframe")]
+    straighten: Option<f64>,
 
     /// Turn the picture clockwise, by degrees, after any flip
     #[arg(long, value_enum, help_heading = "Reframe")]
@@ -209,6 +218,14 @@ fn parse_rect(s: &str) -> std::result::Result<Rect, String> {
     }
 }
 
+/// An angle the picture can be straightened by.
+fn parse_angle(s: &str) -> std::result::Result<f64, String> {
+    match s.trim().parse::<f64>() {
+        Ok(v) if v.abs() <= MAX_ANGLE => Ok(v),
+        _ => Err(format!("expected a number from -{MAX_ANGLE} to {MAX_ANGLE}")),
+    }
+}
+
 /// A slider's value, within its range.
 fn parse_slider(s: &str, spec: &SliderSpec) -> std::result::Result<f64, String> {
     match s.trim().parse::<f64>() {
@@ -354,7 +371,8 @@ impl RedrawArgs {
             Some(FlipArg::Horizontal) => (Flip::Horizontal, turn),
             Some(FlipArg::Vertical) => (Flip::Horizontal, Turn::Half.then(turn)),
         };
-        Reframe { crop: self.reframe, flip, turn }
+        let flipped = Reframe { angle: 0.0, crop: self.reframe, flip, turn };
+        Reframe { angle: flipped.stored_angle(self.straighten.unwrap_or(0.0)), ..flipped }
     }
 
     pub(crate) fn check(&self, c: &mut Checks) {
@@ -507,10 +525,23 @@ mod tests {
         let crop = Rect { x: 10, y: 20, width: 300, height: 200 };
         assert_eq!(
             reframe(&["--reframe", "10,20,300,200", "--turn", "90"]),
-            Ok(Reframe { crop: Some(crop), flip: Flip::None, turn: Turn::Quarter })
+            Ok(Reframe { crop: Some(crop), turn: Turn::Quarter, ..Reframe::NONE })
         );
-        let vertical = Reframe { crop: None, flip: Flip::Horizontal, turn: Turn::ThreeQuarters };
+        let vertical =
+            Reframe { flip: Flip::Horizontal, turn: Turn::ThreeQuarters, ..Reframe::NONE };
         assert_eq!(reframe(&["--flip", "vertical", "--turn", "90"]), Ok(vertical));
+        assert_eq!(
+            reframe(&["--straighten", "-2.5"]),
+            Ok(Reframe { angle: -2.5, ..Reframe::NONE })
+        );
+        // As seen, so a flip turns the stored picture the other way.
+        assert_eq!(
+            reframe(&["--straighten", "-2.5", "--flip", "horizontal"]),
+            Ok(Reframe { angle: 2.5, flip: Flip::Horizontal, ..Reframe::NONE })
+        );
+        for bad in ["45.1", "-46", "nan", "inf", "level"] {
+            assert!(reframe(&["--straighten", bad]).is_err(), "{bad}");
+        }
         for bad in ["1,2,3", "1,2,0,4", "a,b,c,d", "-1,0,4,4"] {
             assert!(reframe(&["--reframe", bad]).is_err(), "{bad}");
         }

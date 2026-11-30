@@ -17,7 +17,8 @@ use crate::local_tone::{self, Patch, Plane, Rect};
 /// single GPU command runs long on a large picture.
 pub const TILE: u32 = 2048;
 
-/// The rows of a full picture's strip ([`DngRenderPipeline::draw_until`]):
+/// The rows of a full picture's strip with local tone
+/// ([`DngRenderPipeline::draw_until`]):
 /// fewer than a tile's, so its local tone's values take less memory and
 /// canceling waits for fewer of them to upload.
 pub const FULL_STRIP: u32 = 512;
@@ -705,8 +706,8 @@ impl DngRenderPipeline {
         }
     }
 
-    /// [`Self::draw`] over the whole frame, [`FULL_STRIP`] rows at a time,
-    /// until `cancel` is canceled, which leaves `output` and `grid`
+    /// [`Self::draw`] over the whole frame, with local tone [`FULL_STRIP`]
+    /// rows at a time, until `cancel` is canceled, which leaves `output` and `grid`
     /// unfinished. Its local tone's values are also gathered into `grid`,
     /// so a reduced draw reads the planes this draw did.
     pub fn draw_until(
@@ -719,8 +720,9 @@ impl DngRenderPipeline {
         cancel: &Cancel,
     ) -> deptheos_core::Result<()> {
         let whole = Region::whole(source.frame[0], source.frame[1]);
-        let sides = [TILE, FULL_STRIP];
-        self.draw_strips(ctx, prepared, source, whole, output, sides, grid, cancel)
+        // Without local tone there are no values to make.
+        let rows = if matches!(prepared.planes, Planes::None) { TILE } else { FULL_STRIP };
+        self.draw_strips(ctx, prepared, source, whole, output, [TILE, rows], grid, cancel)
     }
 
     /// Frame `region` of `source` through `prepared` into `output`'s

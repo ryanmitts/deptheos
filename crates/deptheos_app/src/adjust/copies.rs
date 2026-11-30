@@ -10,9 +10,9 @@ use deptheos_core::io;
 use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::dng_render::{
-    ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, GridPlanes, KeptPlanes, KeptTables,
-    PendingBins, PlanesKey, PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE, Source,
-    TILE, reduced_size, straightened_reads,
+    ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, FULL_STRIP, GridPlanes, KeptPlanes,
+    KeptTables, PendingBins, PlanesKey, PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE,
+    Source, TILE, reduced_size, straightened_reads,
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
@@ -153,14 +153,19 @@ impl GpuCopies {
     ) -> Result<PooledTexture> {
         let (color, ctx) = (engine.color(), engine.gpu());
         let frame = self.frame();
-        // The region's values go first, so the redraw has their memory.
-        self.region = None;
+        let key = constants.planes_key(frame);
+        // The region's values of these planes stay for the next tick, if
+        // they fit; the rest go first, so the redraw has their memory.
+        self.region = self.region.take().filter(|(_, made, values)| {
+            let bytes = 16 * pixels(values.width(), values.height());
+            Some(made) == key.as_ref() && bytes <= kept_by_redraw(frame)
+        });
         let source = Source::whole(&self.source);
         let band = frame[1].min(TILE);
         let (planes, tables) = (&mut self.planes, &mut self.tables);
         let prepared = color.with_kept_planes(ctx, constants, source, band, planes, tables);
         let output = color_output(engine, frame[0], frame[1]);
-        match constants.planes_key(frame) {
+        match key {
             Some(key) => {
                 let mut grid = GridPlanes::new(frame, self.grid_size());
                 color.draw_until(ctx, &prepared, source, &output, Some(&mut grid), cancel)?;
@@ -767,6 +772,13 @@ fn moved_onto(last: Region, reads: Region, around: Region, [w, h]: [u32; 2]) -> 
     if held.contains(reads) { held } else { around }
 }
 
+/// The bytes of the region's values a full redraw of a `frame`-sized
+/// picture may keep: what its strips take less than strips of [`TILE`]
+/// rows, which [`RenderMemory::strip`] counts.
+fn kept_by_redraw([w, h]: [u32; 2]) -> u64 {
+    (16 + 4) * pixels(w, h.min(TILE) - h.min(FULL_STRIP))
+}
+
 /// `region` within a `frame`-sized picture, at least one pixel.
 pub(super) fn within(region: Region, [w, h]: [u32; 2]) -> Region {
     let x = region.x.min(w - 1);
@@ -804,13 +816,16 @@ pub struct RenderMemory {
     /// local tone's values on their grid and at that size.
     pub fit: u64,
     /// A region tick past half zoom: its output and its local tone's
-    /// values, which a full redraw lets go first. At an angle it keeps more
+    /// values, which a full redraw keeps only within [`Self::strip`], or
+    /// lets go first. At an angle it keeps more
     /// of them, within what a redraw takes ([`Self::turning`]).
     pub region: u64,
     /// A full redraw's output, in flight.
     pub redraw: u64,
-    /// A redraw's strip with local tone: its planes' values (GPU and CPU)
-    /// and the log brightness around it (GPU and CPU).
+    /// A redraw's strip of [`TILE`] rows with local tone: its planes'
+    /// values (GPU and CPU) and the log brightness around it (GPU and
+    /// CPU). Its strips are of [`FULL_STRIP`] rows, and the region's values
+    /// kept beside them take at most the rest of the GPU's share.
     pub strip: u64,
     /// The stack's pixels, RGB u16 (CPU).
     pub pixels: u64,
@@ -880,8 +895,8 @@ impl RenderMemory {
     }
 
     /// The GPU's share at its height: the copies, then a redraw and its
-    /// strip or a region tick, whichever is larger, since a redraw lets
-    /// the region's values go first. A fit tick's output is less than
+    /// strip or a region tick, whichever is larger, since the region's
+    /// values a redraw keeps are counted in its strip. A fit tick's output is less than
     /// either.
     pub fn gpu(&self) -> u64 {
         self.source + self.reduced + self.fit + (self.redraw + self.strip / 2).max(self.region)
@@ -965,6 +980,17 @@ mod tests {
         assert!(at_45.added() > at_45.gpu() && at_45.added() < 2 << 30, "{at_45}");
         let at_100 = RenderMemory::of(12_240, 8_160, 8);
         assert!(at_100.added() > 3 << 30, "{at_100}");
+    }
+
+    /// A redraw keeps a phone's region values, and a whole screen's at
+    /// 45 MP only within what its strips save.
+    #[test]
+    fn a_redraw_keeps_the_regions_values_within_a_strip() {
+        assert!(16 * pixels(1336, 1732) <= kept_by_redraw([7853, 4619]));
+        let memory = RenderMemory::of(R5[0], R5[1], 8);
+        let strips = (16 + 4) * pixels(R5[0], FULL_STRIP);
+        assert_eq!(kept_by_redraw(R5) + strips, memory.strip / 2);
+        assert_eq!(kept_by_redraw([4000, 300]), 0);
     }
 
     /// The real copies of a synthetic stack: their size, and the budget's

@@ -572,6 +572,39 @@ fn the_histogram_counts_as_the_cpu_does_and_before_the_picture() {
     }
 }
 
+/// A full draw, whole or canceled, keeps the region's values of its planes,
+/// and the next tick reads them as it would new ones; those of other
+/// planes go.
+#[test]
+fn a_full_draw_keeps_the_regions_values_of_its_planes() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let (w, h) = (300, 1400);
+    let stack = CompletedStack::srgb(w, h, scene([w, h]), Vec::new());
+    let make = || GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+    let value = |exposure, clarity| {
+        let adjustments = Adjustments { exposure, clarity, texture: 30.0, ..Adjustments::NEUTRAL };
+        constants(&stack, &adjustments, Reframe::NONE)
+    };
+    let region = Region { x: 20, y: 600, width: 200, height: 300 };
+    let shown = Shown { zoom: 1.0, visible: region };
+    let slot = FlatSlot::default();
+    let tick = |copies: &mut GpuCopies, drawn: &Constants, draft| {
+        copies.draw_preview(&engine, drawn, shown, draft, &slot).unwrap().pixels
+    };
+    let (mut copies, mut fresh) = (make(), make());
+    tick(&mut copies, &value(0.0, 25.0), Draft::Settled);
+    drop(copies.draw_full(&engine, &value(0.1, 25.0)));
+    assert!(copies.region.is_some());
+    let cancel = Cancel::root();
+    cancel.cancel();
+    assert!(copies.draw_full_until(&engine, &value(0.2, 25.0), &cancel).is_err());
+    assert!(copies.region.is_some());
+    let next = value(0.3, 25.0);
+    assert!(tick(&mut copies, &next, Draft::Tick) == tick(&mut fresh, &next, Draft::Settled));
+    drop(copies.draw_full(&engine, &value(0.3, 0.0)));
+    assert!(copies.region.is_none());
+}
+
 /// A canceled full draw keeps nothing, and the next draws as one on fresh
 /// copies, in its picture and at fit.
 #[test]

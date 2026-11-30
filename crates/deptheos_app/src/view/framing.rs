@@ -10,6 +10,7 @@ use deptheos_render::Reframe;
 use deptheos_render::dng_render::Region;
 use deptheos_render::reframe::{Drawn, Rect, Size};
 
+use crate::adjust::crop::Area;
 use crate::runs::session::CompletedStack;
 
 /// What a pane shows of a render.
@@ -162,6 +163,26 @@ impl Framing {
         let on = self.canvas_at(held).to_drawn(pivot);
         let at = self.canvas_at(angle).to_drawn(pivot);
         (on.0 - at.0, on.1 - at.1)
+    }
+
+    /// What the pane shows of a held picture drawn at `angle`, in its
+    /// pixels, past its edges where the two angles' canvases differ: the
+    /// result's crop, the crop tool's whole canvas at angle `canvas`, else
+    /// the whole picture.
+    pub fn part_of(&self, angle: f64, canvas: f64) -> Area {
+        let (at, (x, y), size) = match self.pane {
+            Pane::Result => match self.window() {
+                Some(w) => {
+                    let size = Size { width: w.width, height: w.height };
+                    (self.offset_on(angle), (f64::from(w.x), f64::from(w.y)), size)
+                }
+                None => (self.offset_on(angle), (0.0, 0.0), self.held().size()),
+            },
+            _ => (self.offset_of(canvas, angle), (0.0, 0.0), self.held_at(canvas).size()),
+        };
+        let (left, top) = (at.0 + x, at.1 + y);
+        let (right, bottom) = (left + f64::from(size.width), top + f64::from(size.height));
+        Area { left, top, right, bottom }
     }
 
     /// The stored point under the pin's crop's center, which stays in place
@@ -332,6 +353,51 @@ mod tests {
         assert_eq!((window.width, window.height), (12, 20), "turned a quarter");
         let whole = Framing::of(PICTURE, TURNED.oriented(), Pane::Crop);
         assert_eq!((whole.window(), whole.crop_mark()), (None, None));
+    }
+
+    /// Whatever angle a picture was drawn at, the pane shows the same size
+    /// of it, with the stored point under the crop's center in one place.
+    #[test]
+    fn a_pane_shows_a_part_of_a_picture_of_any_angle() {
+        let picture = Size { width: 400, height: 300 };
+        let crop = Rect { x: 120, y: 100, width: 160, height: 100 };
+        for (flip, turn) in [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)] {
+            let level = Reframe { angle: 0.0, crop: Some(crop), flip, turn };
+            let frame = crate::adjust::crop::CropFrame::of(picture, level);
+            let now = frame.straightened(8.0).unwrap();
+            for pane in [Pane::Result, Pane::Crop] {
+                let f = Framing::of(picture, now, pane).pinned(now);
+                let pivot = f.pivot().unwrap();
+                let place = |angle: f64, canvas: f64| {
+                    let part = f.part_of(angle, canvas);
+                    let on = f.held_at(angle).to_drawn(pivot);
+                    let size = (part.right - part.left, part.bottom - part.top);
+                    [on.0 - part.left, on.1 - part.top, size.0, size.1]
+                };
+                for canvas in [0.0, 3.0] {
+                    let here = place(now.angle, canvas);
+                    for angle in [0.0, 3.0, -20.0] {
+                        let there = place(angle, canvas);
+                        let off = here.iter().zip(there).map(|(a, b)| (a - b).abs());
+                        assert!(off.fold(0.0, f64::max) < 1e-9, "{pane:?}: {here:?}, {there:?}");
+                    }
+                }
+            }
+            for pane in [Pane::Result, Pane::Crop, Pane::Uncropped, Pane::Stored] {
+                let f = Framing::of(picture, level, pane);
+                let part = f.part_of(0.0, 0.0);
+                let whole = f.held().size();
+                let want = f.window().filter(|_| pane == Pane::Result).unwrap_or(Rect {
+                    x: 0,
+                    y: 0,
+                    width: whole.width,
+                    height: whole.height,
+                });
+                assert_eq!((part.left, part.top), (want.x.into(), want.y.into()), "{pane:?}");
+                let size = (part.right - part.left, part.bottom - part.top);
+                assert_eq!(size, (want.width.into(), want.height.into()), "{pane:?}");
+            }
+        }
     }
 
     #[test]

@@ -557,9 +557,11 @@ method PaintSession.use_frames()
 method PaneFraming.crop_mark() -> Option<Vec<PicturePoint>>
 method PaneFraming.frame_at(result: Arc<StackResult>, p: PicturePoint) -> Option<PathBuf>
 method PaneFraming.held() -> PicturePixel
+method PaneFraming.held_at(angle: f64) -> PicturePixel
 method PaneFraming.keeping(placement: PicturePlacement, to: Arc<PaneFraming>, screen: PicturePoint) -> PicturePlacement
 method PaneFraming.offset_of(angle: f64, held: f64) -> PicturePoint
 method PaneFraming.offset_on(angle: f64) -> PicturePoint
+method PaneFraming.part_of(angle: f64, canvas: f64) -> CropArea
 method PaneFraming.pinned(pin: Reframe) -> Arc<PaneFraming>
 method PaneFraming.size() -> PicturePixel
 method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>

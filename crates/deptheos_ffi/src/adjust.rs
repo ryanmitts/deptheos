@@ -943,6 +943,20 @@ impl PaneFraming {
         PicturePoint { x, y }
     }
 
+    /// The size of a picture held from when the angle was `angle`.
+    pub fn held_at(&self, angle: f64) -> PicturePixel {
+        let Size { width, height } = self.framing.held_at(angle).size();
+        PicturePixel { x: width, y: height }
+    }
+
+    /// What the pane shows of a picture drawn at `angle`, in its pixels,
+    /// past its edges where the two angles' canvases differ: the result's
+    /// crop, the crop tool's whole canvas at angle `canvas`, else the
+    /// whole picture.
+    pub fn part_of(&self, angle: f64, canvas: f64) -> crate::crop::CropArea {
+        self.framing.part_of(angle, canvas).into()
+    }
+
     /// What [`crate::AdjustSession::view`] is told of the part from `from`
     /// to `to` of a picture held from when the angle was `angle`; `None`
     /// when it shows none of the canvas.

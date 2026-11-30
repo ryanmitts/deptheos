@@ -193,10 +193,13 @@ impl CropFrame {
         self.frame.straightened(angle)
     }
 
-    /// [`Self::straightened`] by a drag outside the crop, around its
-    /// center, between two shown points of the frame as it began.
+    /// [`Self::straightened`] by a drag outside the crop, as the pointer
+    /// goes around its center: `from` and `to` are how far it was and is
+    /// from the center of the crop drawn then, in shown pixels.
     pub fn rotated(&self, from: PicturePoint, to: PicturePoint) -> Option<Reframe> {
-        self.frame.rotated((from.x, from.y), (to.x, to.y))
+        let area = self.frame.area();
+        let (x, y) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
+        self.frame.rotated((x + from.x, y + from.y), (x + to.x, y + to.y))
     }
 
     /// The reframe that keeps `area`.

@@ -140,11 +140,17 @@ impl Framing {
     /// the same place on both: as the angle moves, the picture turns
     /// around the crop's center and the view stays. Zero at the same angle.
     pub fn offset_on(&self, held: f64) -> (f64, f64) {
-        let Some(pivot) = self.pivot().filter(|_| held != self.reframe.angle) else {
+        self.offset_of(self.reframe.angle, held)
+    }
+
+    /// [`Self::offset_on`] for a picture drawn at `angle`, whatever the
+    /// angle now: where its canvas's top left lies on the canvas at `held`.
+    pub fn offset_of(&self, angle: f64, held: f64) -> (f64, f64) {
+        let Some(pivot) = self.pivot().filter(|_| held != angle) else {
             return (0.0, 0.0);
         };
         let on = self.canvas_at(held).to_drawn(pivot);
-        let at = self.held().to_drawn(pivot);
+        let at = self.canvas_at(angle).to_drawn(pivot);
         (on.0 - at.0, on.1 - at.1)
     }
 
@@ -435,6 +441,12 @@ mod tests {
                 let (at, was) = (f.to_shown(pivot), old.to_shown(pivot));
                 let off = (at.0 + dx - was.0).abs().max((at.1 + dy - was.1).abs());
                 assert!(off < 1e-9, "{reframe:?} from {held}");
+                // So does one drawn at neither angle.
+                let (ax, ay) = f.offset_of(-13.0, held);
+                let other = Reframe { angle: -13.0, crop: None, ..reframe };
+                let other = Framing::of(LARGE, other, Pane::Crop).to_shown(pivot);
+                let off = (other.0 + ax - was.0).abs().max((other.1 + ay - was.1).abs());
+                assert!(off < 1e-9, "{reframe:?} at -13 from {held}");
                 // A pointer is over what the held picture shows there.
                 let seen = old.to_shown((200.5, 150.5));
                 assert_eq!(f.stored_pixel_on(held, seen), Some((200, 150)), "{reframe:?} {held}");

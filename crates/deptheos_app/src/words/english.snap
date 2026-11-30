@@ -1294,6 +1294,14 @@ adjust-value-kelvin
     <value> K
 adjust-value-pixels
     <value> px
+adjust-value-degrees
+    <value>°
+adjust-straighten
+    Straighten
+adjust-straighten-help
+    Higher turns the picture clockwise; lower turns it counterclockwise. The crop stays inside it.
+export-dng-not-straightened
+    A DNG is not straightened: it keeps every pixel, and its crop holds all of the straightened one.
 crop-guide-thirds
     Thirds
 crop-guide-grid

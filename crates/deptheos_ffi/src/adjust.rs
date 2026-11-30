@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use deptheos_app::Engine as AppEngine;
+use deptheos_app::adjust::angle;
 use deptheos_app::adjust::preview::{FlatPicture, Shown};
 use deptheos_app::adjust::{Clipping, Counted, Group, Histogram, Panel, Resting, Slider, Update};
 use deptheos_app::engine::work::Lane;
@@ -129,6 +130,29 @@ pub struct AdjustSliderInfo {
     pub kelvin: bool,
 }
 
+/// The crop tool's angle slider (`deptheos_app::adjust::angle`), its track
+/// even from end to end.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct AdjustAngleInfo {
+    pub label: String,
+    pub help: String,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
+/// A typed angle, in its range; `None` if it isn't a number.
+#[uniffi::export]
+pub fn adjust_angle_parse(text: String) -> Option<f64> {
+    angle::parse(&text).map(|v| angle::SPEC.clamp(v))
+}
+
+/// The angle at track position `p` (0 to 1), on a step.
+#[uniffi::export]
+pub fn adjust_angle_at(p: f64) -> f64 {
+    angle::SPEC.snap(angle::SPEC.value_at(p))
+}
+
 /// A heading and its sliders, in order.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AdjustGroupInfo {
@@ -143,6 +167,8 @@ pub struct AdjustGroupInfo {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AdjustPanel {
     pub groups: Vec<AdjustGroupInfo>,
+    /// Shown in the crop tool.
+    pub angle: AdjustAngleInfo,
     pub camera_raw: bool,
 }
 
@@ -172,7 +198,14 @@ fn panel_info(panel: &Panel, engine: &AppEngine) -> AdjustPanel {
                 .collect(),
         })
         .collect();
-    AdjustPanel { groups, camera_raw: panel.kind == StackKind::CameraRaw }
+    let angle = AdjustAngleInfo {
+        label: angle::label(words),
+        help: angle::help(words),
+        min: angle::SPEC.min,
+        max: angle::SPEC.max,
+        step: angle::SPEC.step,
+    };
+    AdjustPanel { groups, angle, camera_raw: panel.kind == StackKind::CameraRaw }
 }
 
 /// A render's adjustments: what Copy Adjustments holds and the status
@@ -243,6 +276,17 @@ impl AdjustValue {
 
     pub fn reframe(&self) -> Reframe {
         self.value.reframe
+    }
+
+    /// The reframe's angle as the person sees it, clockwise
+    /// ([`AdjustSession::straighten`]).
+    pub fn angle(&self) -> f64 {
+        self.value.reframe.shown_angle()
+    }
+
+    /// `value` as the crop tool writes an angle: "+1.25°".
+    pub fn angle_text(&self, value: f64) -> String {
+        angle::value_text(value, self.engine.words())
     }
 
     /// The process version the values are read in.
@@ -618,6 +662,13 @@ impl AdjustSession {
         self.session.set_reframe(reframe);
     }
 
+    /// The reframe turns to `angle` as the person sees it, its crop kept on
+    /// the picture from how it was when the change began, until
+    /// [`Self::commit`].
+    pub fn straighten(&self, angle: f64) {
+        self.session.straighten(angle);
+    }
+
     /// The change ends: written and undoable if the value moved. After a
     /// drag, a typed value, an arrow key, a crop.
     pub fn commit(&self) {
@@ -872,6 +923,13 @@ impl PaneFraming {
     /// angle was `angle`, the crop's center in the same place.
     pub fn offset_on(&self, angle: f64) -> PicturePoint {
         let (x, y) = self.framing.offset_on(angle);
+        PicturePoint { x, y }
+    }
+
+    /// [`Self::offset_on`] for a picture drawn at `angle`, whatever the
+    /// angle now: where it lies on the canvas at angle `held`.
+    pub fn offset_of(&self, angle: f64, held: f64) -> PicturePoint {
+        let (x, y) = self.framing.offset_of(angle, held);
         PicturePoint { x, y }
     }
 

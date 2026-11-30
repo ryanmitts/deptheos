@@ -556,6 +556,45 @@ fn a_picture_of_the_angle_before_is_placed_by_its_own_angle() {
     }
 }
 
+/// Each step of one change of angle starts from the crop as the change
+/// began, so going back restores it, and the change is one step. An angle
+/// that isn't a number moves nothing.
+#[test]
+fn an_angle_moves_from_the_crop_as_its_change_began() {
+    use deptheos_render::reframe::{Flip, Rect};
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([65535; 3]);
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    heard.wait_for(0, "histogram");
+    let Size { width, height } = size_of(&library.stack);
+    let crop = Rect { x: 0, y: 0, width: width - 2, height: height - 2 };
+    let began = Reframe { crop: Some(crop), flip: Flip::Horizontal, ..Reframe::NONE };
+    session.set_reframe(began);
+    session.commit();
+    let now = || session.status().unwrap().value.reframe;
+    session.straighten(30.0);
+    let far = now();
+    assert_eq!(far.shown_angle(), 30.0, "as the person sees it, under a flip");
+    assert!(far.crop.is_some_and(|c| c.width < crop.width), "{far:?}");
+    session.straighten(f64::NAN);
+    assert_eq!(now(), far);
+    session.straighten(2.0);
+    let near = now();
+    assert!(near.crop.unwrap().width > far.crop.unwrap().width);
+    session.straighten(0.0);
+    assert_eq!(now(), began, "restored");
+    session.straighten(2.0);
+    assert_eq!(now(), near, "wherever it has been");
+    session.commit();
+    assert_eq!(session.status().map(|s| (s.undo, s.redo)), Some((2, 0)));
+    session.straighten(0.0);
+    assert_ne!(now(), began, "another change, from the smaller crop");
+    session.undo();
+    session.undo();
+    assert_eq!(now(), began);
+}
+
 /// Committed at once on a clip-only preview, the view on screen fails: the
 /// preview goes without waiting for the full picture, which still comes.
 #[test]

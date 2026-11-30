@@ -338,6 +338,8 @@ enum WorkMode::Adjusting
 enum WorkMode::Retouching
 enum WorkMode::Viewing
 fn add_plan(files: Vec<PathBuf>, into: String, on_screen: String, running: bool, list: ListInfo, words: Arc<Words>) -> AddPlan
+fn adjust_angle_at(p: f64) -> f64
+fn adjust_angle_parse(text: String) -> Option<f64>
 fn algorithm_ranges() -> AlgorithmRanges
 fn brush_ranges() -> BrushRanges
 fn bundled_samples() -> Vec<BundledSample>
@@ -425,6 +427,7 @@ method AdjustSession.set_slider(slider: Slider, value: f64)
 method AdjustSession.shed(level: MemoryShed)
 method AdjustSession.status() -> Option<AdjustStatus>
 method AdjustSession.stored_changed()
+method AdjustSession.straighten(angle: f64)
 method AdjustSession.toggle_clipping()
 method AdjustSession.undo()
 method AdjustSession.view(zoom: f32, visible: PictureRegion, angle: f64)
@@ -432,6 +435,8 @@ method AdjustTickProbe.pixels() -> Vec<u8>
 method AdjustTickProbe.pixels_address() -> u64
 method AdjustTickProbe.settle(step: u32) -> String throws EngineError
 method AdjustTickProbe.tick(step: u32, screen_width: u32, screen_height: u32, region: bool) -> AdjustProbeTick throws EngineError
+method AdjustValue.angle() -> f64
+method AdjustValue.angle_text(value: f64) -> String
 method AdjustValue.get(slider: Slider) -> f64
 method AdjustValue.is_default(slider: Slider) -> bool
 method AdjustValue.is_inert(slider: Slider) -> bool
@@ -553,6 +558,7 @@ method PaneFraming.crop_mark() -> Option<Vec<PicturePoint>>
 method PaneFraming.frame_at(result: Arc<StackResult>, p: PicturePoint) -> Option<PathBuf>
 method PaneFraming.held() -> PicturePixel
 method PaneFraming.keeping(placement: PicturePlacement, to: Arc<PaneFraming>, screen: PicturePoint) -> PicturePlacement
+method PaneFraming.offset_of(angle: f64, held: f64) -> PicturePoint
 method PaneFraming.offset_on(angle: f64) -> PicturePoint
 method PaneFraming.size() -> PicturePixel
 method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
@@ -568,6 +574,7 @@ method Picture.tiles(request: Arc<Request>, asked: Vec<TileAsk>) async -> Vec<Ti
 method Request.cancel()
 method StackResult.export(request: Arc<Request>, directory: PathBuf, name: String, format: ExportFormat, preferences: ExportPreferences) async -> PathBuf throws EngineError
 method StackResult.export_adjusted(request: Arc<Request>) async -> bool throws EngineError
+method StackResult.export_angle_note(format: ExportFormat) -> Option<String>
 method StackResult.export_file_stem(pattern: String, stack: String, render: Option<u32>, date: String) -> String
 method StackResult.export_formats() -> Vec<ExportFormat>
 method StackResult.export_resolved(format: ExportFormat, sixteen_bit: bool, space: ExportSpace, adjusted: bool) -> ExportResolved
@@ -649,6 +656,12 @@ object StackResult
 object ThumbnailPolicy
 object ViewControl
 object Words
+record AdjustAngleInfo
+record AdjustAngleInfo.help: String
+record AdjustAngleInfo.label: String
+record AdjustAngleInfo.max: f64
+record AdjustAngleInfo.min: f64
+record AdjustAngleInfo.step: f64
 record AdjustGroupInfo
 record AdjustGroupInfo.group: Group
 record AdjustGroupInfo.label: String
@@ -665,6 +678,7 @@ record AdjustHistogram.red: Vec<f32>
 record AdjustHistogram.shadows: Vec<u64>
 record AdjustHistogram.shadows_clipped: bool
 record AdjustPanel
+record AdjustPanel.angle: AdjustAngleInfo
 record AdjustPanel.camera_raw: bool
 record AdjustPanel.groups: Vec<AdjustGroupInfo>
 record AdjustProbeTick

@@ -1182,6 +1182,20 @@ adjust-value-stops = { $value } EV
 adjust-value-kelvin = { $value } K
 # A size in pixels of the picture. $value: the number, formatted ("1.0").
 adjust-value-pixels = { $value } px
+# An angle in degrees. $value: the number, signed and formatted ("+1.25").
+adjust-value-degrees = { $value }°
+
+## The Crop tool's angle slider (adjust/angle.rs).
+
+# Its name.
+adjust-straighten = Straighten
+# What moving it does, as the sliders' sentences above say.
+adjust-straighten-help = Higher turns the picture clockwise; lower turns it counterclockwise. The crop stays inside it.
+
+## The Export sheets (library/export.rs).
+
+# Under DNG as the format, for a straightened render. No arguments.
+export-dng-not-straightened = A DNG is not straightened: it keeps every pixel, and its crop holds all of the straightened one.
 
 ## The Crop tool's guides (adjust/crop.rs): the lines drawn over the crop
 ## to compose by, as its menu names them.

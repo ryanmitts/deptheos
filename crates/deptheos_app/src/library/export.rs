@@ -6,6 +6,10 @@ pub mod options;
 
 use std::path::{Path, PathBuf};
 
+use deptheos_render::Reframe;
+
+use crate::words::{Words, say};
+
 /// What a result is exported as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ExportFormat {
@@ -102,6 +106,13 @@ impl ExportFormat {
     pub fn offered(linear: bool) -> Vec<Self> {
         Self::ALL.into_iter().filter(|f| f.is_available(linear)).collect()
     }
+}
+
+/// What the Export sheets say of `format` for a render under `reframe`: a
+/// DNG can't hold its angle (ADR-133).
+pub fn angle_note(format: ExportFormat, reframe: Reframe, words: &Words) -> Option<String> {
+    let lost = format == ExportFormat::Dng && reframe.angle != 0.0;
+    lost.then(|| say!(words, "export-dng-not-straightened"))
 }
 
 /// The longest stem [`clean_stem`] gives, in bytes, leaving room in a
@@ -259,6 +270,17 @@ pub fn batch_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_straightened_dng_is_said_not_to_be() {
+        let words = Words::english(crate::Platform::Desktop);
+        let tilted = Reframe { angle: -0.5, ..Reframe::NONE };
+        for format in ExportFormat::ALL {
+            let note = angle_note(format, tilted, &words);
+            assert_eq!(note.is_some(), format == ExportFormat::Dng, "{format:?}");
+            assert_eq!(angle_note(format, Reframe::NONE, &words), None);
+        }
+    }
 
     #[test]
     fn jpeg_is_8_bits_dng_16_and_an_8_bit_stack_has_no_16() {

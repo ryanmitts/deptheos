@@ -3,7 +3,9 @@
 //! to the picture is the process version's.
 //!
 //! The ranges and the Kelvin track are lightcraft's (MIT OR Apache-2.0:
-//! lightcraft 5bdb4e7a6 `crates/develop/src/controls.rs`).
+//! lightcraft 5bdb4e7a6 `crates/develop/src/controls.rs`), but the angle's.
+
+use crate::reframe::MAX_ANGLE;
 
 /// How a value sits along the slider's track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +74,9 @@ pub const SHARPEN_DETAIL: SliderSpec =
 /// Sharpening's Masking: higher sharpens only stronger edges.
 pub const SHARPEN_MASKING: SliderSpec =
     SliderSpec { min: 0.0, max: 100.0, default: 0.0, step: 1.0, track: Track::Linear };
+/// The reframe's angle as the person sees it, in degrees: the crop tool's,
+/// no adjustment. A typed one is kept to a hundredth.
+pub const ANGLE: SliderSpec = centered(-MAX_ANGLE, MAX_ANGLE, 0.1);
 
 impl SliderSpec {
     /// `v` within the range; the default if it isn't a finite number.

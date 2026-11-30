@@ -409,6 +409,13 @@ impl StackResult {
             .await
     }
 
+    /// What the Export sheet says under `format` of its angle, its reframe
+    /// as [`Self::output_size`]'s: that a DNG is not straightened.
+    pub fn export_angle_note(&self, format: ExportFormat) -> Option<String> {
+        let reframe = crate::lock(&self.exported).unwrap_or(self.reframe);
+        deptheos_app::library::export::angle_note(format, reframe, self.engine.words())
+    }
+
     /// What the Export sheet's choices write for this stack, `adjusted` or
     /// not ([`Self::export_adjusted`]): the depth, whether it is a choice,
     /// and the space an adjusted camera RAW render picks.

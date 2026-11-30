@@ -24,6 +24,7 @@ use deptheos_render::reframe::{Size, Tilt};
 use deptheos_render::{Adjustments, Reframe};
 
 use super::copies::{GpuCopies, RenderMemory};
+use super::crop::CropFrame;
 use super::eyedropper::eyedrop;
 use super::histogram::{self, Histogram};
 use super::machine::{Action, AdjustClosed, Event, Machine, Phase, Report, RequestId, Status};
@@ -367,6 +368,14 @@ impl AdjustSession {
         self.inner.change(false, |current, _| RenderAdjustments { reframe, ..current.clone() });
     }
 
+    /// The reframe turns to `angle` as the person sees it, its crop kept on
+    /// the picture from how it was when the change began
+    /// ([`CropFrame::straightened`]), so going back restores it; unmoved by
+    /// an angle no crop fits at. A change goes on until [`Self::commit`].
+    pub fn straighten(&self, angle: f64) {
+        self.inner.straighten(angle);
+    }
+
     /// The change ends: written and undoable if the value moved.
     pub fn commit(&self) {
         self.inner.on(Event::Commit);
@@ -591,19 +600,35 @@ impl Inner {
         commit: bool,
         to: impl FnOnce(&RenderAdjustments, &Panel) -> RenderAdjustments,
     ) {
+        self.change_from(commit, |core, value, open| current(core).then(|| to(value, &open.panel)));
+    }
+
+    /// [`AdjustSession::straighten`].
+    fn straighten(&self, angle: f64) {
+        self.change_from(false, |core, value, open| {
+            let began = core.machine.committed()?.reframe;
+            let reframe = CropFrame::of(size_of(&open.stack), began).straightened(angle)?;
+            Some(RenderAdjustments { reframe, ..value.clone() })
+        });
+    }
+
+    /// A change of the value shown to what `to` makes of it, if anything,
+    /// under one lock, committed if `commit`.
+    fn change_from(
+        &self,
+        commit: bool,
+        to: impl FnOnce(&Core, &RenderAdjustments, &Opened) -> Option<RenderAdjustments>,
+    ) {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
-            if !current(&core) {
-                return;
-            }
             let (Some(status), Some(open)) = (core.machine.status(), core.current.clone()) else {
                 return;
             };
             if status.key != open.key {
                 return;
             }
-            let value = to(&status.value, &open.panel);
+            let Some(value) = to(&core, &status.value, &open) else { return };
             self.feed(&mut core, Event::Set(value), &mut updates);
             if commit {
                 self.feed(&mut core, Event::Commit, &mut updates);

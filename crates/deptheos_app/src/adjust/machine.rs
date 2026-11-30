@@ -503,6 +503,11 @@ impl Machine {
         })
     }
 
+    /// The value as the change going on began.
+    pub fn committed(&self) -> Option<&RenderAdjustments> {
+        self.state.open().map(|open| &open.committed)
+    }
+
     /// How clipping shows on the photo.
     pub fn clips(&self) -> ClipView {
         self.clips

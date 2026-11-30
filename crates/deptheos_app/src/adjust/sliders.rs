@@ -358,18 +358,7 @@ impl Slider {
     /// exactly three last digits groups thousands ("5,200"). `None` if it
     /// isn't a number; the caller clamps and snaps.
     pub fn parse(self, text: &str) -> Option<f64> {
-        let text = text.trim().replace('\u{2212}', "-");
-        let number = text
-            .trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace())
-            .trim_start_matches('+');
-        let number = match number.split_once([',', '.']) {
-            Some((_, rest)) if rest.contains([',', '.']) => return None,
-            Some((whole, rest)) if self == Self::Temperature && groups(whole, rest) => {
-                format!("{whole}{rest}")
-            }
-            _ => number.replace(',', "."),
-        };
-        number.parse::<f64>().ok().filter(|v| v.is_finite())
+        typed(text, self == Self::Temperature)
     }
 
     /// Its name: "Exposure". Under the Sharpening and Vignette headings,
@@ -420,6 +409,21 @@ impl Slider {
             Self::VignetteMidpoint => say!(words, "adjust-vignette-midpoint-help"),
         }
     }
+}
+
+/// The number typed as `text`, as [`Slider::parse`] reads it, a separator
+/// grouping thousands if `grouped`.
+pub(super) fn typed(text: &str, grouped: bool) -> Option<f64> {
+    let text = text.trim().replace('\u{2212}', "-");
+    let number = text
+        .trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace() || c == '°')
+        .trim_start_matches('+');
+    let number = match number.split_once([',', '.']) {
+        Some((_, rest)) if rest.contains([',', '.']) => return None,
+        Some((whole, rest)) if grouped && groups(whole, rest) => format!("{whole}{rest}"),
+        _ => number.replace(',', "."),
+    };
+    number.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 /// Whether a separator between `whole` and `rest` groups thousands.

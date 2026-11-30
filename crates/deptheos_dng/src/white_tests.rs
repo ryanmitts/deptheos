@@ -111,6 +111,21 @@ fn no_white_is_the_as_shot_render() {
     }
 }
 
+/// The parameters kept are those made at the white asked for, each time
+/// it changes.
+#[test]
+fn the_kept_params_are_the_white_asked_fors() {
+    let image = image(camera(DAYLIGHT));
+    let whites = [WhiteXy { x: 0.35, y: 0.36 }, WhiteXy { x: 0.4, y: 0.4 }];
+    for white in [whites[0], whites[0], whites[1], whites[0]] {
+        let made = image.render_params_at(Some(white)).unwrap();
+        assert_eq!(*image.kept_params_at(white).unwrap(), made, "{white:?}");
+    }
+    let [first, again] = [0, 1].map(|_| image.kept_params_at(whites[0]).unwrap());
+    assert!(std::sync::Arc::ptr_eq(&first, &again));
+    assert!(image.kept_params_at(WhiteXy { x: f64::NAN, y: 0.4 }).is_err());
+}
+
 /// The as-shot white, given back, renders as the shot does.
 #[test]
 fn the_as_shot_white_given_is_the_as_shot_render() {

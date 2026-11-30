@@ -9,6 +9,7 @@ use std::ffi::CString;
 use std::os::raw::{c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
+use std::sync::{Arc, Mutex};
 
 pub use deptheos_raw::Budget;
 use deptheos_raw::ffi::DtRawMetadata;
@@ -499,6 +500,8 @@ pub struct DngImage {
     // A live handle from the C API, owned by this value and freed once in
     // `Drop`. Every `unsafe` call on it below relies on that.
     ptr: NonNull<DtDngImage>,
+    /// The last [`Self::kept_params_at`], until a profile is applied.
+    kept: Mutex<Option<(WhiteXy, Arc<RenderParams>)>>,
 }
 
 // The handle owns a plain C++ object (value types only, no pointers into SDK
@@ -606,7 +609,8 @@ impl DngImage {
         status: &DtStatus,
         err: impl FnOnce(Cause) -> DngError,
     ) -> Result<Self> {
-        NonNull::new(ptr).map(|ptr| Self { ptr }).ok_or_else(|| err(status.cause()))
+        let kept = Mutex::default();
+        NonNull::new(ptr).map(|ptr| Self { ptr, kept }).ok_or_else(|| err(status.cause()))
     }
 
     pub fn width(&self) -> u32 {
@@ -691,6 +695,7 @@ impl DngImage {
     /// [`DngImage::render_params`] and [`DngImage::write`] calls.
     pub fn apply_dcp(&mut self, dcp_path: &Path) -> Result<()> {
         let c = c_path(dcp_path)?;
+        *self.kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
         let mut status = DtStatus::new();
         let ok = unsafe { dt_dng_apply_dcp(self.ptr.as_ptr(), c.as_ptr(), &mut status) };
         check(ok, &status, |cause| read_failed(dcp_path, cause))
@@ -742,6 +747,20 @@ impl DngImage {
             tone_curve: c.tone_curve.to_vec(),
         };
         unsafe { dt_dng_render_params_free(ptr) };
+        Ok(params)
+    }
+
+    /// [`Self::render_params_at`] `white`, kept for the next call at the
+    /// same white: a drag of another slider asks for one every tick.
+    pub fn kept_params_at(&self, white: WhiteXy) -> Result<Arc<RenderParams>> {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, params)) = &*kept
+            && *at == white
+        {
+            return Ok(params.clone());
+        }
+        let params = Arc::new(self.render_params_at(Some(white))?);
+        *kept = Some((white, params.clone()));
         Ok(params)
     }
 

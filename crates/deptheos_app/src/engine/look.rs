@@ -4,6 +4,8 @@
 //! stored picture, through [`Look::stored`] and [`Look::exported`] with no
 //! adjustments, so a draw with none says so.
 
+use std::sync::Arc;
+
 use deptheos_core::io;
 use deptheos_dng::{RenderParams, Temperature, WhiteXy};
 use deptheos_render::dng_render::Constants;
@@ -229,10 +231,10 @@ impl<'a> Look<'a> {
 
     /// A camera RAW stack's color science at [`Self::white`], the stored
     /// one's if the SDK can't make it (logged).
-    fn balanced(&self) -> Option<RenderParams> {
+    fn balanced(&self) -> Option<Arc<RenderParams>> {
         let StackColor::Linear { metadata, .. } = &self.stack.color else { return None };
         let white = self.white()?;
-        match metadata.render_params_at(Some(white)) {
+        match metadata.kept_params_at(white) {
             Ok(params) => Some(params),
             Err(e) => {
                 tracing::warn!("white balance at {white:?} not rendered, drawn as shot: {e}");

@@ -1114,7 +1114,7 @@ impl History {
     }
 
     /// The folders of renders, read or not; none when there is no folder of
-    /// them.
+    /// them. A link so named is someone else's, as its own type says.
     fn render_dirs(&self) -> Result<Vec<(RenderId, PathBuf)>> {
         let dir = self.renders_dir();
         let entries = match std::fs::read_dir(&dir) {
@@ -1124,10 +1124,10 @@ impl History {
         };
         let mut dirs = Vec::new();
         for entry in entries {
-            let path = entry.map_err(io_error(&dir))?.path();
-            let id = path.file_name().and_then(|n| n.to_str()).and_then(RenderId::parse);
-            if let Some(id) = id.filter(|_| path.is_dir()) {
-                dirs.push((id, path));
+            let entry = entry.map_err(io_error(&dir))?;
+            let id = entry.file_name().to_str().and_then(RenderId::parse);
+            if let Some(id) = id.filter(|_| entry.file_type().is_ok_and(|t| t.is_dir())) {
+                dirs.push((id, entry.path()));
             }
         }
         Ok(dirs)
@@ -1160,7 +1160,11 @@ impl History {
         for entry in renders {
             let (path, name) = (entry.path(), entry.file_name());
             let Some(name) = name.to_str() else { continue };
-            if name.strip_suffix(PARTIAL_SUFFIX).is_some_and(is_id) && path.is_dir() {
+            // A link so named is someone else's.
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            if name.strip_suffix(PARTIAL_SUFFIX).is_some_and(is_id) {
                 tracing::debug!("deleting what a crashed save left: {}", path.display());
                 let _ = std::fs::remove_dir_all(&path);
             } else if is_id(name) {
@@ -1748,5 +1752,54 @@ pub(crate) mod tests {
         assert_eq!(exists(&dirs), [false, true, true]);
         assert_eq!(exists(&temporaries), [false; 4]);
         assert_eq!(exists(&kept), [true; 4]);
+    }
+
+    /// Links and folders named as the Library's renders, failed stacks,
+    /// stack files and records are someone else's: Delete Library neither
+    /// counts nor touches them.
+    #[cfg(unix)]
+    #[test]
+    fn delete_library_leaves_links_named_as_its_own() {
+        use std::os::unix::fs::symlink;
+        let (_root, history) = store();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let theirs = elsewhere.path().join("theirs");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("render.json"), b"theirs").unwrap();
+        let their_file = elsewhere.path().join("theirs.json");
+        std::fs::write(&their_file, b"theirs").unwrap();
+        for dir in [history.renders_dir(), history.failed_dir(), history.stacks_dir()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::create_dir_all(history.deleted_dir()).unwrap();
+        // An unreadable render of the Library's own, counted and deleted.
+        let unreadable = history.renders_dir().join(id(1));
+        std::fs::create_dir_all(&unreadable).unwrap();
+        std::fs::write(unreadable.join("render.json"), b"{").unwrap();
+        let render = history.renders_dir().join(id(2));
+        symlink(&theirs, &render).unwrap();
+        let failure = history.failed_dir().join(format!("{}.json", id(3)));
+        symlink(&their_file, &failure).unwrap();
+        let stack = history.stacks_dir().join(format!("{}.json", id(4)));
+        symlink(&their_file, &stack).unwrap();
+        let folder = history.stacks_dir().join(format!("{}.json", id(5)));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), b"theirs").unwrap();
+        let record = history.deleted_dir().join(id(6));
+        symlink(&theirs, &record).unwrap();
+
+        assert_eq!(history.unreadable(), Unreadable { items: 1, bytes: 1 });
+        assert!(history.deleted().unwrap().is_empty());
+        history.delete_library(history.close_all_paint()).unwrap();
+
+        assert!(!unreadable.exists());
+        for link in [&render, &failure, &stack, &record] {
+            assert!(std::fs::symlink_metadata(link).unwrap().is_symlink(), "{link:?} stays");
+        }
+        assert!(!partial_of(&render).exists(), "not renamed");
+        assert_eq!(std::fs::read(theirs.join("render.json")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(&their_file).unwrap(), b"theirs");
+        assert!(folder.join("notes.txt").exists());
+        assert_eq!(history.unreadable(), Unreadable::default());
     }
 }

@@ -141,7 +141,8 @@ pub(crate) fn remove_if_present(path: &Path) -> Result<()> {
 }
 
 /// The `<id>.json` files in `dir` whose stem `parse` accepts, unordered;
-/// none when `dir` is missing.
+/// none when `dir` is missing. Only files: a link or folder so named is
+/// someone else's.
 pub(crate) fn json_files_by_id<Id>(
     dir: &Path,
     parse: impl Fn(&str) -> Option<Id>,
@@ -153,6 +154,7 @@ pub(crate) fn json_files_by_id<Id>(
     };
     Ok(entries
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|entry| {
             let path = entry.path();
             let id = path

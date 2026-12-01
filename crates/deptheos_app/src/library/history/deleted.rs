@@ -444,7 +444,8 @@ impl History {
             .flatten()
             .filter_map(|e| {
                 let id = e.file_name().to_str().and_then(DeletedId::parse)?;
-                e.path().is_dir().then(|| (id, e.path()))
+                // A link so named is someone else's.
+                e.file_type().is_ok_and(|t| t.is_dir()).then(|| (id, e.path()))
             })
             .collect())
     }

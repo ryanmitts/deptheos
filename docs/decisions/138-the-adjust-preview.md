@@ -6,7 +6,7 @@ Accepted.
 
 ## Context
 
-While a user drags an Adjust slider, the display must follow within a frame or two. At 45 megapixels, a full redraw with local-tone sliders takes hundreds of milliseconds—mostly CPU local-tone evaluation (ADR-114)—and rebuilding the viewer's tile pyramid costs even more. Dragging needs a dedicated screen-sized picture drawn from retained GPU copies that settles cleanly into the full picture without a jump.
+While a user drags an Adjust slider, the display must follow within a frame or two. At 45 megapixels, a full redraw with every local-tone slider takes about 45 ms on the Mac the bench runs on, several drag ticks' worth; the local tone's planes are made again when the white changes (ADR-114, ADR-137), and rebuilding the viewer's tile pyramid costs more than the redraw. Dragging needs a dedicated screen-sized picture drawn from retained GPU copies that settles cleanly into the full picture without a jump.
 
 Target budgets at 45 MP are 16 ms per drag tick at fit or 100% zoom (33 ms with Texture or Sharpening active) and 250 ms to settle on screen after a drag ends.
 
@@ -29,7 +29,7 @@ The viewer's mip levels average display-encoded values, whereas averaging linear
 
 ### Local tone during drags
 
-- **Full-size planes gathered onto a grid at fit:** Full-resolution local-tone planes are gathered onto a fit-sized mean grid during full draws and resampled to viewport size for fit ticks, avoiding divergence from the export.
+- **Full-size planes gathered onto a grid at fit:** Full-resolution local-tone values are gathered onto a fit-sized mean grid during full draws and resampled to viewport size for fit ticks, avoiding divergence from the export. Each strip's values are summed into the grid's cells on the GPU (`GridPlanes`), and the means are written to a texture once the strips are done.
 - **No Texture or Sharpening at fit:** Fine pixel-scale filters misbehave when downsampled, so fit ticks omit them; they appear in the region tier and the settled full picture.
 - **Cached regions and deferred white-balance rebuilds:** Past 50% zoom, region local-tone values stay cached across ticks. Drag ticks also reuse existing planes for the same active local sliders while white balance moves, deferring costly full-frame rebuilds until settle.
 
@@ -42,7 +42,7 @@ The viewer's mip levels average display-encoded values, whereas averaging linear
 
 ### Two-stage settle
 
-Because a full 45 MP redraw with local tone misses the 250 ms budget, drag end settles in two stages: first, the visible view renders and displays immediately; second, the full picture redraws in the background to refresh exact clipping counts and rebuild viewer levels for other zooms and pans. Starting a new drag or leaving Adjust cancels stale settle work so ticks never queue behind it. The machine no longer wants that full draw, so the session cancels its token. The draw looks at the token on every row of the local tone, every few rows uploaded, and every band and row presented, and keeps nothing of what it drew. With local tone its strips are 512 rows, so each part it can't stop is short. On Display P3 screens, temporary copies release between the P3 full draw and the sRGB clipping pass to stay within memory budgets. The picture is handed over between the two, with the histogram of its own value, whose clipping is the small draw's until the second draw's is in. A change, undo, or leaving Adjust cancels the second draw. With the clipping overlay on, the picture waits for both: its marks are found in the second.
+Because a full 45 MP redraw and the viewer's levels rebuilt from it miss the 250 ms budget, drag end settles in two stages: first, the visible view renders and displays immediately; second, the full picture redraws in the background to refresh exact clipping counts and rebuild viewer levels for other zooms and pans. Starting a new drag or leaving Adjust cancels stale settle work so ticks never queue behind it. The machine no longer wants that full draw, so the session cancels its token. The draw looks at the token before each strip and its log brightness, and on every band and row presented, and keeps nothing of what it drew. With local tone its strips are 512 rows, and it waits for each strip's GPU work before submitting the next, so canceling stops the rest and the next draw waits for at most a strip. On Display P3 screens, temporary copies release between the P3 full draw and the sRGB clipping pass to stay within memory budgets. The picture is handed over between the two, with the histogram of its own value, whose clipping is the small draw's until the second draw's is in. A change, undo, or leaving Adjust cancels the second draw. With the clipping overlay on, the picture waits for both: its marks are found in the second.
 
 ## Alternatives considered
 
@@ -56,7 +56,7 @@ Because a full 45 MP redraw with local tone misses the 250 ms budget, drag end s
 
 - Because a linear stack's reduced copy bakes its encoding response at creation time, a large exposure drag can end with a small brightness step at settle (bounded by integration tests).
 - Dragging white balance with local tone active reuses the starting white's planes until settle.
-- Past half zoom with local tone, turning a view far from the crop's center can make new values in a tick, which can miss the budget. Texture costs most: its blur reads whole rows of the frame, so even a narrow new column reads them all. Reading less would no longer match the settled picture bit for bit.
+- Past half zoom with local tone, turning a view far from the crop's center can make new values in a tick, which can miss the budget: even a narrow new column reads the log brightness as far around it as Texture's blur, Sharpening's and the base's median reach.
 - Front ends must return replaced flat pictures to the slot or ticks resume allocating.
 - Live drag histograms slightly narrow fine-detail distributions while preserving overall level; thumbnails omit Texture and Sharpening.
 
@@ -73,5 +73,9 @@ Because a full 45 MP redraw with local tone misses the 250 ms budget, drag end s
 - `crates/deptheos_render/src/dng_render/reduce.rs`
 - `crates/deptheos_render/src/dng_render/reduce.wgsl`
 - `crates/deptheos_render/src/dng_render/draw.rs`
+- `crates/deptheos_render/src/dng_render/values.rs`
+- `crates/deptheos_render/src/dng_render/values_common.wgsl`
+- `crates/deptheos_render/src/dng_render/values.wgsl`
+- `crates/deptheos_render/src/dng_render/median.wgsl`
 - `crates/deptheos_app/src/engine/look.rs`
 - `android/app/src/main/kotlin/com/deptheos/app/model/AdjustModel.kt`

@@ -38,7 +38,7 @@ The resolved stages cover:
 - **White balance:** Camera RAW queries the DNG SDK's color science before `resolve` runs, keeping `resolve` pure and writing `AsShotNeutral` on DNG export. Standard stacks apply relative Bradford adaptation around 6500 K on a mired scale, scaled so neutral white never clips.
 - **Contrast, Whites and Blacks:** Resolved into one GPU lookup-table buffer. Standard stacks apply all three through a Rec. 2020 luminance tone map; camera RAW applies Whites there after the profile tone curve, followed by fitted Contrast and Blacks operators on sRGB-encoded ProPhoto.
 - **Vibrance and Saturation:** Scale chroma in OkLab (with skin-hue protection for positive Vibrance and a white-aligned cone matrix so gray stays neutral). Colorless stacks omit color sliders.
-- **Local tone (Highlights, Shadows, Clarity, Texture, Sharpening):** Combined into one gain in stops from precomputed whole-frame log-brightness planes (guided filters and blurs), evaluated per tile strip so regions, bands and whole frames agree bit for bit (ADR-135).
+- **Local tone (Highlights, Shadows, Clarity, Texture, Sharpening):** Combined into one gain in stops from four values a pixel, each a filter of the picture's log brightness. They are made on the GPU, a strip of 512 rows at a time (`FULL_STRIP`), by compute passes over the strip's log brightness, which stays on the GPU: Texture's blur, Sharpening's separable Gaussian, the base's separable median (a sorting network of min and max written for its radius) and a last pass that writes the values the main draw reads. The guided filters of the base and Clarity read whole-frame planes (`LocalPlanes`): the coarse median and the filters' coefficients, small textures made once for each planes key. Only their cell means are read back, to make them on the CPU. Every pass reads frame coordinates, so regions, bands and whole frames agree bit for bit on one device (ADR-135).
 - **Vignette:** Post-crop radial falloff around the reframe rectangle's center, turned with it at an angle.
 
 ### Following lightcraft
@@ -51,12 +51,17 @@ Slider laws follow lightcraft (MIT OR Apache-2.0) at pinned revisions audited vi
 - Only pixel-scale sharpening is used, not earlier texture-band sharpening.
 - Vignette runs after Saturation in linear ProPhoto in stored pixels about the reframe rectangle, with fixed lightcraft defaults and no HDR lightening.
 - Local-tone planes compute per tile region at full resolution without masks; fit-tier drag previews sample gathered full-size planes and omit Texture and Sharpening (ADR-138).
+- The guided filters' cells are a power of two of whole pixels, up to 16, each the mean of its pixels, and their coefficients are read bilinearly between cell centers.
+- Texture's blur is cell means blurred with Gaussian taps and enlarged bilinearly, for the same reach, instead of three box passes over the pixels.
+- The coarse median's cells are whole 3-pixel cells of the frame, each the mean of its pixels.
 
 ## Alternatives considered
 
 - **Drive exposure through the DNG SDK ramp alone:** Negative SDK exposure pins white at white and cannot darken bright tones.
 - **Hard-clamp after linear exposure gain:** Clips all highlights within the raise; the shoulder preserves highlight separation.
 - **Hand-maintain shader constants in WGSL:** Duplicates values across Rust and WGSL and invites drift.
+- **Compute the local tone's values on the CPU:** Reads each strip's log brightness back, filters it and uploads its values, which costs most of a full draw's time and holds a strip's values in app memory.
+- **Count each value's rank for the base's median:** Simpler than a sorting network, but a phone's GPU runs it far slower.
 
 ## Consequences
 
@@ -73,6 +78,10 @@ Slider laws follow lightcraft (MIT OR Apache-2.0) at pinned revisions audited vi
 - `crates/deptheos_render/src/curve_fits.rs`
 - `crates/deptheos_render/src/chroma.rs`
 - `crates/deptheos_render/src/dng_render/curve.wgsl`
+- `crates/deptheos_render/src/dng_render/values.rs`
+- `crates/deptheos_render/src/dng_render/values_common.wgsl`
+- `crates/deptheos_render/src/dng_render/values.wgsl`
+- `crates/deptheos_render/src/dng_render/median.wgsl`
 - `crates/deptheos_render/src/dng_render/stages.rs`
 - `crates/deptheos_render/src/dng_render/adjust.wgsl`
 - `crates/deptheos_render/src/dng_render/dng_render.wgsl`

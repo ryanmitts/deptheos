@@ -34,7 +34,7 @@ Unadjusted standard stacks keep their CPU display and export pass-through. When 
 ### One render function
 
 - **Tiled, region-capable draws:** `DngRenderPipeline::draw` takes a whole or partial source and a region in frame coordinates, dispatching 2048-pixel tiles individually so no single GPU submission trips an OS watchdog. All per-pixel stages fuse into one `f32` shader pass.
-- **Neighborhood stages and banded draws:** Stages that read neighbors grow the per-pixel pass by their margin and sample whole-frame coordinates, guaranteeing bit-exact agreement between any region, tile, band and the full picture. Local-tone sliders read shared precomputed planes (ADR-114, ADR-137, ADR-138) bound per tile strip, and exports with local tone render in 512-row bands so mobile devices stay within memory limits.
+- **Neighborhood stages and banded draws:** Stages that read neighbors grow the per-pixel pass by their margin and sample whole-frame coordinates, guaranteeing bit-exact agreement between any region, tile, band and the full picture. Local-tone sliders read values made on the GPU for each strip of 512 rows from the whole frame's planes and the log brightness around the strip, every pass in frame coordinates (ADR-114, ADR-137, ADR-138), and exports with local tone render in 512-row bands so mobile devices stay within memory limits.
 
 ## Alternatives considered
 
@@ -55,6 +55,10 @@ Unadjusted standard stacks keep their CPU display and export pass-through. When 
 - `crates/deptheos_render/src/local_tone.rs`
 - `crates/deptheos_render/src/dng_render/mod.rs`
 - `crates/deptheos_render/src/dng_render/draw.rs`
+- `crates/deptheos_render/src/dng_render/values.rs`
+- `crates/deptheos_render/src/dng_render/values_common.wgsl`
+- `crates/deptheos_render/src/dng_render/values.wgsl`
+- `crates/deptheos_render/src/dng_render/median.wgsl`
 - `crates/deptheos_render/src/dng_render/reduce.rs`
 - `crates/deptheos_render/src/dng_render/standard.rs`
 - `crates/deptheos_render/src/dng_render/standard.wgsl`

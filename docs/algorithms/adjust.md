@@ -9,6 +9,7 @@ stage off, an adjusted draw matches the unadjusted path bit for bit.
 
 Code: `crates/deptheos_render/src/{resolve.rs,white.rs,local_tone.rs,curve.rs,curve_fits.rs,chroma.rs,vignette.rs}`,
 `crates/deptheos_render/src/dng_render/{stages.rs,adjust.wgsl,curve.wgsl,dng_render.wgsl,standard.wgsl,reference.rs}`,
+`crates/deptheos_render/src/dng_render/{values.rs,values_common.wgsl,values.wgsl,median.wgsl}`,
 and `crates/deptheos_adjust/src/{lib.rs,slider.rs,temperature.rs}`.
 
 ## Inputs and outputs
@@ -99,15 +100,19 @@ cubic Hermite smoothstep `t²·(3 − 2t)` with `t = clamp((x − e0) / (e1 − 
      - *Log brightness* (`log_brightness` entry in each shader): `log2(Y_2020 / GREY)`
        of the picture before exposure (for RAW, after the hue-saturation map and
        the ramp at `baseline`, unclipped), with `GREY = 0.18`.
-     - *Highlights and Shadows* (`TONE_TERM`): `planes.x` is the edge-aware base
-       (`Base::new`): log brightness is made detail-free by clamping each pixel
-       between its separable median of radius `min(round(BASE_DETAIL · long), BASE_DETAIL_MAX)`
-       (`BASE_DETAIL = 0.0015`, `BASE_DETAIL_MAX = 24`) and the bilinearly
-       upsampled median of a copy box-shrunk by `BASE_COARSE_STEP = 3`, then
-       filtered by a fast guided filter (`guided_fast_step(σ) = clamp(floor(σ / 3), 1, 16)`)
-       with `σ = max(BASE_SIGMA · long, 1)` (`BASE_SIGMA = 0.015`) and
-       `BASE_EPS = 0.35`. Without Highlights or Shadows, `planes.x` is the
-       pixel's own log brightness.
+     - *Highlights and Shadows* (`TONE_TERM`): `planes.x` is the edge-aware base.
+       Log brightness is made detail-free by clamping each pixel between its
+       separable median of radius `r = min(round(BASE_DETAIL · long), BASE_DETAIL_MAX)`
+       (`BASE_DETAIL = 0.0015`, `BASE_DETAIL_MAX = 24`) and the coarse median:
+       the median of radius `r` of the frame's means over cells of
+       `BASE_COARSE_STEP = 3` px, enlarged bilinearly between cell centers.
+       The base is a fast guided filter of that, with
+       `σ = max(BASE_SIGMA · long, 1)` (`BASE_SIGMA = 0.015`) and
+       `BASE_EPS = 0.35`: its coefficients `(a, b)` are made of the detail-free
+       plane's means over cells of `guided_step(σ)` px (`floor(σ / 3)` clamped
+       to `[1, 16]`, down to a power of two), and each pixel reads them
+       bilinearly between cell centers as `a · free + b`. Without Highlights or
+       Shadows, `planes.x` is the pixel's own log brightness.
        ```
        w_s = 1 − rise(SHADOW_LOW, SHADOW_HIGH, at)        (−4.8 to 0.3)
        w_h = rise(HIGHLIGHT_LOW, HIGHLIGHT_HIGH, at)      (−1.0 to 2.8)
@@ -117,7 +122,9 @@ cubic Hermite smoothstep `t²·(3 − 2t)` with `t = clamp((x − e0) / (e1 − 
        ```
      - *Clarity* (`CLARITY_TERM`): `planes.y` is log brightness minus its fast
        guided filter at `σ = max(CLARITY_SIGMA · long, 1)` (`CLARITY_SIGMA = 0.012`),
-       `CLARITY_EPS = 0.8`. With `c = clarity / 100`:
+       `CLARITY_EPS = 0.8`, its coefficients made of log brightness's means
+       over cells of `guided_step(σ)` px as the base's are. With
+       `c = clarity / 100`:
        ```
        d = clamp(planes.y, −CLARITY_LIMIT, CLARITY_LIMIT)       (±2.5)
        m = exp(−(at / CLARITY_MIDTONES)²)                       (CLARITY_MIDTONES = 3.2)
@@ -125,10 +132,15 @@ cubic Hermite smoothstep `t²·(3 − 2t)` with `t = clamp((x − e0) / (e1 − 
        ```
        with `CLARITY_STRENGTH = 0.85` and `CLARITY_FLOOR = 0.35`.
      - *Texture* (`TEXTURE_TERM`): `planes.z` is log brightness minus its
-       three-box blur (`BoxBlur`, `BOX_BAND = 32`) at
-       `σ = max(TEXTURE_SIGMA · long, TEXTURE_SIGMA_MIN)` (`TEXTURE_SIGMA = 0.0018`,
-       `TEXTURE_SIGMA_MIN = 0.6` px). With `t = texture / 100`, scaled by
-       `NEGATIVE_TEXTURE = 0.67` when negative:
+       blur at `σ = max(TEXTURE_SIGMA · long, TEXTURE_SIGMA_MIN)`
+       (`TEXTURE_SIGMA = 0.0018`, `TEXTURE_SIGMA_MIN = 0.6` px) (`texture_blur`):
+       the means over cells of `s` px (`floor(σ / 2.5)` clamped to `[1, 8]`,
+       down to a power of two), blurred with Gaussian taps of
+       `√max(σ² − (s² − 1) / 12 − s² / 6, 0.25) / s` cells, the reach the
+       cells' means and their enlargement leave, then enlarged bilinearly
+       between cell centers. At `s = 1` it is Gaussian taps of `σ` over the
+       pixels. With `t = texture / 100`, scaled by `NEGATIVE_TEXTURE = 0.67`
+       when negative:
        ```
        tame = 1 − TEXTURE_TAME · rise(TEXTURE_TAME_LOW, TEXTURE_TAME_HIGH, |d|)
        stops_local += t · TEXTURE_STRENGTH · clamp(d, −TEXTURE_LIMIT, TEXTURE_LIMIT) · tame
@@ -240,11 +252,24 @@ cubic Hermite smoothstep `t²·(3 − 2t)` with `t = clamp((x − e0) / (e1 − 
 - **Shared constants.** `stages.rs:constants_module` generates the WGSL module
   `deptheos::render_constants` directly from the Rust constants at pipeline
   creation so CPU and GPU definitions cannot drift.
-- **Region invariance of local tone.** `local_tone::Planes` precomputes compact
-  whole-frame guided-filter coefficients and coarse medians, then evaluates any
-  rectangle or band from the exact same inputs in the same order as a whole-frame
-  pass, so tiled draws match full-frame draws bit for bit (`local_tone.rs` tests
-  and `tests/integration/local_tone.rs`).
+- **Local tone on the GPU.** `LocalPlanes` (`dng_render/values.rs`) holds the
+  whole frame's small planes, made once for a planes key: the coarse median
+  and the guided filters' coefficients. Their cell means are made on the GPU
+  and read back; the coarse median (`local_tone::median`) and the
+  coefficients (`local_tone::guided_coeffs`) are made of them on the CPU and
+  uploaded. A rectangle's values are made from those planes and the log
+  brightness around it, which stays on the GPU, by compute passes
+  (`values.wgsl`, `median.wgsl`): Texture's blur, Sharpening's separable taps, the
+  base's separable median (a sorting network of min and max written for its
+  radius, `median_network`, one pass along the rows and one down the
+  columns) clamped against the coarse median, and a last pass that reads the
+  coefficients and writes the four values a pixel into an `Rgba32Float`
+  texture the draw reads. A draw with local tone goes by strips of 512 rows
+  (`FULL_STRIP`).
+- **Region invariance of local tone.** Every pass reads frame coordinates, so
+  a region, a band and the whole picture take the same inputs in the same
+  order and agree bit for bit on one device
+  (`tests/integration/local_tone.rs`).
 - **Clamp placement.** Only the RAW exposure ramp's white clamp moves (when
   exposure or a local tone term is active), sending highlights to the shoulder
   before the look table. The clamps after the camera matrix, at the tone curve's
@@ -259,7 +284,8 @@ cubic Hermite smoothstep `t²·(3 − 2t)` with `t = clamp((x − e0) / (e1 − 
   and post-crop vignette follow [lightcraft](https://github.com/lightcraft-rs/lightcraft)
   (commit `5bdb4e7a6`, MIT OR Apache-2.0) and its pinned `craft-libs`
   (`b2d2a1e94`, MIT OR Apache-2.0), adapted to run on linear ProPhoto with a
-  dedicated exposure shoulder stage.
+  dedicated exposure shoulder stage. The planes follow craft-libs' functions,
+  made on the GPU with the departures ADR-137 lists.
 - OkLab: B. Ottosson, "A perceptual color space for image processing", 2020.
 - Chromatic adaptation: K. M. Lam, "Metamerism and Colour Constancy" (Bradford
   cone response matrix), PhD thesis, University of Bradford, 1985.

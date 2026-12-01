@@ -47,7 +47,7 @@ An unmarked preview stays on the desktop. The phones drop any preview as they go
 
 ### Memory
 
-The kept marks go before any draw of a preview, a full picture or new marks, and when the copies are freed, so they are never held beside a redraw's strips. `RenderMemory` counts the larger of the two, the marks at their largest, those of the canvas at 45° (47 MB at 45 megapixels), beside both displays of a swap. The marks are read back from the GPU in bands.
+The kept marks go before any draw of a preview, a full picture or new marks, and when the copies are freed, so they are never held beside a redraw's strips. `RenderMemory` counts the marks at their largest, those of the canvas at 45° (47 MB at 45 megapixels), beside both displays of a swap. The marks are read back from the GPU in bands.
 
 ## Alternatives considered
 

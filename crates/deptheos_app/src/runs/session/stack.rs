@@ -579,11 +579,11 @@ fn straightened_pixels(
     let (width, height) = (picture.width, picture.height);
     let (input, constants) = match look.resolve() {
         Draw::Rendered(constants) => {
-            (upload_for(engine, pixels, width, height, &constants)?, Some(constants))
+            (engine.upload_for(&constants, pixels, width, height)?, Some(constants))
         }
         Draw::Stored { .. } => {
             let drawn = export_pixels(engine, look, pixels, (width, height))?;
-            (upload_once(engine, &drawn, width, height)?, None)
+            (engine.upload_rgb16(&drawn, width, height)?, None)
         }
     };
     let row = window.width as usize * 3;
@@ -613,35 +613,6 @@ fn straightened_pixels(
         },
     );
     failed.map_or(Ok(out), Err)
-}
-
-/// `pixels` as a texture, with no staging buffer kept.
-fn upload_once(engine: &Engine, pixels: &[u16], width: u32, height: u32) -> Result<wgpu::Texture> {
-    // A one-off: its frame-sized staging buffer is not kept.
-    let mut uploader = engine.common().uploader();
-    let input = crate::engine::preview::upload_rgb16_texture(
-        engine.gpu(),
-        &mut uploader,
-        pixels,
-        width,
-        height,
-    );
-    uploader.release_resources();
-    Ok(input?)
-}
-
-/// `pixels` as the texture `constants` draws from.
-fn upload_for(
-    engine: &Engine,
-    pixels: &[u16],
-    width: u32,
-    height: u32,
-    constants: &Constants,
-) -> Result<wgpu::Texture> {
-    match constants.linearizer() {
-        Some(linearizer) => Ok(linearizer.upload(engine.gpu(), pixels, width, height)),
-        None => upload_once(engine, pixels, width, height),
-    }
 }
 
 /// `pixels` (`width`×`height`, of `look`'s stack or a region or snapshot
@@ -677,7 +648,7 @@ fn render_pixels(
     constants: &Constants,
 ) -> Result<Vec<u16>> {
     let ctx = engine.gpu();
-    let input = upload_for(engine, pixels, width, height, constants)?;
+    let input = engine.upload_for(constants, pixels, width, height)?;
     if !constants.has_local_tone() {
         let rendered = engine.color().render(ctx, &input, constants);
         return download_rgb(ctx, &rendered, Rect { x: 0, y: 0, width, height });

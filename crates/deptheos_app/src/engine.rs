@@ -501,8 +501,6 @@ impl Engine {
         // Past the session's run too: its result is read back after.
         let _stacking = crate::engine::work::stacking();
         let session = self.session(paths, config, options)?;
-        // The stackers bring their own uploaders; free the preview one's.
-        self.common.uploader().release_resources();
         let mailbox = LiveMapMailbox::default();
         let output = std::thread::scope(|scope| {
             // Closes on every exit, a panic included, so the scope can join.
@@ -578,7 +576,6 @@ impl Engine {
             options,
             self.words.clone(),
         )?;
-        self.common.uploader().release_resources();
         let mailbox = LiveMapMailbox::<LiveShot>::default();
         let output = std::thread::scope(|scope| {
             let _close = CloseOnDrop(&mailbox);
@@ -893,13 +890,14 @@ impl Engine {
         self.upload(&io::load_frame(file, io::FileCache::Use, backend.camera_raw(), into)?.image)
     }
 
-    /// The uploader keeps its frame-sized buffer between calls, so clicking
-    /// through previews reuses one allocation; [`Self::stack`] releases it.
+    /// `image` as a texture. The uploader's frame-sized buffer is not kept.
     fn upload(&self, image: &DynamicImage) -> Result<wgpu::Texture> {
-        Ok(preview::upload_texture(&self.gpu, &mut self.common.uploader(), image)?)
+        let mut uploader = self.common.uploader();
+        let texture = preview::upload_texture(&self.gpu, &mut uploader, image);
+        uploader.release_resources();
+        Ok(texture?)
     }
 
-    /// Interleaved RGB u16 pixels uploaded, through the same uploader.
     /// Stored `pixels` uploaded as `constants` draw them: as they are, or
     /// linearized on the CPU first.
     pub(crate) fn upload_for(
@@ -915,14 +913,18 @@ impl Engine {
         }
     }
 
-    fn upload_rgb16(&self, pixels: &[u16], width: u32, height: u32) -> Result<wgpu::Texture> {
-        Ok(preview::upload_rgb16_texture(
-            &self.gpu,
-            &mut self.common.uploader(),
-            pixels,
-            width,
-            height,
-        )?)
+    /// Interleaved RGB u16 `pixels` as a texture, with no buffer kept.
+    pub(crate) fn upload_rgb16(
+        &self,
+        pixels: &[u16],
+        width: u32,
+        height: u32,
+    ) -> Result<wgpu::Texture> {
+        let mut uploader = self.common.uploader();
+        let texture =
+            preview::upload_rgb16_texture(&self.gpu, &mut uploader, pixels, width, height);
+        uploader.release_resources();
+        Ok(texture?)
     }
 }
 

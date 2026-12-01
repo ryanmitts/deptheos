@@ -167,6 +167,17 @@ impl KeptPlanes {
     }
 }
 
+/// A second look at a full draw's picture, drawn a strip at a time while
+/// the strip's local tone values are held: a Display P3 picture's sRGB
+/// values, for its clipping (ADR-138).
+pub struct Also<'a> {
+    /// The second look's constants, of the same planes as the draw's.
+    pub prepared: &'a PreparedRender,
+    /// Takes each strip's region of the frame and a texture holding it
+    /// from texel (0, 0).
+    pub each: &'a mut dyn FnMut(Region, &wgpu::Texture) -> deptheos_core::Result<()>,
+}
+
 /// What draws whose caller can't cancel them give.
 const NEVER: &str = "a draw never canceled";
 
@@ -486,8 +497,10 @@ impl DngRenderPipeline {
     }
 
     /// [`Self::draw`] over the whole frame, until `cancel` is canceled,
-    /// which leaves `output` and `grid` unfinished. Its local tone's values are also gathered into `grid`,
+    /// which leaves `output` and `grid` unfinished. Each strip is drawn
+    /// through `also` too, when given. Its local tone's values are also gathered into `grid`,
     /// so a reduced draw reads the planes this draw did.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_until(
         &self,
         ctx: &GpuContext,
@@ -495,10 +508,12 @@ impl DngRenderPipeline {
         source: Source<'_>,
         output: &wgpu::Texture,
         grid: Option<&GridPlanes>,
+        also: Option<Also<'_>>,
         cancel: &Cancel,
     ) -> deptheos_core::Result<()> {
         let whole = Region::whole(source.frame[0], source.frame[1]);
-        self.draw_strips(ctx, prepared, source, whole, output, [TILE; 2], grid, Some(cancel))
+        let cancel = Some(cancel);
+        self.draw_strips(ctx, prepared, source, whole, output, [TILE; 2], grid, also, cancel)
     }
 
     /// Frame `region` of `source` through `prepared` into `output`'s
@@ -567,7 +582,7 @@ impl DngRenderPipeline {
         output: &wgpu::Texture,
         side: u32,
     ) {
-        self.draw_strips(ctx, prepared, source, region, output, [side; 2], None, None)
+        self.draw_strips(ctx, prepared, source, region, output, [side; 2], None, None, None)
             .expect(NEVER);
     }
 
@@ -583,6 +598,7 @@ impl DngRenderPipeline {
         output: &wgpu::Texture,
         [side, rows]: [u32; 2],
         grid: Option<&GridPlanes>,
+        mut also: Option<Also<'_>>,
         cancel: Option<&Cancel>,
     ) -> deptheos_core::Result<()> {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
@@ -591,10 +607,16 @@ impl DngRenderPipeline {
         let views = self.views(source, output);
         // The local tone's values are made a strip at a time, so a whole
         // picture never holds them at once.
-        let rows = match prepared.planes {
-            Planes::None => rows,
+        let rows = match (&prepared.planes, &also) {
+            (Planes::None, None) => rows,
             _ => rows.min(FULL_STRIP),
         };
+        // One strip's texture for the second look, used for each in turn.
+        let second = also.as_ref().map(|_| {
+            let texture = Self::pooled_output(ctx, region.width, rows.min(region.height));
+            let views = self.views(source, &texture);
+            (texture, views)
+        });
         for strip in region.strips(rows) {
             if let Some(cancel) = cancel {
                 cancel.check()?;
@@ -618,6 +640,20 @@ impl DngRenderPipeline {
                 &planes_view,
                 at,
             );
+            if let (Some(also), Some((texture, views))) = (also.as_mut(), &second) {
+                self.draw_strip_tiles(
+                    ctx,
+                    also.prepared,
+                    source,
+                    strip,
+                    strip,
+                    side,
+                    views,
+                    &planes_view,
+                    at,
+                );
+                (also.each)(strip, texture)?;
+            }
             // One strip's passes on the GPU at a time, so canceling stops
             // the rest and another draw waits for no more than a strip.
             if let Some(last) = last.filter(|_| local && cancel.is_some()) {

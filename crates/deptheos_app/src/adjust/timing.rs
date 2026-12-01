@@ -15,10 +15,9 @@ pub enum Timing<'a> {
     Tick { value: &'a RenderAdjustments, queued: f64, drew: f64, shown: bool },
     /// The full picture's first draw holds the copies and begins.
     FullBegan,
-    /// The full picture was drawn and its clipping counted.
+    /// The full picture was drawn.
     Full(FullDraw),
-    /// The full picture, or its clipping, was no longer wanted, and not
-    /// finished.
+    /// The full picture was no longer wanted, and not finished.
     FullDropped,
 }
 
@@ -44,7 +43,5 @@ pub struct FullDraw {
     pub drew: f64,
     pub presented: f64,
     pub clipped: f64,
-    pub waited_again: f64,
-    pub again: f64,
     pub histogram: f64,
 }

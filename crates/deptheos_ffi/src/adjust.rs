@@ -487,10 +487,9 @@ pub trait AdjustObserver: Send + Sync {
     /// place of the preview.
     fn on_screen(&self, preview: Arc<AdjustPreview>, histogram: AdjustHistogram);
     /// The whole picture of `render_id` under its value, as `image` at
-    /// most the display side and `picture` at every size: in place of the
-    /// display and every preview, with `marks` over it as [`Self::marked`]
-    /// says. Clipping not counted over every pixel yet
-    /// (`AdjustHistogram::counted_full`) follows by [`Self::counted`].
+    /// most the display side and `picture` at every size, the clipping
+    /// counted over every pixel: in place of the display and every preview,
+    /// with `marks` over it as [`Self::marked`] says.
     fn settled(
         &self,
         render_id: String,
@@ -507,9 +506,8 @@ pub trait AdjustObserver: Send + Sync {
     /// as when Adjust is no longer ready: they go, a preview too, and the
     /// settled picture shows ([`crate::ViewEvent::Settled`]).
     fn drop_marked(&self);
-    /// The histogram of `render_id`, its whole picture already on screen:
-    /// as opened, clipping counted on the small draw; after
-    /// [`Self::settled`], over every pixel.
+    /// The histogram of `render_id` as opened, its whole picture already
+    /// on screen; clipping counted on the small draw.
     fn counted(&self, render_id: String, histogram: AdjustHistogram);
     /// Adjust left `render_id`, its last write in. `redraw`: the screen
     /// doesn't show its saved value, so the viewer loads it again.

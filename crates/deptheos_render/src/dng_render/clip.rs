@@ -32,6 +32,29 @@ pub struct Clipped {
     pub highlights: [u32; 3],
 }
 
+/// Clipping counted on the GPU and not yet read back: every window
+/// [`super::DngRenderPipeline::clip_into`] added.
+pub struct ClipCounts(wgpu::Buffer);
+
+impl ClipCounts {
+    pub fn new(ctx: &GpuContext) -> Self {
+        let counts = ctx.create_storage_buffer(
+            "clip_counts",
+            6 * 4,
+            wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        );
+        ctx.write_buffer(&counts, &[0; 24]);
+        Self(counts)
+    }
+
+    /// Wait for the GPU to count them.
+    pub fn read(&self, ctx: &GpuContext) -> deptheos_gpu::Result<Clipped> {
+        let bytes = download_buffer(ctx, &self.0, 24)?;
+        let n = |i: usize| u32::from_le_bytes(bytes[4 * i..][..4].try_into().expect("4 bytes"));
+        Ok(Clipped { shadows: [n(0), n(1), n(2)], highlights: [n(3), n(4), n(5)] })
+    }
+}
+
 /// What [`ClipBits`] holds of each pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipTest {
@@ -203,12 +226,20 @@ impl super::DngRenderPipeline {
         picture: &wgpu::Texture,
         window: Region,
     ) -> deptheos_gpu::Result<Clipped> {
-        let counts = ctx.create_storage_buffer(
-            "clip_counts",
-            6 * 4,
-            wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-        );
-        ctx.write_buffer(&counts, &[0; 24]);
+        let counts = ClipCounts::new(ctx);
+        self.clip_into(ctx, picture, window, &counts);
+        counts.read(ctx)
+    }
+
+    /// Submit a count of `window` of `picture`, a drawn output in display
+    /// values, added to `counts`. The picture may be drawn over then.
+    pub fn clip_into(
+        &self,
+        ctx: &GpuContext,
+        picture: &wgpu::Texture,
+        window: Region,
+        counts: &ClipCounts,
+    ) {
         let area = ctx.create_buffer_with_data(
             "clip_window",
             &words([window.x, window.y, window.width, window.height]),
@@ -220,7 +251,7 @@ impl super::DngRenderPipeline {
             &self.clip.count,
             0,
             "clip",
-            &[tex(&view), counts.as_entire_binding(), area.as_entire_binding()],
+            &[tex(&view), counts.0.as_entire_binding(), area.as_entire_binding()],
         );
         let mut encoder = ctx.encoder("clip");
         dispatch_compute_with(
@@ -233,8 +264,5 @@ impl super::DngRenderPipeline {
             WORKGROUP_SIZE,
         );
         ctx.submit(encoder);
-        let bytes = download_buffer(ctx, &counts, 24)?;
-        let n = |i: usize| u32::from_le_bytes(bytes[4 * i..][..4].try_into().expect("4 bytes"));
-        Ok(Clipped { shadows: [n(0), n(1), n(2)], highlights: [n(3), n(4), n(5)] })
     }
 }

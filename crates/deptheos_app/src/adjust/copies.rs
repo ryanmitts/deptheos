@@ -10,16 +10,16 @@ use deptheos_core::io;
 use deptheos_gpu::PooledTexture;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::dng_render::{
-    ClipBits, ClipTest, Constants, DngRenderPipeline, Encoding, FULL_STRIP, GridPlanes, KeptPlanes,
-    KeptTables, PendingBins, PlanesKey, PreparedRender, REDUCED_FORMAT, Region, STRAIGHTENED_TILE,
-    Source, TILE, reduced_size, straightened_reads,
+    Also, ClipBits, ClipCounts, ClipTest, Constants, DngRenderPipeline, Encoding, FULL_STRIP,
+    GridPlanes, KeptPlanes, KeptTables, PendingBins, PlanesKey, PreparedRender, REDUCED_FORMAT,
+    Region, STRAIGHTENED_TILE, Source, TILE, reduced_size, straightened_reads,
 };
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe};
 
 use deptheos_render::reframe::{MAX_ANGLE, Rect, Size, Tilt};
 use image::RgbImage;
 
-use super::histogram::{Histogram, SMALL_LONG, scaled_window};
+use super::histogram::{Clipping, Counted, Histogram, SMALL_LONG, scaled_window};
 use super::marks::{self, ClipView};
 use super::preview::{Draft, FlatPicture, FlatSlot, Shown, Tier, fit_size, read_flat};
 use crate::engine::Engine;
@@ -151,6 +151,65 @@ impl GpuCopies {
         constants: &Constants,
         cancel: &Cancel,
     ) -> Result<PooledTexture> {
+        self.draw_full_also(engine, constants, None, cancel)
+    }
+
+    /// [`Self::draw_full_until`], with the clipping of the picture as
+    /// `counted` draws it, the sRGB constants a Display P3 screen's
+    /// histogram counts: every pixel under `crop`, counted a strip at a
+    /// time as the picture is drawn, and with `marks` the overlay's. Not
+    /// for a picture at an angle, whose clipping is its canvas's.
+    pub fn draw_full_counting(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        counted: &Constants,
+        crop: Option<Rect>,
+        marks: bool,
+        cancel: &Cancel,
+    ) -> Result<(PooledTexture, Clipping, Option<ClipBits>)> {
+        let (color, ctx) = (engine.color(), engine.gpu());
+        let [width, height] = self.frame();
+        let whole = Region::whole(width, height);
+        let window =
+            crop.map_or(whole, |c| Region { x: c.x, y: c.y, width: c.width, height: c.height });
+        let inside = u64::from(window.x) + u64::from(window.width) <= u64::from(width)
+            && u64::from(window.y) + u64::from(window.height) <= u64::from(height);
+        if window.width == 0 || window.height == 0 || !inside {
+            return Err(Error::InvalidState(format!("crop {window:?} outside the picture")));
+        }
+        let counts = ClipCounts::new(ctx);
+        let mut bits = marks.then(|| ClipBits::none(width, height));
+        let prepared = PreparedRender::keeping(ctx, counted, &mut self.tables);
+        let mut each = |strip: Region, drawn: &wgpu::Texture| -> deptheos_core::Result<()> {
+            if let Some(part) = strip.overlap(window) {
+                let part = Region { y: part.y - strip.y, ..part };
+                color.clip_into(ctx, drawn, part, &counts);
+            }
+            if let Some(bits) = &mut bits {
+                let rows = Region::whole(strip.width, strip.height);
+                bits.put([0, strip.y], &color.clip_bits(ctx, drawn, rows, ClipTest::Either)?);
+            }
+            Ok(())
+        };
+        let also = Also { prepared: &prepared, each: &mut each };
+        let full = self.draw_full_also(engine, constants, Some(also), cancel)?;
+        let clipped = counts.read(ctx).map_err(|e| Error::Core(e.into()))?;
+        let clipping = Clipping {
+            shadows: clipped.shadows.map(u64::from),
+            highlights: clipped.highlights.map(u64::from),
+            counted: Counted::Full,
+        };
+        Ok((full, clipping, bits))
+    }
+
+    fn draw_full_also(
+        &mut self,
+        engine: &Engine,
+        constants: &Constants,
+        also: Option<Also<'_>>,
+        cancel: &Cancel,
+    ) -> Result<PooledTexture> {
         let (color, ctx) = (engine.color(), engine.gpu());
         let frame = self.frame();
         let key = constants.planes_key(frame);
@@ -167,12 +226,12 @@ impl GpuCopies {
         match key {
             Some(key) => {
                 let grid = GridPlanes::new(ctx, frame, self.grid_size());
-                color.draw_until(ctx, &prepared, source, &output, Some(&grid), cancel)?;
+                color.draw_until(ctx, &prepared, source, &output, Some(&grid), also, cancel)?;
                 // The last grid goes before this one's texture is made.
                 self.grid = None;
                 self.set_grid(key, color.grid_texture(ctx, &grid));
             }
-            None => color.draw_until(ctx, &prepared, source, &output, None, cancel)?,
+            None => color.draw_until(ctx, &prepared, source, &output, None, also, cancel)?,
         }
         Ok(output)
     }

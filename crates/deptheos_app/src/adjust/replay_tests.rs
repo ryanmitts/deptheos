@@ -23,15 +23,7 @@ fn tick(exposure: f64, shown: bool) -> Entry {
 }
 
 fn full() -> Entry {
-    Entry::Full(FullDraw {
-        waited: 0.0,
-        drew: 1.0,
-        presented: 1.0,
-        clipped: 0.0,
-        waited_again: 0.0,
-        again: 0.0,
-        histogram: 0.0,
-    })
+    Entry::Full(FullDraw { waited: 0.0, drew: 1.0, presented: 1.0, clipped: 0.0, histogram: 0.0 })
 }
 
 /// `entries`, 10 ms apart.
@@ -96,10 +88,8 @@ fn a_release_ends_at_the_next_change_and_a_full_picture_overlaps_until_done() {
         Entry::Commit("whole"),
         Entry::OnScreen,
         Entry::FullBegan,
-        Entry::Settled,
-        Entry::Histogram(Counted::Small),
         full(),
-        Entry::Histogram(Counted::Full),
+        Entry::Settled,
         Entry::Set(at(2.0), "after"),
         view(0.0),
         tick(2.0, true),
@@ -108,10 +98,8 @@ fn a_release_ends_at_the_next_change_and_a_full_picture_overlaps_until_done() {
     let during: Vec<_> = read.changes.iter().map(|c| (c.label, c.during_full)).collect();
     assert_eq!(during, [("during", true), ("after", false)]);
     let released: Vec<_> =
-        read.releases.iter().map(|r| (r.on_screen, r.settled, r.counted)).collect();
-    let came: Vec<_> =
-        released.iter().map(|(o, s, c)| [o.is_some(), s.is_some(), c.is_some()]).collect();
-    assert_eq!(came, [[true, false, false], [true, true, true]]);
+        read.releases.iter().map(|r| (r.on_screen.is_some(), r.settled.is_some())).collect();
+    assert_eq!(released, [(true, false), (true, true)]);
     assert_eq!((read.fulls.len(), read.dropped), (1, 1));
 }
 
@@ -150,7 +138,7 @@ fn scripts_replay_through_the_session() {
     };
     let first = run(first_use(&at(0.0), &base, 2));
     assert_eq!((first.changes.len(), first.skipped.len()), (2, 0));
-    assert!(first.releases.iter().all(|r| r.settled.is_some() && r.counted.is_some()), "{first:?}");
+    assert!(first.releases.iter().all(|r| r.settled.is_some()), "{first:?}");
     let during = run(during(&base, 2));
     assert_eq!(during.changes.len(), 2);
     assert!(during.changes[0].during_full, "{during:?}");

@@ -109,11 +109,6 @@ pub enum Event {
     OnScreenDrawn(RequestId),
     OnScreenFailed(RequestId),
     FullDrawn(RequestId),
-    /// Full picture `id` drawn, its clipping still to be counted over every
-    /// pixel; then [`Event::Clipped`].
-    PictureDrawn(RequestId),
-    /// The clipping of full picture `id`, on screen, counted.
-    Clipped(RequestId),
     /// The histogram of `id` counted; [`Event::CountFailed`] if not.
     Counted(RequestId),
     CountFailed(RequestId),
@@ -174,13 +169,6 @@ pub enum Action {
     /// Count `value`'s histogram from the reduced copy, the full picture
     /// on screen already showing it.
     CountHistogram {
-        id: RequestId,
-        value: RenderAdjustments,
-    },
-    /// Count the clipping of `value` over every pixel of a full draw in
-    /// sRGB, then its histogram: the full picture on screen, drawn on a
-    /// Display P3 screen, already shows it.
-    CountClipping {
         id: RequestId,
         value: RenderAdjustments,
     },
@@ -288,57 +276,15 @@ struct Open {
     pin: Reframe,
     /// What the last commit wrote (or the value as opened).
     committed: RenderAdjustments,
-    settled: Settled,
+    /// The value of the full picture on screen; `None` when it is stale
+    /// whatever the value (the stored picture changed).
+    settled: Option<RenderAdjustments>,
     steps: Steps,
-}
-
-/// The full picture on screen.
-///
-/// Lifecycle: stale, shown, unclipped; changed only by [`Machine::on`].
-///
-/// - opened ──▶ Shown (the value as opened).
-/// - any ──a full picture lands──▶ Shown, or Unclipped while its clipping
-///   is still to count (on a Display P3 screen).
-/// - Unclipped ──its clipping lands──▶ Shown.
-/// - any ──a preview was over it, or the stored picture changed──▶ Stale.
-#[derive(Clone, Debug, PartialEq)]
-enum Settled {
-    /// Stale whatever the value.
-    Stale,
-    /// Of this value, its histogram's clipping as counted.
-    Shown(RenderAdjustments),
-    /// Of this value, its clipping over every pixel still to count: once
-    /// the copies are made again, it is.
-    Unclipped(RenderAdjustments),
-}
-
-impl Settled {
-    fn value(&self) -> Option<&RenderAdjustments> {
-        match self {
-            Self::Stale => None,
-            Self::Shown(value) | Self::Unclipped(value) => Some(value),
-        }
-    }
-
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Stale => "stale",
-            Self::Shown(_) => "shown",
-            Self::Unclipped(_) => "unclipped",
-        }
-    }
 }
 
 impl Open {
     fn is_settled(&self) -> bool {
-        self.settled.value() == Some(&self.value)
-    }
-
-    fn settle_on(&mut self, to: Settled) {
-        if self.settled.name() != to.name() {
-            tracing::debug!(from = self.settled.name(), to = to.name(), "adjust: on screen");
-        }
-        self.settled = to;
+        self.settled.as_ref() == Some(&self.value)
     }
 
     fn show(&mut self, value: RenderAdjustments) {
@@ -352,8 +298,8 @@ impl Open {
 
 /// The open render's draws.
 ///
-/// Lifecycle: idle, counting, marking, scrubbing, scrubbed, settling,
-/// clipping; changed only by [`Machine::on`].
+/// Lifecycle: idle, counting, marking, scrubbing, scrubbed, settling;
+/// changed only by [`Machine::on`].
 ///
 /// ```text
 /// (opened, the full picture on screen showing the value) ──▶ Counting
@@ -369,15 +315,7 @@ impl Open {
 /// Idle, Counting, Marking, Scrubbed ──commit, undo, redo──▶ Settling (the full picture sent)
 /// Settling ──undo, redo──▶ Settling (the full picture of the new value sent)
 /// Settling ──it lands──▶ Idle, or Marking with the overlay on and no marks found
-/// Settling ──its picture lands, its clipping to count──▶ Clipping
-/// (opened, the full picture on screen showing the value, its clipping not counted) ──▶ Clipping
-/// Clipping ──its clipping lands──▶ Idle, or Marking with the overlay on
-/// Clipping ──undo, redo──▶ Settling   ──the overlay turned on or off──▶ Scrubbing (next: Settle)
 /// ```
-///
-/// Opened is the reduced copy in: after an open, back from away, or a
-/// retry. Leaving Ready during Clipping keeps its clipping owed
-/// ([`Settled::Unclipped`]), so it is counted once opened again.
 #[derive(Clone, Debug, PartialEq)]
 enum Pace {
     /// The full picture on screen shows the value.
@@ -397,9 +335,6 @@ enum Pace {
     /// Full picture `full` of `value` drawing, and with `marks` the
     /// overlay's marks being found over it.
     Settling { full: RequestId, value: RenderAdjustments, marks: bool },
-    /// Full picture `id` on screen shows the value; its clipping being
-    /// counted over every pixel.
-    Clipping(RequestId),
 }
 
 /// What follows the preview tick in flight.
@@ -413,15 +348,6 @@ enum Next {
 }
 
 impl Pace {
-    /// Whether the full picture on screen shows the value, with no preview
-    /// over it.
-    fn shows_value(&self) -> bool {
-        match self {
-            Self::Idle | Self::Counting(_) | Self::Marking(_) | Self::Clipping(_) => true,
-            Self::Scrubbing { .. } | Self::Scrubbed | Self::Settling { .. } => false,
-        }
-    }
-
     fn name(&self) -> &'static str {
         match self {
             Self::Idle => "idle",
@@ -430,7 +356,6 @@ impl Pace {
             Self::Scrubbing { .. } => "scrubbing",
             Self::Scrubbed => "scrubbed",
             Self::Settling { .. } => "settling",
-            Self::Clipping(_) => "clipping",
         }
     }
 }
@@ -524,11 +449,9 @@ impl State {
 /// Adjust's state, one per app.
 ///
 /// Lifecycle: the render adjusted (`State`: closed, opening, ready, away,
-/// failed, leaving), the full picture on its screen (`Settled`: stale,
-/// shown, unclipped) and, while ready, its draws (`Pace`: idle, counting,
-/// marking, scrubbing, scrubbed, settling, clipping); changed only by
-/// [`Machine::on`]. The module's diagram, `State`'s, `Settled`'s and
-/// `Pace`'s show the transitions.
+/// failed, leaving) and, while ready, its draws (`Pace`: idle, counting,
+/// marking, scrubbing, scrubbed, settling); changed only by
+/// [`Machine::on`]. The module's diagram shows the transitions.
 pub struct Machine {
     state: State,
     /// Each render's undo for the launch, while its session is closed.
@@ -649,12 +572,11 @@ impl Machine {
         matches!(&self.state, State::Ready { pace: Pace::Settling { full, .. }, .. } if *full == id)
     }
 
-    /// Whether full picture `id` is still wanted: settled on, its clipping
-    /// being counted, or the last of a render being left.
+    /// Whether full picture `id` is still wanted: settled on, or the last
+    /// of a render being left.
     pub fn wants_full(&self, id: RequestId) -> bool {
         match &self.state {
             State::Leaving { full, .. } => *full == Some(id),
-            State::Ready { pace: Pace::Clipping(full), .. } => *full == id,
             _ => self.is_settling(id),
         }
     }
@@ -726,7 +648,7 @@ impl Machine {
             Pace::Idle | Pace::Marking(_) => self.rest(out),
             Pace::Counting(_) => {}
             Pace::Scrubbing { .. } | Pace::Scrubbed => self.redraw(out),
-            Pace::Settling { .. } | Pace::Clipping(_) => {
+            Pace::Settling { .. } => {
                 self.redraw(out);
                 self.settle(out);
             }
@@ -750,8 +672,8 @@ impl Machine {
     /// is marked.
     fn clear_marks(&mut self, out: &mut Out) {
         out.push(Action::ClearMarks);
-        if let State::Ready { pace, .. } = &self.state
-            && pace.shows_value()
+        if let State::Ready { pace: Pace::Idle | Pace::Counting(_) | Pace::Marking(_), .. } =
+            self.state
         {
             self.set_marked(ClipView::Off);
         }
@@ -788,8 +710,7 @@ impl Machine {
             | Pace::Counting(_)
             | Pace::Marking(_)
             | Pace::Scrubbed
-            | Pace::Settling { .. }
-            | Pace::Clipping(_) => self.tick(out),
+            | Pace::Settling { .. } => self.tick(out),
         }
     }
 
@@ -877,27 +798,25 @@ impl Machine {
             },
             Event::StoredChanged => match self.take() {
                 State::Opening { mut open, .. } | State::Ready { mut open, .. } => {
-                    open.settle_on(Settled::Stale);
+                    open.settled = None;
                     self.upload(open, out);
                 }
                 mut other => {
                     if let Some(open) = other.open_mut() {
-                        open.settle_on(Settled::Stale);
+                        open.settled = None;
                     }
                     self.state = other;
                 }
             },
             Event::ReducedReady(id) => match self.take() {
                 State::Opening { open, upload } if upload == id => {
-                    let next: fn(&mut Self, &mut Out) = match &open.settled {
-                        _ if !open.is_settled() => Self::settle,
-                        Settled::Shown(_) => Self::count,
-                        Settled::Unclipped(_) => Self::count_clipping,
-                        Settled::Stale => Self::settle,
-                    };
                     let (pace, marked) = (Pace::Idle, ClipView::Off);
                     self.set_state(State::Ready { open, pace, marked });
-                    next(self, out);
+                    if self.state.open().is_some_and(Open::is_settled) {
+                        self.count(out);
+                    } else {
+                        self.settle(out);
+                    }
                 }
                 other => {
                     self.state = other;
@@ -917,9 +836,7 @@ impl Machine {
             Event::PreviewDrawn(id) => self.preview_drawn(id, out),
             Event::OnScreenDrawn(id) => self.on_screen_drawn(id, true, out),
             Event::OnScreenFailed(id) => self.on_screen_drawn(id, false, out),
-            Event::FullDrawn(id) => self.full_drawn(id, false, out),
-            Event::PictureDrawn(id) => self.full_drawn(id, true, out),
-            Event::Clipped(id) => self.clipped(id, out),
+            Event::FullDrawn(id) => self.full_drawn(id, out),
             Event::Counted(id) => self.counted(id, true, out),
             Event::CountFailed(id) => self.counted(id, false, out),
             Event::Marked(id) => self.marked(id, true, out),
@@ -945,7 +862,7 @@ impl Machine {
             value: value.clone(),
             pin: value.reframe,
             committed: value.clone(),
-            settled: Settled::Shown(value),
+            settled: Some(value),
             steps,
         });
         match &mut self.state {
@@ -983,8 +900,7 @@ impl Machine {
             | Pace::Counting(_)
             | Pace::Marking(_)
             | Pace::Scrubbed
-            | Pace::Settling { .. }
-            | Pace::Clipping(_) => self.tick(out),
+            | Pace::Settling { .. } => self.tick(out),
         }
     }
 
@@ -995,16 +911,6 @@ impl Machine {
         let id = self.request();
         out.push(Action::CountHistogram { id, value });
         self.set_pace(Pace::Counting(id));
-    }
-
-    /// Count the clipping of the value over every pixel, the full picture
-    /// on screen showing it.
-    fn count_clipping(&mut self, out: &mut Out) {
-        let Some(open) = self.state.open() else { return };
-        let value = open.value.clone();
-        let id = self.request();
-        out.push(Action::CountClipping { id, value });
-        self.set_pace(Pace::Clipping(id));
     }
 
     fn counted(&mut self, id: RequestId, ok: bool, out: &mut Out) {
@@ -1062,7 +968,7 @@ impl Machine {
     fn settle(&mut self, out: &mut Out) {
         let State::Ready { open, pace, .. } = &self.state else { return };
         match pace {
-            pace if pace.shows_value() && open.is_settled() => {}
+            Pace::Idle | Pace::Counting(_) | Pace::Marking(_) if open.is_settled() => {}
             Pace::Settling { value, .. } if *value == open.value => {}
             Pace::Scrubbing { tick, clips, .. } => {
                 let (tick, clips) = (*tick, *clips);
@@ -1072,8 +978,7 @@ impl Machine {
             | Pace::Counting(_)
             | Pace::Marking(_)
             | Pace::Scrubbed
-            | Pace::Settling { .. }
-            | Pace::Clipping(_) => self.full(out),
+            | Pace::Settling { .. } => self.full(out),
         }
     }
 
@@ -1148,25 +1053,16 @@ impl Machine {
         }
     }
 
-    /// Full picture `id` drawn, its clipping still to count if `counting`.
-    fn full_drawn(&mut self, id: RequestId, counting: bool, out: &mut Out) {
+    fn full_drawn(&mut self, id: RequestId, out: &mut Out) {
         match &mut self.state {
             State::Ready { open, pace: Pace::Settling { full, value, marks }, marked }
                 if *full == id =>
             {
                 let marks = *marks;
                 *marked = if marks { ClipView::Overlay } else { ClipView::Off };
-                let value = std::mem::take(value);
-                open.settle_on(match counting {
-                    true => Settled::Unclipped(value),
-                    false => Settled::Shown(value),
-                });
+                open.settled = Some(std::mem::take(value));
                 out.push(Action::Show(id));
-                match (counting, marks) {
-                    (true, _) => self.set_pace(Pace::Clipping(id)),
-                    (false, true) => self.set_pace(Pace::Idle),
-                    (false, false) => self.rest(out),
-                }
+                if marks { self.set_pace(Pace::Idle) } else { self.rest(out) }
             }
             State::Leaving { full, redraw, .. } if *full == Some(id) => {
                 out.push(Action::Show(id));
@@ -1178,26 +1074,10 @@ impl Machine {
         }
     }
 
-    fn clipped(&mut self, id: RequestId, out: &mut Out) {
-        let State::Ready { open, pace: Pace::Clipping(c), .. } = &mut self.state else {
-            return self.drop_stale("clipping");
-        };
-        if *c != id {
-            return self.drop_stale("clipping");
-        }
-        if let Settled::Unclipped(value) = &open.settled {
-            open.settle_on(Settled::Shown(value.clone()));
-        }
-        out.push(Action::Show(id));
-        self.rest(out);
-    }
-
     fn draw_failed(&mut self, id: RequestId, why: String, out: &mut Out) {
         let current = match &self.state {
             State::Ready { pace: Pace::Scrubbing { tick, .. }, .. } => *tick == id,
-            State::Ready { pace: Pace::Settling { full, .. } | Pace::Clipping(full), .. } => {
-                *full == id
-            }
+            State::Ready { pace: Pace::Settling { full, .. }, .. } => *full == id,
             State::Leaving { full, .. } => *full == Some(id),
             _ => false,
         };
@@ -1251,7 +1131,7 @@ impl Machine {
         };
         let Open { key, committed, settled, steps, .. } = *open;
         self.steps.insert(key.clone(), steps);
-        let shown = settled.value() == Some(&committed);
+        let shown = settled.as_ref() == Some(&committed);
         // Drawn only where the GPU copies still are; else the viewer draws it.
         let full = (!shown && ready && draw).then(|| {
             let id = self.request();
@@ -1277,7 +1157,7 @@ impl Machine {
         match then.as_mut() {
             Some(open) if open.key == key => {
                 if redraw {
-                    open.settle_on(Settled::Stale);
+                    open.settled = None;
                 }
             }
             _ => out.push(Action::Report(Report::Closed { key, redraw })),
@@ -1291,10 +1171,9 @@ impl Machine {
 
 /// `open` as the screen has it under `pace`: with a preview over the full
 /// picture, what the full picture shows no longer counts.
-/// Its clipping, while being counted, stays owed ([`Settled::Unclipped`]).
 fn on_screen(mut open: Box<Open>, pace: Pace) -> Box<Open> {
-    if !pace.shows_value() {
-        open.settle_on(Settled::Stale);
+    if !matches!(pace, Pace::Idle | Pace::Counting(_) | Pace::Marking(_)) {
+        open.settled = None;
     }
     open
 }

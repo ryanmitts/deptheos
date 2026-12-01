@@ -1,6 +1,6 @@
-//! On a Display P3 screen a settled picture shows before its clipping is
-//! counted (ADR-138); its own binary, since the screen's space is
-//! process-wide.
+//! On a Display P3 screen a settled picture's clipping is that of its
+//! sRGB values, counted as it is drawn (ADR-138); its own binary, since
+//! the screen's space is process-wide.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -115,24 +115,74 @@ fn settled(overlay: bool) -> Option<(Vec<u8>, Vec<Histogram>)> {
     Some((picture.unwrap(), histograms))
 }
 
-/// With the overlay on the picture waits for its marks, found in the draw
-/// the clipping is counted over: the same picture and counts, at once.
+/// The settled picture comes once, its clipping counted over every pixel,
+/// and is the same picture and count with the overlay on.
 #[test]
-fn a_picture_shows_before_its_clipping_is_counted_the_same() {
+fn a_settled_picture_comes_with_its_clipping_over_every_pixel() {
     set_screen(ScreenSpace::DisplayP3);
     let Some((picture, histograms)) = settled(false) else { return };
-    let (whole, at_once) = settled(true).unwrap();
+    let (marked, with_marks) = settled(true).unwrap();
     let counted = |h: &[Histogram]| h.iter().map(|h| h.clipping.counted).collect::<Vec<_>>();
-    assert_eq!(counted(&histograms), [Counted::Small, Counted::Full]);
-    assert_eq!(counted(&at_once), [Counted::Full]);
-    assert!(picture == whole, "the pictures differ");
-    assert_eq!(histograms[1], at_once[0]);
-    // Both are the same value's: only the clipping is counted again.
-    let first = histograms[0].clone().with_clipping(histograms[1].clipping);
-    assert_eq!(first, histograms[1]);
-    assert!(histograms[1].clipping.highlights_clipped());
-    // The small draw misses pixels that clip: the count delivered last is
-    // the one over every pixel.
-    let ends = |h: &Histogram| (h.clipping.shadows, h.clipping.highlights);
-    assert_ne!(ends(&histograms[0]), ends(&histograms[1]));
+    assert_eq!(counted(&histograms), [Counted::Full]);
+    assert_eq!(counted(&with_marks), [Counted::Full]);
+    assert!(picture == marked, "the pictures differ");
+    assert_eq!(histograms[0], with_marks[0]);
+    assert!(histograms[0].clipping.highlights_clipped());
+}
+
+/// The clipping counted a strip at a time as a Display P3 picture is
+/// drawn, and its marks, are those of a second full draw in sRGB, whole
+/// and under a crop; and the picture is the one drawn alone.
+#[test]
+fn clipping_counted_as_the_picture_is_drawn_is_a_second_draws() {
+    use deptheos_app::adjust::GpuCopies;
+    use deptheos_app::adjust::histogram::clipping;
+    use deptheos_app::engine::generation::Generation;
+    use deptheos_core::cancel::Cancel;
+    use deptheos_render::reframe::Rect;
+    use deptheos_render::{Adjustments, Reframe};
+
+    set_screen(ScreenSpace::DisplayP3);
+    let Some(engine) = deptheos_app::test_support::engine() else { return };
+    let stack = CompletedStack::srgb(W, H, scene(), Vec::new());
+    let mut copies = GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+    let adjustments = Adjustments {
+        exposure: 0.5,
+        highlights: -40.0,
+        shadows: 50.0,
+        clarity: 30.0,
+        texture: 40.0,
+        ..Adjustments::NEUTRAL
+    };
+    let bytes = |texture: &wgpu::Texture| {
+        let mut bytes = Vec::new();
+        deptheos_gpu::gpu_utils::download_texture_with(
+            engine.gpu(),
+            texture,
+            [0, 0],
+            [W, H],
+            |r| bytes.extend_from_slice(r),
+        )
+        .unwrap();
+        bytes
+    };
+    for crop in [None, Some(Rect { x: 100, y: 60, width: 700, height: 650 })] {
+        let look =
+            deptheos_app::Look::adjusting(&stack, &adjustments, Reframe { crop, ..Reframe::NONE });
+        let shown = look.constants().expect("drawn on the GPU");
+        let counted = shown.clone().in_srgb();
+        assert!(shown != counted, "a Display P3 screen counts in sRGB");
+        let never = Cancel::root();
+        let (full, counts, bits) =
+            copies.draw_full_counting(&engine, &shown, &counted, crop, true, &never).unwrap();
+        let along = bytes(&full);
+        drop(full);
+        assert!(along == bytes(&copies.draw_full(&engine, &shown)), "the pictures differ");
+        let second = copies.draw_full(&engine, &counted);
+        assert_eq!(counts, clipping(&engine, &second, None, crop).unwrap());
+        assert!(counts.highlights_clipped());
+        let (bits, marks) = (bits.unwrap(), GpuCopies::find_marks(&engine, &second, None).unwrap());
+        let same = (0..H).all(|y| (0..W).all(|x| bits.at(x, y) == marks.at(x, y)));
+        assert!(same, "the marks differ");
+    }
 }

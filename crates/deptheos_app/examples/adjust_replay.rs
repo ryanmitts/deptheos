@@ -91,6 +91,7 @@ fn print(name: &str, replayed: &Replayed) {
     for (label, all) in releases {
         row(&format!("{label}: on screen"), all.iter().filter_map(|r| r.on_screen).collect());
         row(&format!("{label}: settled"), all.iter().filter_map(|r| r.settled).collect());
+        row(&format!("{label}: counted"), all.iter().filter_map(|r| r.counted).collect());
     }
     row("full picture: first draw", replayed.fulls.iter().map(|f| f.drew).collect());
     row("full picture: presented", replayed.fulls.iter().map(|f| f.presented).collect());

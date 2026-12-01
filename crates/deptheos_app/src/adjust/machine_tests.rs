@@ -603,6 +603,70 @@ fn a_full_picture_is_wanted_while_settled_on_or_left_on() {
     assert!(!m.wants_full(last), "another render opened");
 }
 
+/// Full picture of 1.0, on screen with its clipping being counted.
+fn clipping() -> (Machine, RequestId) {
+    let mut m = ready(1, RenderAdjustments::NONE);
+    let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
+    let write = writes(&m.on(Event::Commit))[0].0;
+    let full = fulls(&m.on(Event::PreviewDrawn(tick)))[0].0;
+    assert_eq!(shown(&m.on(Event::PictureDrawn(full))), [full]);
+    m.on(Event::Written { key: key(1), id: write });
+    (m, full)
+}
+
+#[test]
+fn a_picture_shows_before_its_clipping_is_counted() {
+    let (mut m, full) = clipping();
+    assert!(m.wants_full(full) && !m.is_settling(full));
+    assert!(fulls(&m.on(Event::Commit)).is_empty(), "on screen already");
+    assert_eq!(shown(&m.on(Event::Clipped(full))), [full]);
+    assert!(!m.wants_full(full));
+    assert!(shown(&m.on(Event::Clipped(full))).is_empty(), "once");
+}
+
+#[test]
+fn a_change_undo_or_leave_ends_the_clipping_count() {
+    // Back at the same value it is drawn and counted again.
+    let (mut m, full) = clipping();
+    let tick = previews(&m.on(Event::Set(at(2.0))))[0].0;
+    assert!(!m.wants_full(full));
+    assert!(shown(&m.on(Event::Clipped(full))).is_empty(), "stale");
+    m.on(Event::Set(at(1.0)));
+    let next = previews(&m.on(Event::PreviewDrawn(tick)))[0].0;
+    m.on(Event::Commit);
+    assert_eq!(fulls(&m.on(Event::PreviewDrawn(next)))[0].1, 1.0);
+
+    let (mut m, full) = clipping();
+    assert_eq!(fulls(&m.on(Event::Undo))[0].1, 0.0);
+    assert!(!m.wants_full(full));
+
+    // The screen shows the value, so nothing is drawn to leave.
+    let (mut m, full) = clipping();
+    let a = m.on(Event::Leave);
+    assert!(fulls(&a).is_empty() && !m.wants_full(full));
+    assert_eq!(closed(&a), Some((key(1), false)));
+}
+
+#[test]
+fn the_overlay_turned_on_while_clipping_is_counted_previews_then_settles() {
+    let (mut m, full) = clipping();
+    let a = m.on(Event::ToggleClipping);
+    assert_eq!(drawn_as(&a), Some(ClipView::Overlay));
+    assert!(!m.wants_full(full));
+    let a = m.on(Event::PreviewDrawn(previews(&a)[0].0));
+    assert_eq!((full_marks(&a), fulls(&a)[0].1), (Some(true), 1.0));
+}
+
+#[test]
+fn a_clipping_count_that_fails_fails_adjust_and_keeps_the_picture() {
+    let (mut m, full) = clipping();
+    m.on(Event::DrawFailed { id: full, why: "lost".into() });
+    assert_eq!(phase(&m), Some(Phase::Failed("lost".into())));
+    let upload = uploads(&m.on(Event::Retry))[0];
+    let a = m.on(Event::ReducedReady(upload));
+    assert!(fulls(&a).is_empty() && counts(&a).len() == 1, "{a:?}");
+}
+
 fn marking(actions: &[Action]) -> Vec<RequestId> {
     actions
         .iter()

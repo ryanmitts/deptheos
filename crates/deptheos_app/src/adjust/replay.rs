@@ -12,6 +12,7 @@ use image::RgbImage;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
+use super::histogram::Counted;
 use super::machine::Phase;
 use super::preview::{Draft, FlatPicture, Region, Shown};
 use super::session::{AdjustSession, Observer, Update};
@@ -45,7 +46,8 @@ pub const SETUP: &str = "setup";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Awaited {
     Preview,
-    Settled,
+    /// The full picture in, its clipping counted over every pixel.
+    Counted,
     /// The full picture's draw holds the copies.
     FullBegan,
     Away,
@@ -72,14 +74,20 @@ enum Entry {
     Away,
     Back,
     View(ViewDraw),
-    Tick { value: Adjustments, queued: f64, drew: f64, shown: bool },
+    Tick {
+        value: Adjustments,
+        queued: f64,
+        drew: f64,
+        shown: bool,
+    },
     FullBegan,
     Full(FullDraw),
     FullDropped,
     Preview,
     OnScreen,
     Settled,
-    Histogram,
+    /// A histogram in, its clipping counted over this.
+    Histogram(Counted),
     IsAway,
     Rewritten,
     Failed,
@@ -89,10 +97,10 @@ impl Entry {
     fn is(&self, awaited: Awaited) -> bool {
         match awaited {
             Awaited::Preview => matches!(self, Self::Preview),
-            Awaited::Settled => matches!(self, Self::Settled),
+            Awaited::Counted => matches!(self, Self::Histogram(Counted::Full)),
             Awaited::FullBegan => matches!(self, Self::FullBegan),
             Awaited::Away => matches!(self, Self::IsAway),
-            Awaited::Opened => matches!(self, Self::Settled | Self::Histogram),
+            Awaited::Opened => matches!(self, Self::Histogram(_)),
             Awaited::Left => matches!(self, Self::Rewritten),
         }
     }
@@ -161,12 +169,13 @@ impl Observer for Recorder {
                 self.add(Entry::OnScreen);
                 self.show(Some(picture));
             }
-            Update::Settled { .. } => {
+            Update::Settled { histogram, .. } => {
                 self.add(Entry::Settled);
                 self.show(None);
+                self.add(Entry::Histogram(histogram.clipping.counted));
             }
-            Update::Histogram { .. } => {
-                self.add(Entry::Histogram);
+            Update::Histogram { histogram, .. } => {
+                self.add(Entry::Histogram(histogram.clipping.counted));
             }
             Update::Rewritten(_) => {
                 self.add(Entry::Rewritten);
@@ -231,7 +240,7 @@ impl Replay {
             Step::Set(case.base.clone(), SETUP),
             Step::Wait(Awaited::Preview),
             Step::Commit(SETUP),
-            Step::Wait(Awaited::Settled),
+            Step::Wait(Awaited::Counted),
         ];
         let ran = setup.iter().chain(&case.steps).try_fold(0, |from, step| self.step(step, from));
         let ran = ran.and_then(|_| {
@@ -301,13 +310,15 @@ pub struct Change {
     pub during_full: bool,
 }
 
-/// A release: to the view on screen and to the full picture, if each came
-/// before the next change or release.
+/// A release: to the view on screen, to the full picture and to its
+/// clipping counted over every pixel, if each came before the next change
+/// or release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub label: &'static str,
     pub on_screen: Option<f64>,
     pub settled: Option<f64>,
+    pub counted: Option<f64>,
 }
 
 /// What a case measured, in milliseconds.
@@ -346,7 +357,10 @@ impl Replayed {
                 }
                 Entry::Commit(label) => {
                     out.releases.extend(release.take().map(|(_, r)| r));
-                    release = Some((*at, Release { label, on_screen: None, settled: None }));
+                    release = Some((
+                        *at,
+                        Release { label, on_screen: None, settled: None, counted: None },
+                    ));
                 }
                 Entry::View(v) if v.draft == Draft::Tick => view = Some(*v),
                 Entry::Tick { value, queued, drew, shown: true } => {
@@ -383,6 +397,11 @@ impl Replayed {
                         r.settled.get_or_insert(ms(*from, *at));
                     }
                 }
+                Entry::Histogram(Counted::Full) => {
+                    if let Some((from, r)) = &mut release {
+                        r.counted.get_or_insert(ms(*from, *at));
+                    }
+                }
                 Entry::FullBegan => full = true,
                 Entry::Full(drawn) => {
                     full = false;
@@ -395,7 +414,7 @@ impl Replayed {
                 Entry::Away
                 | Entry::Back
                 | Entry::View(_)
-                | Entry::Histogram
+                | Entry::Histogram(Counted::Small)
                 | Entry::IsAway
                 | Entry::Rewritten
                 | Entry::Failed => {}
@@ -420,8 +439,7 @@ impl Replayed {
                 "read_back_bytes": c.view.read_back,
             })
         };
-        let release =
-            |r: &Release| json!({"label": r.label, "on_screen": r.on_screen, "settled": r.settled});
+        let release = |r: &Release| json!({"label": r.label, "on_screen": r.on_screen, "settled": r.settled, "counted": r.counted});
         let full = |f: &FullDraw| {
             json!({
                 "waited": f.waited, "drew": f.drew, "presented": f.presented,
@@ -522,7 +540,7 @@ fn ticks(base: &Adjustments, n: usize) -> Vec<Step> {
     let mut next = Nudges(base.clone(), 0);
     (0..n)
         .flat_map(|_| [Step::Set(next.next(), "tick"), Step::Wait(Awaited::Preview)])
-        .chain([Step::Commit("release"), Step::Wait(Awaited::Settled)])
+        .chain([Step::Commit("release"), Step::Wait(Awaited::Counted)])
         .collect()
 }
 
@@ -535,7 +553,7 @@ fn first_use(plain: &Adjustments, local: &Adjustments, n: usize) -> Vec<Step> {
                 Step::Set(off.next(), SETUP),
                 Step::Wait(Awaited::Preview),
                 Step::Commit(SETUP),
-                Step::Wait(Awaited::Settled),
+                Step::Wait(Awaited::Counted),
                 Step::Away,
                 Step::Wait(Awaited::Away),
                 Step::Back,
@@ -543,7 +561,7 @@ fn first_use(plain: &Adjustments, local: &Adjustments, n: usize) -> Vec<Step> {
                 Step::Set(on.next(), "first use"),
                 Step::Wait(Awaited::Preview),
                 Step::Commit("first use"),
-                Step::Wait(Awaited::Settled),
+                Step::Wait(Awaited::Counted),
             ]
         })
         .collect()
@@ -560,7 +578,7 @@ fn after_full(base: &Adjustments, n: usize) -> Vec<Step> {
                 Step::Set(next.next(), "normal"),
                 Step::Wait(Awaited::Preview),
                 Step::Commit("release"),
-                Step::Wait(Awaited::Settled),
+                Step::Wait(Awaited::Counted),
             ]
         })
         .collect()
@@ -578,7 +596,7 @@ fn releases(base: &Adjustments, pause: u64, n: usize) -> Vec<Step> {
         steps.push(Step::Commit("release"));
         steps.push(Step::Pause(Duration::from_millis(pause)));
     }
-    steps.push(Step::Wait(Awaited::Settled));
+    steps.push(Step::Wait(Awaited::Counted));
     steps
 }
 
@@ -597,7 +615,7 @@ fn during(base: &Adjustments, n: usize) -> Vec<Step> {
                 Step::Set(next.next(), "during a full draw"),
                 Step::Wait(Awaited::Preview),
                 Step::Commit("release"),
-                Step::Wait(Awaited::Settled),
+                Step::Wait(Awaited::Counted),
             ]
         })
         .collect()
@@ -607,7 +625,7 @@ fn during(base: &Adjustments, n: usize) -> Vec<Step> {
 fn drag(base: &Adjustments, n: usize) -> Vec<Step> {
     let mut next = Nudges(base.clone(), 0);
     let change = |_| [Step::Set(next.next(), "drag"), Step::Pause(Duration::from_micros(8_333))];
-    (0..n).flat_map(change).chain([Step::Commit("release"), Step::Wait(Awaited::Settled)]).collect()
+    (0..n).flat_map(change).chain([Step::Commit("release"), Step::Wait(Awaited::Counted)]).collect()
 }
 
 #[cfg(test)]

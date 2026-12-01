@@ -69,10 +69,12 @@ pub enum Update {
     /// the full picture. Its pixels go back with
     /// [`AdjustSession::give_back`].
     OnScreen { picture: FlatPicture, histogram: Histogram },
-    /// The full picture of render `key` under its value, with the
-    /// histogram's clipping counted over every pixel: in place of the
-    /// viewer's display and every preview. At an angle it is the whole
-    /// canvas. `marks` are the overlay's, over it as [`Update::Marks`] are.
+    /// The full picture of render `key` under its value: in place of the
+    /// viewer's display and every preview. Its histogram's clipping is
+    /// counted over every pixel ([`super::Counted::Full`]), or on the small draw
+    /// until [`Update::Histogram`] has it ([`super::Counted::Small`]). At an angle
+    /// it is the whole canvas. `marks` are the overlay's, over it as
+    /// [`Update::Marks`] are.
     Settled {
         key: RenderId,
         picture: PresentedImage,
@@ -89,8 +91,9 @@ pub enum Update {
     /// as when Adjust is no longer ready: they go, a preview too, and the
     /// settled picture shows as it is, even one of an older value.
     DropMarked,
-    /// The histogram of render `key` as opened, its full picture already
-    /// on screen; clipping counted on the small draw.
+    /// The histogram of render `key`, its full picture already on screen:
+    /// as opened, clipping counted on the small draw; after
+    /// [`Update::Settled`], over every pixel.
     Histogram { key: RenderId, histogram: Histogram },
     /// Adjust left render `key`, its last write in. `redraw`: the screen
     /// doesn't show its saved value, so the viewer draws it again.
@@ -1187,26 +1190,17 @@ impl Inner {
                     Err(e) => Err(e),
                 };
                 let full = laps.lap();
-                let mut updates = Vec::new();
-                {
-                    let mut core = crate::lock(&inner.core);
-                    let event = match drawn {
-                        Ok(drawn) => {
-                            core.drawn.insert(id, drawn);
-                            Event::FullDrawn(id)
-                        }
-                        Err(e) => {
-                            tracing::warn!("adjust: a draw of {} failed: {e}", open.key.as_str());
-                            let why = say!(inner.engine.words(), "adjust-draw-failed");
-                            Event::DrawFailed { id, why }
-                        }
-                    };
-                    inner.feed(&mut core, event, &mut updates);
-                    inner.discard(&mut core, id);
-                    crate::lock(&inner.outbox).queue.extend(updates);
+                match drawn {
+                    Ok(drawn @ Drawn::Histogram { .. }) => {
+                        inner.land(id, Some(drawn), Event::Clipped(id));
+                    }
+                    Ok(drawn) => inner.land(id, Some(drawn), Event::FullDrawn(id)),
+                    Err(e) => {
+                        tracing::warn!("adjust: a draw of {} failed: {e}", open.key.as_str());
+                        let why = say!(inner.engine.words(), "adjust-draw-failed");
+                        inner.land(id, None, Event::DrawFailed { id, why });
+                    }
                 }
-                inner.changed.notify_all();
-                inner.deliver();
                 let delivered = laps.lap();
                 tracing::debug!(queued, on_screen, full, delivered, "adjust: a settle, ms");
             })
@@ -1279,19 +1273,27 @@ impl Inner {
     /// The view on screen of full picture `id`, drawn or failed, to the
     /// machine.
     fn drawn_on_screen(&self, id: RequestId, drawn: crate::Result<(FlatPicture, Histogram)>) {
+        match drawn {
+            Ok((picture, histogram)) => {
+                let drawn = Drawn::OnScreen { picture, histogram };
+                self.land(id, Some(drawn), Event::OnScreenDrawn(id));
+            }
+            Err(e) => {
+                tracing::warn!("adjust: a view on screen not drawn: {e}");
+                self.land(id, None, Event::OnScreenFailed(id));
+            }
+        }
+    }
+
+    /// Hand the machine `event` of full picture `id`, with what was drawn
+    /// for it to show, and deliver what follows.
+    fn land(&self, id: RequestId, drawn: Option<Drawn>, event: Event) {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
-            let event = match drawn {
-                Ok((picture, histogram)) => {
-                    core.drawn.insert(id, Drawn::OnScreen { picture, histogram });
-                    Event::OnScreenDrawn(id)
-                }
-                Err(e) => {
-                    tracing::warn!("adjust: a view on screen not drawn: {e}");
-                    Event::OnScreenFailed(id)
-                }
-            };
+            if let Some(drawn) = drawn {
+                core.drawn.insert(id, drawn);
+            }
             self.feed(&mut core, event, &mut updates);
             self.discard(&mut core, id);
             crate::lock(&self.outbox).queue.extend(updates);
@@ -1303,9 +1305,11 @@ impl Inner {
     /// Full picture `id` of `value` of `open`, its clipping counted over
     /// every pixel; `None` once the machine no longer wants it. On a
     /// Display P3 screen the clipping is counted over a second full draw,
-    /// in sRGB. The copies' lock is let go between the two, so a preview
+    /// in sRGB: the picture is handed over before it, with the histogram
+    /// of its value as the small draw has it, and this returns the one
+    /// counted. The copies' lock is let go between the two, so a preview
     /// tick can draw. With `marks`, the overlay's are found in the draw
-    /// the clipping is counted over.
+    /// the clipping is counted over, and the picture waits for them.
     fn drawing(
         &self,
         id: RequestId,
@@ -1330,7 +1334,7 @@ impl Inner {
         };
         let mut laps = Laps::start();
         let (waited, drew, presented, clipped);
-        let (picture, counted) = {
+        let (picture, counted, small) = {
             let mut gpu = crate::lock(&self.copies);
             waited = laps.lap();
             self.observer.timed(Timing::FullBegan);
@@ -1352,11 +1356,33 @@ impl Inner {
                 false => None,
             };
             clipped = laps.lap();
-            (picture, counted)
+            let small = match counted.is_none() && !marks {
+                true => Some(copies.histogram(engine, &drawing.counted, crop, Draft::Settled)?),
+                false => None,
+            };
+            ((picture, drawing.shown.tilt().is_some()), counted, small)
         };
         if counted.is_none() && !wanted() {
             return Ok(None);
         }
+        let orient = Self::orient(open, value);
+        // At an angle it was turned and flipped as it was straightened.
+        let picture = match picture {
+            (picture, false) => orient.presented(picture),
+            (picture, true) => picture,
+        };
+        let key = open.key.clone();
+        let waiting = match small {
+            Some(histogram) => {
+                let drawn = Drawn::Settled { key: key.clone(), picture, histogram, laid: None };
+                self.land(id, Some(drawn), Event::PictureDrawn(id));
+                if !wanted() {
+                    return Ok(None);
+                }
+                None
+            }
+            None => Some(picture),
+        };
         let draws = if counted.is_none() { 2 } else { 1 };
         laps.lap();
         let mut gpu = crate::lock(&self.copies);
@@ -1370,12 +1396,6 @@ impl Inner {
             }
         };
         let again = laps.lap();
-        let orient = Self::orient(open, value);
-        // At an angle it was turned and flipped as it was straightened.
-        let picture = match drawing.shown.tilt() {
-            None => orient.presented(picture),
-            Some(_) => picture,
-        };
         let histogram = copies
             .histogram(engine, &drawing.counted, crop, Draft::Settled)?
             .with_clipping(clipping);
@@ -1404,8 +1424,11 @@ impl Inner {
         }));
         let space = drawing.shown.output();
         drop(gpu);
+        let Some(picture) = waiting else {
+            return Ok(Some(Drawn::Histogram { key, histogram }));
+        };
         let laid = bits.map(|bits| self.laid(open, value, Marks { bits, space, orient }));
-        Ok(Some(Drawn::Settled { key: open.key.clone(), picture, histogram, laid }))
+        Ok(Some(Drawn::Settled { key, picture, histogram, laid }))
     }
 
     /// `value` of `open` drawn for `shown` as one flat picture, with the

@@ -13,7 +13,7 @@ Adjust modifies a render's sliders and reframe (ADR-136, ADR-137) without alteri
 ### One pure state machine
 
 - **`adjust::Machine` is one per app.** Each front end's session feeds it events and runs the returned actions in order. It performs no I/O, holds no pixels, and keeps no clock, so its table tests specify the behavior.
-- **Its lifecycle is one enum** (ADR-143): `closed`, `opening` (uploading the reduced copy), `ready`, `away` (open with GPU copies freed while backgrounded or under memory pressure), `failed`, and `leaving` (draining the last write or full-size settle). While `ready`, draw state tracks `idle`, `counting` (initial histogram), `scrubbing` (preview in flight), `scrubbed` (preview on screen), `settling` (full picture drawing), and `marking` (finding what clips, with the clipping overlay on).
+- **Its lifecycle is one enum** (ADR-143): `closed`, `opening` (uploading the reduced copy), `ready`, `away` (open with GPU copies freed while backgrounded or under memory pressure), `failed`, and `leaving` (draining the last write or full-size settle). While `ready`, draw state tracks `idle`, `counting` (initial histogram), `scrubbing` (preview in flight), `scrubbed` (preview on screen), `settling` (full picture drawing), `clipping` (full picture on screen, its exact clipping being counted), and `marking` (finding what clips, with the clipping overlay on).
 - **Every request carries an ID** (copy upload, preview, full picture, write). Stale results are dropped (ADR-143).
 
 ### Set then commit, one preview in flight

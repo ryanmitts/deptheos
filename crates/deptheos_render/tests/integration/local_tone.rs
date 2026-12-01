@@ -77,21 +77,18 @@ fn draw(
     output
 }
 
-/// Each region equals that region of the whole picture, bit for bit,
-/// whatever band the base was read in; and the sliders change the picture.
+/// Each region equals that region of the whole picture, bit for bit; and
+/// the sliders change the picture.
 fn regions_draw_as_the_whole(ctx: &GpuContext, constants: &Constants, plain: &Constants) {
     let pipeline = DngRenderPipeline::new(ctx);
     let source = upload(ctx, FRAME, frame());
     let whole = Region::whole(FRAME[0], FRAME[1]);
-    let prepare = |band: u32| {
-        let prepared = PreparedRender::new(ctx, constants);
-        pipeline.with_planes(ctx, prepared, Source::whole(&source), band)
-    };
-    let full = read(ctx, &draw(ctx, &pipeline, &prepare(FRAME[1]), &source, whole), whole, [0, 0]);
+    let prepared = PreparedRender::new(ctx, constants);
+    let prepared = pipeline.with_planes(ctx, prepared, Source::whole(&source));
+    let full = read(ctx, &draw(ctx, &pipeline, &prepared, &source, whole), whole, [0, 0]);
     let unadjusted = PreparedRender::new(ctx, plain);
     assert!(full != read(ctx, &draw(ctx, &pipeline, &unadjusted, &source, whole), whole, [0, 0]));
 
-    let banded = prepare(7);
     let regions = [
         Region { x: 0, y: 0, width: 31, height: 17 },
         Region { x: TILE - 40, y: 13, width: 90, height: 170 },
@@ -103,7 +100,7 @@ fn regions_draw_as_the_whole(ctx: &GpuContext, constants: &Constants, plain: &Co
     for region in regions {
         let drawn = read(
             ctx,
-            &draw(ctx, &pipeline, &banded, &source, region),
+            &draw(ctx, &pipeline, &prepared, &source, region),
             region,
             [region.x, region.y],
         );
@@ -223,10 +220,9 @@ fn kept_planes_draw_as_planes_made_for_each_draw() {
         for (i, constants) in [&first, &moved, &rebalanced, &first].into_iter().enumerate() {
             let source_of = Source::whole(&source);
             let made = PreparedRender::new(&ctx, constants);
-            let made = pipeline.with_planes(&ctx, made, source_of, FRAME[1]);
-            let (band, tables) = (FRAME[1], &mut tables);
+            let made = pipeline.with_planes(&ctx, made, source_of);
             let reused =
-                pipeline.with_kept_planes(&ctx, constants, source_of, band, &mut kept, tables);
+                pipeline.with_kept_planes(&ctx, constants, source_of, &mut kept, &mut tables);
             assert!(kept.is_kept());
             let made = read(&ctx, &draw(&ctx, &pipeline, &made, &source, whole), whole, [0, 0]);
             let reused = read(&ctx, &draw(&ctx, &pipeline, &reused, &source, whole), whole, [0, 0]);
@@ -395,10 +391,10 @@ fn shadows_keep_the_gaps_in_dark_lettering() {
     assert!(gaps - open < 0.05, "gaps {gaps} panel {open}");
 }
 
-/// A failed readback of log brightness leaves its fault for the caller's
-/// check rather than panicking.
+/// A fault while the planes are made is left for the caller's check
+/// rather than panicking.
 #[test]
-fn a_failed_read_of_log_brightness_is_left_for_the_check() {
+fn a_fault_making_the_planes_is_left_for_the_check() {
     let Some(ctx) = GpuContext::new_or_skip() else { return };
     let pipeline = DngRenderPipeline::new(&ctx);
     let source = upload(&ctx, FRAME, frame());
@@ -406,7 +402,7 @@ fn a_failed_read_of_log_brightness_is_left_for_the_check() {
         *resolve_adjusted(Color::Standard(None), &adjusted(-40.0, 50.0), OutputSpace::Srgb);
     drop(bad_texture(&ctx));
     let prepared = PreparedRender::new(&ctx, &constants);
-    drop(pipeline.with_planes(&ctx, prepared, Source::whole(&source), FRAME[1]));
+    drop(pipeline.with_planes(&ctx, prepared, Source::whole(&source)));
     assert!(ctx.check().is_err());
 }
 

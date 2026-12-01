@@ -11,7 +11,7 @@ use deptheos_gpu::gpu_utils::{
 use deptheos_gpu::{GpuContext, PooledTexture};
 use glam::{UVec4, Vec4};
 
-use super::{Constants, DngRenderPipeline, Planes, PreparedRender, Region, Source, TILE};
+use super::{Constants, DngRenderPipeline, Planes, PreparedRender, Region, Source};
 use crate::reframe::{Rect, Tilt};
 
 /// The side of a tile of the straightened picture.
@@ -326,8 +326,7 @@ impl DngRenderPipeline {
         let picture = [input.width(), input.height()];
         let source = Source::whole(input);
         let drawing = constants.map(|constants| {
-            let band = picture[1].min(TILE);
-            let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source, band);
+            let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source);
             let size = part_size(picture);
             (prepared, size, Self::pooled_output(ctx, size[0], size[1]))
         });

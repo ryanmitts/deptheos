@@ -14,13 +14,14 @@ use deptheos_core::pipelines::COLOR_MODULE;
 
 pub use clip::{ClipBits, ClipTest, Clipped};
 pub use deptheos_dng::{HueSatMap, RenderParams};
-pub use draw::{FULL_STRIP, GridPlanes, KeptPlanes, NeighborStage, Region, Source, TILE};
+pub use draw::{FULL_STRIP, KeptPlanes, NeighborStage, Region, Source, TILE};
 pub use histogram::{Bins, PendingBins};
 pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};
 pub(crate) use stages::{Exposure, LocalTone, Stages};
 pub use standard::{Linearizer, adjusted_in_srgb};
 pub use straighten::{STRAIGHTENED_TILE, straightened_reads};
 pub use tables::KeptTables;
+pub use values::{GridPlanes, LocalPlanes};
 
 use tables::Table;
 
@@ -34,6 +35,7 @@ mod stages;
 mod standard;
 mod straighten;
 mod tables;
+mod values;
 
 mod place {
     #![allow(dead_code)] // encase derive emits layout-check fns flagged as unused
@@ -100,6 +102,7 @@ pub struct DngRenderPipeline {
     clip: clip::Clip,
     count: histogram::Count,
     straighten: straighten::Straighten,
+    values: values::Values,
 }
 
 /// One kind's compiled shader.
@@ -155,6 +158,7 @@ impl DngRenderPipeline {
             clip: clip::Clip::new(ctx),
             count: histogram::Count::new(ctx),
             straighten: straighten::Straighten::new(ctx),
+            values: values::Values::new(ctx),
         }
     }
 
@@ -171,10 +175,7 @@ impl DngRenderPipeline {
         let (width, height) = (input.width(), input.height());
         let output = Self::pooled_output(ctx, width, height);
         let source = Source::whole(input);
-        // Any band makes the same planes; a tile's height keeps the frame's
-        // log brightness out of memory at once.
-        let band = height.min(TILE);
-        let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source, band);
+        let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source);
         self.draw(ctx, &prepared, source, Region::whole(width, height), &output);
         output
     }
@@ -193,7 +194,7 @@ impl DngRenderPipeline {
         let (width, height) = (input.width(), input.height());
         let band = band.clamp(1, height);
         let source = Source::whole(input);
-        let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source, band);
+        let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source);
         let output = Self::pooled_output(ctx, width, band);
         for y in (0..height).step_by(band as usize) {
             let region = Region { x: 0, y, width, height: band.min(height - y) };
@@ -526,7 +527,7 @@ pub struct PreparedRender {
 enum Planes {
     None,
     Needed(crate::local_tone::Needs),
-    Built(std::sync::Arc<crate::local_tone::Planes>),
+    Built(std::sync::Arc<LocalPlanes>),
 }
 
 enum Prepared {

@@ -161,15 +161,14 @@ impl GpuCopies {
             Some(made) == key.as_ref() && bytes <= kept_by_redraw(frame)
         });
         let source = Source::whole(&self.source);
-        let band = frame[1].min(TILE);
         let (planes, tables) = (&mut self.planes, &mut self.tables);
-        let prepared = color.with_kept_planes(ctx, constants, source, band, planes, tables);
+        let prepared = color.with_kept_planes(ctx, constants, source, planes, tables);
         let output = color_output(engine, frame[0], frame[1]);
         match key {
             Some(key) => {
-                let mut grid = GridPlanes::new(frame, self.grid_size());
-                color.draw_until(ctx, &prepared, source, &output, Some(&mut grid), cancel)?;
-                self.set_grid(key, grid.texture(ctx));
+                let grid = GridPlanes::new(ctx, frame, self.grid_size());
+                color.draw_until(ctx, &prepared, source, &output, Some(&grid), cancel)?;
+                self.set_grid(key, color.grid_texture(ctx, &grid));
             }
             None => color.draw_until(ctx, &prepared, source, &output, None, cancel)?,
         }
@@ -578,9 +577,8 @@ impl GpuCopies {
             return (prepared, self.planes.key().cloned());
         }
         let source = Source::whole(&self.source);
-        let band = frame[1].min(TILE);
         let (planes, tables) = (&mut self.planes, &mut self.tables);
-        let prepared = color.with_kept_planes(ctx, constants, source, band, planes, tables);
+        let prepared = color.with_kept_planes(ctx, constants, source, planes, tables);
         (prepared, self.planes.key().cloned().filter(|_| constants.has_local_tone()))
     }
 
@@ -602,9 +600,9 @@ impl GpuCopies {
             |held: &PlanesKey| *held == key || draft == Draft::Tick && held.same_sliders(&key);
         if !self.grid.as_ref().is_some_and(|(held, _)| fits(held)) {
             let (prepared, made) = self.prepared(engine, constants, draft);
-            let mut grid = GridPlanes::new(frame, self.grid_size());
-            color.gather_planes(ctx, &prepared, Source::whole(&self.source), &mut grid);
-            self.set_grid(made.unwrap_or(key), grid.texture(ctx));
+            let grid = GridPlanes::new(ctx, frame, self.grid_size());
+            color.gather_planes(ctx, &prepared, Source::whole(&self.source), &grid);
+            self.set_grid(made.unwrap_or(key), color.grid_texture(ctx, &grid));
         }
         let (grid_key, grid) = self.grid.as_ref().expect("gathered above");
         let held = match which {

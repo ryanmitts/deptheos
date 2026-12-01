@@ -23,7 +23,7 @@
 @group(0) @binding(3) var<storage, read> decode: array<f32>;
 @group(0) @binding(4) var<uniform> place: Placement;
 // The local tone's planes over a strip of the region drawn
-// (`local_tone::Planes::at`), read at the texel `place.size.zw` gives.
+// (`values.rs`), read at the texel `place.size.zw` gives.
 @group(0) @binding(6) var local_planes: texture_2d<f32>;
 
 struct StandardParams {

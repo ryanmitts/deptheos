@@ -1,26 +1,17 @@
 //! The local tone: the sliders that read neighbors, each a gain in stops
 //! read from planes of the picture's log brightness. Highlights and
 //! Shadows read a base, an edge-aware filter of it; Clarity its own guided
-//! filter; Texture and Sharpening a blur each. The planes and the laws are
-//! lightcraft's as they stand (MIT OR Apache-2.0): the planes are
-//! craft-libs b2d2a1e94 `crates/develop/src/local.rs` (`tone_base`,
-//! `detail_free`, `median_hv`, `guided_fast`, `texture_sigma`,
-//! `sharpen_gain`) with its resampling and blurs
-//! (`crates/develop/src/raster/resample.rs`,
-//! `crates/develop/src/raster/blur.rs`); the laws are lightcraft 5bdb4e7a6
+//! filter; Texture and Sharpening a blur each. The laws are lightcraft's
+//! (MIT OR Apache-2.0): lightcraft 5bdb4e7a6
 //! `crates/pipeline/src/finish.rs` (`local_tone_delta`, `tone_slider`,
 //! `texture_slider`) and, for Sharpening's detail term, craft-libs
 //! b2d2a1e94 `crates/develop/src/finish.rs` (`sharpen_term`,
-//! `sharpen_limit`).
+//! `sharpen_limit`). The planes follow craft-libs b2d2a1e94
+//! `crates/develop/src/local.rs` (`tone_base`, `detail_free`, `median_hv`,
+//! `guided_fast`), made on the GPU (`dng_render/values.rs`).
 //!
-//! The planes are computed for a rectangle at a time from the log
-//! brightness around it and from planes of the whole frame far smaller than
-//! it ([`Planes`]), each value from the same inputs in the same order as
-//! the whole plane's, so a region, a band and the whole picture agree bit
-//! for bit.
-
-use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+//! Here are the laws' numbers and the small whole-frame planes' CPU steps:
+//! the coarse median and the guided filters' coefficients.
 
 use rayon::prelude::*;
 
@@ -190,7 +181,7 @@ fn sharpen_limit(detail: f64) -> f32 {
 }
 
 /// Normalized Gaussian taps for `sigma`, out to `ceil(3·sigma)`.
-fn gauss_taps(sigma: f32) -> Vec<f32> {
+pub fn gauss_taps(sigma: f32) -> Vec<f32> {
     let sigma = if sigma.is_nan() { 0.05 } else { sigma.clamp(0.05, SHARPEN_SIGMA_MAX) };
     let r = (3.0 * sigma).ceil() as i32;
     let k = -0.5 / (sigma * sigma);
@@ -200,11 +191,40 @@ fn gauss_taps(sigma: f32) -> Vec<f32> {
     t
 }
 
-/// A stop flag never set.
-static NEVER: AtomicBool = AtomicBool::new(false);
+/// Texture's blur on a picture whose long edge is `long` pixels: the
+/// pixels a cell covers, and Gaussian taps over cells. The cells' means,
+/// blurred with the taps and enlarged, are blurred by [`texture_sigma`].
+pub fn texture_blur(long: usize) -> (usize, Vec<f32>) {
+    let sigma = texture_sigma(long);
+    let step = power_of_two((sigma / 2.5).floor().clamp(1.0, 8.0));
+    if step == 1 {
+        return (1, gauss_taps(sigma));
+    }
+    // A cell's mean and the enlargement between cell centers blur too.
+    let s = step as f32;
+    let left = sigma * sigma - (s * s - 1.0) / 12.0 - s * s / 6.0;
+    (step, gauss_taps(left.max(0.25).sqrt() / s))
+}
 
-fn stopped(stop: &AtomicBool) -> bool {
-    stop.load(Ordering::Relaxed)
+/// The pixels a cell of a guided filter's coefficients covers at reach
+/// `sigma`: a power of two up to 16 (1: none).
+pub fn guided_step(sigma: f32) -> usize {
+    power_of_two((sigma / 3.0).floor().clamp(1.0, 16.0))
+}
+
+/// The largest power of two up to `v`, which is at least 1.
+fn power_of_two(v: f32) -> usize {
+    1 << (v as usize).max(1).ilog2()
+}
+
+/// Which planes a draw's local tone reads: Highlights and Shadows' base,
+/// Clarity's guided filter, Texture's blur, Sharpening's blur at its reach.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Needs {
+    pub base: bool,
+    pub clarity: bool,
+    pub texture: bool,
+    pub sharpen: Option<f32>,
 }
 
 /// A plane of f32 values, row by row.
@@ -223,643 +243,6 @@ impl Plane {
     fn row(&self, y: usize) -> &[f32] {
         &self.data[y * self.width..(y + 1) * self.width]
     }
-}
-
-/// A rectangle of the frame, in its pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub x: usize,
-    pub y: usize,
-    pub width: usize,
-    pub height: usize,
-}
-
-impl Rect {
-    pub fn rows(self) -> Range<usize> {
-        self.y..self.y + self.height
-    }
-
-    pub fn columns(self) -> Range<usize> {
-        self.x..self.x + self.width
-    }
-
-    /// The smallest rectangle holding both.
-    pub fn union(self, other: Self) -> Self {
-        let x = self.x.min(other.x);
-        let y = self.y.min(other.y);
-        let x1 = (self.x + self.width).max(other.x + other.width);
-        let y1 = (self.y + self.height).max(other.y + other.height);
-        Self { x, y, width: x1 - x, height: y1 - y }
-    }
-
-    /// Grown by `margin` on every side, within a `frame`.
-    pub fn grown(self, margin: usize, frame: [usize; 2]) -> Self {
-        let x = self.x.saturating_sub(margin);
-        let y = self.y.saturating_sub(margin);
-        let x1 = (self.x + self.width + margin).min(frame[0]);
-        let y1 = (self.y + self.height + margin).min(frame[1]);
-        Self { x, y, width: x1 - x, height: y1 - y }
-    }
-}
-
-/// Values of the frame over a rectangle.
-pub struct Patch {
-    pub rect: Rect,
-    pub plane: Plane,
-}
-
-impl Patch {
-    fn at(&self, x: usize, y: usize) -> f32 {
-        self.plane.data[(y - self.rect.y) * self.plane.width + (x - self.rect.x)]
-    }
-}
-
-/// A fast guided filter of a whole frame's plane, as craft-libs'
-/// `guided_fast`: its blurred coefficients, at the frame's size or reduced.
-/// With them and the plane over a rectangle, [`Guided::apply`] gives the
-/// filtered values there.
-struct Guided {
-    frame: [usize; 2],
-    mean_a: Plane,
-    mean_b: Plane,
-}
-
-impl Guided {
-    /// The coefficients of a `frame`-sized plane at reach `sigma` and
-    /// `eps`, reading it a band of `band` rows at a time from `rows`, which
-    /// gives its values over a rectangle of the frame.
-    fn new(
-        frame: [usize; 2],
-        sigma: f32,
-        eps: f32,
-        band: usize,
-        rows: &mut dyn FnMut(Rect) -> Plane,
-    ) -> Self {
-        let [w, h] = frame;
-        let s = guided_fast_step(sigma);
-        let (lw, lh) = (w.div_ceil(s).max(1), h.div_ceil(s).max(1));
-        let small = shrink(frame, [lw, lh], band, &mut |r| {
-            rows(Rect { x: 0, y: r.start, width: w, height: r.len() })
-        });
-        let (mean_a, mean_b) = guided_coeffs(&small, sigma / s as f32, eps);
-        Self { frame, mean_a, mean_b }
-    }
-
-    /// The filtered values over `rect`, `p` the plane's values there.
-    fn apply(&self, p: &Plane, rect: Rect, stop: &AtomicBool) -> Plane {
-        guided_apply(p, rect, self.frame, [&self.mean_a, &self.mean_b], stop)
-    }
-}
-
-/// The planes of a whole frame the base needs, far smaller than it: the
-/// coarse median and the guided filter's coefficients. With them and the
-/// log brightness around a rectangle, [`Base::base`] gives the base there.
-pub struct Base {
-    detail: DetailFree,
-    guided: Guided,
-}
-
-/// What takes a frame's detail out of its log brightness: the median's
-/// radius and the coarse median.
-struct DetailFree {
-    frame: [usize; 2],
-    detail: usize,
-    /// The coarse median, its enlargement's weights to the frame
-    /// (horizontal, then the vertical pass at its own height, then
-    /// vertical to the frame).
-    coarse: Option<Coarse>,
-}
-
-struct Coarse {
-    plane: Plane,
-    across: Vec<(usize, Vec<f32>)>,
-    own_rows: Vec<(usize, Vec<f32>)>,
-    down: Vec<(usize, Vec<f32>)>,
-}
-
-impl Base {
-    /// The whole frame's planes for a `frame`-sized picture, reading its log
-    /// brightness a band of `band` rows at a time from `log_brightness`,
-    /// which gives the values over a rectangle of the frame.
-    pub fn new(
-        frame: [usize; 2],
-        band: usize,
-        mut log_brightness: impl FnMut(Rect) -> Plane,
-    ) -> Self {
-        let [w, h] = frame;
-        let (sigma, detail) = base_sizes(w.max(h));
-        let band = band.max(1);
-        let coarse = (detail > 0).then(|| {
-            let (lw, lh) =
-                (w.div_ceil(BASE_COARSE_STEP).max(1), h.div_ceil(BASE_COARSE_STEP).max(1));
-            ((lw, lh) != (w, h)).then(|| {
-                let small = shrink(frame, [lw, lh], band, &mut |rows| {
-                    log_brightness(Rect { x: 0, y: rows.start, width: w, height: rows.len() })
-                });
-                let whole = Rect { x: 0, y: 0, width: lw, height: lh };
-                let patch = Patch { rect: whole, plane: small };
-                Coarse {
-                    plane: median_hv(&patch, [lw, lh], whole, detail, &NEVER),
-                    across: weights(lw, w, Filter::Bilinear),
-                    own_rows: weights(lh, lh, Filter::Bilinear),
-                    down: weights(lh, h, Filter::Bilinear),
-                }
-            })
-        });
-        let free = DetailFree { frame, detail, coarse: coarse.flatten() };
-        let guided = Guided::new(frame, sigma, BASE_EPS, band, &mut |rect| {
-            let around = rect.grown(detail, frame);
-            free.apply(&Patch { rect: around, plane: log_brightness(around) }, rect, &NEVER)
-        });
-        Self { detail: free, guided }
-    }
-
-    /// How far around a rectangle [`Self::base`] reads log brightness.
-    pub fn margin(&self) -> usize {
-        self.detail.detail
-    }
-
-    /// The base over `rect`, from the log brightness over `rect` grown by
-    /// [`Self::margin`] within the frame. Once `stop` is set, what is left
-    /// of it is 0.
-    fn base(&self, around: &Patch, rect: Rect, stop: &AtomicBool) -> Plane {
-        self.guided.apply(&self.detail.apply(around, rect, stop), rect, stop)
-    }
-}
-
-/// Which planes a draw's local tone reads: Highlights and Shadows' base,
-/// Clarity's guided filter, Texture's blur, Sharpening's blur at its reach.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Needs {
-    pub base: bool,
-    pub clarity: bool,
-    pub texture: bool,
-    pub sharpen: Option<f32>,
-}
-
-/// The whole frame's planes a draw's local tone reads, far smaller than
-/// the frame. With them and the log brightness around a rectangle,
-/// [`Planes::at`] gives each pixel's values there.
-pub struct Planes {
-    frame: [usize; 2],
-    base: Option<Base>,
-    /// Clarity's guided filter of log brightness itself (craft-libs'
-    /// `guided_fast` at [`CLARITY_EPS`]).
-    clarity: Option<Guided>,
-    /// Texture's blur of log brightness (craft-libs' `gaussian`).
-    texture: Option<BoxBlur>,
-    /// Sharpening's taps (craft-libs' `gaussian_taps`).
-    sharpen: Option<Vec<f32>>,
-}
-
-impl Planes {
-    /// The planes `needs` names, for a `frame`-sized picture whose log
-    /// brightness `log_brightness` gives over a rectangle, read `band` rows
-    /// at a time.
-    pub fn new(
-        frame: [usize; 2],
-        band: usize,
-        needs: Needs,
-        mut log_brightness: impl FnMut(Rect) -> Plane,
-    ) -> Self {
-        let band = band.max(1);
-        let base = needs.base.then(|| Base::new(frame, band, &mut log_brightness));
-        let clarity = needs.clarity.then(|| {
-            let sigma = clarity_sigma(frame[0].max(frame[1]));
-            Guided::new(frame, sigma, CLARITY_EPS, band, &mut log_brightness)
-        });
-        let texture =
-            needs.texture.then(|| BoxBlur::new(frame, texture_sigma(frame[0].max(frame[1]))));
-        let sharpen = needs.sharpen.map(gauss_taps);
-        Self { frame, base, clarity, texture, sharpen }
-    }
-
-    /// Bytes the planes hold.
-    pub fn bytes(&self) -> usize {
-        let plane = |p: &Plane| p.data.len() * size_of::<f32>();
-        let guided = |g: &Guided| plane(&g.mean_a) + plane(&g.mean_b);
-        let base = self.base.as_ref().map_or(0, |b| {
-            guided(&b.guided) + b.detail.coarse.as_ref().map_or(0, |c| plane(&c.plane))
-        });
-        base + self.clarity.as_ref().map_or(0, guided)
-    }
-
-    /// The rectangle around `rect` whose log brightness [`Self::at`] reads.
-    pub fn around(&self, rect: Rect) -> Rect {
-        let base = self.base.as_ref().map_or(0, Base::margin);
-        let sharpen = self.sharpen.as_ref().map_or(0, |t| t.len() / 2);
-        let near = rect.grown(base.max(sharpen), self.frame);
-        self.texture.as_ref().map_or(near, |t| near.union(t.around(rect)))
-    }
-
-    /// Each pixel of `rect`, row by row: its base, or its log brightness
-    /// without one; then its log brightness less Clarity's filter, less
-    /// Texture's blur and less Sharpening's, each 0 without it. `around`
-    /// covers [`Self::around`]. `None` once `stop` is set, which each row
-    /// of each step looks at.
-    pub fn at(&self, around: &Patch, rect: Rect, stop: &AtomicBool) -> Option<Vec<[f32; 4]>> {
-        let own = crop(around, rect);
-        let base = self.base.as_ref().map(|b| b.base(around, rect, stop));
-        let clarity = self.clarity.as_ref().map(|c| c.apply(&own, rect, stop));
-        let texture = self.texture.as_ref().map(|t| t.apply(around, rect, stop));
-        let sharpen = self.sharpen.as_ref().map(|t| blur_taps(around, self.frame, rect, t, stop));
-        if stopped(stop) {
-            return None;
-        }
-        let mut out = vec![[0.0; 4]; rect.width * rect.height];
-        out.par_chunks_mut(rect.width).enumerate().for_each(|(y, row)| {
-            for (i, o) in (y * rect.width..).zip(row) {
-                let l = own.data[i];
-                o[0] = base.as_ref().map_or(l, |b| b.data[i]);
-                if let Some(c) = &clarity {
-                    o[1] = l - c.data[i];
-                }
-                if let Some(t) = &texture {
-                    o[2] = l - t.data[i];
-                }
-                if let Some(b) = &sharpen {
-                    o[3] = l - b.data[i];
-                }
-            }
-        });
-        (!stopped(stop)).then_some(out)
-    }
-}
-
-/// craft-libs' three-box blur of a whole frame's plane (`gaussian`), over
-/// a rectangle at a time: each row's running sums span the frame's width
-/// and each column's restart every [`BOX_BAND`] rows from the top, so a
-/// rectangle reads whole rows from the start of a band of rows.
-struct BoxBlur {
-    frame: [usize; 2],
-    /// `None`: no blur, as for a reach of 0.3 px or less.
-    radii: Option<[usize; 3]>,
-}
-
-/// Rows of a frame-wide plane, from `first`.
-struct Rows {
-    first: usize,
-    width: usize,
-    data: Vec<f32>,
-}
-
-impl Rows {
-    fn row(&self, y: usize) -> &[f32] {
-        let i = y - self.first;
-        &self.data[i * self.width..(i + 1) * self.width]
-    }
-}
-
-impl BoxBlur {
-    fn new(frame: [usize; 2], sigma: f32) -> Self {
-        let [w, h] = frame;
-        let radii = (!(sigma.is_nan() || sigma <= 0.3 || w == 0 || h == 0)).then(|| {
-            let cap = (w.max(h) as f32 * 2.0).max(1.0);
-            box_radii(sigma.min(cap))
-        });
-        Self { frame, radii }
-    }
-
-    /// The vertical passes' radii, with the rows each computes for `rect`
-    /// and the rows the first reads.
-    fn passes(&self, rect: Rect) -> (Vec<(usize, Range<usize>)>, Range<usize>) {
-        let h = self.frame[1];
-        let radii: Vec<usize> = self.radii.into_iter().flatten().filter(|&r| r > 0).collect();
-        let mut passes = Vec::with_capacity(radii.len());
-        let mut need = rect.rows();
-        for &r in radii.iter().rev() {
-            let start = need.start / BOX_BAND * BOX_BAND;
-            passes.push((r, start..need.end));
-            need = start.saturating_sub(r)..(need.end + r + 1).min(h);
-        }
-        passes.reverse();
-        (passes, need)
-    }
-
-    /// The rectangle around `rect` whose values [`Self::apply`] reads:
-    /// whole rows.
-    fn around(&self, rect: Rect) -> Rect {
-        let rows = self.passes(rect).1;
-        Rect { x: 0, y: rows.start, width: self.frame[0], height: rows.len() }
-    }
-
-    /// The blur over `rect`, from the plane over [`Self::around`].
-    fn apply(&self, around: &Patch, rect: Rect, stop: &AtomicBool) -> Plane {
-        let Some(radii) = self.radii else { return crop(around, rect) };
-        let [w, h] = self.frame;
-        let (passes, rows) = self.passes(rect);
-        let mut data = vec![0.0f32; w * rows.len()];
-        data.par_chunks_mut(w).zip(rows.clone()).for_each(|(row, y)| {
-            if stopped(stop) {
-                return;
-            }
-            for (o, x) in row.iter_mut().zip(0..w) {
-                *o = around.at(x, y);
-            }
-            let mut tmp = Vec::with_capacity(w);
-            for r in radii {
-                box_row(row, &mut tmp, r);
-            }
-        });
-        let mut src = Rows { first: rows.start, width: w, data };
-        for (r, out) in passes {
-            src = box_v_rows(&src, out, r, h, stop);
-        }
-        let mut out = Plane::new(rect.width, rect.height);
-        for (i, y) in rect.rows().enumerate() {
-            out.data[i * rect.width..(i + 1) * rect.width]
-                .copy_from_slice(&src.row(y)[rect.columns()]);
-        }
-        out
-    }
-}
-
-/// craft-libs' separable blur with `taps` (`gaussian_taps`, edges clamped
-/// to the `frame`) over `rect`, from values over `rect` grown by the taps'
-/// radius within the frame.
-fn blur_taps(
-    around: &Patch,
-    frame: [usize; 2],
-    rect: Rect,
-    taps: &[f32],
-    stop: &AtomicBool,
-) -> Plane {
-    let [w, h] = frame;
-    if taps.len() < 3 {
-        return crop(around, rect);
-    }
-    let r = (taps.len() / 2) as isize;
-    let clamp = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
-    let rows = rect.grown(taps.len() / 2, frame).rows();
-    let first = rows.start;
-    let across: Vec<Vec<f32>> = rows
-        .into_par_iter()
-        .map(|y| {
-            if stopped(stop) {
-                return vec![0.0; rect.width];
-            }
-            rect.columns()
-                .map(|x| {
-                    let mut acc = 0.0f32;
-                    for (k, t) in taps.iter().enumerate() {
-                        acc += around.at(clamp(x as isize + k as isize - r, w), y) * *t;
-                    }
-                    acc
-                })
-                .collect()
-        })
-        .collect();
-    let mut out = Plane::new(rect.width, rect.height);
-    out.data.par_chunks_mut(rect.width).zip(rect.rows()).for_each(|(row, y)| {
-        if stopped(stop) {
-            return;
-        }
-        for (k, t) in taps.iter().enumerate() {
-            let src = &across[clamp(y as isize + k as isize - r, h) - first];
-            for (o, v) in row.iter_mut().zip(src) {
-                *o += *v * *t;
-            }
-        }
-    });
-    out
-}
-
-/// One box pass down the columns of a frame `h` rows high, over `out`'s
-/// rows, as [`box_v`] makes them: each band of [`BOX_BAND`] rows starts its
-/// running sums afresh. `out` starts at a band's first row.
-fn box_v_rows(src: &Rows, out: Range<usize>, r: usize, h: usize, stop: &AtomicBool) -> Rows {
-    let w = src.width;
-    let inv = 1.0 / (2 * r + 1) as f32;
-    let last = h - 1;
-    let mut data = vec![0.0f32; w * out.len()];
-    data.par_chunks_mut(w * BOX_BAND).enumerate().for_each(|(band, rows)| {
-        if stopped(stop) {
-            return;
-        }
-        let y0 = out.start + band * BOX_BAND;
-        let mut acc = vec![0.0f32; w];
-        for i in 0..=2 * r {
-            let yy = (y0 + i).saturating_sub(r).min(last);
-            for (a, v) in acc.iter_mut().zip(src.row(yy)) {
-                *a += *v * 1.0;
-            }
-        }
-        for (k, o) in rows.chunks_mut(w).enumerate() {
-            let y = y0 + k;
-            for (d, a) in o.iter_mut().zip(&acc) {
-                *d = 0.0 + *a * inv;
-            }
-            let (add, sub) = (src.row((y + r + 1).min(last)), src.row(y.saturating_sub(r)));
-            for ((a, p), m) in acc.iter_mut().zip(add).zip(sub) {
-                *a = *a + *p * 1.0 + *m * -1.0;
-            }
-        }
-    });
-    Rows { first: out.start, width: w, data }
-}
-
-impl DetailFree {
-    /// The log brightness over `rect` without detail finer than the median
-    /// radius: each value clamped between its median and the coarse
-    /// median's.
-    fn apply(&self, around: &Patch, rect: Rect, stop: &AtomicBool) -> Plane {
-        let r = self.detail;
-        if r == 0 {
-            return crop(around, rect);
-        }
-        let median = median_hv(around, self.frame, rect, r, stop);
-        let Some(coarse) = &self.coarse else { return median };
-        let down = &coarse.down[rect.rows()];
-        let first = down.iter().map(|(y0, _)| *y0).min().unwrap_or(0);
-        let end = down.iter().map(|(y0, ws)| y0 + ws.len()).max().unwrap_or(0);
-        let wide: Vec<Vec<f32>> = (first..end)
-            .into_par_iter()
-            .map(|y| match stopped(stop) {
-                true => vec![0.0; rect.width],
-                false => coarse.wide_row(y, rect),
-            })
-            .collect();
-        let mut out = median;
-        out.data.par_chunks_mut(rect.width).zip(rect.rows()).for_each(|(row, y)| {
-            if stopped(stop) {
-                return;
-            }
-            let (y0, ws) = &coarse.down[y];
-            let mut c = vec![0.0f32; rect.width];
-            for (wide, &wt) in wide[y0 - first..].iter().zip(ws) {
-                for (c, &v) in c.iter_mut().zip(wide) {
-                    *c += v * wt;
-                }
-            }
-            for ((o, x), c) in row.iter_mut().zip(rect.columns()).zip(c) {
-                *o = clamp_between(around.at(x, y), *o, c);
-            }
-        });
-        out
-    }
-}
-
-impl Coarse {
-    /// Row `y` of the coarse median enlarged across to the frame's width
-    /// and passed through its own height, over `rect`'s columns.
-    fn wide_row(&self, y: usize, rect: Rect) -> Vec<f32> {
-        let (y0, ws) = &self.own_rows[y];
-        let mut out = vec![0.0f32; rect.width];
-        for (k, &wt) in ws.iter().enumerate() {
-            let src = self.plane.row(y0 + k);
-            for (o, x) in out.iter_mut().zip(rect.columns()) {
-                let (left, xs) = &self.across[x];
-                let mut acc = 0.0f32;
-                for (j, &xw) in xs.iter().enumerate() {
-                    acc += src[left + j] * xw;
-                }
-                *o += acc * wt;
-            }
-        }
-        out
-    }
-}
-
-/// `around`'s values over `rect`.
-fn crop(around: &Patch, rect: Rect) -> Plane {
-    let mut out = Plane::new(rect.width, rect.height);
-    let left = rect.x - around.rect.x;
-    for (row, y) in out.data.chunks_mut(rect.width).zip(rect.rows()) {
-        row.copy_from_slice(&around.plane.row(y - around.rect.y)[left..][..rect.width]);
-    }
-    out
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Filter {
-    Box,
-    Bilinear,
-}
-
-impl Filter {
-    fn support(self) -> f32 {
-        match self {
-            Filter::Box => 0.5,
-            Filter::Bilinear => 1.0,
-        }
-    }
-
-    fn eval(self, x: f32) -> f32 {
-        let x = x.abs();
-        match self {
-            Filter::Box => {
-                if x <= 0.5 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            Filter::Bilinear => (1.0 - x).max(0.0),
-        }
-    }
-}
-
-/// Each output coordinate's first source index and weights.
-fn weights(src: usize, dst: usize, filter: Filter) -> Vec<(usize, Vec<f32>)> {
-    let scale = src as f32 / dst as f32;
-    let fscale = scale.max(1.0);
-    let support = filter.support() * fscale;
-    (0..dst)
-        .map(|i| {
-            let center = (i as f32 + 0.5) * scale;
-            let lo = ((center - support).floor() as isize).max(0) as usize;
-            let hi = ((center + support).ceil() as usize).min(src);
-            let mut w: Vec<f32> =
-                (lo..hi).map(|j| filter.eval((j as f32 + 0.5 - center) / fscale)).collect();
-            let sum: f32 = w.iter().sum();
-            if sum.abs() > 1e-8 {
-                w.iter_mut().for_each(|v| *v /= sum);
-            } else if !w.is_empty() {
-                let n = w.len() as f32;
-                w.iter_mut().for_each(|v| *v = 1.0 / n);
-            }
-            (lo, w)
-        })
-        .collect()
-}
-
-/// A box-filtered copy of a `frame`-sized plane at `size`, made from the
-/// rows `rows` gives: across, then down. Each call asks for about `band`
-/// rows of the frame, and at least the rows one output row needs.
-fn shrink(
-    frame: [usize; 2],
-    size: [usize; 2],
-    band: usize,
-    rows: &mut dyn FnMut(Range<usize>) -> Plane,
-) -> Plane {
-    let ([w, h], [lw, lh]) = (frame, size);
-    // A resize this small is horizontal first.
-    assert!(lw * h <= w * lh * 4, "{frame:?} to {size:?}");
-    let same = (w, h) == (lw, lh);
-    let across = weights(w, lw, Filter::Box);
-    let down = weights(h, lh, Filter::Box);
-    let mut out = Plane::new(lw, lh);
-    let mut top = 0;
-    let reach = |y: usize| down[y].0 + down[y].1.len();
-    while top < lh {
-        let first = down[top].0;
-        let mut end = top + 1;
-        while end < lh && reach(end) - first <= band {
-            end += 1;
-        }
-        let last = (top..end).map(reach).max().unwrap_or(first);
-        let source = rows(first..last);
-        if same {
-            out.data[top * lw..end * lw]
-                .copy_from_slice(&source.data[(top - first) * w..(end - first) * w]);
-            top = end;
-            continue;
-        }
-        let narrow: Vec<Vec<f32>> = (0..source.height)
-            .into_par_iter()
-            .map(|y| {
-                let src = source.row(y);
-                across
-                    .iter()
-                    .map(|(lo, ws)| {
-                        let mut acc = 0.0f32;
-                        for (k, wt) in ws.iter().enumerate() {
-                            acc += src[lo + k] * wt;
-                        }
-                        acc
-                    })
-                    .collect()
-            })
-            .collect();
-        let made = &mut out.data[top * lw..end * lw];
-        made.par_chunks_mut(lw).zip(&down[top..end]).for_each(|(row, (lo, ws))| {
-            for (k, wt) in ws.iter().enumerate() {
-                for (o, s) in row.iter_mut().zip(&narrow[lo + k - first]) {
-                    *o += s * wt;
-                }
-            }
-        });
-        top = end;
-    }
-    out
-}
-
-/// `v` clamped between `a` and `b`, in either order; a NaN bound is
-/// ignored.
-fn clamp_between(v: f32, a: f32, b: f32) -> f32 {
-    let (lo, hi) = (a.min(b), a.max(b));
-    if v < lo {
-        lo
-    } else if v > hi {
-        hi
-    } else {
-        v
-    }
-}
-
-/// The fast guided filter's subsampling for `sigma` (1: none).
-fn guided_fast_step(sigma: f32) -> usize {
-    (sigma / 3.0).floor().clamp(1.0, 16.0) as usize
 }
 
 /// `v`'s bits as an `i32` that orders as [`f32::total_cmp`] does.
@@ -901,64 +284,33 @@ fn running_median(src: &[f32], r: usize, out: &mut [f32]) {
     }
 }
 
-/// The columns a median is taken of at once.
-const COLUMNS: usize = 16;
-
-/// The separable median (`2r + 1` along each row, then each column, edges
-/// clamped to the `frame`) over `rect`, from values over `rect` grown by
-/// `r` within the frame.
-fn median_hv(around: &Patch, frame: [usize; 2], rect: Rect, r: usize, stop: &AtomicBool) -> Plane {
-    if r == 0 {
-        return crop(around, rect);
+/// The separable median of `p` (`2r + 1` along each row, then each
+/// column, edges clamped).
+pub fn median(p: &Plane, r: usize) -> Plane {
+    let (w, h) = (p.width, p.height);
+    if r == 0 || w == 0 || h == 0 {
+        return p.clone();
     }
-    let [w, h] = frame;
-    let clamp = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
-    // Rows first, over the rows the columns' pass reads.
-    let rows = rect.grown(r, frame).rows();
-    let first = rows.start;
-    let across: Vec<Vec<f32>> = rows
+    let mut across = Plane::new(w, h);
+    across.data.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        let row = p.row(y);
+        let src: Vec<f32> = (0..w + 2 * r).map(|i| row[i.saturating_sub(r).min(w - 1)]).collect();
+        running_median(&src, r, out);
+    });
+    let columns: Vec<Vec<f32>> = (0..w)
         .into_par_iter()
-        .map(|y| {
-            let mut out = vec![0.0; rect.width];
-            if stopped(stop) {
-                return out;
-            }
-            let src: Vec<f32> = (0..rect.width + 2 * r)
-                .map(|i| around.at(clamp(rect.x as isize + i as isize - r as isize, w), y))
-                .collect();
+        .map(|x| {
+            let at = |i: usize| across.data[i.saturating_sub(r).min(h - 1) * w + x];
+            let src: Vec<f32> = (0..h + 2 * r).map(at).collect();
+            let mut out = vec![0.0; h];
             running_median(&src, r, &mut out);
             out
         })
         .collect();
-    // A few columns at a time, so each of `across`'s rows is read in runs.
-    let len = rect.height + 2 * r;
-    let columns: Vec<Vec<f32>> = (0..rect.width.div_ceil(COLUMNS))
-        .into_par_iter()
-        .map(|block| {
-            let mut out = vec![0.0; COLUMNS * rect.height];
-            if stopped(stop) {
-                return out;
-            }
-            let x = block * COLUMNS;
-            let mut src = vec![0.0; COLUMNS * len];
-            for i in 0..len {
-                let row = &across[clamp(rect.y as isize + i as isize - r as isize, h) - first];
-                for (c, v) in row[x..].iter().take(COLUMNS).enumerate() {
-                    src[c * len + i] = *v;
-                }
-            }
-            let count = COLUMNS.min(rect.width - x);
-            let columns = src.chunks(len).zip(out.chunks_mut(rect.height));
-            columns.take(count).for_each(|(src, out)| running_median(src, r, out));
-            out
-        })
-        .collect();
-    let mut out = Plane::new(rect.width, rect.height);
-    out.data.par_chunks_mut(rect.width).enumerate().for_each(|(y, row)| {
-        for (row, block) in row.chunks_mut(COLUMNS).zip(&columns) {
-            for (c, o) in row.iter_mut().enumerate() {
-                *o = block[c * rect.height + y];
-            }
+    let mut out = Plane::new(w, h);
+    out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (o, column) in row.iter_mut().zip(&columns) {
+            *o = column[y];
         }
     });
     out
@@ -1075,8 +427,10 @@ fn zip_map(a: &Plane, b: &Plane, f: impl Fn(f32, f32) -> f32) -> Plane {
     Plane { width: a.width, height: a.height, data }
 }
 
-/// The guided filter's blurred coefficients (mean a, mean b) of `p`.
-fn guided_coeffs(p: &Plane, sigma: f32, eps: f32) -> (Plane, Plane) {
+/// The guided filter's blurred coefficients (mean a, mean b) of `p` at
+/// reach `sigma` and `eps`, as craft-libs' `guided_fast` makes them of its
+/// reduced plane.
+pub fn guided_coeffs(p: &Plane, sigma: f32, eps: f32) -> (Plane, Plane) {
     let mean = gaussian(p, sigma);
     let corr = gaussian(&map(p, |v| v * v), sigma);
     let a = zip_map(&corr, &mean, |c, m| {
@@ -1087,178 +441,9 @@ fn guided_coeffs(p: &Plane, sigma: f32, eps: f32) -> (Plane, Plane) {
     (gaussian(&a, sigma), gaussian(&b, sigma))
 }
 
-/// `a·p + b` over `rect` of a `frame`, `p` its values there, the
-/// coefficients sampled bilinearly when reduced.
-fn guided_apply(
-    p: &Plane,
-    rect: Rect,
-    frame: [usize; 2],
-    [a, b]: [&Plane; 2],
-    stop: &AtomicBool,
-) -> Plane {
-    let [w, h] = frame;
-    let mut q = Plane::new(rect.width, rect.height);
-    if (a.width, a.height) == (w, h) {
-        for (i, y) in rect.rows().enumerate() {
-            for (j, x) in rect.columns().enumerate() {
-                let k = i * rect.width + j;
-                q.data[k] = a.data[y * w + x] * p.data[k] + b.data[y * w + x];
-            }
-        }
-        return q;
-    }
-    let wx = weights(a.width, w, Filter::Bilinear);
-    let wy = weights(a.height, h, Filter::Bilinear);
-    let wx = &wx[rect.columns()];
-    q.data.par_chunks_mut(rect.width).enumerate().for_each(|(i, row)| {
-        if stopped(stop) {
-            return;
-        }
-        let y = rect.y + i;
-        let (top, ys) = &wy[y];
-        let mut bias = vec![0.0f32; rect.width];
-        for (dy, yw) in ys.iter().enumerate() {
-            let (ar, br) = (a.row(top + dy), b.row(top + dy));
-            for ((v, bv), (left, xs)) in row.iter_mut().zip(bias.iter_mut()).zip(wx) {
-                let (mut av, mut bx) = (0.0f32, 0.0f32);
-                for (dx, xw) in xs.iter().enumerate() {
-                    av += ar[left + dx] * xw;
-                    bx += br[left + dx] * xw;
-                }
-                *v += av * yw;
-                *bv += bx * yw;
-            }
-        }
-        for ((v, pv), bv) in row.iter_mut().zip(p.row(i)).zip(&bias) {
-            *v = *v * pv + bv;
-        }
-    });
-    q
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Log brightness with edges, gradients and fine texture.
-    fn scene(w: usize, h: usize) -> Plane {
-        let mut p = Plane::new(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                let hash = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1000;
-                let step = if (x / 37 + y / 23) % 3 == 0 { -3.0 } else { 0.5 };
-                p.data[y * w + x] = step + x as f32 / w as f32 * 2.0 + hash as f32 / 1000.0;
-            }
-        }
-        p
-    }
-
-    fn reader(p: &Plane) -> impl FnMut(Rect) -> Plane + '_ {
-        move |rect| {
-            let mut out = Plane::new(rect.width, rect.height);
-            for (i, y) in rect.rows().enumerate() {
-                out.data[i * rect.width..(i + 1) * rect.width]
-                    .copy_from_slice(&p.row(y)[rect.columns()]);
-            }
-            out
-        }
-    }
-
-    fn base_of(p: &Plane, base: &Base, rect: Rect) -> Plane {
-        let around = rect.grown(base.margin(), [p.width, p.height]);
-        base.base(&Patch { rect: around, plane: reader(p)(around) }, rect, &NEVER)
-    }
-
-    /// The whole frame's planes and every region's base are the same
-    /// whatever the band, and a region's base is that region of the whole.
-    #[test]
-    fn a_region_and_a_band_give_the_whole_planes_values() {
-        for (w, h) in [(1300, 700), (200, 520), (61, 40)] {
-            let p = scene(w, h);
-            let whole = Rect { x: 0, y: 0, width: w, height: h };
-            let one = Base::new([w, h], h, reader(&p));
-            let full = base_of(&p, &one, whole);
-            for band in [1, 7, 64] {
-                let banded = Base::new([w, h], band, reader(&p));
-                assert_eq!(banded.guided.mean_a, one.guided.mean_a, "{w}x{h} band {band}");
-                assert_eq!(banded.guided.mean_b, one.guided.mean_b, "{w}x{h} band {band}");
-            }
-            for rect in [
-                Rect { x: 0, y: 0, width: w.min(33), height: h.min(17) },
-                Rect { x: w / 3, y: h / 4, width: w / 2, height: h / 3 },
-                Rect { x: w - 9, y: h - 5, width: 9, height: 5 },
-            ] {
-                let part = base_of(&p, &one, rect);
-                for (i, y) in rect.rows().enumerate() {
-                    let row = &full.data[y * w + rect.x..y * w + rect.x + rect.width];
-                    assert_eq!(&part.data[i * rect.width..(i + 1) * rect.width], row, "{rect:?}");
-                }
-            }
-        }
-    }
-
-    /// A shrink reads the frame a band at a time, not a band of its output.
-    #[test]
-    fn a_shrink_reads_a_band_of_the_frame() {
-        let (w, h) = (320, 2000);
-        let p = scene(w, h);
-        let (lw, lh) = (w / 16, h / 16);
-        let whole = shrink([w, h], [lw, lh], h, &mut |r| {
-            reader(&p)(Rect { x: 0, y: r.start, width: w, height: r.len() })
-        });
-        for band in [1, 40, 512] {
-            let mut most = 0;
-            let banded = shrink([w, h], [lw, lh], band, &mut |r| {
-                most = most.max(r.len());
-                reader(&p)(Rect { x: 0, y: r.start, width: w, height: r.len() })
-            });
-            assert_eq!(banded.data, whole.data, "band {band}");
-            assert!(most <= band.max(16), "band {band} read {most} rows");
-        }
-    }
-
-    /// The planes at a region are the whole frame's there, whatever the
-    /// band, and Clarity's filter is the guided filter of log brightness.
-    #[test]
-    fn the_planes_at_a_region_are_the_whole_frames() {
-        let sharpen = Some(1.4);
-        let needs = Needs { base: true, clarity: true, texture: true, sharpen };
-        for (w, h) in [(1300, 700), (61, 40)] {
-            let p = scene(w, h);
-            let at = |planes: &Planes, rect: Rect| {
-                let around = planes.around(rect);
-                let patch = Patch { rect: around, plane: reader(&p)(around) };
-                planes.at(&patch, rect, &NEVER).expect("never stopped")
-            };
-            let whole = Rect { x: 0, y: 0, width: w, height: h };
-            let one = Planes::new([w, h], h, needs, reader(&p));
-            let full = at(&one, whole);
-            let banded = Planes::new([w, h], 7, needs, reader(&p));
-            for rect in [Rect { x: w / 3, y: h / 4, width: w / 2, height: h / 3 }, whole] {
-                let part = at(&banded, rect);
-                for (i, y) in rect.rows().enumerate() {
-                    let row = &full[y * w + rect.x..y * w + rect.x + rect.width];
-                    assert_eq!(&part[i * rect.width..(i + 1) * rect.width], row, "{rect:?}");
-                }
-            }
-            assert!(full.iter().any(|v| v[1] != 0.0) && full.iter().any(|v| v[2] != 0.0));
-            let blur = gaussian(&p, texture_sigma(w.max(h)));
-            let detail: Vec<f32> = p.data.iter().zip(&blur.data).map(|(l, b)| l - b).collect();
-            assert!(full.iter().map(|v| v[2]).eq(detail), "{w}x{h}: Texture's blur");
-            assert!(full.iter().any(|v| v[3] != 0.0));
-        }
-    }
-
-    #[test]
-    fn stopped_planes_give_no_values() {
-        let needs = Needs { base: true, clarity: true, texture: true, sharpen: Some(1.4) };
-        let (w, h) = (200, 120);
-        let p = scene(w, h);
-        let whole = Rect { x: 0, y: 0, width: w, height: h };
-        let planes = Planes::new([w, h], h, needs, reader(&p));
-        let patch = Patch { rect: whole, plane: p.clone() };
-        assert!(planes.at(&patch, whole, &AtomicBool::new(true)).is_none());
-    }
 
     #[test]
     fn the_running_median_is_the_windows_median() {
@@ -1271,6 +456,28 @@ mod tests {
             w.sort_by(f32::total_cmp);
             assert_eq!(*o, w[r]);
         }
+    }
+
+    #[test]
+    fn a_median_of_a_flat_plane_is_the_plane() {
+        let mut p = Plane::new(40, 30);
+        p.data.fill(1.5);
+        assert_eq!(median(&p, 4), p);
+        // One outlier goes.
+        p.data[15 * 40 + 20] = 9.0;
+        assert!(median(&p, 4).data.iter().all(|&v| v == 1.5));
+    }
+
+    #[test]
+    fn cells_are_powers_of_two() {
+        assert_eq!(guided_step(2.0), 1);
+        assert_eq!(guided_step(21.0), 4);
+        assert_eq!(guided_step(118.0), 16);
+        // 7853 px: a reach of 14 px in cells of 4.
+        let (step, taps) = texture_blur(7853);
+        assert_eq!(step, 4);
+        assert_eq!(taps.len(), 2 * 11 + 1);
+        assert_eq!(texture_blur(1000).0, 1);
     }
 
     #[test]

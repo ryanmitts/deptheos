@@ -3,9 +3,10 @@
 //! each release. Prints a summary; `--out` writes every sample.
 //! `script/adjust-replay.sh` runs it, on this machine or an Android phone.
 //!
-//! `adjust_replay [--size 7853x4619] [--only TEXT] [--out FILE] [--note KEY=VALUE]... [--memory]`
+//! `adjust_replay [--size 7853x4619] [--only TEXT] [--out FILE] [--note KEY=VALUE]... [--memory] [--passes]`
 //!
 //! `--memory` samples memory as it runs, which costs time: a run of its own.
+//! `--passes` prints each case's GPU time by pass, where the device times them.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +23,7 @@ struct Options {
     out: Option<String>,
     notes: BTreeMap<String, String>,
     memory: bool,
+    passes: bool,
 }
 
 fn options() -> Options {
@@ -31,6 +33,7 @@ fn options() -> Options {
         out: None,
         notes: BTreeMap::new(),
         memory: false,
+        passes: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -49,6 +52,7 @@ fn options() -> Options {
                 options.notes.insert(key.into(), value.into());
             }
             "--memory" => options.memory = true,
+            "--passes" => options.passes = true,
             _ => panic!("unknown option {arg}"),
         }
     }
@@ -126,6 +130,19 @@ fn peaks<T>(engine: &Engine, run: impl FnOnce() -> T) -> (T, Value) {
     })
 }
 
+/// The GPU's time in each pass since the last call.
+fn passes(engine: &Engine) {
+    let report = deptheos_gpu::profile::take_report(engine.gpu());
+    if !report.gpu_supported {
+        println!("  this device doesn't time its passes");
+    }
+    for stage in report.gpu {
+        let ms = stage.total.as_secs_f64() * 1e3;
+        let each = ms / f64::from(stage.count.max(1));
+        println!("  pass {:<30} {:>6} × {each:>8.2} = {ms:>9.1} ms", stage.label, stage.count);
+    }
+}
+
 fn main() {
     let options = options();
     let engine = Engine::new(Words::english(Platform::Desktop)).expect("a GPU engine");
@@ -141,6 +158,9 @@ fn main() {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let replay = Replay::new(engine.clone(), dir.path(), options.size).expect("a replay");
     println!("  {:<42} {:>5} {:>8} {:>8} {:>8} {:>8}", "(ms)", "n", "median", "p95", "p99", "max");
+    if options.passes {
+        deptheos_gpu::profile::enable(engine.gpu());
+    }
     let mut results = Vec::new();
     for case in cases(options.size) {
         if !case.name.contains(&options.only) && case.name != "warmup" {
@@ -152,6 +172,9 @@ fn main() {
             false => (ran(), Value::Null),
         };
         print(&case.name, &replayed);
+        if options.passes {
+            passes(&engine);
+        }
         let script: Vec<String> = case.steps.iter().take(24).map(describe).collect();
         results.push(json!({
             "name": case.name, "screen": format!("{:?}", case.screen),

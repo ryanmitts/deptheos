@@ -1,47 +1,7 @@
 // The local tone's values of a rectangle of the frame, made on the GPU
 // from its log brightness (`values.rs`): every pass reads frame
-// coordinates, so a region's values are the whole frame's.
-
-// One pass over a rectangle. `src` is the origin of the source texture in
-// its space, `dst` the rectangle written (xy, then its size), `at` the
-// output texel of its first value (xy) and the space's size (zw), `n` the
-// pass's own numbers and `more` a second texture's origin (xy).
-struct Pass {
-    src: vec4u,
-    dst: vec4u,
-    at: vec4u,
-    n: vec4u,
-    more: vec4u,
-}
-
-@group(0) @binding(0) var<uniform> job: Pass;
-@group(0) @binding(1) var src: texture_2d<f32>;
-@group(0) @binding(2) var dst: texture_storage_2d<r32float, write>;
-@group(0) @binding(3) var<storage, read> taps: array<f32>;
-@group(0) @binding(4) var light: texture_2d<f32>;
-@group(0) @binding(5) var coarse: texture_2d<f32>;
-
-// `t`'s value at `p` of its space, the texture's texel (0, 0) at `origin`.
-fn load(t: texture_2d<f32>, p: vec2i, origin: vec2u) -> f32 {
-    let size = vec2i(textureDimensions(t));
-    return textureLoad(t, clamp(p - vec2i(origin), vec2i(0), size - vec2i(1)), 0).r;
-}
-
-// `t`, a plane of cells of `stride` pixels whose first cell is `origin`, at
-// frame pixel `p`: bilinear between cell centers, the edge cells of the
-// `cells` in all held past their centers.
-fn enlarged(t: texture_2d<f32>, p: vec2u, stride: u32, origin: vec2u, cells: vec2u) -> vec4f {
-    let u = (vec2f(p) + 0.5) / f32(stride) - 0.5;
-    let f = floor(u);
-    let w = u - f;
-    let last = vec2i(cells) - vec2i(1);
-    let size = vec2i(textureDimensions(t)) - vec2i(1);
-    let a = clamp(clamp(vec2i(f), vec2i(0), last) - vec2i(origin), vec2i(0), size);
-    let b = clamp(clamp(vec2i(f) + vec2i(1), vec2i(0), last) - vec2i(origin), vec2i(0), size);
-    let top = mix(textureLoad(t, vec2i(a.x, a.y), 0), textureLoad(t, vec2i(b.x, a.y), 0), w.x);
-    let bottom = mix(textureLoad(t, vec2i(a.x, b.y), 0), textureLoad(t, vec2i(b.x, b.y), 0), w.x);
-    return mix(top, bottom, w.y);
-}
+// coordinates, so a region's values are the whole frame's. After
+// `values_common.wgsl`.
 
 // Each cell of `n.x` pixels as the mean of the source's pixels in it, the
 // frame (`at.zw`) cutting the last cells short.
@@ -82,69 +42,7 @@ fn blur(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(dst, vec2i(job.at.xy + gid.xy), vec4f(sum, 0.0, 0.0, 0.0));
 }
 
-// The largest median radius (`local_tone::BASE_DETAIL_MAX`).
-const MEDIAN_REACH: u32 = 24u;
-
-// The median of `v`'s first `n` values, `n` odd.
-fn median(v: ptr<function, array<f32, 49>>, n: u32) -> f32 {
-    let middle = n / 2u;
-    for (var i = 0u; i < n; i++) {
-        let a = (*v)[i];
-        var below = 0u;
-        for (var j = 0u; j < n; j++) {
-            let b = (*v)[j];
-            below += u32(b < a || (b == a && j < i));
-        }
-        if (below == middle) {
-            return a;
-        }
-    }
-    return (*v)[middle];
-}
-
-// The median along (`n.z`: 0 across, 1 down) of `2 * n.y + 1` values.
-fn median_along(p: vec2i, across: bool) -> f32 {
-    let r = i32(min(job.n.y, MEDIAN_REACH));
-    let along = vec2i(i32(across), i32(!across));
-    let last = vec2i(job.at.zw) - vec2i(1);
-    var v: array<f32, 49>;
-    for (var k = -r; k <= r; k++) {
-        v[u32(k + r)] = load(src, clamp(p + along * k, vec2i(0), last), job.src.xy);
-    }
-    return median(&v, u32(2 * r + 1));
-}
-
-// The median along each row.
-@compute @workgroup_size(16, 16)
-fn median_rows(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= job.dst.z || gid.y >= job.dst.w) {
-        return;
-    }
-    let p = vec2i(job.dst.xy + gid.xy);
-    textureStore(dst, vec2i(job.at.xy + gid.xy), vec4f(median_along(p, true), 0.0, 0.0, 0.0));
-}
-
-// The log brightness (`light`, its origin `more.xy`) without detail finer
-// than the median: each value clamped between the median down the rows'
-// medians and, with `n.z` set, the coarse median, whose cells are `n.x`
-// pixels.
-@compute @workgroup_size(16, 16)
-fn detail_free(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= job.dst.z || gid.y >= job.dst.w) {
-        return;
-    }
-    let p = vec2i(job.dst.xy + gid.xy);
-    let fine = median_along(p, false);
-    var out = fine;
-    if (job.n.z != 0u) {
-        let wide = enlarged(coarse, vec2u(p), job.n.x, vec2u(0u), textureDimensions(coarse)).r;
-        let l = load(light, p, job.more.xy);
-        out = clamp(l, min(fine, wide), max(fine, wide));
-    }
-    textureStore(dst, vec2i(job.at.xy + gid.xy), vec4f(out, 0.0, 0.0, 0.0));
-}
-
-// The last job. `rect` is the rectangle written, `frame` the frame's
+// The last pass. `rect` is the rectangle written, `frame` the frame's
 // size (xy) and the terms that run (z: 1 the base, 2 Clarity, 4 Texture,
 // 8 Sharpening), `origins` the log brightness's origin (xy) and the
 // blurred cells' (zw), `steps` the pixels a cell of the base's

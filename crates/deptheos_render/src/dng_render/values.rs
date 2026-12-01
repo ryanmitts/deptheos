@@ -3,6 +3,10 @@
 //! rectangle's values made from them and the log brightness around it,
 //! none of it read back but the small planes as they are made.
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+
 use deptheos_core::cancel::Cancel;
 use deptheos_gpu::gpu_utils::{
     WORKGROUP_SIZE, create_compute_pipeline, dispatch_compute_with, download_texture_with, tex,
@@ -55,12 +59,18 @@ mod uniforms {
 }
 use uniforms::{Finish, Gather, Pass};
 
+/// The median's passes at one radius.
+struct Median {
+    rows: wgpu::ComputePipeline,
+    detail_free: wgpu::ComputePipeline,
+}
+
 /// The compiled passes.
 pub(super) struct Values {
     shrink: wgpu::ComputePipeline,
     blur: wgpu::ComputePipeline,
-    median_rows: wgpu::ComputePipeline,
-    detail_free: wgpu::ComputePipeline,
+    /// By radius, each compiled when a frame first needs it.
+    medians: Mutex<HashMap<u32, Arc<Median>>>,
     finish: wgpu::ComputePipeline,
     gather: wgpu::ComputePipeline,
     means: wgpu::ComputePipeline,
@@ -70,20 +80,104 @@ pub(super) struct Values {
 
 impl Values {
     pub(super) fn new(ctx: &GpuContext) -> Self {
-        let module =
-            ctx.create_shader_module_composed(include_str!("values.wgsl"), "local_values", &[]);
+        let source = [COMMON, include_str!("values.wgsl")].concat();
+        let module = ctx.create_shader_module_composed(&source, "local_values", &[]);
         let pipeline = |entry| create_compute_pipeline(&ctx.device, &module, entry);
         Self {
             shrink: pipeline("shrink"),
             blur: pipeline("blur"),
-            median_rows: pipeline("median_rows"),
-            detail_free: pipeline("detail_free"),
+            medians: Mutex::default(),
             finish: pipeline("finish"),
             gather: pipeline("gather_strip"),
             means: pipeline("grid_means"),
             blank: plane_texture(ctx, [1, 1], "local_blank"),
         }
     }
+}
+
+impl Values {
+    /// The median's passes at `radius`.
+    fn median(&self, ctx: &GpuContext, radius: u32) -> Arc<Median> {
+        let mut medians = self.medians.lock().unwrap_or_else(|e| e.into_inner());
+        let made = medians.entry(radius).or_insert_with(|| {
+            let source = [COMMON, &median_along(radius), include_str!("median.wgsl")].concat();
+            let module = ctx.create_shader_module_composed(&source, "local_median", &[]);
+            let pipeline = |entry| create_compute_pipeline(&ctx.device, &module, entry);
+            Arc::new(Median { rows: pipeline("median_rows"), detail_free: pipeline("detail_free") })
+        });
+        made.clone()
+    }
+}
+
+/// What every pass's module starts with.
+const COMMON: &str = include_str!("values_common.wgsl");
+
+/// A sorting network's compare-exchanges that the median of `n` values
+/// needs, in order: the two places, the lesser left in the first, and
+/// which of the two a later one reads. Knuth's merge exchange (5.2.2 M),
+/// without what the middle place doesn't depend on.
+fn median_network(n: usize) -> Vec<([usize; 2], [bool; 2])> {
+    let mut all = Vec::new();
+    let top = n.next_power_of_two() / 2;
+    let mut p = top;
+    while p > 0 {
+        let (mut q, mut r, mut d) = (top, 0, p);
+        loop {
+            all.extend((0..n - d).filter(|i| i & p == r).map(|i| [i, i + d]));
+            if q == p {
+                break;
+            }
+            (d, q, r) = (q - p, q / 2, p);
+        }
+        p /= 2;
+    }
+    let mut read = vec![false; n];
+    read[n / 2] = true;
+    let mut kept: Vec<_> = all
+        .into_iter()
+        .rev()
+        .filter_map(|[i, j]| {
+            let outputs = [read[i], read[j]];
+            (outputs[0] || outputs[1]).then(|| {
+                (read[i], read[j]) = (true, true);
+                ([i, j], outputs)
+            })
+        })
+        .collect();
+    kept.reverse();
+    kept
+}
+
+/// The WGSL of `median_along` for a median of `2 * radius + 1` values.
+fn median_along(radius: u32) -> String {
+    let n = 2 * radius as usize + 1;
+    let mut wgsl = String::from(
+        "fn median_along(p: vec2i, across: bool) -> f32 {\n    \
+         let along = vec2i(i32(across), i32(!across));\n    \
+         let last = vec2i(job.at.zw) - vec2i(1);\n",
+    );
+    let mut names: Vec<String> = (0..n).map(|k| format!("v{k}")).collect();
+    for (k, name) in names.iter().enumerate() {
+        let offset = k as i64 - i64::from(radius);
+        writeln!(
+            wgsl,
+            "    let {name} = load(src, clamp(p + along * ({offset}), vec2i(0), last), job.src.xy);"
+        )
+        .unwrap();
+    }
+    for (step, ([i, j], [low, high])) in median_network(n).into_iter().enumerate() {
+        let (a, b) = (names[i].clone(), names[j].clone());
+        if low {
+            names[i] = format!("l{step}");
+            writeln!(wgsl, "    let {} = min({a}, {b});", names[i]).unwrap();
+        }
+        if high {
+            names[j] = format!("h{step}");
+            writeln!(wgsl, "    let {} = max({a}, {b});", names[j]).unwrap();
+        }
+    }
+    writeln!(wgsl, "    return {};\n}}\n", names[n / 2]).unwrap();
+    wgsl
 }
 
 fn xywh(r: Region) -> UVec4 {
@@ -375,6 +469,7 @@ impl<'a> Recorder<'a> {
         frame: [u32; 2],
     ) -> PooledTexture {
         let (ctx, values) = (self.ctx, self.values);
+        let median = values.median(ctx, base.detail);
         let free = pooled_plane(ctx, region.width, region.height, "local_free");
         if base.detail == 0 {
             self.shrink((light, origin), (&free, [0, 0]), region, 1, frame);
@@ -391,7 +486,7 @@ impl<'a> Recorder<'a> {
             more: UVec4::new(origin[0], origin[1], 0, 0),
         };
         let pass = place(origin, rows, UVec4::new(0, base.detail, 0, 0));
-        self.pass(&values.median_rows, "local_median", pass, light, &across, &[]);
+        self.pass(&median.rows, "local_median", pass, light, &across, &[]);
         let coarse = base.coarse.as_ref();
         let n = UVec4::new(COARSE_STEP, base.detail, u32::from(coarse.is_some()), 0);
         let views = [
@@ -400,7 +495,7 @@ impl<'a> Recorder<'a> {
         ];
         let more = [(4, tex(&views[0])), (5, tex(&views[1]))];
         let pass = place([rows.x, rows.y], region, n);
-        self.pass(&values.detail_free, "local_detail_free", pass, &across, &free, &more);
+        self.pass(&median.detail_free, "local_detail_free", pass, &across, &free, &more);
         free
     }
 
@@ -702,6 +797,26 @@ impl GridPlanes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each network's middle place ends with the median, ties and all.
+    #[test]
+    fn a_network_leaves_the_median_in_the_middle() {
+        for n in (1..=49).step_by(2) {
+            let network = median_network(n);
+            for seed in 0..40u32 {
+                let hash = |k: usize| (k as u32 + 1).wrapping_mul(2_654_435_761 + seed * 97) >> 7;
+                let mut v: Vec<u32> = (0..n).map(|k| hash(k) % (2 + seed)).collect();
+                let mut sorted = v.clone();
+                sorted.sort_unstable();
+                for &([i, j], _) in &network {
+                    (v[i], v[j]) = (v[i].min(v[j]), v[i].max(v[j]));
+                }
+                assert_eq!(v[n / 2], sorted[n / 2], "{n} values, seed {seed}");
+            }
+        }
+        // 25 values take far fewer than the 300 pairs.
+        assert!(median_network(25).len() < 140, "{}", median_network(25).len());
+    }
 
     #[test]
     fn an_enlargement_reads_the_cells_around_its_pixels() {

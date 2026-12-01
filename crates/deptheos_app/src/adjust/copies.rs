@@ -168,6 +168,8 @@ impl GpuCopies {
             Some(key) => {
                 let grid = GridPlanes::new(ctx, frame, self.grid_size());
                 color.draw_until(ctx, &prepared, source, &output, Some(&grid), cancel)?;
+                // The last grid goes before this one's texture is made.
+                self.grid = None;
                 self.set_grid(key, color.grid_texture(ctx, &grid));
             }
             None => color.draw_until(ctx, &prepared, source, &output, None, cancel)?,
@@ -602,6 +604,7 @@ impl GpuCopies {
             let (prepared, made) = self.prepared(engine, constants, draft);
             let grid = GridPlanes::new(ctx, frame, self.grid_size());
             color.gather_planes(ctx, &prepared, Source::whole(&self.source), &grid);
+            self.grid = None;
             self.set_grid(made.unwrap_or(key), color.grid_texture(ctx, &grid));
         }
         let (grid_key, grid) = self.grid.as_ref().expect("gathered above");
@@ -721,13 +724,12 @@ const TURNING_STRIP: u32 = 256;
 
 /// What a straightened region tick of a `frame`-sized picture into
 /// `output` takes beside the values it keeps: its output, the part drawn
-/// for a tile, and a strip of values as they are made, with their log
-/// brightness.
+/// for a tile, and a strip of values as they are made ([`STRIP_WORK`]).
 fn turning_work([w, h]: [u32; 2], output: &wgpu::Texture) -> u64 {
     let texel = u64::from(output.format().block_copy_size(None).unwrap_or(16));
     let part = STRAIGHTENED_TILE * 3 / 2;
     texel * (pixels(output.width(), output.height()) + pixels(w.min(part), h.min(part)))
-        + (16 + 4) * pixels(w, h.min(TURNING_STRIP))
+        + STRIP_WORK * pixels(w, h.min(TURNING_STRIP))
 }
 
 /// The stored pixels whose values are kept for `region` of the canvas,

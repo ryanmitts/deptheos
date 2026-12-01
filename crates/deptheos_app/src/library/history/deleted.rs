@@ -458,10 +458,12 @@ impl History {
         self.deleted_dir().join(id.as_str())
     }
 
-    /// The `.partial` records a crash left, for the sweep; they hold nothing.
+    /// The `.partial` records a crash left, for the sweep; they hold
+    /// nothing. A link so named is someone else's.
     pub(crate) fn deleted_partials(&self) -> Vec<PathBuf> {
         entries(&self.deleted_dir())
             .into_iter()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .filter(|e| {
                 e.file_name()
                     .to_str()

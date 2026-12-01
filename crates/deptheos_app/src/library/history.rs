@@ -892,6 +892,7 @@ impl History {
         let Ok(entries) = std::fs::read_dir(self.renders_dir()) else { return HashMap::new() };
         entries
             .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
             .filter_map(|entry| {
                 let id = entry.file_name().to_str().and_then(RenderId::parse)?;
                 Some((id, tree_size(&entry.path())))

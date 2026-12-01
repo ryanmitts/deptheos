@@ -410,3 +410,70 @@ fn a_fault_making_the_planes_is_left_for_the_check() {
 pub(crate) fn bad_texture(ctx: &GpuContext) -> wgpu::Texture {
     ctx.create_texture(0, 16, wgpu::TextureFormat::R32Float, wgpu::TextureUsages::COPY_SRC, "bad")
 }
+
+/// Every local slider on a `size` standard picture of blocks and noise.
+fn every_slider(ctx: &GpuContext, size: [u32; 2]) -> (DngRenderPipeline, wgpu::Texture, Constants) {
+    let [w, h] = size;
+    let pixels: Vec<u16> = (0..w * h * 3)
+        .map(|i| {
+            let (x, y) = (i / 3 % w, i / 3 / w);
+            let block = if (x / 90 + y / 70) % 2 == 0 { 5000 } else { 42_000 };
+            (block + (i.wrapping_mul(2_654_435_761) >> 20) % 9000) as u16
+        })
+        .collect();
+    let a = Adjustments {
+        clarity: 40.0,
+        texture: 50.0,
+        sharpening: sharpening(70.0, 1.2, 10.0),
+        ..adjusted(-50.0, 60.0)
+    };
+    let constants = *resolve_adjusted(Color::Standard(None), &a, OutputSpace::Srgb);
+    (DngRenderPipeline::new(ctx), upload(ctx, size, pixels), constants)
+}
+
+/// A picture long enough that Texture's blur is of cells, and taller than
+/// a strip of a draw and a band of the planes: regions across both draw
+/// as the whole picture, bit for bit.
+#[test]
+fn regions_across_strips_and_bands_draw_as_the_whole_picture() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let size = [2800u32, 1100];
+    let (pipeline, source, constants) = every_slider(&ctx, size);
+    let prepared = PreparedRender::new(&ctx, &constants);
+    let prepared = pipeline.with_planes(&ctx, prepared, Source::whole(&source));
+    let whole = Region::whole(size[0], size[1]);
+    let full = read(&ctx, &draw(&ctx, &pipeline, &prepared, &source, whole), whole, [0, 0]);
+    let texel = full.len() / (size[0] * size[1]) as usize;
+    let regions = [
+        Region { x: 37, y: 470, width: 300, height: 90 },
+        Region { x: 2500, y: 960, width: 300, height: 140 },
+        Region { x: 0, y: 500, width: size[0], height: 530 },
+        Region { x: 1399, y: 0, width: 3, height: size[1] },
+    ];
+    for region in regions {
+        let drawn = draw(&ctx, &pipeline, &prepared, &source, region);
+        let drawn = read(&ctx, &drawn, region, [region.x, region.y]);
+        let row = size[0] as usize * texel;
+        let expected: Vec<u8> = (region.y..region.y + region.height)
+            .flat_map(|y| {
+                let start = y as usize * row + region.x as usize * texel;
+                full[start..start + region.width as usize * texel].iter().copied()
+            })
+            .collect();
+        assert!(drawn == expected, "{region:?} differs");
+    }
+    ctx.check().unwrap();
+}
+
+/// The smallest pictures and the thinnest draw with every local slider.
+#[test]
+fn tiny_and_thin_pictures_draw_with_every_local_slider() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    for size in [[1u32, 1], [2, 2], [3, 3], [7, 5], [4000, 2], [2, 1300]] {
+        let (pipeline, source, constants) = every_slider(&ctx, size);
+        let rendered = pipeline.render(&ctx, &source, &constants);
+        let rgba = crate::common::download_rgba(&ctx, &rendered);
+        assert!(rgba.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)), "{size:?}");
+        ctx.check().unwrap_or_else(|e| panic!("{size:?}: {e}"));
+    }
+}

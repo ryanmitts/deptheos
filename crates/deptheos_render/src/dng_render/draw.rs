@@ -168,7 +168,7 @@ impl KeptPlanes {
 }
 
 /// What draws whose caller can't cancel them give.
-pub(super) const NEVER: &str = "a draw never canceled";
+const NEVER: &str = "a draw never canceled";
 
 /// A stage that reads each pixel's neighbors, run after the per-pixel
 /// pass: the pass draws the region grown by `margin` (within what the
@@ -251,9 +251,7 @@ impl DngRenderPipeline {
         prepared: &PreparedRender,
         source: Source<'_>,
         region: Region,
-        cancel: &Cancel,
-    ) -> deptheos_core::Result<PooledTexture> {
-        cancel.check()?;
+    ) -> PooledTexture {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
         let _drawing = ctx.drawing();
         let output = ctx.pooled_texture(
@@ -327,7 +325,7 @@ impl DngRenderPipeline {
             );
             ctx.submit(encoder);
         }
-        Ok(output)
+        output
     }
 
     /// `prepared` with the local tone's planes of `source`'s whole frame.
@@ -400,14 +398,11 @@ impl DngRenderPipeline {
         prepared: &PreparedRender,
         source: Source<'_>,
         region: Region,
-        cancel: &Cancel,
-    ) -> deptheos_core::Result<Option<PooledTexture>> {
+    ) -> Option<PooledTexture> {
         match &prepared.planes {
-            Planes::None => Ok(None),
+            Planes::None => None,
             Planes::Needed(_) => panic!("local tone draws with its planes (`with_planes`)"),
-            Planes::Built(planes) => {
-                self.values(ctx, prepared, planes, source, region, cancel).map(Some)
-            }
+            Planes::Built(planes) => Some(self.values(ctx, prepared, planes, source, region)),
         }
     }
 
@@ -468,9 +463,7 @@ impl DngRenderPipeline {
         let missing = missing.into_iter().filter(|part| part.width > 0);
         for strip in missing.flat_map(|part| part.strips(rows_of(&part))) {
             let at = [strip.x - region.x, strip.y - region.y];
-            let never = Cancel::root();
-            self.values_into(ctx, prepared, planes, source, strip, (&texture, at), &never)
-                .expect(NEVER);
+            self.values_into(ctx, prepared, planes, source, strip, (&texture, at));
         }
         texture
     }
@@ -486,8 +479,7 @@ impl DngRenderPipeline {
     ) {
         let whole = Region::whole(source.frame[0], source.frame[1]);
         for strip in whole.strips(FULL_STRIP) {
-            let values = self.region_values(ctx, prepared, source, strip, &Cancel::root());
-            if let Some(values) = values.expect(NEVER) {
+            if let Some(values) = self.region_values(ctx, prepared, source, strip) {
                 self.gather(ctx, grid, strip, &values);
             }
         }
@@ -506,7 +498,7 @@ impl DngRenderPipeline {
         cancel: &Cancel,
     ) -> deptheos_core::Result<()> {
         let whole = Region::whole(source.frame[0], source.frame[1]);
-        self.draw_strips(ctx, prepared, source, whole, output, [TILE; 2], grid, cancel)
+        self.draw_strips(ctx, prepared, source, whole, output, [TILE; 2], grid, Some(cancel))
     }
 
     /// Frame `region` of `source` through `prepared` into `output`'s
@@ -575,12 +567,12 @@ impl DngRenderPipeline {
         output: &wgpu::Texture,
         side: u32,
     ) {
-        let never = Cancel::root();
-        self.draw_strips(ctx, prepared, source, region, output, [side; 2], None, &never)
+        self.draw_strips(ctx, prepared, source, region, output, [side; 2], None, None)
             .expect(NEVER);
     }
 
-    /// In tiles `side` wide of strips of `rows`, until `cancel` is canceled.
+    /// In tiles `side` wide of strips of `rows`. With `cancel`, until it is
+    /// canceled, a strip with local tone at a time on the GPU.
     #[allow(clippy::too_many_arguments)]
     fn draw_strips(
         &self,
@@ -591,7 +583,7 @@ impl DngRenderPipeline {
         output: &wgpu::Texture,
         [side, rows]: [u32; 2],
         grid: Option<&GridPlanes>,
-        cancel: &Cancel,
+        cancel: Option<&Cancel>,
     ) -> deptheos_core::Result<()> {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
         assert!(region.width <= output.width() && region.height <= output.height());
@@ -604,8 +596,10 @@ impl DngRenderPipeline {
             _ => rows.min(FULL_STRIP),
         };
         for strip in region.strips(rows) {
-            cancel.check()?;
-            let values = self.region_values(ctx, prepared, source, strip, cancel)?;
+            if let Some(cancel) = cancel {
+                cancel.check()?;
+            }
+            let values = self.region_values(ctx, prepared, source, strip);
             if let (Some(grid), Some(values)) = (grid, &values) {
                 self.gather(ctx, grid, strip, values);
             }
@@ -626,7 +620,7 @@ impl DngRenderPipeline {
             );
             // One strip's passes on the GPU at a time, so canceling stops
             // the rest and another draw waits for no more than a strip.
-            if let Some(last) = last.filter(|_| local) {
+            if let Some(last) = last.filter(|_| local && cancel.is_some()) {
                 ctx.wait_for(last)?;
             }
         }

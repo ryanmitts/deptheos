@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use deptheos_core::cancel::Cancel;
 use deptheos_gpu::gpu_utils::{
     WORKGROUP_SIZE, create_compute_pipeline, dispatch_compute_with, download_texture_with, tex,
 };
@@ -55,7 +54,7 @@ mod uniforms {
         pub(super) strip: UVec4,
         pub(super) cells: UVec4,
         pub(super) grid: UVec4,
-        pub(super) step: Vec4,
+        pub(super) pixels: Vec4,
     }
 }
 use uniforms::{Finish, Gather, Pass};
@@ -470,12 +469,12 @@ impl<'a> Recorder<'a> {
         frame: [u32; 2],
     ) -> PooledTexture {
         let (ctx, values) = (self.ctx, self.values);
-        let median = values.median(ctx, base.detail);
         let free = pooled_plane(ctx, region.width, region.height, "local_free");
         if base.detail == 0 {
             self.shrink((light, origin), (&free, [0, 0]), region, 1, frame);
             return free;
         }
+        let median = values.median(ctx, base.detail);
         let whole = Region::whole(frame[0], frame[1]);
         let rows = Region { x: region.x, width: region.width, ..region.grown(base.detail, whole) };
         let across = pooled_plane(ctx, rows.width, rows.height, "local_median");
@@ -519,8 +518,7 @@ impl DngRenderPipeline {
         let frame = source.frame;
         let whole = Region::whole(frame[0], frame[1]);
         let long = frame[0].max(frame[1]) as usize;
-        let never = Cancel::root();
-        let light = |region| self.log_brightness(ctx, prepared, source, region, &never);
+        let light = |region| self.log_brightness(ctx, prepared, source, region);
         let small = |step: u32, label| {
             plane_texture(ctx, [frame[0].div_ceil(step), frame[1].div_ceil(step)], label)
         };
@@ -558,7 +556,7 @@ impl DngRenderPipeline {
         let clarity = needs.clarity.then(|| small(clarity_step, "local_clarity"));
         if coarse.is_some() || clarity.is_some() {
             for band in whole.strips(BAND) {
-                let light = light(band).expect(super::draw::NEVER);
+                let light = light(band);
                 let mut passes = Recorder::new(ctx, &self.values);
                 for (dst, step) in [(&coarse, COARSE_STEP), (&clarity, clarity_step)] {
                     if let Some(dst) = dst {
@@ -591,7 +589,7 @@ impl DngRenderPipeline {
             let small = small(step, "local_base");
             for band in whole.strips(BAND) {
                 let around = band.grown(detail, whole);
-                let light = light(around).expect(super::draw::NEVER);
+                let light = light(around);
                 let mut passes = Recorder::new(ctx, &self.values);
                 let flat = passes.detail_free(&free, (&light, [around.x, around.y]), band, frame);
                 let cells = cells_of(band, step);
@@ -621,11 +619,10 @@ impl DngRenderPipeline {
         planes: &LocalPlanes,
         source: Source<'_>,
         region: Region,
-        cancel: &Cancel,
-    ) -> deptheos_core::Result<PooledTexture> {
+    ) -> PooledTexture {
         let output = values_texture(ctx, region.width, region.height);
-        self.values_into(ctx, prepared, planes, source, region, (&output, [0, 0]), cancel)?;
-        Ok(output)
+        self.values_into(ctx, prepared, planes, source, region, (&output, [0, 0]));
+        output
     }
 
     /// The local tone's values over frame `region` of `source`, into
@@ -633,7 +630,6 @@ impl DngRenderPipeline {
     /// brightness without one; then its log brightness less Clarity's
     /// filter, less Texture's blur and less Sharpening's, each 0 without
     /// it.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn values_into(
         &self,
         ctx: &GpuContext,
@@ -642,8 +638,7 @@ impl DngRenderPipeline {
         source: Source<'_>,
         region: Region,
         (output, at): (&wgpu::Texture, [u32; 2]),
-        cancel: &Cancel,
-    ) -> deptheos_core::Result<()> {
+    ) {
         let _drawing = ctx.drawing();
         let frame = planes.frame;
         let whole = Region::whole(frame[0], frame[1]);
@@ -659,7 +654,7 @@ impl DngRenderPipeline {
             around = around.union(pixels_of(blurred, step, frame));
             (step, taps, space, read, blurred)
         });
-        let light = self.log_brightness(ctx, prepared, source, around, cancel)?;
+        let light = self.log_brightness(ctx, prepared, source, around);
         let light_at = [around.x, around.y];
         let mut passes = Recorder::new(ctx, &self.values);
 
@@ -724,7 +719,6 @@ impl DngRenderPipeline {
         let size = [region.width, region.height];
         passes.run(&self.values.finish, "local_finish", 10, uniform, &resources, size);
         passes.submit();
-        Ok(())
     }
 
     /// `values`, the local tone's over frame `strip`, added to `grid`.
@@ -808,7 +802,7 @@ impl GridPlanes {
             strip: xywh(strip),
             cells: xywh(cells),
             grid: UVec4::new(self.size[0], self.size[1], 0, 0),
-            step: Vec4::new(step[0], step[1], 0.0, 0.0),
+            pixels: Vec4::new(step[0], step[1], 0.0, 0.0),
         };
         ctx.create_uniform_buffer(&gather, "local_gather")
     }
@@ -836,6 +830,43 @@ mod tests {
         }
         // 25 values take far fewer than the 300 pairs.
         assert!(median_network(25).len() < 140, "{}", median_network(25).len());
+    }
+
+    #[test]
+    fn the_uniforms_match_their_wgsl() {
+        let wgsl = [COMMON, include_str!("values.wgsl")].concat();
+        let names = ["Pass", "Finish", "Gather"];
+        deptheos_gpu::wgsl_mirror::assert_mirrors(include_str!("values.rs"), &wgsl, &names);
+    }
+
+    /// The passes' median of a plane is the CPU's, value for value, at
+    /// the least radius, a 45 MP picture's and the largest.
+    #[test]
+    fn the_median_passes_give_the_cpus_median() {
+        let Some(ctx) = GpuContext::new_or_skip() else { return };
+        let values = Values::new(&ctx);
+        let (w, h) = (150usize, 110usize);
+        let data: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let hash = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1000;
+                (if (x / 17 + y / 13) % 3 == 0 { -3.0 } else { 0.5 }) + hash as f32 / 500.0
+            })
+            .collect();
+        let plane = Plane { width: w, height: h, data };
+        let light = upload(&ctx, [w, h], 1, &plane.data, "median_test");
+        let frame = [w as u32, h as u32];
+        for detail in [1, 12, local_tone::BASE_DETAIL_MAX as u32] {
+            let _drawing = ctx.drawing();
+            let base = DetailFree { detail, coarse: None };
+            let mut passes = Recorder::new(&ctx, &values);
+            let whole = Region::whole(frame[0], frame[1]);
+            let free = passes.detail_free(&base, (&light, [0, 0]), whole, frame);
+            passes.submit();
+            let made = read_plane(&ctx, &free);
+            assert!(made == local_tone::median(&plane, detail as usize), "radius {detail}");
+        }
+        ctx.check().unwrap();
     }
 
     #[test]

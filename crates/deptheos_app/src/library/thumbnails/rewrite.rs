@@ -207,7 +207,7 @@ pub fn draw(
     let Draw::Rendered(constants) = look.resolve() else {
         return Err(Error::InvalidState("a redrawn look draws on the GPU".into()));
     };
-    if !copies_fit(stack, crate::engine::memory::limit()) {
+    if !copies_fit(stack, engine.gpu().source_format(), crate::engine::memory::limit()) {
         return Ok(None);
     }
     let mut copies = GpuCopies::make(engine, stack, pixels, generation)?;
@@ -216,9 +216,8 @@ pub fn draw(
 
 /// Whether `stack`'s copies and a draw from them fit in `limit`, as
 /// Adjust's open checks.
-fn copies_fit(stack: &CompletedStack, limit: Option<u64>) -> bool {
-    let texel = if stack.is_linear() { 8 } else { 16 };
-    let need = RenderMemory::of(stack.width, stack.height, texel);
+fn copies_fit(stack: &CompletedStack, format: wgpu::TextureFormat, limit: Option<u64>) -> bool {
+    let need = RenderMemory::of_stack(stack, format);
     match limit {
         Some(limit) if need.gpu() > limit => {
             tracing::info!(
@@ -277,9 +276,14 @@ mod tests {
     fn the_copies_are_made_only_where_they_fit() {
         let (w, h) = (400, 300);
         let stack = CompletedStack::srgb(w, h, vec![0; (w * h * 3) as usize], Vec::new());
-        let need = RenderMemory::of(w, h, 16).gpu();
-        assert!(copies_fit(&stack, None));
-        assert!(copies_fit(&stack, Some(need)));
-        assert!(!copies_fit(&stack, Some(need - 1)));
+        // A standard stack's source is as large as its format, not twice it.
+        let format = wgpu::TextureFormat::Rgba16Unorm;
+        let need = RenderMemory::of(w, h, 8).gpu();
+        assert!(copies_fit(&stack, format, None));
+        assert!(copies_fit(&stack, format, Some(need)));
+        assert!(!copies_fit(&stack, format, Some(need - 1)));
+        let wide = RenderMemory::of(w, h, 16).gpu();
+        assert!(copies_fit(&stack, wgpu::TextureFormat::Rgba32Float, Some(wide)));
+        assert!(!copies_fit(&stack, wgpu::TextureFormat::Rgba32Float, Some(wide - 1)));
     }
 }

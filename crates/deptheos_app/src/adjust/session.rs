@@ -879,8 +879,7 @@ impl Inner {
     fn make(&self, open: &Opened) -> Result<GpuCopies, String> {
         let (engine, words) = (&self.engine, self.engine.words());
         let stack = &open.stack;
-        let texel = if stack.is_linear() { 8 } else { 16 };
-        let need = RenderMemory::of(stack.width, stack.height, texel);
+        let need = RenderMemory::of_stack(stack, engine.gpu().source_format());
         if let Some(limit) = crate::engine::memory::limit()
             && need.added() > limit
         {

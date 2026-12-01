@@ -923,6 +923,18 @@ pub struct RenderMemory {
 }
 
 impl RenderMemory {
+    /// `stack`'s render before its copies are made: its source and output
+    /// in `format`, the GPU's source format, but a source with a
+    /// table-based profile, linearized into 32-bit float.
+    pub fn of_stack(stack: &CompletedStack, format: wgpu::TextureFormat) -> Self {
+        let texel = u64::from(format.block_copy_size(None).unwrap_or(16));
+        let memory = Self::of(stack.width, stack.height, texel);
+        if stack.profile().is_some_and(crate::adjusted_in_srgb) {
+            return Self { source: 16 * pixels(stack.width, stack.height), ..memory };
+        }
+        memory
+    }
+
     /// A `width`×`height` render whose source and output take
     /// `texel` bytes a pixel, before its copies are made: the reduced copy
     /// at its size, no planes, the fit tier at its largest and a region

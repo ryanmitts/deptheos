@@ -17,7 +17,7 @@ Large stacks can also exceed the memory of discrete GPUs, phones (iOS and Androi
 - **Streaming stackers.** Pyramid, Depth and Wavelet each accept one uploaded frame per call and keep only running GPU state. Each owns its own state enum with no shared trait; `deptheos_app` dispatches across them with `match`.
 - **The session reads frames, not the stacker.** `StackingSession` decodes frames ahead on prefetch threads, runs alignment preparation alongside staging copies, and feeds aligned frames to the stacker on its own thread. Two-pass methods decode the original files again in pass 2 by accumulation index, reusing pass 1's transforms.
 - **One frame ledger.** `FrameLedger` assigns every frame an index in pass 1 whether stacked or left out (ADR-121), and pass 2 refuses duplicates and waits until every stacked frame has been supplied once.
-- **Read-ahead by source type and byte budget.** DNGs (and converted RAWs) read 1 frame ahead because the DNG SDK is already multi-threaded; camera RAW scales with hardware threads up to 4; standard images read as many frames as a byte budget allows (configured in Settings on desktop, or a sixth of available memory within bounds on iOS and Android). Because read-ahead affects speed only—never pixels—a tight memory budget shrinks the window down to 1 for the whole run.
+- **Read-ahead by source type and byte budget.** DNGs (and converted RAWs) read 1 frame ahead because the DNG SDK is already multi-threaded; camera RAW scales with hardware threads up to 4; standard images read as many frames as a byte budget allows (configured in Settings on desktop, or a sixth of available memory within bounds on iOS and Android). The frame being waited for decodes beside those ahead. Because read-ahead affects speed only—never pixels—a tight memory budget shrinks it for the whole run, down to one decode at a time: the next frame starts once the last is handed over, so it still overlaps the GPU's work.
 
 ### Memory, planned before the first decode
 
@@ -45,7 +45,7 @@ The stackers have different pass counts and state machines, making separate enum
 
 ### Fixed read-ahead counts or refusing stacks that exceed the default window
 
-Fixed counts held ~4.8 GB at the start of RAW stacks. Shrinking read-ahead down to 1 lets large stacks finish instead of refusing them.
+Fixed counts held ~4.8 GB at the start of RAW stacks. Shrinking read-ahead down to one decode at a time lets large stacks finish instead of refusing them.
 
 ### Panicking on GPU errors or replaying on a new device
 

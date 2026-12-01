@@ -12,18 +12,21 @@ use crate::error::{CoreError, Result};
 /// them out in order.
 ///
 /// Decode is the CPU-bound half of a stack (a 44 MP JPEG ~110 ms, camera
-/// RAW seconds), longer than the GPU's work per frame. `ahead` frames
-/// decode concurrently, each up to ~270 MB at 44 MP 16-bit, so the session
-/// picks `ahead` by source type (`SessionOptions::PREFETCH_*`). Dropping
-/// the prefetcher cancels and joins the loads in flight, so none outlives
-/// its session.
+/// RAW seconds), longer than the GPU's work per frame. At most `decodes`
+/// frames decode at once, each up to ~270 MB at 44 MP 16-bit, so the
+/// session picks `decodes` by source type (`SessionOptions::PREFETCH_*`).
+/// One fewer wait ahead while the consumer works on a frame, but always
+/// one: with a single decode the next starts once the last is handed
+/// over, so it still overlaps the consumer's work. Dropping the
+/// prefetcher cancels and joins the loads in flight, so none outlives its
+/// session.
 ///
 /// The loader is the caller's ([`with_loader`](Self::with_loader)), so
 /// per-frame work (decode, alignment preparation, staging the upload) runs
 /// on the decode threads.
 pub struct FramePrefetcher<T: Send + 'static> {
     paths: Vec<PathBuf>,
-    ahead: usize,
+    decodes: usize,
     next_spawn: usize,
     next_yield: usize,
     pending: VecDeque<std::io::Result<JoinHandle<Result<T>>>>,
@@ -43,13 +46,19 @@ pub type Loader<T> = Arc<dyn Fn(&Path, &Cancel) -> Result<T> + Send + Sync>;
 const THREAD_NAME: &str = "frame-prefetch";
 
 impl<T: Send + 'static> FramePrefetcher<T> {
-    /// Start loading the first `ahead` (at least 1) frames now, so the
-    /// caller's setup overlaps them. The loads are canceled with `run`.
-    pub fn with_loader(paths: Vec<PathBuf>, ahead: usize, loader: Loader<T>, run: &Cancel) -> Self {
-        assert!(ahead >= 1, "a prefetch window of no frames");
+    /// Start loading the first frames now, at most `decodes` (at least 1)
+    /// at once, so the caller's setup overlaps them. The loads are
+    /// canceled with `run`.
+    pub fn with_loader(
+        paths: Vec<PathBuf>,
+        decodes: usize,
+        loader: Loader<T>,
+        run: &Cancel,
+    ) -> Self {
+        assert!(decodes >= 1, "a prefetcher that decodes no frames");
         let mut frames = Self {
             paths,
-            ahead,
+            decodes,
             next_spawn: 0,
             next_yield: 0,
             pending: VecDeque::new(),
@@ -57,8 +66,13 @@ impl<T: Send + 'static> FramePrefetcher<T> {
             stop: run.child(),
             run: run.clone(),
         };
-        frames.top_up();
+        frames.top_up(frames.ahead());
         frames
+    }
+
+    /// The frames loaded ahead while the consumer works on one.
+    fn ahead(&self) -> usize {
+        (self.decodes - 1).max(1)
     }
 
     /// Start over in a new order (the session's reverse check). Loads under
@@ -66,20 +80,21 @@ impl<T: Send + 'static> FramePrefetcher<T> {
     /// pool sized for one window, so keeping them could deadlock the new
     /// window's next frame.
     pub fn reorder(self, paths: Vec<PathBuf>) -> Self {
-        let (ahead, loader, run) = (self.ahead, self.loader.clone(), self.run.clone());
+        let (decodes, loader, run) = (self.decodes, self.loader.clone(), self.run.clone());
         drop(self);
-        Self::with_loader(paths, ahead, loader, &run)
+        Self::with_loader(paths, decodes, loader, &run)
     }
 
     /// One more frame at the end, for a stack fed as its frames are shot;
     /// its load starts now if the window has room.
     pub fn push(&mut self, path: PathBuf) {
         self.paths.push(path);
-        self.top_up();
+        self.top_up(self.ahead());
     }
 
-    fn top_up(&mut self) {
-        while self.pending.len() < self.ahead && self.next_spawn < self.paths.len() {
+    /// Start loads until `ahead` are pending.
+    fn top_up(&mut self, ahead: usize) {
+        while self.pending.len() < ahead && self.next_spawn < self.paths.len() {
             let path = self.paths[self.next_spawn].clone();
             let (loader, stop) = (self.loader.clone(), self.stop.clone());
             let thread = crate::threads::thread(THREAD_NAME);
@@ -98,12 +113,16 @@ impl<T: Send + 'static> Iterator for FramePrefetcher<T> {
         if self.next_yield >= self.paths.len() {
             return None;
         }
-        self.top_up();
+        self.top_up(self.ahead());
         let handle = self.pending.pop_front().expect("top_up spawned the next frame");
-        // Keep the window full while the caller processes this frame.
-        self.top_up();
+        // This frame may still be decoding: only the rest of the decodes
+        // start beside it.
+        self.top_up(self.decodes - 1);
         self.next_yield += 1;
-        Some(join_load(handle))
+        let frame = join_load(handle);
+        // Keep frames ahead while the caller processes this one.
+        self.top_up(self.ahead());
+        Some(frame)
     }
 }
 
@@ -150,7 +169,7 @@ mod tests {
                 path
             })
             .collect();
-        let mut frames = FramePrefetcher::with_loader(paths, 3, image_loader(), &Cancel::root());
+        let mut frames = FramePrefetcher::with_loader(paths, 4, image_loader(), &Cancel::root());
         let first = frames.next().unwrap().unwrap();
         assert_eq!((first.width(), first.height()), (8, 8));
         assert_eq!(frames.next_yield, 1);
@@ -214,7 +233,8 @@ mod tests {
     }
 
     /// A reversed restart with loads holding buffers from a pool of
-    /// `window + 2` (as the session sizes it) doesn't deadlock.
+    /// `window + 2` (as the session sizes it for `window + 1` decodes)
+    /// doesn't deadlock.
     #[test]
     fn reorder_with_a_bounded_pool_does_not_hang() {
         let window = 4;
@@ -230,7 +250,8 @@ mod tests {
         let reversed: Vec<PathBuf> = paths.iter().rev().cloned().collect();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut frames = FramePrefetcher::with_loader(paths, window, loader, &Cancel::root());
+            let mut frames =
+                FramePrefetcher::with_loader(paths, window + 1, loader, &Cancel::root());
             assert_eq!(frames.next().unwrap().unwrap().0, "f0");
             assert_eq!(frames.next().unwrap().unwrap().0, "f1");
             // f2..f5 are loading; restart reversed.
@@ -242,5 +263,53 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the reversed pass hung waiting for a buffer");
         assert_eq!(order, ["f9", "f8", "f7", "f6", "f5", "f4", "f3", "f2", "f1", "f0"]);
+    }
+
+    /// The most loads running at once over a whole pass of `decodes`, the
+    /// consumer taking `work` over each frame.
+    fn most_at_once(decodes: usize, work: std::time::Duration) -> usize {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let paths: Vec<PathBuf> = (0..8).map(|i| PathBuf::from(format!("f{i}"))).collect();
+        let loader: Loader<String> = {
+            let (running, most) = (running.clone(), most.clone());
+            Arc::new(move |path: &Path, _: &Cancel| {
+                most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                running.fetch_sub(1, Ordering::SeqCst);
+                Ok(path.display().to_string())
+            })
+        };
+        let frames = FramePrefetcher::with_loader(paths, decodes, loader, &Cancel::root());
+        let order: Vec<String> = frames
+            .map(|frame| {
+                std::thread::sleep(work);
+                frame.unwrap()
+            })
+            .collect();
+        assert_eq!(order, ["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"]);
+        most.load(Ordering::SeqCst)
+    }
+
+    /// No more frames decode at once than asked, a slow or a fast consumer.
+    #[test]
+    fn no_more_frames_decode_at_once_than_asked() {
+        let (slow, fast) = (std::time::Duration::from_millis(40), std::time::Duration::ZERO);
+        for work in [slow, fast] {
+            assert_eq!(most_at_once(1, work), 1);
+            assert!(most_at_once(2, work) <= 2);
+            assert!(most_at_once(4, work) <= 4);
+        }
+    }
+
+    /// With one decode, the next frame loads while the consumer works.
+    #[test]
+    fn a_single_decode_still_runs_ahead_of_the_consumer() {
+        let paths: Vec<PathBuf> = (0..3).map(|i| PathBuf::from(format!("f{i}"))).collect();
+        let loader: Loader<()> = Arc::new(|_: &Path, _: &Cancel| Ok(()));
+        let mut frames = FramePrefetcher::with_loader(paths, 1, loader, &Cancel::root());
+        assert_eq!(frames.pending.len(), 1);
+        frames.next().unwrap().unwrap();
+        assert_eq!(frames.pending.len(), 1, "the next frame started as this one was handed over");
     }
 }

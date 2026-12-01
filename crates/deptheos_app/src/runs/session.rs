@@ -902,7 +902,7 @@ impl StackingSession {
         // (ADR-143) and watches the window's token.
         let codec_threads = (crate::engine::work::cores()
             .saturating_sub(SessionOptions::align_threads())
-            / reading.ahead.window().max(1))
+            / reading.ahead.ahead())
         .max(1);
         let loader = move |path: &Path, stop: &Cancel| {
             crate::engine::work::within(stop, codec_threads, || {
@@ -947,8 +947,8 @@ impl StackingSession {
                 Ok(LoadedFrame { staged: staged?, prepared, profile, notes })
             })
         };
-        let window = reading.ahead.window();
-        io::FramePrefetcher::with_loader(order.to_vec(), window, Arc::new(loader), cancel)
+        let decodes = reading.ahead.decodes();
+        io::FramePrefetcher::with_loader(order.to_vec(), decodes, Arc::new(loader), cancel)
     }
 
     /// Crop and read back the result and package the stack. The stacker

@@ -18,26 +18,23 @@ impl SessionOptions {
     /// Past this, frames compete for memory bandwidth: on 16 cores 45 MP
     /// JPEGs are fastest at 8–12 in flight, 16-bit TIFFs at about 4.
     pub const PREFETCH_BYTES: u64 = 1200 << 20;
-    /// The window for DNG sources: the SDK decode is multi-threaded, and 1
-    /// stacks about twice as fast as 2, with up to 2 GB less peak memory.
+    /// The frames ahead for DNG sources: the SDK decode is multi-threaded,
+    /// and 1 stacks about twice as fast as 2, with up to 2 GB less peak
+    /// memory.
     pub(crate) const PREFETCH_DNG: usize = 1;
-    /// LibRaw decodes in flight: one per 8 hardware threads. Each holds
+    /// LibRaw frames ahead: one per 8 hardware threads. Each decode holds
     /// ≈ 0.6 GB at 44 MP and is partly parallel itself: a second gains
     /// nothing on 10 threads, three or four are a quarter faster on 32.
     pub(crate) const PREFETCH_RAW_MAX: usize = 4;
 
-    /// The prefetch window the source type chooses, from `first`'s `header`
-    /// ([`io::header_info`]) and `budget` bytes for standard images
-    /// ([`Self::PREFETCH_BYTES`] by default); a conversion decodes as DNG. A
-    /// run may read fewer ([`ReadAhead`]).
-    fn prefetch_window(
-        first: &Path,
-        header: io::Header,
-        budget: u64,
-        backend: RawBackend,
-    ) -> usize {
+    /// The most frames the source type decodes at once: the frames ahead
+    /// it chooses, from `first`'s `header` ([`io::header_info`]) and
+    /// `budget` bytes for standard images ([`Self::PREFETCH_BYTES`] by
+    /// default), and the frame being waited for. A conversion decodes as
+    /// DNG. A run may decode fewer ([`ReadAhead`]).
+    fn decodes(first: &Path, header: io::Header, budget: u64, backend: RawBackend) -> usize {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        if io::is_dng(first) || backend.converts(first) {
+        let ahead = if io::is_dng(first) || backend.converts(first) {
             Self::PREFETCH_DNG
         } else if io::is_raw_file(first) {
             // Apple's decoder too: a RAW decode's working memory is several
@@ -50,16 +47,17 @@ impl SessionOptions {
             // At most half the hardware threads: on 18 threads, 8 in flight
             // beat 6 by 7–9% for 0.8 GB more peak memory.
             by_bytes.clamp(2, (threads / 2).max(2))
-        }
+        };
+        ahead + 1
     }
 }
 
 impl StackingSession {
     /// How this run reads its frames, decided before the first decode: the
     /// frames' depth and color space ([`Self::plan_frames`]) and the most
-    /// frames ahead, up to [`SessionOptions::prefetch_window`], that the
-    /// stack fits beside, or a refusal. The budget is read once, here, and
-    /// every later check uses it. With no header, the fewest ahead, checked
+    /// decodes at once, up to [`SessionOptions::decodes`], that the stack
+    /// fits beside, or a refusal. The budget is read once, here, and
+    /// every later check uses it. With no header, one frame ahead, checked
     /// once a frame says its size ([`Self::ensure_fits`]).
     pub(super) fn reading(&self, first: &Path) -> Result<Reading> {
         // Free what was let go before the stack once the GPU is done with it.
@@ -74,29 +72,27 @@ impl StackingSession {
         };
         let ahead = match header {
             Some(header) => {
-                let chosen = SessionOptions::prefetch_window(
+                let chosen = SessionOptions::decodes(
                     first,
                     header,
                     crate::engine::memory::prefetch_bytes(self.options.prefetch_bytes),
                     self.options.raw_backend,
                 );
                 let frame = FrameShape::new(header.width, header.height, depth);
-                let window = self.fit(budget, ReadAhead::FEWEST.min(chosen)..=chosen, frame)?;
-                if window < chosen {
+                let decodes = self.fit(budget, ReadAhead::FEWEST.min(chosen)..=chosen, frame)?;
+                if decodes < chosen {
                     tracing::info!(
-                        "read-ahead: {window} frames, not {chosen}: the stack doesn't fit in memory beside {chosen}"
+                        "read-ahead: {decodes} decodes at once, not {chosen}: the stack doesn't fit in memory beside {chosen}"
                     );
                 }
-                ReadAhead::Sized { window, frame }
+                ReadAhead::Sized { decodes, frame }
             }
             None => ReadAhead::Unsized,
         };
         tracing::debug!("read-ahead: {ahead:?}");
         Ok(Reading {
             ahead,
-            // The window's frames, the one being fed and one the GPU is
-            // still reading.
-            staging: StagingPool::new(ahead.window() + 2),
+            staging: StagingPool::new(ReadAhead::staged(ahead.decodes())),
             budget,
             depth,
             space,
@@ -159,20 +155,21 @@ impl StackingSession {
     /// Refuse a stack of frames like `frame` that doesn't fit `reading`'s
     /// budget, before allocating, rather than run out partway (on iOS, the
     /// system ends the app). For a shape not checked yet: no header, a
-    /// reversed restart, or a reference unlike its header. The window stays.
+    /// reversed restart, or a reference unlike its header. The decodes at
+    /// once stay.
     pub(super) fn ensure_fits(&self, reading: &mut Reading, frame: FrameShape) -> Result<()> {
-        let window = match reading.ahead {
+        let decodes = match reading.ahead {
             ReadAhead::Sized { frame: checked, .. } if checked == frame => return Ok(()),
-            ahead => ahead.window(),
+            ahead => ahead.decodes(),
         };
-        self.fit(reading.budget, window..=window, frame)?;
-        let next = ReadAhead::Sized { window, frame };
+        self.fit(reading.budget, decodes..=decodes, frame)?;
+        let next = ReadAhead::Sized { decodes, frame };
         tracing::debug!("read-ahead: {:?} → {next:?}", reading.ahead);
         reading.ahead = next;
         Ok(())
     }
 
-    /// The most frames ahead in `windows` that fit `budget`
+    /// The most decodes at once in `windows` that fit `budget`
     /// ([`window_that_fits`], [`Self::memory_need`]), logged; refused when
     /// none fits.
     fn fit(
@@ -193,17 +190,18 @@ impl StackingSession {
         fitted.map_err(|e| CoreError::from(e).into())
     }
 
-    /// A stack's peak need, read `window` ahead: the stacker's peak and the
-    /// frame-size staging and upload buffers. With [`MemoryPool::Shared`],
-    /// also the CPU's frames: each decode an RGBA frame plus about twice it
-    /// of decoder memory (`script/check-bitmap-decode.sh`), and, when
-    /// aligning, their preparations and the reference. Pass 1 bounds pass 2.
+    /// A stack's peak need with `decodes` at once: the stacker's peak and
+    /// the frame-size staging and upload buffers. With
+    /// [`MemoryPool::Shared`], also the CPU's frames: each decode an RGBA
+    /// frame plus about twice it of decoder memory
+    /// (`script/check-bitmap-decode.sh`), and, when aligning, their
+    /// preparations and the reference. Pass 1 bounds pass 2.
     ///
     /// Completing the stack holds less (`deptheos_core/tests/gpu_memory.rs`).
     fn memory_need(
         &self,
         pool: Option<MemoryPool>,
-        window: usize,
+        decodes: usize,
         frame: FrameShape,
     ) -> MemoryNeed {
         let FrameShape { width, height, depth, frame_bytes } = frame;
@@ -212,13 +210,13 @@ impl StackingSession {
             StagedFrames::Copied => 1,
             StagedFrames::InPlace => 0,
         };
-        let frames = (window as u64 + 2 + upload) * frame_bytes;
+        let frames = (ReadAhead::staged(decodes) as u64 + upload) * frame_bytes;
         let host = match pool {
             Some(MemoryPool::Shared) => {
                 // The RGBA destination, and twice it of the decoder's own.
                 let decode = frame_bytes / 3 * 4 * 3;
                 let prepared = self.new_aligner().map_or(0, |a| a.preparer().bytes(width, height));
-                let decoding = window as u64 + 1;
+                let decoding = decodes as u64;
                 decoding * decode + (decoding + 1) * prepared
             }
             Some(MemoryPool::Gpu) | None => 0,
@@ -228,8 +226,8 @@ impl StackingSession {
     }
 }
 
-/// The most frames ahead in `windows` that `check` passes, or its error at
-/// the fewest: the window only sets speed.
+/// The most decodes at once in `windows` that `check` passes, or its error
+/// at the fewest: the count only sets speed.
 fn window_that_fits<E>(
     windows: RangeInclusive<usize>,
     mut check: impl FnMut(usize) -> std::result::Result<(), E>,
@@ -244,30 +242,51 @@ fn window_that_fits<E>(
     }
 }
 
-/// How many frames a run reads ahead, owned by its [`Reading`]: set by
+/// How many frames a run decodes at once, owned by its [`Reading`]: set by
 /// [`StackingSession::reading`], changed only by
 /// [`StackingSession::ensure_fits`], and kept by both passes and the
 /// restart. It changes only the speed.
 ///
-/// `Unsized` → `Sized` once a frame says its size, at the fewest ahead.
-/// `Sized` → `Sized` for another shape, same window. A stack that doesn't
+/// `Unsized` → `Sized` once a frame says its size, as many at once.
+/// `Sized` → `Sized` for another shape, as many at once. A stack that doesn't
 /// fit is refused. Transitions are logged at debug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadAhead {
-    /// No header to size by yet: the fewest frames ahead.
+    /// No header to size by yet: a frame ahead beside the one waited for.
     Unsized,
-    /// Checked for `frame`'s shape: the most frames ahead that fit.
-    Sized { window: usize, frame: FrameShape },
+    /// Checked for `frame`'s shape: the most decodes at once that fit.
+    Sized { decodes: usize, frame: FrameShape },
 }
 
 impl ReadAhead {
-    /// The fewest frames read ahead (DNGs always read 1).
+    /// The fewest decodes at once: the next frame decodes while the GPU
+    /// works on the last.
     const FEWEST: usize = 1;
+    /// The decodes at once of a stack not sized yet.
+    const UNSIZED: usize = 2;
 
-    pub(super) fn window(self) -> usize {
+    /// The frames decoding at once, as the prefetcher is told
+    /// (`deptheos_core::io::FramePrefetcher`).
+    pub(super) fn decodes(self) -> usize {
         match self {
-            Self::Unsized => Self::FEWEST,
-            Self::Sized { window, .. } => window,
+            Self::Unsized => Self::UNSIZED,
+            Self::Sized { decodes, .. } => decodes,
+        }
+    }
+
+    /// The frames loaded ahead while one is fed, which share the cores.
+    pub(super) fn ahead(self) -> usize {
+        (self.decodes() - 1).max(1)
+    }
+
+    /// The staging buffers `decodes` at once take: the frames ahead, the
+    /// one being fed and one the GPU is still reading. A single decode
+    /// ends long after the GPU is done with the frame before the last, so
+    /// it waits for that buffer if it must.
+    fn staged(decodes: usize) -> usize {
+        match decodes {
+            1 => 2,
+            _ => decodes + 1,
         }
     }
 }
@@ -377,10 +396,10 @@ impl MemoryNeed {
     }
 
     /// Log at info, in parts, with what `budget` leaves usable.
-    fn log(self, frame: FrameShape, window: usize, budget: Option<MemoryBudget>) {
+    fn log(self, frame: FrameShape, decodes: usize, budget: Option<MemoryBudget>) {
         let FrameShape { width, height, .. } = frame;
         tracing::info!(
-            "a {width}x{height} stack reading {window} ahead needs about {} MB: {} MB on the GPU, {} MB of staged frames, {} MB of frames on the CPU (usable {:?} MB)",
+            "a {width}x{height} stack decoding {decodes} at once needs about {} MB: {} MB on the GPU, {} MB of staged frames, {} MB of frames on the CPU (usable {:?} MB)",
             self.total() >> 20,
             self.gpu >> 20,
             self.frames >> 20,
@@ -407,7 +426,18 @@ mod tests {
         assert_eq!(Off.after(0), Some(Off));
     }
 
-    /// The most frames ahead that fit; refused only when one doesn't.
+    /// One decode at once takes a staging buffer fewer than two, and
+    /// frames are always loaded ahead.
+    #[test]
+    fn a_single_decode_stages_fewer_frames() {
+        let frame = FrameShape::new(8, 8, FrameDepth::Eight);
+        let sized = |decodes| ReadAhead::Sized { decodes, frame };
+        assert_eq!([1, 2, 3, 5].map(ReadAhead::staged), [2, 3, 4, 6]);
+        assert_eq!([1, 2, 3, 5].map(|d| sized(d).ahead()), [1, 1, 2, 4]);
+        assert_eq!((ReadAhead::Unsized.decodes(), ReadAhead::Unsized.ahead()), (2, 1));
+    }
+
+    /// The most decodes at once that fit; refused only when one doesn't.
     #[test]
     fn the_window_narrows_before_a_stack_is_refused() {
         let fits_up_to = |most: usize| move |w: usize| if w <= most { Ok(()) } else { Err(w) };

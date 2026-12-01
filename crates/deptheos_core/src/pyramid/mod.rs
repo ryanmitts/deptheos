@@ -1112,6 +1112,51 @@ mod tests {
         assert!(matches!(stacker.state, State::Accumulating(_)));
     }
 
+    /// A pyramid stacker that has accumulated two blank frames, its work
+    /// done; the frame.
+    fn accumulated() -> Option<(PyramidStacker, image::DynamicImage)> {
+        let ctx = GpuContext::new_or_skip()?;
+        let info = StackInfo { total_frames: 2, is_linear: false };
+        let mut stacker = PyramidStacker::new(ctx, PyramidConfig::default(), info);
+        let frame = image::DynamicImage::new_rgb8(64, 48);
+        stacker.accumulate(&frame, None).unwrap();
+        stacker.accumulate(&frame, None).unwrap();
+        stacker.ctx.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        Some((stacker, frame))
+    }
+
+    /// `finalize` failing after the accumulators are freed leaves the
+    /// stacker failed: it has no result and refuses a second `finalize`
+    /// and more frames.
+    fn assert_failed_late(stacker: &mut PyramidStacker, frame: &image::DynamicImage) {
+        assert!(stacker.finalize().is_err());
+        assert!(matches!(stacker.state, State::Failed));
+        assert!(stacker.result_texture().is_none());
+        assert!(stacker.frame_map().is_none());
+        assert!(matches!(stacker.finalize(), Err(CoreError::InvalidState(_))));
+        assert!(stacker.accumulate(frame, None).is_err());
+    }
+
+    /// Level 0's sums are read only by the last level of the collapse, so
+    /// with them destroyed `finalize` fails making the result.
+    #[test]
+    fn the_result_failing_leaves_it_failed() {
+        let Some((mut stacker, frame)) = accumulated() else { return };
+        let State::Accumulating(r) = &stacker.state else { unreachable!() };
+        r.sums[0].destroy();
+        assert_failed_late(&mut stacker, &frame);
+    }
+
+    /// The winner record is read only by the frame map, so with it
+    /// destroyed `finalize` fails at the last step.
+    #[test]
+    fn the_frame_map_failing_leaves_it_failed() {
+        let Some((mut stacker, frame)) = accumulated() else { return };
+        let State::Accumulating(r) = &stacker.state else { unreachable!() };
+        r.winners.destroy();
+        assert_failed_late(&mut stacker, &frame);
+    }
+
     /// Each pass covers every row once, in order and from a workgroup's
     /// start, and reads only rows already made and, of the base, held.
     #[test]

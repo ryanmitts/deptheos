@@ -1,16 +1,22 @@
 //! The stackers' GPU memory estimates (`gpu_bytes`) against what Metal
-//! reports allocated at the stack's peak and on completion; elsewhere the
-//! test skips.
+//! reports allocated at the stack's peak, and what completing the stack
+//! holds at its peak, which must fit under them; elsewhere the test skips.
 //!
 //! A binary of its own, with one test: every wgpu device on a Mac shares one
 //! Metal device, so a test beside it would count too.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
 use deptheos_core::depth::{DepthConfig, DepthStacker};
+use deptheos_core::pack::U16Packer;
 use deptheos_core::pyramid::{PyramidConfig, PyramidStacker};
 use deptheos_core::upload::StagedUpload;
 use deptheos_core::wavelet::{WaveletConfig, WaveletStacker};
 use deptheos_core::{FrameDepth, StackInfo};
+use deptheos_gpu::gpu_utils::download_texture_rows;
 use deptheos_gpu::{GpuContext, StagedFrames};
+use image::math::Rect;
 use image::{DynamicImage, RgbImage};
 
 const WIDTH: u32 = 3000;
@@ -62,21 +68,53 @@ fn assert_covers(what: &str, estimate: u64, measured: u64) {
     assert!((1.0..1.15).contains(&ratio), "{what}: estimate/measured = {ratio:.3}");
 }
 
-/// What completing holds is under the stacking estimate, the only phase
-/// the session counts: `finished` and, where the result is packed, its
-/// rgba16 copy, the map's 16-bit copy and the map's readback bands (two of
-/// 32 MB at most); elsewhere the result's 16-bit RGB, the map's copy and a
-/// cropped rgba32f result.
-fn assert_completion_fits(ctx: &GpuContext, what: &str, estimate: u64, finished: u64) {
-    let pixels = u64::from(WIDTH) * u64::from(HEIGHT);
-    let beside = if ctx.format_support.rgba16unorm_storage {
-        pixels * 17 / 2 + pixels * 2 + (pixels * 4).min(64 << 20)
-    } else {
-        pixels * (6 + 2 + 17)
+/// The most allocated while `run` runs and the device then finishes its
+/// work, sampled every 0.1 ms from another thread.
+fn peak_during(ctx: &GpuContext, run: impl FnOnce()) -> u64 {
+    let (stop, peak) = (AtomicBool::new(false), AtomicU64::new(0));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                peak.fetch_max(ctx.allocated_bytes().unwrap(), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_micros(100));
+            }
+        });
+        run();
+        ctx.wait_all().unwrap();
+        stop.store(true, Ordering::Relaxed);
+    });
+    peak.into_inner()
+}
+
+/// Read `texture` back whole, as the session's downloads do.
+fn read_back(ctx: &GpuContext, texture: &wgpu::Texture) {
+    let size = [texture.width(), texture.height()];
+    download_texture_rows(ctx, texture, [0, 0], size, |_, _, _, _| {}).unwrap();
+}
+
+/// The GPU steps of `complete` (`crates/deptheos_app/src/runs/session.rs`,
+/// out of this crate's reach) on an uncropped stack, in its order: with `packer`, the result packed to rgba16 and the frame map read
+/// back, then the stacker dropped and the packed result read back;
+/// without, the result and the frame map read back. The CPU's conversions
+/// are left out.
+fn complete<S: Stack>(ctx: &GpuContext, stacker: S, packer: Option<&U16Packer>) {
+    ctx.wait_all().unwrap();
+    let result = stacker.result();
+    let region = Rect { x: 0, y: 0, width: result.width(), height: result.height() };
+    let packed = match packer {
+        Some(packer) => Some(packer.pack(ctx, result, region)),
+        None => {
+            read_back(ctx, result);
+            None
+        }
     };
-    let completing = finished + beside;
-    eprintln!("{what}: completing {} MB, estimate {} MB", completing >> 20, estimate >> 20);
-    assert!(completing < estimate, "{what}: completing holds more than stacking");
+    if let Some(map) = stacker.frame_map() {
+        read_back(ctx, map);
+    }
+    drop(stacker);
+    if let Some(packed) = packed {
+        read_back(ctx, &packed);
+    }
 }
 
 /// What a stacker allocates past what was allocated before it (`base`):
@@ -110,6 +148,8 @@ trait Stack {
     fn end_pass_one(&mut self);
     fn blend_frame(&mut self, frame: &StagedUpload, index: u32);
     fn finalize(&mut self);
+    fn result(&self) -> &wgpu::Texture;
+    fn frame_map(&self) -> Option<&wgpu::Texture>;
 }
 
 impl Stack for PyramidStacker {
@@ -125,6 +165,12 @@ impl Stack for PyramidStacker {
     }
     fn finalize(&mut self) {
         PyramidStacker::finalize(self).unwrap();
+    }
+    fn result(&self) -> &wgpu::Texture {
+        self.result_texture().unwrap()
+    }
+    fn frame_map(&self) -> Option<&wgpu::Texture> {
+        PyramidStacker::frame_map(self)
     }
 }
 
@@ -145,6 +191,12 @@ macro_rules! blending_stack {
             fn finalize(&mut self) {
                 <$stacker>::finalize(self).unwrap();
             }
+            fn result(&self) -> &wgpu::Texture {
+                self.result_texture().unwrap()
+            }
+            fn frame_map(&self) -> Option<&wgpu::Texture> {
+                <$stacker>::frame_map(self)
+            }
         }
     };
 }
@@ -159,6 +211,7 @@ fn stack_and_measure<S: Stack>(
     mut stacker: S,
     frames: &[DynamicImage],
     estimate: u64,
+    packer: Option<&U16Packer>,
 ) {
     let mut m = Measured::new(ctx);
     for f in frames {
@@ -176,7 +229,17 @@ fn stack_and_measure<S: Stack>(
     stacker.finalize();
     m.note(ctx);
     assert_covers(what, estimate, m.peak);
-    assert_completion_fits(ctx, what, estimate, m.now(ctx));
+
+    // Completing is not counted by the session: it must fit under stacking.
+    let finished = m.now(ctx);
+    let completing = peak_during(ctx, || complete(ctx, stacker, packer)) - m.base;
+    eprintln!(
+        "{what}: finished {} MB, completing {} MB at its peak, estimate {} MB",
+        finished >> 20,
+        completing >> 20,
+        estimate >> 20
+    );
+    assert!(completing <= estimate, "{what}: completing holds more than stacking");
 }
 
 #[test]
@@ -186,6 +249,9 @@ fn estimates_match_the_measured_peak() {
         eprintln!("skipping: this backend does not report its allocations");
         return;
     }
+    // Made at launch, as the engine makes it.
+    let packer = U16Packer::new(&ctx).ok();
+    let packer = packer.as_ref();
     let info = StackInfo { total_frames: FRAMES, is_linear: false };
     for depth in [FrameDepth::Eight, FrameDepth::Sixteen] {
         let frames: Vec<_> = (0..FRAMES).map(|i| frame(i, depth)).collect();
@@ -194,12 +260,14 @@ fn estimates_match_the_measured_peak() {
         // Pyramid: the peak is stacking; finalize frees before it allocates.
         let stacker = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), info);
         let estimate = PyramidStacker::gpu_bytes(&ctx, WIDTH, HEIGHT, depth) + upload;
-        stack_and_measure(&ctx, &format!("pyramid, {depth:?}-bit"), stacker, &frames, estimate);
+        let what = format!("pyramid, {depth:?}-bit");
+        stack_and_measure(&ctx, &what, stacker, &frames, estimate, packer);
 
         // Depth: the peak is the blend pass.
         let stacker = DepthStacker::new(ctx.clone(), DepthConfig::default(), info);
         let estimate = DepthStacker::gpu_bytes(&ctx, WIDTH, HEIGHT, depth) + upload;
-        stack_and_measure(&ctx, &format!("depth, {depth:?}-bit"), stacker, &frames, estimate);
+        let what = format!("depth, {depth:?}-bit");
+        stack_and_measure(&ctx, &what, stacker, &frames, estimate, packer);
 
         // Wavelet: the peak is the accumulate phase, with the runner-up
         // the consistency filter reads or without.
@@ -208,7 +276,7 @@ fn estimates_match_the_measured_peak() {
             let stacker = WaveletStacker::new(ctx.clone(), config, info);
             let estimate = WaveletStacker::gpu_bytes(&ctx, &config, WIDTH, HEIGHT, depth) + upload;
             let what = format!("wavelet, consistency {consistency}, {depth:?}-bit");
-            stack_and_measure(&ctx, &what, stacker, &frames, estimate);
+            stack_and_measure(&ctx, &what, stacker, &frames, estimate, packer);
         }
     }
 }

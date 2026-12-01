@@ -620,7 +620,9 @@ mod tests {
     }
 
     /// A failure in the collapse leaves the stacker failed: it refuses a
-    /// second `finalize` and more frames, and has no result.
+    /// second `finalize` and more frames, and has no result. Level 0's
+    /// accumulator is read only after the collapse to level 1, by
+    /// `collapse_base` and `store_base`.
     #[test]
     fn finalize_failing_late_refuses_further_use() {
         let Some((mut stacker, frame)) = blending() else { return };
@@ -634,5 +636,22 @@ mod tests {
         assert!(matches!(stacker.blend_frame(&frame, 1, None), Err(CoreError::InvalidState(_))));
         assert!(stacker.result_texture().is_none());
         assert!(stacker.render_live(64, wgpu::TextureFormat::Rgba8Unorm).is_err());
+    }
+
+    /// The depth map on the map grid is read only by the frame map, so
+    /// with it destroyed `finalize` fails at the last step, after the
+    /// result is made, and the stacker is failed with no result.
+    #[test]
+    fn the_frame_map_failing_leaves_it_failed() {
+        let Some((mut stacker, frame)) = blending() else { return };
+        stacker.blend_frame(&frame, 1, None).unwrap();
+        let State::Blending(r) = &stacker.state else { unreachable!() };
+        stacker.ctx.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        r.depth_map.destroy();
+        assert!(stacker.finalize().is_err());
+        assert!(matches!(stacker.state, State::Failed));
+        assert!(stacker.result_texture().is_none());
+        assert!(stacker.frame_map().is_none());
+        assert!(matches!(stacker.finalize(), Err(CoreError::InvalidState(_))));
     }
 }

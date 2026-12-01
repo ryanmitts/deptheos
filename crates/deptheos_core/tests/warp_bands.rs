@@ -1,6 +1,20 @@
-//! Prototype harness: exact hashes of the Pyramid and Depth outputs, time
-//! per frame, and the memory held inside `finalize`. Every test is ignored;
-//! run one at a time, in release.
+//! Checks of the Pyramid and Depth stackers' ring of warped rows, run by
+//! hand. Every test is ignored; run one at a time, in release, by name:
+//!
+//! ```sh
+//! cargo test --release -p deptheos_core --test warp_bands -- --exact hashes --ignored --nocapture --test-threads=1
+//! ```
+//!
+//! - `hashes`: a hash of every output, live pictures, snapshots, results
+//!   and frame maps, over many sizes. After a change to the ring or the
+//!   shaders, run it on two builds and compare the `HASH` lines with
+//!   `diff`: they match when the output is bit for bit the same.
+//! - `times`: ms per 45 MP frame, aligned, submitting the frames and then
+//!   waiting once, and the time `finalize` takes. `WARP_PROFILE=1` adds
+//!   the GPU time of each pass.
+//! - `memory`: the most allocated while stacking, in a Pyramid snapshot,
+//!   inside `finalize` and after, in bytes per pixel against `gpu_bytes`.
+//!   Metal only.
 
 use std::borrow::Borrow;
 use std::hash::{DefaultHasher, Hash, Hasher};

@@ -1,4 +1,5 @@
-//! The Pyramid and Depth stackers' warped base, held as a ring of rows.
+//! The Pyramid and Depth stackers' warped base, held as a ring of rows
+//! (ADR-115).
 //!
 //! Each step warps the next rows over the oldest, then every pass that
 //! depends on them runs as far as its inputs go: every row of every pass

@@ -197,12 +197,16 @@ command submission, in this order), 11 and 12 at the end.
   `common_shift_leaves_no_band_at_the_boundary`). The winner record is
   order dependent only on exact ties of `k_P` (the first frame keeps them).
 - **Memory.** Everything is allocated at the first frame and does not grow
-  with N (`gpu_bytes`): per level, a 16-byte Gaussian texel, a 16-byte
-  accumulator and (below the coarsest) a 4-byte best key, plus the
-  record-level, prior and winner record textures, which come to
-  `BYTES_PER_PIXEL` (Metal's padding included), and the source texture
-  (`FrameDepth::source_bytes`). `finalize` frees all but the result before
-  it makes the W×H frame map, so it holds less. Frames whose level-0 accumulator
+  with N (`gpu_bytes`): per level, a 16-byte accumulator, above level 0 a
+  16-byte Gaussian texel and (below the coarsest) a 4-byte best key, plus
+  the record-level, prior and winner record textures, which come to
+  `BYTES_PER_PIXEL` (Metal's padding included); the warped base, level 0's
+  Gaussian, held as a ring of 512 rows that each frame is warped through in
+  steps (`bands.rs`, ADR-115); and the source texture
+  (`FrameDepth::source_bytes`). `finalize` collapses down to level 1, frees
+  the rest, writes level 0 into the result and then makes the W×H frame
+  map; `gpu_bytes` is its peak (`FINALIZE_BYTES_PER_PIXEL`) where that is
+  the larger. Frames whose level-0 accumulator
   exceeds the GPU's storage binding limit are refused (`check_accum_fits`).
 - **The coarsest level is averaged, not selected.** The `num_levels` doc
   comment says exposure drift or residual misalignment there turns into

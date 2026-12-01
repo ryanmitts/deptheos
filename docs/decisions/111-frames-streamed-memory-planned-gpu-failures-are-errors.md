@@ -22,7 +22,7 @@ Large stacks can also exceed the memory of discrete GPUs, phones (iOS and Androi
 ### Memory, planned before the first decode
 
 - **One memory policy.** Limits, reserves, headroom floors and stack budgets live in `deptheos_app::engine::memory`; `GpuContext::memory_budget` reports only Metal's working set (none on D3D12, Vulkan or the iOS Simulator).
-- **Upfront estimate.** Before allocating, the session estimates GPU stacker state (one verified per-pixel factor per stacker plus source size, staying at or slightly above Metal's measured peak), in-flight frame buffers, and uploader staging. Finalization drops accumulators and decodes, staying below the accumulation peak.
+- **Upfront estimate.** Before allocating, the session estimates GPU stacker state (a verified per-pixel factor per stacker plus source size and, for Pyramid and Depth, the ring their warped base is held in (ADR-115), staying at or slightly above Metal's measured peak), in-flight frame buffers, and uploader staging. Finalization drops decodes and frees the accumulators in stages; where its peak is above accumulation's, the estimate is finalization's own factor.
 - **Shared memory on phones (iOS and Android).** Both phones share one CPU+GPU pool. Available memory is read live—`os_proc_available_memory` on iOS, `MemAvailable` from `/proc/meminfo` on Android—minus a reserve, and the estimate adds in-flight CPU decodes (with decoder working memory) and alignment preparations. Where no limit exists (the Simulator), only size and binding limits apply.
 - **Desktop limits.** On macOS, Metal's working set is a paging threshold, so CPU memory is not subtracted. On D3D12 and Vulkan, `wgpu` refuses allocations past 95% of the driver's reported budget instead of overcommitting (disabled for WARP and integrated GPUs whose reported budget can fall far below actual free RAM).
 - **Planned once, watched live on phones.** After a blocking poll, the session reads the budget once before the first decode, settles frame depth (ADR-110), sizes read-ahead from the first frame's header, and returns `GpuError::OverBudget` only if the stack cannot fit beside one frame; size and binding limits fail upfront with `GpuError::FrameTooLarge`. On iOS and Android, headroom is also polled before each frame, stopping cleanly with `GpuError::LowMemory` if available memory drops below half the reserve twice in a row.
@@ -41,7 +41,7 @@ Hundreds of frames do not fit in RAM, and re-decoding original files measured fa
 
 ### A shared stacker trait or per-level memory tally
 
-The stackers have different pass counts and state machines, making separate enums with shared helpers simpler. Every GPU allocation scales with pixel count, so one verified per-pixel factor is as accurate as a per-level sum.
+The stackers have different pass counts and state machines, making separate enums with shared helpers simpler. Every GPU allocation but the warped base's ring (ADR-115) scales with pixel count, so one verified per-pixel factor is as accurate as a per-level sum.
 
 ### Fixed read-ahead counts or refusing stacks that exceed the default window
 

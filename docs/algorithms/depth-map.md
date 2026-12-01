@@ -227,12 +227,16 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
   texture (map width × frame height), four r32float map-grid textures
   (`depth_index`, `map_a`, `map_b`, `map_c`) and two map-grid buffers
   (`best_focus`, `opacity_map`); the smoothing sweeps reuse `map_a` and
-  `map_c`. The peak is pass 2, estimated by `gpu_bytes`: the source texture
-  plus `BYTES_PER_PIXEL` (Metal's padding included), which holds the
-  map-grid depth map and, per pixel of each pyramid level, 16 bytes
-  (frame Gaussian) + 16 (accumulator) + 4 (depth level, above level 0).
-  `finalize` frees the pyramids before it allocates the full-size frame
-  map.
+  `map_c`. The peak is pass 2, estimated by `gpu_bytes`: the source
+  texture, the warped base (`G_0`) held as a ring of 512 rows that each
+  frame is warped through in steps (`bands.rs`, ADR-115), and
+  `BYTES_PER_PIXEL` (Metal's padding included), which holds the map-grid
+  depth map and, per pixel of each pyramid level, 16 bytes (accumulator),
+  and above level 0 16 (frame Gaussian) + 4 (depth level). `finalize`
+  collapses down to level 1, collapses level 0 in place in its
+  accumulator, frees level 1 and copies the accumulator into the result,
+  then allocates the full-size frame map; `gpu_bytes` is its peak
+  (`FINALIZE_BYTES_PER_PIXEL`) where that is the larger.
   The level-0 accumulator must fit one storage binding
   (`check_accum_fits`).
 - **Deterministic.** `k_weak` and `k_strong` are quantized so a setting

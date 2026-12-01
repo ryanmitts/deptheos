@@ -69,8 +69,10 @@ are in `wavelet/`.
    far end): `N/2` of each describe it, and an edge's coefficients see that
    edge's own picture.
    Horizontal first (into `temp_low`, `temp_high`), then vertical: `temp_low`
-   gives the lowpass band and `LH`, `temp_high` gives `HL` and `HH`
-   (`mod.rs:level`). All scratch is rg32float.
+   gives the lowpass band and `LH`, `temp_high` gives `HL` (into `temp_low`,
+   read by then) and `HH` (`mod.rs:level`). Each level reads the one `ll`
+   texture before writing the next band there. The padded luma is r32float
+   (imaginary part 0), the rest of the scratch rg32float.
 4. **Selection** (`wavelet.wgsl:wta`, every level, every frame). For subband
    `s` at coefficient `p` of level `l` (0 finest), the energy is
 
@@ -133,8 +135,9 @@ are in `wavelet/`.
    the symmetric boundary makes them, so a frame alone comes back exactly.
 
    Vertically `(LL, LH)` give `A` and `(HL, HH)` give `B`; horizontally
-   `(A, B)` give the next finer band. `extract_real` keeps the real part of
-   level 0's output, cropped to the frame, as the merged target (r32float,
+   `(A, B)` give the next finer band. Level 0 keeps only the real part
+   (`inverse_horizontal_real`, into the padded luma), and `extract_real`
+   crops it to the frame as the merged target (r32float,
    not clamped or quantized).
 10. **Color reassignment** (pass 2, `mod.rs:blend_frame`,
     `wavelet.wgsl:reassign`). `reassign_init` sets each pixel's key to
@@ -146,15 +149,18 @@ are in `wavelet/`.
     ```
 
     with `OUTSIDE` = 1e6. The pixel keeps `(rgb, key)` and the frame's plane
-    if `key` is lower, or equal with a lower plane. `finish` writes
-    `clamp(rgb, 0, 1)` with alpha 1, and the planes as the frame map.
+    if `key` is lower, or equal with a lower plane. `finish_planes` writes
+    the planes as the frame map, then, with `plane` freed, `finish_result`
+    writes `clamp(rgb, 0, 1)` with alpha 1.
 11. **Held and streamed.** Pass 1 holds one uploaded frame, the padded luma
     and transform scratch, each level's `best` (3 × 16 B per coefficient,
     doubled by `runner` with consistency on), the coarsest sums and the
     energy record. `end_pass_one` releases them all but the source texture.
     Pass 2 holds the merged target and 20 B per pixel (`pick`, `plane`).
     `finalize` refuses until every stacked frame has been through pass 2
-    (`ledger.rs:SecondPass`). `gpu_bytes` gives the peak.
+    (`ledger.rs:SecondPass`). `gpu_bytes` gives the peak, pass 1's: about
+    36 B per padded pixel besides the source (52 with consistency on),
+    against `finalize`'s 36 B per frame pixel.
 12. **Settings.** `denoise`: 0–10 in steps of 0.1, default 1.0
     (`DENOISE_RANGE`, `DENOISE_STEP`, `DEFAULT_DENOISE`). `consistency`:
     0–2, default 0 (`MAX_CONSISTENCY`).

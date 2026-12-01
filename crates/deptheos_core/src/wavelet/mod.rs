@@ -211,20 +211,23 @@ impl AccumResources {
     }
 }
 
-/// The forward transform's scratch, rg32float, reused by the inverse in
-/// [`WaveletStacker::end_pass_one`]. Level `l` writes `ll[l % 2]`.
+/// The forward transform's scratch, reused by the inverse in
+/// [`WaveletStacker::end_pass_one`]: the padded luma r32float, the rest
+/// rg32float. Each level reads `ll` before it writes the next one there,
+/// and its HL band goes into `temp_low` once that is read.
 struct Scratch {
     padded_luma: Texture,
     temp_low: Texture,
     temp_high: Texture,
-    ll: [Texture; 2],
-    detail: [Texture; 3],
+    ll: Texture,
+    lh: Texture,
+    hh: Texture,
 }
 
 impl Scratch {
-    /// The coarsest lowpass band a `levels`-level transform ends on.
-    fn coarsest_ll(&self, levels: usize) -> &Texture {
-        &self.ll[(levels - 1) % 2]
+    /// The detail bands, LH, HL and HH, each in its level's top left.
+    fn subbands(&self) -> [&Texture; 3] {
+        [&self.lh, &self.temp_low, &self.hh]
     }
 }
 
@@ -352,10 +355,11 @@ impl WaveletStacker {
     }
 
     /// What the accumulate phase holds a padded pixel besides the source,
-    /// Metal's 1/16 texture padding included: scratch, live picture and
-    /// winners (twice with the runner-up).
+    /// Metal's 1/16 texture padding included: scratch (18 B) and live
+    /// picture (1 B), padded, and winners (16 B, twice with the runner-up).
+    /// `finalize` holds less, 36 B per frame pixel and no source.
     pub fn bytes_per_padded_pixel(config: &WaveletConfig) -> u64 {
-        if config.runner_up() { 61 } else { 45 }
+        if config.runner_up() { 53 } else { 37 }
     }
 
     pub fn accumulate<'a>(
@@ -507,7 +511,7 @@ impl WaveletStacker {
         let device = &self.ctx.device;
 
         // The detail scratch holds the neighbor filter's snapshot.
-        let d = &r.scratch.detail;
+        let d = r.scratch.subbands();
         // Levels are independent.
         for level in r.levels.iter().rev() {
             let dims = &level.dims;
@@ -534,7 +538,7 @@ impl WaveletStacker {
                     device,
                     &p.snapshot_frames,
                     "snapshot_frames",
-                    &[&d[0], &d[1], &d[2]],
+                    &d,
                     &[level.best.as_entire_binding(), dims.as_entire_binding()],
                     level.half_w,
                     level.half_h,
@@ -544,7 +548,7 @@ impl WaveletStacker {
                     device,
                     &p.neighbor_consistency,
                     "neighbor_consistency",
-                    &[&d[0], &d[1], &d[2]],
+                    &d,
                     &[
                         level.best.as_entire_binding(),
                         level.runner.as_entire_binding(),
@@ -583,12 +587,10 @@ impl WaveletStacker {
         let p = &self.pipelines;
         let device = &self.ctx.device;
 
-        // Coarse to fine. Level L writes the padded luma at L = 0, else the
-        // ping-pong its forward pass did not write.
+        // Coarse to fine, each level from `ll` back into it (the padded luma
+        // at level 0), the vertical pass done before the horizontal writes.
         let s = &r.scratch;
         let n = r.levels.len();
-        let out = |l: usize| -> &Texture { if l == 0 { &s.padded_luma } else { &s.ll[1 - l % 2] } };
-        let coarsest_in = s.coarsest_ll(n);
         {
             let coarsest = &r.levels[n - 1];
             let (w, h) = (coarsest.half_w, coarsest.half_h);
@@ -597,7 +599,7 @@ impl WaveletStacker {
                 device,
                 &p.ll_normalize,
                 "ll_normalize",
-                &[coarsest_in],
+                &[&s.ll],
                 &[r.ll_state.as_entire_binding(), coarsest.dims.as_entire_binding()],
                 w,
                 h,
@@ -605,23 +607,27 @@ impl WaveletStacker {
         }
         for l in (0..n).rev() {
             let level = &r.levels[l];
-            let input = if l == n - 1 { coarsest_in } else { out(l + 1) };
             dispatch_compute_textures(
                 encoder,
                 device,
                 &p.inverse_vertical,
                 "inverse_vertical",
-                &[input, &s.temp_low, &s.temp_high],
+                &[&s.ll, &s.temp_low, &s.temp_high],
                 &[level.best.as_entire_binding(), level.dims.as_entire_binding()],
                 level.half_w,
                 level.half_h * 2,
             );
+            let (horizontal, out) = if l == 0 {
+                (&p.inverse_horizontal_real, &s.padded_luma)
+            } else {
+                (&p.inverse_horizontal, &s.ll)
+            };
             dispatch_compute_textures(
                 encoder,
                 device,
-                &p.inverse_horizontal,
+                horizontal,
                 "inverse_horizontal",
-                &[&s.temp_low, &s.temp_high, out(l)],
+                &[&s.temp_low, &s.temp_high, out],
                 &[level.dims.as_entire_binding()],
                 level.half_w * 2,
                 level.half_h * 2,
@@ -753,57 +759,66 @@ impl WaveletStacker {
         let State::Reassigning(r) = std::mem::replace(&mut self.state, State::Uninitialized) else {
             unreachable!("checked above");
         };
-        // Free the pass's inputs before the result is made, once the last
-        // reassign is done with them.
+        // Free the pass's inputs before the result is made.
         let ReassignResources {
             width, height, merged, pick, plane, source, live, bg, last, ..
         } = r;
         drop((source, merged, live, bg));
         self.intake.finish();
-        if let Err(e) = self.ctx.wait_for(last) {
-            self.state = State::Failed;
-            debug!("wavelet stacker: failed");
-            return Err(e.into());
-        }
+        let (result, planes) = match self.finish(width, height, pick, plane, last) {
+            Ok(textures) => textures,
+            Err(e) => {
+                // The reassign state is gone, so a failure leaves it failed.
+                self.state = State::Failed;
+                debug!("wavelet stacker: failed");
+                return Err(e);
+            }
+        };
+        self.state = State::Finalized { result, planes };
+        debug!("wavelet stacker: finalized");
+        Ok(())
+    }
+
+    /// The result (rgba32float) and the frame map (r32float) from the
+    /// reassigned colors and planes once the `last` reassign is done: the
+    /// frame map first, so `plane` is freed before the result is made.
+    fn finish(
+        &self,
+        width: u32,
+        height: u32,
+        pick: wgpu::Buffer,
+        plane: wgpu::Buffer,
+        last: wgpu::SubmissionIndex,
+    ) -> Result<(Texture, Texture)> {
+        // wgpu frees a dropped buffer only once its work is done.
+        self.ctx.wait_for(last)?;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST;
-        let result = self.ctx.create_texture(
-            width,
-            height,
-            wgpu::TextureFormat::Rgba32Float,
-            usage,
-            "wavelet_result",
-        );
-        let planes = self.ctx.create_texture(
-            width,
-            height,
-            wgpu::TextureFormat::R32Float,
-            usage,
-            "wavelet_frame_map",
-        );
-        let mut encoder = self.ctx.encoder("wavelet_finish");
-        dispatch_compute_textures(
-            &mut encoder,
-            &self.ctx.device,
-            &self.pipelines.finish,
-            "finish",
-            &[&result, &planes],
-            &[pick.as_entire_binding(), plane.as_entire_binding()],
-            width,
-            height,
-        );
-        self.ctx.submit(encoder);
-        // The reassign state is gone, so a failure leaves it failed.
-        if let Err(e) = self.ctx.check() {
-            self.state = State::Failed;
-            debug!("wavelet stacker: failed");
-            return Err(e.into());
-        }
-        self.state = State::Finalized { result, planes };
-        debug!("wavelet stacker: finalized");
-        Ok(())
+        let texture = |format, label| self.ctx.create_texture(width, height, format, usage, label);
+        let write =
+            |pipeline: &wgpu::ComputePipeline, label, texture: &Texture, buffer: wgpu::Buffer| {
+                let mut encoder = self.ctx.encoder(label);
+                dispatch_compute_textures(
+                    &mut encoder,
+                    &self.ctx.device,
+                    pipeline,
+                    label,
+                    &[texture],
+                    &[buffer.as_entire_binding()],
+                    width,
+                    height,
+                );
+                self.ctx.submit(encoder)
+            };
+        let planes = texture(wgpu::TextureFormat::R32Float, "wavelet_frame_map");
+        let written = write(&self.pipelines.finish_planes, "finish_planes", &planes, plane);
+        self.ctx.wait_for(written)?;
+        let result = texture(wgpu::TextureFormat::Rgba32Float, "wavelet_result");
+        write(&self.pipelines.finish_result, "finish_result", &result, pick);
+        self.ctx.check()?;
+        Ok((result, planes))
     }
 
     pub fn result_texture(&self) -> Option<&Texture> {
@@ -877,15 +892,18 @@ impl WaveletStacker {
 
         let source = Source::new(&self.ctx, width, height, depth, "wavelet_source");
         let scratch = Scratch {
-            padded_luma: rg(pw, ph, "wavelet_padded_luma"),
+            padded_luma: self.ctx.create_texture(
+                pw,
+                ph,
+                wgpu::TextureFormat::R32Float,
+                usage,
+                "wavelet_padded_luma",
+            ),
             temp_low: rg(pw / 2, ph, "wavelet_temp_low"),
             temp_high: rg(pw / 2, ph, "wavelet_temp_high"),
-            ll: [rg(pw / 2, ph / 2, "wavelet_ll_0"), rg(pw / 2, ph / 2, "wavelet_ll_1")],
-            detail: [
-                rg(pw / 2, ph / 2, "wavelet_lh"),
-                rg(pw / 2, ph / 2, "wavelet_hl"),
-                rg(pw / 2, ph / 2, "wavelet_hh"),
-            ],
+            ll: rg(pw / 2, ph / 2, "wavelet_ll"),
+            lh: rg(pw / 2, ph / 2, "wavelet_lh"),
+            hh: rg(pw / 2, ph / 2, "wavelet_hh"),
         };
         let (ll_w, ll_h) = (pw >> num_levels, ph >> num_levels);
         let ll_state = storage_buffer(
@@ -936,7 +954,7 @@ impl WaveletStacker {
             "wavelet_ll_params",
         );
         let ll_bg = {
-            let c = view(scratch.coarsest_ll(num_levels));
+            let c = view(&scratch.ll);
             create_bind_group(
                 device,
                 &p.ll_accumulate,
@@ -1029,7 +1047,7 @@ impl WaveletStacker {
         };
         let h_dims = dims(cw, ch, hw, ch, 0);
         let v_dims = dims(hw, ch, hw, hh, 1);
-        let input = if level == 0 { &t.padded_luma } else { &t.ll[(level - 1) % 2] };
+        let input = if level == 0 { &t.padded_luma } else { &t.ll };
         let forward_bg = |src: &Texture, lo: &Texture, hi: &Texture, d: &wgpu::Buffer| {
             let (s, l, h) = (view(src), view(lo), view(hi));
             create_bind_group(
@@ -1041,8 +1059,8 @@ impl WaveletStacker {
             )
         };
         let fd_h_bg = forward_bg(input, &t.temp_low, &t.temp_high, &h_dims);
-        let fd_v_low_bg = forward_bg(&t.temp_low, &t.ll[level % 2], &t.detail[0], &v_dims);
-        let fd_v_high_bg = forward_bg(&t.temp_high, &t.detail[1], &t.detail[2], &v_dims);
+        let fd_v_low_bg = forward_bg(&t.temp_low, &t.ll, &t.lh, &v_dims);
+        let fd_v_high_bg = forward_bg(&t.temp_high, &t.temp_low, &t.hh, &v_dims);
 
         let wta = WtaParams {
             width: hw,
@@ -1058,7 +1076,7 @@ impl WaveletStacker {
             .ctx
             .create_uniform_buffer(&LevelDims { width: hw, height: hh }, "wavelet_level_dims");
         let wta_bg = {
-            let views = [&t.detail[0], &t.detail[1], &t.detail[2]].map(view);
+            let views = t.subbands().map(view);
             create_bind_group(
                 device,
                 &p.wta,

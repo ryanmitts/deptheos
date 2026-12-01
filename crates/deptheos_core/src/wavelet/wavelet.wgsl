@@ -121,11 +121,11 @@ struct LevelDims {
 
 // =============================================================================
 // INGEST — warp, luma and reflection padding into the power-of-two working
-// size. Imaginary part 0.
+// size, real only: a one-channel texture loads with imaginary part 0.
 // =============================================================================
 
 @group(0) @binding(0) var in_src: texture_2d<f32>;
-@group(0) @binding(1) var in_dst: texture_storage_2d<rg32float, write>;
+@group(0) @binding(1) var in_dst: texture_storage_2d<r32float, write>;
 @group(0) @binding(2) var<uniform> in_warp: WarpParams;
 @group(0) @binding(3) var<uniform> in_dims: LevelDims; // the frame's size
 
@@ -530,24 +530,40 @@ fn inverse_vertical(@builtin(global_invocation_id) gid: vec3u) {
 @group(0) @binding(2) var ih_dst: texture_storage_2d<rg32float, write>;
 @group(0) @binding(3) var<uniform> ih_dims: LevelDims;
 
+// The finer band's sample at `p`.
+fn ih_sample(p: vec2u) -> vec2f {
+    let x = i32(p.x);
+    let size = i32(ih_dims.width);
+    var sum = vec2f(0.0);
+    for (var j: i32 = x % 2; j < 6; j += 2) {
+        let k = (x - j + 2) / 2;
+        let q = vec2u(u32(mirror(k, size)), p.y);
+        sum += cmul_conj(textureLoad(ih_a, q, 0).rg, LOWPASS[j])
+            + mirror_sign(k, size) * cmul_conj(textureLoad(ih_b, q, 0).rg, HIGHPASS[j]);
+    }
+    return sum;
+}
+
 @compute @workgroup_size(16, 16)
 fn inverse_horizontal(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= ih_dims.width * 2u || gid.y >= ih_dims.height * 2u) {
         return;
     }
-    let x = i32(gid.x);
-    let size = i32(ih_dims.width);
-    var sum = vec2f(0.0);
-    for (var j: i32 = x % 2; j < 6; j += 2) {
-        let k = (x - j + 2) / 2;
-        let q = vec2u(u32(mirror(k, size)), gid.y);
-        sum += cmul_conj(textureLoad(ih_a, q, 0).rg, LOWPASS[j])
-            + mirror_sign(k, size) * cmul_conj(textureLoad(ih_b, q, 0).rg, HIGHPASS[j]);
-    }
-    textureStore(ih_dst, gid.xy, vec4f(sum, 0.0, 0.0));
+    textureStore(ih_dst, gid.xy, vec4f(ih_sample(gid.xy), 0.0, 0.0));
 }
 
-// The merged target: the reconstruction's real part, cropped to the frame.
+// Level 0's step: the real part only, into the padded luma.
+@group(0) @binding(2) var ihr_dst: texture_storage_2d<r32float, write>;
+
+@compute @workgroup_size(16, 16)
+fn inverse_horizontal_real(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x >= ih_dims.width * 2u || gid.y >= ih_dims.height * 2u) {
+        return;
+    }
+    textureStore(ihr_dst, gid.xy, vec4f(ih_sample(gid.xy).x, 0.0, 0.0, 0.0));
+}
+
+// The merged target: the reconstruction cropped to the frame.
 @group(0) @binding(0) var er_src: texture_2d<f32>;
 @group(0) @binding(1) var er_dst: texture_storage_2d<r32float, write>;
 
@@ -615,19 +631,29 @@ fn reassign(@builtin(global_invocation_id) gid: vec3u) {
     }
 }
 
-// The result (opaque, in the source's encoding) and the frame map.
-@group(0) @binding(0) var fin_result: texture_storage_2d<rgba32float, write>;
-@group(0) @binding(1) var fin_planes: texture_storage_2d<r32float, write>;
-@group(0) @binding(2) var<storage, read> fin_pick: array<vec4f>;
-@group(0) @binding(3) var<storage, read> fin_plane: array<f32>;
+// The frame map, then the result (opaque, in the source's encoding): the
+// planes are freed before the result is made.
+@group(0) @binding(0) var fp_planes: texture_storage_2d<r32float, write>;
+@group(0) @binding(1) var<storage, read> fp_plane: array<f32>;
 
 @compute @workgroup_size(16, 16)
-fn finish(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(fin_result);
+fn finish_planes(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(fp_planes);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let i = gid.y * dims.x + gid.x;
-    textureStore(fin_result, gid.xy, vec4f(clamp(fin_pick[i].rgb, vec3f(0.0), vec3f(1.0)), 1.0));
-    textureStore(fin_planes, gid.xy, vec4f(fin_plane[i], 0.0, 0.0, 0.0));
+    textureStore(fp_planes, gid.xy, vec4f(fp_plane[gid.y * dims.x + gid.x], 0.0, 0.0, 0.0));
+}
+
+@group(0) @binding(0) var fr_result: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(1) var<storage, read> fr_pick: array<vec4f>;
+
+@compute @workgroup_size(16, 16)
+fn finish_result(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(fr_result);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
+        return;
+    }
+    let rgb = fr_pick[gid.y * dims.x + gid.x].rgb;
+    textureStore(fr_result, gid.xy, vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), 1.0));
 }

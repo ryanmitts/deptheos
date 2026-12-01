@@ -724,12 +724,13 @@ const TURNING_STRIP: u32 = 256;
 
 /// What a straightened region tick of a `frame`-sized picture into
 /// `output` takes beside the values it keeps: its output, the part drawn
-/// for a tile, and a strip of values as they are made ([`STRIP_WORK`]).
+/// for a tile, and the passes over a strip of values as they are made
+/// into the texture kept ([`STRIP_WORK`] less the values).
 fn turning_work([w, h]: [u32; 2], output: &wgpu::Texture) -> u64 {
     let texel = u64::from(output.format().block_copy_size(None).unwrap_or(16));
     let part = STRAIGHTENED_TILE * 3 / 2;
     texel * (pixels(output.width(), output.height()) + pixels(w.min(part), h.min(part)))
-        + STRIP_WORK * pixels(w, h.min(TURNING_STRIP))
+        + (STRIP_WORK - 16) * pixels(w, h.min(TURNING_STRIP))
 }
 
 /// The stored pixels whose values are kept for `region` of the canvas,

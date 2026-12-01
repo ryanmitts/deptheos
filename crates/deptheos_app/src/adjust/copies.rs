@@ -771,10 +771,20 @@ fn moved_onto(last: Region, reads: Region, around: Region, [w, h]: [u32; 2]) -> 
 }
 
 /// The bytes of the region's values a full redraw of a `frame`-sized
-/// picture may keep: what its strips take less than strips of [`TILE`]
-/// rows, which [`RenderMemory::strip`] counts.
+/// picture may keep: what [`RenderMemory::strip`] counts, less what a
+/// strip takes.
 fn kept_by_redraw([w, h]: [u32; 2]) -> u64 {
-    (16 + 4) * pixels(w, h.min(TILE) - h.min(FULL_STRIP))
+    strip_share(w, h).saturating_sub(STRIP_WORK * pixels(w, h.min(FULL_STRIP)))
+}
+
+/// The bytes a pixel of a strip with local tone takes while it is made:
+/// its values, and the log brightness and the passes over it.
+const STRIP_WORK: u64 = 16 + 24;
+
+/// What a redraw's strips and the region's values kept beside them may
+/// take of a `w`×`h` render's GPU memory.
+fn strip_share(w: u32, h: u32) -> u64 {
+    (16 + 4) * pixels(w, h.min(TILE))
 }
 
 /// `region` within a `frame`-sized picture, at least one pixel.
@@ -808,7 +818,7 @@ fn pixels(width: u32, height: u32) -> u64 {
 pub struct RenderMemory {
     pub source: u64,
     pub reduced: u64,
-    /// The local tone's planes, kept between draws (CPU).
+    /// The local tone's planes, kept between draws.
     pub planes: u64,
     /// The fit tier's copies: the reduced copy at the size shown, the
     /// local tone's values on their grid and at that size.
@@ -820,10 +830,9 @@ pub struct RenderMemory {
     pub region: u64,
     /// A full redraw's output, in flight.
     pub redraw: u64,
-    /// A redraw's strip of [`TILE`] rows with local tone: its planes'
-    /// values (GPU and CPU) and the log brightness around it (GPU and
-    /// CPU). Its strips are of [`FULL_STRIP`] rows, and the region's values
-    /// kept beside them take at most the rest of the GPU's share.
+    /// A redraw's strips with local tone: a strip of [`FULL_STRIP`] rows'
+    /// values and the passes that make them, and the region's values kept
+    /// beside them, which take at most the rest.
     pub strip: u64,
     /// The stack's pixels, RGB u16 (CPU).
     pub pixels: u64,
@@ -860,8 +869,7 @@ impl RenderMemory {
         let n = pixels(width, height);
         let [rw, rh] = reduced_size(width, height);
         let reduced_texel = u64::from(REDUCED_FORMAT.block_copy_size(None).unwrap_or(8));
-        let strip_rows = u64::from(height.min(TILE));
-        let strip = u64::from(width) * strip_rows * (16 + 4) * 2;
+        let strip = strip_share(width, height);
         let [fw, fh] = fit_size(width, height, 1.0, [rw, rh]);
         let fitted = pixels(fw, fh);
         // Its copy and its values in 16-bit float, the grid in 32, its output.
@@ -897,30 +905,30 @@ impl RenderMemory {
     /// values a redraw keeps are counted in its strip. A fit tick's output is less than
     /// either.
     pub fn gpu(&self) -> u64 {
-        self.source + self.reduced + self.fit + (self.redraw + self.strip / 2).max(self.region)
+        let drawing = (self.redraw + self.strip).max(self.region);
+        self.source + self.reduced + self.planes + self.fit + drawing
     }
 
     /// How many pixels' local tone values a straightened region tick that
     /// takes `drawing` bytes else may keep, so that [`Self::gpu`] covers
     /// it.
     fn turning(&self, drawing: u64) -> u64 {
-        (self.redraw + self.strip / 2).max(self.region).saturating_sub(drawing) / 16
+        (self.redraw + self.strip).max(self.region).saturating_sub(drawing) / 16
     }
 
     /// What Adjust adds to the app's memory at its height, beyond the
     /// stack's pixels, frame map and display it already holds: the GPU's
-    /// share, a strip's values read back or the marks, the preview's flat pictures, the
-    /// second display of a swap and the picture it is turned from. On iOS,
-    /// where the GPU's memory is the app's, an open is refused unless this
-    /// fits what is left.
+    /// share, the marks, the preview's flat pictures, the second display
+    /// of a swap and the picture it is turned from. On iOS, where the
+    /// GPU's memory is the app's, an open is refused unless this fits what
+    /// is left.
     pub fn added(&self) -> u64 {
-        self.gpu() + (self.strip / 2).max(self.marks) + self.flat + self.display / 2 + self.turning
+        self.gpu() + self.marks + self.flat + self.display / 2 + self.turning
     }
 
     /// The CPU's share at the same moment.
     pub fn cpu(&self) -> u64 {
-        self.planes
-            + (self.strip / 2).max(self.marks)
+        self.marks
             + self.pixels
             + self.flat
             + self.frame_map
@@ -935,14 +943,14 @@ impl std::fmt::Display for RenderMemory {
         let mb = |b: u64| b >> 20;
         write!(
             f,
-            "GPU {} MB (source {}, reduced {}, fit {}, redraw {}), CPU {} MB (planes {}), {} MB added",
+            "GPU {} MB (source {}, reduced {}, planes {}, fit {}, redraw {}), CPU {} MB, {} MB added",
             mb(self.gpu()),
             mb(self.source),
             mb(self.reduced),
+            mb(self.planes),
             mb(self.fit),
             mb(self.redraw),
             mb(self.cpu()),
-            mb(self.planes),
             mb(self.added())
         )
     }
@@ -986,8 +994,8 @@ mod tests {
     fn a_redraw_keeps_the_regions_values_within_a_strip() {
         assert!(16 * pixels(1336, 1732) <= kept_by_redraw([7853, 4619]));
         let memory = RenderMemory::of(R5[0], R5[1], 8);
-        let strips = (16 + 4) * pixels(R5[0], FULL_STRIP);
-        assert_eq!(kept_by_redraw(R5) + strips, memory.strip / 2);
+        let strips = STRIP_WORK * pixels(R5[0], FULL_STRIP);
+        assert_eq!(kept_by_redraw(R5) + strips, memory.strip);
         assert_eq!(kept_by_redraw([4000, 300]), 0);
     }
 

@@ -15,9 +15,9 @@ use super::{DngRenderPipeline, KeptTables, Planes, Prepared, PreparedRender, pla
 /// single GPU command runs long on a large picture.
 pub const TILE: u32 = 2048;
 
-/// The rows of a full picture's strip with local tone
-/// ([`DngRenderPipeline::draw_until`]): fewer than a tile's, so its local
-/// tone's values take less memory and canceling waits for fewer of them.
+/// The rows of a draw's strip with local tone: fewer than a tile's, so
+/// its local tone's values and the passes that make them take less memory
+/// and canceling waits for fewer of them.
 pub const FULL_STRIP: u32 = 512;
 
 /// A rectangle of the frame, in its pixels.
@@ -421,14 +421,16 @@ impl DngRenderPipeline {
         source: Source<'_>,
         region: Region,
     ) -> PooledTexture {
-        let values = self.region_values(ctx, prepared, source, region, &Cancel::root());
-        values.expect(NEVER).unwrap_or_else(|| values_texture(ctx, 1, 1))
+        match &prepared.planes {
+            Planes::None => values_texture(ctx, 1, 1),
+            _ => self.region_planes_by(ctx, prepared, source, region, FULL_STRIP, None),
+        }
     }
 
-    /// [`Self::region_planes`] of constants with local tone, made `rows`
-    /// at a time, so only a strip's passes are ever held beside the
-    /// texture. Those `kept` has, the values of its region by the same
-    /// planes, are copied from it.
+    /// [`Self::region_planes`] of constants with local tone, made as many
+    /// pixels at a time as `rows` of the frame, so only a strip's passes
+    /// are ever held beside the texture. Those `kept` has, the values of
+    /// its region by the same planes, are copied from it.
     pub fn region_planes_by(
         &self,
         ctx: &GpuContext,
@@ -438,38 +440,37 @@ impl DngRenderPipeline {
         rows: u32,
         kept: Option<(Region, &wgpu::Texture)>,
     ) -> PooledTexture {
+        let Planes::Built(planes) = &prepared.planes else {
+            panic!("local tone draws with its planes (`with_planes`)")
+        };
         let _drawing = ctx.drawing();
         let texture = values_texture(ctx, region.width, region.height);
-        // `part` of `from`, which holds `held`, into the texture.
-        let copy = |from: &wgpu::Texture, held: Region, part: Region| {
+        let shared = kept.and_then(|(held, from)| Some((region.overlap(held)?, held, from)));
+        if let Some((both, held, from)) = shared {
             let place = |texture, of: Region| wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d { x: part.x - of.x, y: part.y - of.y, z: 0 },
+                origin: wgpu::Origin3d { x: both.x - of.x, y: both.y - of.y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             };
             let size =
-                wgpu::Extent3d { width: part.width, height: part.height, depth_or_array_layers: 1 };
+                wgpu::Extent3d { width: both.width, height: both.height, depth_or_array_layers: 1 };
             let mut encoder = ctx.encoder("local_values_copy");
             encoder.copy_texture_to_texture(place(from, held), place(&texture, region), size);
             ctx.submit(encoder);
-        };
-        let shared = kept.and_then(|(held, from)| Some((region.overlap(held)?, held, from)));
-        if let Some((both, held, from)) = shared {
-            copy(from, held, both);
         }
         let missing = match shared {
             Some((both, ..)) => region.around(both).to_vec(),
             None => vec![region],
         };
         // A narrow part's strips are taller, for as many pixels each.
-        let rows_of = |part: &Region| rows * (region.width / part.width).max(1);
+        let rows_of = |part: &Region| rows * (source.frame[0] / part.width).max(1);
         let missing = missing.into_iter().filter(|part| part.width > 0);
         for strip in missing.flat_map(|part| part.strips(rows_of(&part))) {
-            let values = self.region_values(ctx, prepared, source, strip, &Cancel::root());
-            if let Some(values) = values.expect(NEVER) {
-                copy(&values, strip, strip);
-            }
+            let at = [strip.x - region.x, strip.y - region.y];
+            let never = Cancel::root();
+            self.values_into(ctx, prepared, planes, source, strip, (&texture, at), &never)
+                .expect(NEVER);
         }
         texture
     }
@@ -492,9 +493,8 @@ impl DngRenderPipeline {
         }
     }
 
-    /// [`Self::draw`] over the whole frame, with local tone [`FULL_STRIP`]
-    /// rows at a time, until `cancel` is canceled, which leaves `output` and `grid`
-    /// unfinished. Its local tone's values are also gathered into `grid`,
+    /// [`Self::draw`] over the whole frame, until `cancel` is canceled,
+    /// which leaves `output` and `grid` unfinished. Its local tone's values are also gathered into `grid`,
     /// so a reduced draw reads the planes this draw did.
     pub fn draw_until(
         &self,
@@ -506,9 +506,7 @@ impl DngRenderPipeline {
         cancel: &Cancel,
     ) -> deptheos_core::Result<()> {
         let whole = Region::whole(source.frame[0], source.frame[1]);
-        // Without local tone there are no values to make.
-        let rows = if matches!(prepared.planes, Planes::None) { TILE } else { FULL_STRIP };
-        self.draw_strips(ctx, prepared, source, whole, output, [TILE, rows], grid, cancel)
+        self.draw_strips(ctx, prepared, source, whole, output, [TILE; 2], grid, cancel)
     }
 
     /// Frame `region` of `source` through `prepared` into `output`'s
@@ -599,8 +597,12 @@ impl DngRenderPipeline {
         assert!(region.width <= output.width() && region.height <= output.height());
         let _drawing = ctx.drawing();
         let views = self.views(source, output);
-        // The local tone's values are made a strip of tiles at a time, so a
-        // whole picture never holds them at once.
+        // The local tone's values are made a strip at a time, so a whole
+        // picture never holds them at once.
+        let rows = match prepared.planes {
+            Planes::None => rows,
+            _ => rows.min(FULL_STRIP),
+        };
         for strip in region.strips(rows) {
             cancel.check()?;
             let values = self.region_values(ctx, prepared, source, strip, cancel)?;

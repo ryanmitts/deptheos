@@ -46,12 +46,14 @@ fn blur(@builtin(global_invocation_id) gid: vec3u) {
 // size (xy) and the terms that run (z: 1 the base, 2 Clarity, 4 Texture,
 // 8 Sharpening), `origins` the log brightness's origin (xy) and the
 // blurred cells' (zw), `steps` the pixels a cell of the base's
-// coefficients, Clarity's and Texture's blur each cover.
+// coefficients, Clarity's and Texture's blur each cover, `at` the output
+// texel of the rectangle's first pixel.
 struct Finish {
     rect: vec4u,
     frame: vec4u,
     origins: vec4u,
     steps: vec4u,
+    at: vec4u,
 }
 
 @group(0) @binding(10) var<uniform> fin: Finish;
@@ -94,7 +96,7 @@ fn finish(@builtin(global_invocation_id) gid: vec3u) {
     if ((fin.frame.z & 8u) != 0u) {
         out.w = l - textureLoad(fin_sharpen, vec2i(gid.xy), 0).r;
     }
-    textureStore(fin_out, vec2i(gid.xy), out);
+    textureStore(fin_out, vec2i(fin.at.xy + gid.xy), out);
 }
 
 // A strip's values added to a grid's sums. `strip` is the values'

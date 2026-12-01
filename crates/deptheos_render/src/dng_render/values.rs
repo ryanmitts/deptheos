@@ -46,6 +46,7 @@ mod uniforms {
         pub(super) frame: UVec4,
         pub(super) origins: UVec4,
         pub(super) steps: UVec4,
+        pub(super) at: UVec4,
     }
 
     /// Mirror of the WGSL `Gather` uniform.
@@ -611,10 +612,8 @@ impl DngRenderPipeline {
         LocalPlanes { frame, base, clarity, texture, sharpen, taps }
     }
 
-    /// The local tone's values over frame `region` of `source`, texel
-    /// (0, 0) its top-left: each pixel's base, or its log brightness
-    /// without one; then its log brightness less Clarity's filter, less
-    /// Texture's blur and less Sharpening's, each 0 without it.
+    /// [`Self::values_into`] a texture of its own, texel (0, 0) the
+    /// region's top-left.
     pub(super) fn values(
         &self,
         ctx: &GpuContext,
@@ -624,6 +623,27 @@ impl DngRenderPipeline {
         region: Region,
         cancel: &Cancel,
     ) -> deptheos_core::Result<PooledTexture> {
+        let output = values_texture(ctx, region.width, region.height);
+        self.values_into(ctx, prepared, planes, source, region, (&output, [0, 0]), cancel)?;
+        Ok(output)
+    }
+
+    /// The local tone's values over frame `region` of `source`, into
+    /// `output` from its texel `at`: each pixel's base, or its log
+    /// brightness without one; then its log brightness less Clarity's
+    /// filter, less Texture's blur and less Sharpening's, each 0 without
+    /// it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn values_into(
+        &self,
+        ctx: &GpuContext,
+        prepared: &PreparedRender,
+        planes: &LocalPlanes,
+        source: Source<'_>,
+        region: Region,
+        (output, at): (&wgpu::Texture, [u32; 2]),
+        cancel: &Cancel,
+    ) -> deptheos_core::Result<()> {
         let _drawing = ctx.drawing();
         let frame = planes.frame;
         let whole = Region::whole(frame[0], frame[1]);
@@ -670,7 +690,6 @@ impl DngRenderPipeline {
             (out, across)
         });
 
-        let output = values_texture(ctx, region.width, region.height);
         let terms = u32::from(planes.base.is_some())
             | u32::from(planes.clarity.is_some()) << 1
             | u32::from(texture.is_some()) << 2
@@ -687,6 +706,7 @@ impl DngRenderPipeline {
                 texture.map_or(1, |(step, ..)| step),
                 0,
             ),
+            at: UVec4::new(at[0], at[1], 0, 0),
         };
         let blank = &self.values.blank;
         let view = |t: Option<&wgpu::Texture>| t.unwrap_or(blank).create_view(&Default::default());
@@ -697,14 +717,14 @@ impl DngRenderPipeline {
             view(planes.clarity.as_ref().map(|c| &c.texture)),
             view(blurred.as_ref().map(|(out, ..)| &**out)),
             view(sharpened.as_ref().map(|(out, _)| &**out)),
-            view(Some(&output)),
+            view(Some(output)),
         ];
         let resources: Vec<_> = (11..).zip(views.iter().map(tex)).collect();
         let uniform = ctx.create_uniform_buffer(&finish, "local_finish");
         let size = [region.width, region.height];
         passes.run(&self.values.finish, "local_finish", 10, uniform, &resources, size);
         passes.submit();
-        Ok(output)
+        Ok(())
     }
 
     /// `values`, the local tone's over frame `strip`, added to `grid`.

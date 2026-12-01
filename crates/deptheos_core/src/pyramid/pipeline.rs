@@ -13,8 +13,8 @@ pub struct PyramidPipelines {
     pub accumulate_sum: ComputePipeline,
     pub normalize: ComputePipeline,
     pub prior_downsample: ComputePipeline,
-    /// Moves the winner record's planes to a shorter stack's.
-    pub replane: ComputePipeline,
+    /// The winner record at full size, its planes a given stack's.
+    pub frame_map: ComputePipeline,
     /// The picture while a stack runs: the winner record's planes.
     pub live_map: MapPipelines,
     /// Starts the running bests at `FOCUS_SENTINEL`.
@@ -41,7 +41,7 @@ impl PyramidPipelines {
             accumulate_sum: make("accumulate_sum"),
             normalize: make("normalize_coarsest"),
             prior_downsample: make("prior_downsample"),
-            replane: make("replane"),
+            frame_map: make("frame_map"),
             live_map: MapPipelines::new(ctx, MapReduce::Pick),
             fill: FillPipeline::new(ctx),
         }

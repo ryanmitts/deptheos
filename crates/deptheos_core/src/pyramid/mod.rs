@@ -48,14 +48,17 @@ mod params {
         pub(super) plane: f32,
     }
 
-    /// The winner record's planes moved to a shorter stack's (`replane`).
+    /// The winner record expanded to the frame map (`frame_map`).
     #[derive(Clone, Copy, encase::ShaderType)]
-    pub(super) struct ReplaneParams {
+    pub(super) struct FrameMapParams {
+        /// The recording level: full-size pixel `p` reads record pixel
+        /// `p >> shift`.
+        pub(super) shift: u32,
         /// The last plane's index in the stack the record was written for.
         pub(super) last: f32,
     }
 }
-use params::{FrameParams, LevelParams, ReplaneParams};
+use params::{FrameMapParams, FrameParams, LevelParams};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PyramidConfig {
@@ -172,7 +175,7 @@ struct AccumResources {
     /// to level 0.
     scratch_gaussian: Vec<Texture>,
     /// The winner record so far, as the winning frame's plane (r32float,
-    /// full resolution), decided at [`RECORD_LEVEL`].
+    /// at the recording level's size), decided at [`RECORD_LEVEL`].
     winners: Texture,
     /// The level the record is decided at.
     record_level: usize,
@@ -205,6 +208,13 @@ impl AccumResources {
     fn levels(&self) -> usize {
         self.scratch_gaussian.len()
     }
+
+    /// Level 0, the result once collapsed, and the winner record; the rest
+    /// is dropped.
+    fn into_finished(self) -> (Texture, Texture) {
+        let result = self.scratch_gaussian.into_iter().next().expect("level 0");
+        (result, self.winners)
+    }
 }
 
 /// Where a stack is.
@@ -212,8 +222,9 @@ impl AccumResources {
 /// Lifecycle: `Uninitialized` → `Accumulating` (the first
 /// [`PyramidStacker::allocate`] whose textures all allocate; it stays
 /// `Uninitialized` if one fails) → `Finalized`
-/// ([`PyramidStacker::finalize`]). Changed only by the [`PyramidStacker`]'s
-/// methods.
+/// ([`PyramidStacker::finalize`]; a failure before the accumulators are
+/// freed leaves it `Accumulating`, one after makes it `Failed`). Changed
+/// only by the [`PyramidStacker`]'s methods.
 // One instance per stacker, so the size spread between variants is harmless.
 #[allow(clippy::large_enum_variant)]
 enum State {
@@ -226,6 +237,9 @@ enum State {
         /// value (r32float, full size).
         winners: Texture,
     },
+    /// A failure of `finalize` once the accumulators were freed; nothing
+    /// runs from here.
+    Failed,
 }
 
 impl State {
@@ -307,8 +321,9 @@ impl PyramidStacker {
 
     /// What a stack holds a pixel besides its source, Metal's 1/16 texture
     /// padding included: each level's Gaussian scratch and accumulator, the
-    /// focus bests and priors, and the winner record.
-    pub const BYTES_PER_PIXEL: u64 = 56;
+    /// focus bests and priors, and the winner record at the recording level.
+    /// `finalize` frees all but the result before making the full-size map.
+    pub const BYTES_PER_PIXEL: u64 = 53;
 
     /// Accumulate one frame with an optional alignment. The first call sizes
     /// the pyramid (unless [`Self::allocate`] did); later frames must match.
@@ -412,6 +427,13 @@ impl PyramidStacker {
     /// A collapse after `k` frames equals a `k`-frame stack of them, up to
     /// float rounding. [`CoreError::NoFrames`] before any frame was stacked.
     pub fn collapse(&self) -> Result<&Texture> {
+        self.submit_collapse()?;
+        let State::Accumulating(accum) = &self.state else { unreachable!("collapse checked it") };
+        Ok(&accum.scratch_gaussian[0])
+    }
+
+    /// [`Self::collapse`]'s work, and its submission.
+    fn submit_collapse(&self) -> Result<wgpu::SubmissionIndex> {
         if self.intake.frames.stacked_count() == 0 {
             return Err(CoreError::NoFrames);
         }
@@ -447,8 +469,7 @@ impl PyramidStacker {
             );
         }
 
-        self.ctx.submit(encoder);
-        Ok(&accum.scratch_gaussian[0])
+        Ok(self.ctx.submit(encoder))
     }
 
     /// The stack so far, small: the pyramid collapsed only down to its
@@ -546,21 +567,30 @@ impl PyramidStacker {
 
     /// [`Self::finalize`], as a stack of `taken` frames if given.
     fn finish(&mut self, taken: Option<u32>) -> Result<()> {
-        self.collapse()?;
+        let collapsed = self.submit_collapse()?;
         // A failure is reported before the state moves on, leaving the
         // accumulators in place.
         self.ctx.check()?;
-        let replaned = match (&self.state, taken) {
-            (State::Accumulating(accum), Some(taken)) => {
-                let replaned = self.replane(&accum.winners, taken);
-                self.ctx.check()?;
-                Some(replaned)
-            }
-            _ => None,
-        };
-        let State::Accumulating(accum) = std::mem::replace(&mut self.state, State::Uninitialized)
-        else {
+        let State::Accumulating(accum) = std::mem::replace(&mut self.state, State::Failed) else {
             unreachable!("collapse checked the state");
+        };
+        let (width, height) = accum.size();
+        let shift = accum.record_level as u32;
+        let (result, record) = accum.into_finished();
+        // wgpu frees the dropped accumulators once the collapse is done with
+        // them, so the full-size frame map is made after that.
+        let made = self.ctx.wait_for(collapsed).map_err(CoreError::from).and_then(|()| {
+            let planes = taken.unwrap_or(self.info.total_frames);
+            let winners = self.frame_map_from(&record, shift, width, height, planes);
+            self.ctx.check()?;
+            Ok(winners)
+        });
+        let winners = match made {
+            Ok(winners) => winners,
+            Err(e) => {
+                debug!("pyramid stacker: failed");
+                return Err(e);
+            }
         };
         if let Some(taken) = taken {
             self.info.total_frames = taken;
@@ -568,47 +598,52 @@ impl PyramidStacker {
         }
         self.intake.finish();
 
-        self.state = State::Finalized {
-            result: accum.scratch_gaussian.into_iter().next().expect("level 0"),
-            winners: replaned.unwrap_or(accum.winners),
-        };
+        self.state = State::Finalized { result, winners };
         debug!("pyramid stacker: finalized");
         Ok(())
     }
 
-    /// `winners`, written for `total_frames`, with each frame's plane the
-    /// one it has in a stack of `taken`: exactly [`FramePlane`]'s, looked
-    /// up by index.
-    fn replane(&self, winners: &Texture, taken: u32) -> Texture {
-        let planes: Vec<f32> = (0..taken).map(|i| FramePlane::new(i, taken).plane).collect();
+    /// The frame map: the winner `record`, at recording level `shift` of a
+    /// `width`×`height` frame and written for `total_frames`, at full size,
+    /// with each frame's plane the one it has in a stack of `planes`:
+    /// exactly [`FramePlane`]'s, looked up by index.
+    fn frame_map_from(
+        &self,
+        record: &Texture,
+        shift: u32,
+        width: u32,
+        height: u32,
+        planes: u32,
+    ) -> Texture {
+        let planes: Vec<f32> = (0..planes).map(|i| FramePlane::new(i, planes).plane).collect();
         let planes = self.ctx.create_buffer_with_data(
-            "replane_planes",
+            "frame_map_planes",
             bytemuck::cast_slice(&planes),
             wgpu::BufferUsages::STORAGE,
         );
         let last = (self.info.total_frames.max(2) - 1) as f32;
-        let params = self.ctx.create_uniform_buffer(&ReplaneParams { last }, "replane_params");
-        let (width, height) = (winners.width(), winners.height());
-        let replaned = self.ctx.create_texture(
+        let params =
+            self.ctx.create_uniform_buffer(&FrameMapParams { shift, last }, "frame_map_params");
+        let map = self.ctx.create_texture(
             width,
             height,
-            winners.format(),
-            winners.usage(),
-            "pyramid_winners",
+            record.format(),
+            record.usage(),
+            "pyramid_frame_map",
         );
-        let src = winners.create_view(&Default::default());
-        let dst = replaned.create_view(&Default::default());
+        let src = record.create_view(&Default::default());
+        let dst = map.create_view(&Default::default());
         let bg = create_bind_group(
             &self.ctx.device,
-            &self.pipelines.replane,
+            &self.pipelines.frame_map,
             0,
-            "replane_bg",
+            "frame_map_bg",
             &[tex(&src), tex(&dst), planes.as_entire_binding(), params.as_entire_binding()],
         );
-        let mut encoder = self.ctx.encoder("pyramid_replane");
-        dispatch_compute(&mut encoder, &self.pipelines.replane, &bg, "replane", width, height);
+        let mut encoder = self.ctx.encoder("pyramid_frame_map");
+        dispatch_compute(&mut encoder, &self.pipelines.frame_map, &bg, "frame_map", width, height);
         self.ctx.submit(encoder);
-        replaned
+        map
     }
 
     pub fn result_texture(&self) -> Option<&Texture> {
@@ -622,13 +657,18 @@ impl PyramidStacker {
     /// `format`, its longest side capped at `max_side`). Valid from the first
     /// accumulated frame.
     pub fn render_live(&self, max_side: u32, format: wgpu::TextureFormat) -> Result<Texture> {
-        let winners = match &self.state {
-            State::Accumulating(r) if self.intake.frames.stacked_count() > 0 => &r.winners,
-            State::Finalized { winners, .. } => winners,
+        let map = &self.pipelines.live_map;
+        let (live, _, _) = match &self.state {
+            State::Accumulating(r) if self.intake.frames.stacked_count() > 0 => {
+                let (width, height) = r.size();
+                let blocks = (width, height, r.record_level as u32);
+                map.render_blocks(&self.ctx, &r.winners, blocks, Some(max_side), format)?
+            }
+            State::Finalized { winners, .. } => {
+                map.render(&self.ctx, winners, Some(max_side), format)?
+            }
             _ => return Err(CoreError::NoFrames),
         };
-        let (live, _, _) =
-            self.pipelines.live_map.render(&self.ctx, winners, Some(max_side), format)?;
         Ok(live)
     }
 
@@ -681,14 +721,14 @@ impl PyramidStacker {
             }
         }
         let last = num_levels - 1;
+        let record_size = scratch_gaussian[record_level].size();
         let winners = self.ctx.create_texture(
-            width,
-            height,
+            record_size.width,
+            record_size.height,
             wgpu::TextureFormat::R32Float,
             clear_usage,
             "pyramid_winners",
         );
-        let record_size = scratch_gaussian[record_level].size();
         let winners_best = ScalarMap::new(
             &self.ctx,
             record_size.width,

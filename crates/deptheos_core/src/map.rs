@@ -24,6 +24,11 @@ mod params {
     #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct MapParams {
         pub(super) reduce: u32,
+        /// Map pixel `p` is texel `p >> shift`.
+        pub(super) shift: u32,
+        /// The map's size, in pixels.
+        pub(super) width: u32,
+        pub(super) height: u32,
     }
 }
 
@@ -32,7 +37,8 @@ mod params {
 pub(crate) struct MapPipelines {
     rgba8: wgpu::ComputePipeline,
     r8: Option<wgpu::ComputePipeline>,
-    params: wgpu::Buffer,
+    /// `MapParams::reduce`.
+    reduce: u32,
 }
 
 impl MapPipelines {
@@ -48,7 +54,7 @@ impl MapPipelines {
                 .format_support
                 .r8_storage
                 .then(|| create_compute_pipeline(&ctx.device, &module, "map_to_r8")),
-            params: ctx.create_uniform_buffer(&params::MapParams { reduce }, "map_params"),
+            reduce,
         }
     }
 
@@ -71,8 +77,23 @@ impl MapPipelines {
         max_side: Option<u32>,
         format: wgpu::TextureFormat,
     ) -> Result<(Texture, u32, u32)> {
+        self.render_blocks(ctx, map, (map.width(), map.height(), 0), max_side, format)
+    }
+
+    /// [`Self::render`] for a `width`×`height` map stored a texel per
+    /// 2^`shift` × 2^`shift` block of pixels.
+    pub fn render_blocks(
+        &self,
+        ctx: &GpuContext,
+        map: &Texture,
+        (width, height, shift): (u32, u32, u32),
+        max_side: Option<u32>,
+        format: wgpu::TextureFormat,
+    ) -> Result<(Texture, u32, u32)> {
         let pipeline = self.for_format(format)?;
-        let (width, height) = map_size(map.width(), map.height(), max_side);
+        let params = params::MapParams { reduce: self.reduce, shift, width, height };
+        let params = ctx.create_uniform_buffer(&params, "map_params");
+        let (width, height) = map_size(width, height, max_side);
         let output = ctx.create_texture(
             width,
             height,
@@ -84,7 +105,7 @@ impl MapPipelines {
         );
         let (view, output_view) =
             (map.create_view(&Default::default()), output.create_view(&Default::default()));
-        let resources = [tex(&view), tex(&output_view), self.params.as_entire_binding()];
+        let resources = [tex(&view), tex(&output_view), params.as_entire_binding()];
         let bind_group = create_bind_group(&ctx.device, pipeline, 0, "map_u8", &resources);
         let mut encoder = ctx.encoder("map_u8");
         dispatch_compute(&mut encoder, pipeline, &bind_group, "map_u8", width, height);

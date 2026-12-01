@@ -118,6 +118,24 @@ fn the_live_picture_is_the_winner_record_so_far() {
     assert_eq!(live(&stacker, SIZE), map, "and still is once finalized");
 }
 
+/// The frame map names one frame per 2×2 block (the recording level's
+/// pixel), odd edges included.
+#[test]
+fn the_frame_map_is_one_frame_per_record_block() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let (w, h) = (301, 203);
+    let mut stacker = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), srgb(4));
+    for frame in &golden_frames(w, h) {
+        stacker.accumulate(frame, None).unwrap();
+    }
+    stacker.finalize().unwrap();
+    let bytes = download_texture(&ctx, stacker.frame_map().unwrap()).unwrap();
+    let planes: &[f32] = bytemuck::cast_slice(&bytes);
+    let at = |x: u32, y: u32| planes[(y * w + x) as usize];
+    assert!((0..h).all(|y| (0..w).all(|x| at(x, y) == at(x & !1, y & !1))));
+    assert!(planes.iter().any(|&p| p != planes[0]), "more than one frame wins");
+}
+
 /// The linear path encodes to sRGB for the pyramid math and decodes back,
 /// so a frame stacked with itself returns the original values.
 #[test]

@@ -73,8 +73,8 @@ command submission, in this order), 11 and 12 at the end.
    level: a Gaussian scratch texture, an accumulator `best_rgb` (vec4f per
    pixel: Laplacian sums in rgb, weight in a) cleared to 0, and, below the
    coarsest level, `best_focus` cleared to `FOCUS_SENTINEL = −2`. Also the
-   winner record, its running best `winners_best` (cleared to −2) at level
-   R's size, and the prior pyramid for levels R to n − 2.
+   winner record and its running best `winners_best` (cleared to −2), both
+   at level R's size, and the prior pyramid for levels R to n − 2.
 3. **Ingest and warp** (`pyramid.wgsl:warp_rgba`). For each reference
    pixel p, sample the frame at `M·(p, 1)` with Lanczos-3
    (`warp_common.wgsl:lanczos_sample`): 6×6 taps of
@@ -170,10 +170,10 @@ command submission, in this order), 11 and 12 at the end.
     has data.
 11. **Winner record** (`record_winner`, level R only). With `P` from step 7
     and m from step 6, `k_P = encode_key(P, m)`. If `k_P > winners_best`,
-    then `winners_best = k_P` and the frame's plane is written over the
-    pixel's 2^R × 2^R block of the full-resolution record (clipped to the
-    frame). This is a hard argmax on the pooled metric, not the soft mix of
-    step 9.
+    then `winners_best = k_P` and the frame's plane is written to the
+    record's pixel. This is a hard argmax on the pooled metric, not the
+    soft mix of step 9. The live picture reads full-size pixel p from
+    record pixel p >> R.
 12. **Collapse** (`collapse`). `normalize_coarsest` writes `G_{n−1}`; then
     for l = n − 2 down to 0, `laplacian_add` writes
     ```
@@ -181,8 +181,11 @@ command submission, in this order), 11 and 12 at the end.
     ```
     into the frame's Gaussian scratch textures. The pass that writes level 0
     applies `finish_rgb` (`accum.wgsl`): clamp to [0, 1], then for linear
-    input the inverse sRGB curve; alpha is 1. `finalize` runs a collapse
-    and keeps level 0 as the result.
+    input the inverse sRGB curve; alpha is 1. `finalize` runs a collapse,
+    keeps level 0 as the result, frees the rest, and then expands the
+    winner record to the W×H `winners` (`frame_map`: pixel p takes record
+    pixel p >> R, its plane looked up by frame index, so `finalize_taken`
+    gives the planes of the shorter stack).
 
 ## Properties and limits
 
@@ -196,9 +199,10 @@ command submission, in this order), 11 and 12 at the end.
 - **Memory.** Everything is allocated at the first frame and does not grow
   with N (`gpu_bytes`): per level, a 16-byte Gaussian texel, a 16-byte
   accumulator and (below the coarsest) a 4-byte best key, plus the
-  record-level and prior textures and the full-size winner record, which
-  come to `BYTES_PER_PIXEL` (Metal's padding included), and the source
-  texture (`FrameDepth::source_bytes`). Frames whose level-0 accumulator
+  record-level, prior and winner record textures, which come to
+  `BYTES_PER_PIXEL` (Metal's padding included), and the source texture
+  (`FrameDepth::source_bytes`). `finalize` frees all but the result before
+  it makes the W×H frame map, so it holds less. Frames whose level-0 accumulator
   exceeds the GPU's storage binding limit are refused (`check_accum_fits`).
 - **The coarsest level is averaged, not selected.** The `num_levels` doc
   comment says exposure drift or residual misalignment there turns into

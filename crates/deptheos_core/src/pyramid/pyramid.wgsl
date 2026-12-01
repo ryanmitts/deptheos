@@ -207,8 +207,8 @@ struct FrameParams {
     plane: f32,
 }
 
-// The winner record (`fw_winner`) names, per full-resolution pixel, the
-// frame whose detail the result shows. It is decided at one level
+// The winner record (`fw_winner`) names, per pixel of the recording level,
+// the frame whose detail the result shows. It is decided at one level
 // (`RECORD_LEVEL`) on the metric pooled over the halo, not by the WTA's own
 // decision, which a sharp frame's Laplacian zero crossings would speckle.
 // FW_POOL_SIGMA is that pooling's σ, over ±FW_HALO taps.
@@ -224,8 +224,8 @@ const FW_POOL_SIGMA: f32 = 1.5;
 @group(0) @binding(5) var<uniform> fw_warp: WarpParams;
 @group(0) @binding(6) var<uniform> fw_blur: BlurParams;
 @group(0) @binding(7) var<uniform> fw_frame: FrameParams;
-// The winner record (full resolution) and each block's best pooled key;
-// touched only at the recording level.
+// The winner record and each pixel's best pooled key, both at the
+// recording level's size; touched only at the recording level.
 @group(0) @binding(8) var fw_winner: texture_storage_2d<r32float, write>;
 @group(0) @binding(9) var<storage, read_write> fw_winner_best: array<f32>;
 // The frame's prior: written at the recording level, read by the others.
@@ -309,22 +309,12 @@ fn column_blur_pool(lid: vec2u, r: i32, sigma: f32) -> f32 {
 }
 
 // The winner record's WTA on the pooled metric, with its own running best.
-// A win writes this frame's plane over the pixel's full-resolution block.
 fn record_winner(pixel: vec2u, width: u32, pooled: f32, m: f32) {
     let pooled_key = encode_key(pooled, m);
     let best_index = pixel.y * width + pixel.x;
     if (pooled_key > fw_winner_best[best_index]) {
         fw_winner_best[best_index] = pooled_key;
-        let block = u32(fw_level.level_scale);
-        let record_dims = textureDimensions(fw_winner);
-        for (var y = 0u; y < block; y++) {
-            for (var x = 0u; x < block; x++) {
-                let p = pixel * block + vec2u(x, y);
-                if (all(p < record_dims)) {
-                    textureStore(fw_winner, p, vec4f(fw_frame.plane, 0.0, 0.0, 0.0));
-                }
-            }
-        }
+        textureStore(fw_winner, pixel, vec4f(fw_frame.plane, 0.0, 0.0, 0.0));
     }
 }
 
@@ -502,28 +492,34 @@ fn prior_downsample(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 // =============================================================================
-// REPLANE — the winner record of a stack that ended early, each frame's
-// plane the one it has in the shorter stack (`PyramidStacker::replane`).
+// FRAME MAP — the winner record at full size: each pixel its recording-level
+// pixel's frame, with that frame's plane in a stack of the planes given
+// (`PyramidStacker::frame_map_from`).
 // =============================================================================
 
-struct ReplaneParams {
+struct FrameMapParams {
+    // The recording level: full-size pixel p reads record pixel p >> shift.
+    shift: u32,
     // The last plane's index in the stack the record was written for.
     last: f32,
 }
 
-@group(0) @binding(0) var replane_src: texture_2d<f32>;
-@group(0) @binding(1) var replane_dst: texture_storage_2d<r32float, write>;
-// The shorter stack's planes, by frame index.
-@group(0) @binding(2) var<storage, read> replane_planes: array<f32>;
-@group(0) @binding(3) var<uniform> replane_params: ReplaneParams;
+@group(0) @binding(0) var frame_map_src: texture_2d<f32>;
+@group(0) @binding(1) var frame_map_dst: texture_storage_2d<r32float, write>;
+// The planes by frame index.
+@group(0) @binding(2) var<storage, read> frame_map_planes: array<f32>;
+@group(0) @binding(3) var<uniform> frame_map_params: FrameMapParams;
 
 @compute @workgroup_size(16, 16)
-fn replane(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(replane_dst);
+fn frame_map(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(frame_map_dst);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let plane = textureLoad(replane_src, gid.xy, 0).r;
-    let index = min(u32(round(plane * replane_params.last)), arrayLength(&replane_planes) - 1u);
-    textureStore(replane_dst, gid.xy, vec4f(replane_planes[index], 0.0, 0.0, 0.0));
+    let plane = textureLoad(frame_map_src, gid.xy >> vec2u(frame_map_params.shift), 0).r;
+    let index = min(
+        u32(round(plane * frame_map_params.last)),
+        arrayLength(&frame_map_planes) - 1u,
+    );
+    textureStore(frame_map_dst, gid.xy, vec4f(frame_map_planes[index], 0.0, 0.0, 0.0));
 }

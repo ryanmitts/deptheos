@@ -181,7 +181,7 @@ mod tests {
             (
                 include_str!("pyramid/mod.rs"),
                 include_str!("pyramid/pyramid.wgsl"),
-                &["LevelParams", "FrameParams"],
+                &["LevelParams", "FrameParams", "FrameMapParams"],
             ),
             (
                 include_str!("depth/mod.rs"),

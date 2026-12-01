@@ -613,7 +613,7 @@ impl DngRenderPipeline {
             let planes = values.unwrap_or_else(|| values_texture(ctx, 1, 1));
             let planes_view = planes.create_view(&Default::default());
             let at = [strip.x, strip.y];
-            self.draw_strip_tiles(
+            let last = self.draw_strip_tiles(
                 ctx,
                 prepared,
                 source,
@@ -626,15 +626,15 @@ impl DngRenderPipeline {
             );
             // One strip's passes on the GPU at a time, so canceling stops
             // the rest and another draw waits for no more than a strip.
-            if local {
-                ctx.wait_all()?;
+            if let Some(last) = last.filter(|_| local) {
+                ctx.wait_for(last)?;
             }
         }
         Ok(())
     }
 
     /// The tiles of `side` of `strip`, frame pixel `planes_at` at the
-    /// planes' texel (0, 0).
+    /// planes' texel (0, 0). Gives the last one's submission.
     #[allow(clippy::too_many_arguments)]
     fn draw_strip_tiles(
         &self,
@@ -647,8 +647,9 @@ impl DngRenderPipeline {
         views: &[wgpu::TextureView; 2],
         planes_view: &wgpu::TextureView,
         planes_at: [u32; 2],
-    ) {
+    ) -> Option<wgpu::SubmissionIndex> {
         let [in_view, out_view] = views;
+        let mut last = None;
         for tile in strip.tiles(side) {
             let [sx, sy] = source.texel(tile.x, tile.y);
             let placement = place::Placement {
@@ -704,8 +705,9 @@ impl DngRenderPipeline {
                 tile.height,
                 WORKGROUP_SIZE,
             );
-            ctx.submit(encoder);
+            last = Some(ctx.submit(encoder));
         }
+        last
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -166,16 +166,19 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
    ```
    Depths move toward the nearer stacked frame's plane; power 1 leaves them.
 
-9. **Upsample** (`encode_upsample`, `upsample_bilinear`): bilinear to full
-   size at source position `(x + 0.5)·(w / W) − 0.5`, clamped to the edge.
+9. **Upsample** (`upsampled_sample`): bilinear to full size at source
+   position `(x + 0.5)·(w / W) − 0.5`, clamped to the edge. The blend
+   computes it as it reads the map grid; the full-size frame map is made
+   once, after the collapse (`encode_upsample`, `upsample_bilinear`).
 
 10. **Blend pyramid** (`begin_blend`). Level count `L` starts at 1 and
     grows while the smaller side exceeds `BLEND_LEVEL_FLOOR_PX = 128` and
     `L < BLEND_MAX_LEVELS = 32`, halving and rounding up
     (`blend_pyramid_levels`, `level_sizes`). The depth pyramid is built once:
-    `D_0` is the full-size map, `D_{l+1}` a 2×2 box average of `D_l`
-    (`box_down2_r`; on an odd width the last column averages 2 values, on
-    an odd height the last row is read twice).
+    `D_0` is the upsampled map, never stored, `D_{l+1}` a 2×2 box average
+    of `D_l` (`box_down2_r_map` for `D_1`, then `box_down2_r`; on an odd
+    width the last column averages 2 values, on an odd height the last row
+    is read twice).
 
 11. **Per frame** (`blend_frame`):
     - `G_0` (`blend_warp`): Keys bicubic, `KEYS_C = 0.6121`, 4×4 taps at
@@ -215,9 +218,10 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
 
 - **Two passes.** Pass 1 reads every frame once and builds the depth map;
   pass 2 reads every stacked frame once more. Between them the stacker
-  keeps the full-resolution depth map (r32float), the upload texture and
-  the `FrameLedger` of stacked and left-out frames; the map-grid textures
-  are freed before the pyramids are allocated (`begin_blend`). `finalize`
+  keeps the finished depth map on the map grid (r32float), the upload
+  texture and the `FrameLedger` of stacked and left-out frames; the other
+  map-grid textures are freed before the pyramids are allocated
+  (`begin_blend`). `finalize`
   refuses until every stacked frame is blended.
 - **Memory.** Pass 1 holds the frame-size source texture, a gray-rows
   texture (map width × frame height), four r32float map-grid textures
@@ -225,8 +229,10 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
   (`best_focus`, `opacity_map`); the smoothing sweeps reuse `map_a` and
   `map_c`. The peak is pass 2, estimated by `gpu_bytes`: the source texture
   plus `BYTES_PER_PIXEL` (Metal's padding included), which holds the
-  full-size depth map and, per pixel of each pyramid level, 16 bytes
+  map-grid depth map and, per pixel of each pyramid level, 16 bytes
   (frame Gaussian) + 16 (accumulator) + 4 (depth level, above level 0).
+  `finalize` frees the pyramids before it allocates the full-size frame
+  map.
   The level-0 accumulator must fit one storage binding
   (`check_accum_fits`).
 - **Deterministic.** `k_weak` and `k_strong` are quantized so a setting

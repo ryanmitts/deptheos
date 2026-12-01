@@ -43,7 +43,11 @@ pub(crate) struct MapPipelines {
 
 impl MapPipelines {
     pub fn new(ctx: &GpuContext, reduce: MapReduce) -> Self {
-        let module = ctx.create_shader_module(include_str!("map.wgsl"), "map");
+        let module = ctx.create_shader_module_composed(
+            include_str!("map.wgsl"),
+            "map",
+            &[crate::pipelines::WARP_MODULE],
+        );
         let reduce = match reduce {
             MapReduce::Average => 0,
             MapReduce::Pick => 1,
@@ -80,8 +84,22 @@ impl MapPipelines {
         self.render_blocks(ctx, map, (map.width(), map.height(), 0), max_side, format)
     }
 
+    /// [`Self::render`] of `map` upsampled bilinearly to `size` as it is
+    /// read (`upsampled_sample`); at its own size, `map` itself.
+    pub fn render_at(
+        &self,
+        ctx: &GpuContext,
+        map: &Texture,
+        [width, height]: [u32; 2],
+        max_side: Option<u32>,
+        format: wgpu::TextureFormat,
+    ) -> Result<(Texture, u32, u32)> {
+        self.render_blocks(ctx, map, (width, height, 0), max_side, format)
+    }
+
     /// [`Self::render`] for a `width`×`height` map stored a texel per
-    /// 2^`shift` × 2^`shift` block of pixels.
+    /// 2^`shift` × 2^`shift` block of pixels; with no shift and a smaller
+    /// `map`, upsampled ([`Self::render_at`]).
     pub fn render_blocks(
         &self,
         ctx: &GpuContext,

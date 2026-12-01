@@ -8,9 +8,10 @@
 //!    [`DepthConfig`]), feathering toward the stacked frames' planes.
 //! 3. `blend_frame` per frame, then `finalize`: each frame's Laplacian
 //!    pyramid (σ = 0.666, 2:1) is blended per level by depth proximity
-//!    against a box-averaged pyramid of the depth map, then collapsed. At
-//!    coarse levels a block's depth is the average under it, so the frames
-//!    either side of a depth edge blend there, which hides seams.
+//!    against a box-averaged pyramid of the depth map, upsampled to full
+//!    size as it is read, then collapsed. At coarse levels a block's depth
+//!    is the average under it, so the frames either side of a depth edge
+//!    blend there, which hides seams.
 
 mod blend;
 mod curves;
@@ -43,8 +44,8 @@ use crate::upload::{FrameDepth, FrameInput, Source};
 /// Depth-stacker parameters.
 ///
 /// Everything before the blend runs on the map grid ([`map_grid`], scale
-/// `min(0.5, 6000/longest side)`); the depth map is then upsampled
-/// bilinearly for the full-resolution blend. Smoothing is a two-sided
+/// `min(0.5, 6000/longest side)`); the full-resolution blend reads the
+/// depth map upsampled bilinearly. Smoothing is a two-sided
 /// exponential blur whose coefficient goes per pixel from weak to strong by
 /// confidence value (no gradient term), run twice, cascaded.
 ///
@@ -135,6 +136,12 @@ mod params {
         pub(super) dist_above: f32,
         pub(super) _pad: f32,
     }
+
+    #[derive(Clone, Copy, encase::ShaderType)]
+    pub(super) struct BoxDownSize {
+        pub(super) width: u32,
+        pub(super) height: u32,
+    }
 }
 use params::*;
 
@@ -181,10 +188,11 @@ impl AccumResources {
 /// [`DepthStacker::allocate`] whose textures all allocate; it stays
 /// `Uninitialized` if one fails) → `Blending` ([`DepthStacker::end_pass_one`],
 /// or `Failed` if it fails after changing the accumulators) → `Finalized`
-/// ([`DepthStacker::finalize`], or `Failed` if its collapse fails). An
-/// earlier frame's failure, reported by either, leaves the state as it
-/// was. Changed only by the [`DepthStacker`]'s methods; pass 2's frames
-/// are a [`SecondPass`](crate::ledger::SecondPass) inside `Blending`.
+/// ([`DepthStacker::finalize`], or `Failed` if its collapse or the frame
+/// map's upsample fails). An earlier frame's failure, reported by either,
+/// leaves the state as it was. Changed only by the [`DepthStacker`]'s
+/// methods; pass 2's frames are a [`SecondPass`](crate::ledger::SecondPass)
+/// inside `Blending`.
 // One State per stacker, so boxing the large variants gains nothing.
 #[allow(clippy::large_enum_variant)]
 enum State {
@@ -286,10 +294,11 @@ impl DepthStacker {
     }
 
     /// Blend bytes per pixel besides the source, with Metal's 1/16 texture
-    /// padding: the depth map, and per level the frame Gaussian, the
-    /// accumulator and the depth level (a third more above level 0). 49.7
-    /// at any checked size.
-    pub const BYTES_PER_PIXEL: u64 = 50;
+    /// padding: the map-grid depth map (1.06 at half scale), and per level
+    /// the frame Gaussian, the accumulator and the depth level above level
+    /// 0 (a third more): 46.5. `finalize` frees the pyramids before it
+    /// allocates the full-size frame map (4.25).
+    pub const BYTES_PER_PIXEL: u64 = 47;
 
     /// Accumulate one frame: grayscale → bandpass focus metric → WTA.
     pub fn accumulate<'a>(
@@ -354,8 +363,8 @@ impl DepthStacker {
         let State::Accumulating(accum) = self.state.take() else {
             unreachable!("checked above");
         };
-        let (depth_full, finished) = self.encode_depth_map(&accum);
-        let begun = self.begin_blend(accum, depth_full, finished);
+        let (depth_map, finished) = self.encode_depth_map(&accum);
+        let begun = self.begin_blend(accum, depth_map, finished);
         // The accumulators were rewritten in place (a retry would smooth
         // twice), and a failed blend allocation would lose every frame
         // silently: either failure leaves the stacker failed.
@@ -368,16 +377,14 @@ impl DepthStacker {
         Ok(())
     }
 
-    /// Encode and submit the depth-map finalization. Returns the
-    /// full-resolution map and the submission.
+    /// Encode and submit the depth-map finalization. Returns the finished
+    /// map, on the map grid, and the submission.
     fn encode_depth_map(&self, r: &AccumResources) -> (Texture, wgpu::SubmissionIndex) {
         let mut encoder = self.ctx.encoder("depth_finalize");
         self.encode_confidence(&mut encoder, r);
         self.encode_iir(&mut encoder, [&r.depth_index, &r.map_b, &r.map_a, &r.map_c]);
-        let depth = self.encode_feather(&mut encoder, r);
-        let depth_full = self.encode_upsample(&mut encoder, r, depth);
-
-        (depth_full, self.ctx.submit(encoder))
+        let depth = self.encode_feather(&mut encoder, r).clone();
+        (depth, self.ctx.submit(encoder))
     }
 
     /// The confidence map: opacity contrast, then percentile normalization.
@@ -503,17 +510,18 @@ impl DepthStacker {
         &r.depth_index
     }
 
-    /// `depth` upsampled bilinearly to full resolution.
+    /// `depth` upsampled bilinearly to `width`×`height`.
     fn encode_upsample(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        r: &AccumResources,
         depth: &Texture,
+        width: u32,
+        height: u32,
     ) -> Texture {
         let p = &self.pipelines;
         let depth_full = self.ctx.create_texture(
-            r.width,
-            r.height,
+            width,
+            height,
             wgpu::TextureFormat::R32Float,
             wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
@@ -527,8 +535,8 @@ impl DepthStacker {
             "upsample_depth",
             &[depth, &depth_full],
             &[],
-            r.width,
-            r.height,
+            width,
+            height,
         );
         depth_full
     }
@@ -618,20 +626,22 @@ impl DepthStacker {
 
     /// Render the depth map as 8-bit gray in `format`
     /// (`GpuContext::map_format`), from the first frame on: the map grid in
-    /// pass 1, full size after.
+    /// pass 1, full size after (upsampled as it is read while blending).
     fn render_map(
         &self,
         max_side: Option<u32>,
         format: wgpu::TextureFormat,
     ) -> Result<(Texture, u32, u32)> {
-        let depth = match &self.state {
-            State::Accumulating(r) => &r.depth_index,
-            State::Blending(r) => &r.depth_index,
-            State::Finalized { depth_map, .. } => depth_map,
+        let (depth, size) = match &self.state {
+            State::Accumulating(r) => (&r.depth_index, [r.map_width, r.map_height]),
+            State::Blending(r) => (&r.depth_map, [r.width, r.height]),
+            State::Finalized { depth_map, .. } => {
+                (depth_map, [depth_map.width(), depth_map.height()])
+            }
             State::Uninitialized => return Err(CoreError::NoFrames),
             State::Failed => return Err(CoreError::InvalidState("the stacker failed".into())),
         };
-        self.pipelines.map.render(&self.ctx, depth, max_side, format)
+        self.pipelines.map.render_at(&self.ctx, depth, size, max_side, format)
     }
 
     /// The live picture: the depth map as it stands ([`Self::render_map`]).

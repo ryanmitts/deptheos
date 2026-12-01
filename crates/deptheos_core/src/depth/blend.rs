@@ -8,7 +8,7 @@ use tracing::{debug, info};
 use wgpu::Texture;
 
 use super::curves::blend_pyramid_levels;
-use super::params::BlendParams;
+use super::params::{BlendParams, BoxDownSize};
 use super::{AccumResources, DepthStacker, State};
 use crate::accum::{FinishBuffers, create_accum, level_sizes};
 use crate::error::{CoreError, Result};
@@ -19,10 +19,11 @@ use crate::upload::{FrameInput, Source};
 pub(super) struct BlendResources {
     /// Which frames have been blended.
     pass: SecondPass,
-    width: u32,
-    height: u32,
-    /// Full-resolution depth map, level 0 of the depth pyramid.
-    pub(super) depth_index: Texture,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    /// The finished depth map on the map grid. Level 0 of the depth pyramid
+    /// is it upsampled to full size, made as the blend reads it.
+    pub(super) depth_map: Texture,
     source: Source, // reused uploader target from accumulation
     /// Frame Gaussian pyramid; the collapse reuses it, level 0 the result.
     gauss: Vec<Texture>,
@@ -37,13 +38,23 @@ pub(super) struct BlendResources {
     blend_params_buffer: wgpu::Buffer, // rewritten each frame
 }
 
+impl BlendResources {
+    /// The collapsed result, the map-grid depth map and the full size; the
+    /// rest is freed.
+    fn into_result(self) -> (Texture, Texture, [u32; 2]) {
+        let result = self.gauss.into_iter().next().expect("blend pyramid has at least one level");
+        (result, self.depth_map, [self.width, self.height])
+    }
+}
+
 impl DepthStacker {
     /// Set up the blend phase once `finished`, the map's finalization, is
-    /// done, keeping only the full-resolution depth map and the source.
+    /// done, keeping only the finished `depth_map` (on the map grid) and the
+    /// source.
     pub(super) fn begin_blend(
         &mut self,
         accum: AccumResources,
-        depth_full: Texture,
+        depth_map: Texture,
         finished: wgpu::SubmissionIndex,
     ) -> Result<()> {
         // Pass 1's scratch drops before the pyramids allocate; wgpu frees it
@@ -54,13 +65,13 @@ impl DepthStacker {
         info!("depth blend: {levels}-level pyramid");
 
         let (gauss, acc, depth_pyramid) = self.blend_targets(width, height, levels);
-        self.build_depth_pyramid(&depth_full, &depth_pyramid, &acc);
+        self.build_depth_pyramid(&depth_map, [width, height], &depth_pyramid, &acc);
 
         let device = &self.ctx.device;
         let p = &self.pipelines;
         let view = |t: &Texture| t.create_view(&Default::default());
         let gauss_v: Vec<_> = gauss.iter().map(view).collect();
-        let mut depth_v = vec![view(&depth_full)];
+        let mut depth_v = vec![view(&depth_map)];
         depth_v.extend(depth_pyramid.iter().map(view));
 
         let warp_params_buffer =
@@ -96,7 +107,7 @@ impl DepthStacker {
             .map(|l| {
                 create_bind_group(
                     device,
-                    &p.blend_level,
+                    p.blend_level_at(l),
                     0,
                     "blend_level_bg",
                     &[
@@ -111,7 +122,7 @@ impl DepthStacker {
             .collect();
         let blend_top_bg = create_bind_group(
             device,
-            &p.blend_top,
+            p.blend_top_at(top),
             0,
             "blend_top_bg",
             &[
@@ -126,7 +137,7 @@ impl DepthStacker {
             pass: SecondPass::new(&self.intake.frames),
             width,
             height,
-            depth_index: depth_full,
+            depth_map,
             source,
             gauss,
             acc,
@@ -141,7 +152,7 @@ impl DepthStacker {
     }
 
     /// The blend's `levels`-level Gaussian pyramid, its accumulators, and
-    /// levels 1.. of the depth pyramid (level 0 is the full-size map).
+    /// levels 1.. of the depth pyramid (level 0 is never stored).
     fn blend_targets(
         &self,
         width: u32,
@@ -175,26 +186,31 @@ impl DepthStacker {
         (gauss, acc, depth_pyramid)
     }
 
-    /// Build the depth pyramid once, down from `depth_full`, and clear the
-    /// accumulators.
+    /// Build the depth pyramid once, down from `depth_map` upsampled to
+    /// `width`×`height`, and clear the accumulators.
     fn build_depth_pyramid(
         &self,
-        depth_full: &Texture,
+        depth_map: &Texture,
+        [width, height]: [u32; 2],
         depth_pyramid: &[Texture],
         acc: &[wgpu::Buffer],
     ) {
+        let full = self.ctx.create_uniform_buffer(&BoxDownSize { width, height }, "box_down_size");
         let mut encoder = self.ctx.encoder("depth_begin_blend");
         for level in 1..=depth_pyramid.len() {
-            let src = if level == 1 { depth_full } else { &depth_pyramid[level - 2] };
             let dst = &depth_pyramid[level - 1];
             let size = dst.size();
+            let (pipeline, src, uniforms) = match level {
+                1 => (&self.pipelines.box_down2_r_map, depth_map, vec![full.as_entire_binding()]),
+                _ => (&self.pipelines.box_down2_r, &depth_pyramid[level - 2], vec![]),
+            };
             dispatch_compute_textures(
                 &mut encoder,
                 &self.ctx.device,
-                &self.pipelines.box_down2_r,
+                pipeline,
                 "box_down2_r",
                 &[src, dst],
-                &[],
+                &uniforms,
                 size.width,
                 size.height,
             );
@@ -262,7 +278,7 @@ impl DepthStacker {
             let size = r.gauss[l].size();
             dispatch_compute(
                 &mut encoder,
-                &p.blend_level,
+                p.blend_level_at(l),
                 bg,
                 "blend_level",
                 size.width,
@@ -272,7 +288,7 @@ impl DepthStacker {
         let top = r.gauss.last().expect("blend pyramid has at least one level").size();
         dispatch_compute(
             &mut encoder,
-            &p.blend_top,
+            p.blend_top_at(r.gauss.len() - 1),
             &r.blend_top_bg,
             "blend_top",
             top.width,
@@ -283,7 +299,8 @@ impl DepthStacker {
         Ok(())
     }
 
-    /// Normalize the accumulators and collapse the pyramid into the result.
+    /// Normalize the accumulators and collapse the pyramid into the result,
+    /// then upsample the depth map to full size for the frame map.
     pub fn finalize(&mut self) -> Result<()> {
         let State::Blending(blend) = &self.state else {
             return Err(CoreError::InvalidState("finalize() requires Blending state".into()));
@@ -337,19 +354,38 @@ impl DepthStacker {
                 size.height,
             );
         }
-        self.ctx.submit(encoder);
+        let collapsed = self.ctx.submit(encoder);
         // The collapse wrote over the frame pyramid, so a failure is final.
-        if let Err(e) = self.ctx.check() {
-            self.state = State::Failed;
-            debug!("depth stacker: failed");
-            return Err(e.into());
+        match self.finish_frame_map(blend, collapsed) {
+            Ok((result, depth_map)) => {
+                self.state = State::Finalized { result, depth_map };
+                debug!("depth stacker: finalized");
+                Ok(())
+            }
+            Err(e) => {
+                self.state = State::Failed;
+                debug!("depth stacker: failed");
+                Err(e)
+            }
         }
+    }
 
-        let result = blend.gauss.into_iter().next().expect("blend pyramid has at least one level");
-
-        self.state = State::Finalized { result, depth_map: blend.depth_index };
-        debug!("depth stacker: finalized");
-        Ok(())
+    /// The result and the full-size depth map, upsampled once `collapsed`
+    /// is done and the blend's pyramids are freed, so it adds nothing to
+    /// the blend's peak.
+    fn finish_frame_map(
+        &self,
+        blend: BlendResources,
+        collapsed: wgpu::SubmissionIndex,
+    ) -> Result<(Texture, Texture)> {
+        self.ctx.check()?;
+        let (result, depth_map, [width, height]) = blend.into_result();
+        self.ctx.wait_for(collapsed)?;
+        let mut encoder = self.ctx.encoder("depth_frame_map");
+        let full = self.encode_upsample(&mut encoder, &depth_map, width, height);
+        self.ctx.submit(encoder);
+        self.ctx.check()?;
+        Ok((result, full))
     }
 }
 

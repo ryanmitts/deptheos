@@ -2,12 +2,15 @@
 // entry point (MAP_R8 adapters) downloads a byte per pixel; rgba8 is the
 // fallback.
 
+#import deptheos::warp::upsampled_sample
+
 struct MapParams {
     // 0 box average, 1 center texel (`MapReduce`).
     reduce: u32,
     // Map pixel p is texel p >> shift.
     shift: u32,
-    // The map's size, in pixels.
+    // The size the map is read at: `map_src` upsampled when larger and
+    // not in blocks.
     width: u32,
     height: u32,
 }
@@ -15,8 +18,16 @@ struct MapParams {
 @group(0) @binding(0) var map_src: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> map_params: MapParams;
 
+fn map_size() -> vec2u {
+    return vec2u(map_params.width, map_params.height);
+}
+
 fn map_load(p: vec2u) -> f32 {
-    return clamp(textureLoad(map_src, p >> vec2u(map_params.shift), 0).r, 0.0, 1.0);
+    let size = map_size();
+    if (map_params.shift != 0u || all(size == textureDimensions(map_src))) {
+        return clamp(textureLoad(map_src, p >> vec2u(map_params.shift), 0).r, 0.0, 1.0);
+    }
+    return clamp(upsampled_sample(map_src, size, p).r, 0.0, 1.0);
 }
 
 // Destination pixel `dst`'s source footprint, [lo, hi).
@@ -31,7 +42,7 @@ fn footprint(dst: vec2u, dims: vec2u, src_dims: vec2u) -> Footprint {
 }
 
 fn map_gray(dst: vec2u, dims: vec2u) -> f32 {
-    let f = footprint(dst, dims, vec2u(map_params.width, map_params.height));
+    let f = footprint(dst, dims, map_size());
     if (map_params.reduce == 1u) {
         return map_load(f.lo + (f.hi - f.lo) / 2u);
     }

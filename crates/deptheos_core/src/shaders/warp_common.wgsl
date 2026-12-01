@@ -56,6 +56,14 @@ fn bilinear_sample(tex: texture_2d<f32>, pos: vec2f) -> vec4f {
     return mix(mix(p00, p10, fx), mix(p01, p11, fx), fy);
 }
 
+// Pixel `p` of `tex` upsampled bilinearly to `size`, pixel centers mapped
+// by (p + 0.5)·ratio − 0.5.
+fn upsampled_sample(tex: texture_2d<f32>, size: vec2u, p: vec2u) -> vec4f {
+    let ratio = vec2f(textureDimensions(tex)) / vec2f(size);
+    let pos = (vec2f(p) + 0.5) * ratio - 0.5;
+    return bilinear_sample(tex, pos);
+}
+
 // The six a=3 weights at x0, x0 − 1, …, x0 − 5 (x0 in [2, 3)), from three
 // sines and a cosine: taps a pixel apart let sin(π(x0 − i)) and
 // sin(π(x0 − i)/3) follow by sign flips and angle subtraction.

@@ -8,7 +8,7 @@
 // where a pass updates in place. No read-write storage textures, which
 // some Metal devices (the iOS Simulator's) lack.
 
-#import deptheos::warp::{WarpParams, warp_src_pos, bilinear_sample, keys_sample, apply_exposure}
+#import deptheos::warp::{WarpParams, warp_src_pos, bilinear_sample, upsampled_sample, keys_sample, apply_exposure}
 #import deptheos::resample::{GAUSS_HALF, DOWN_K, gauss2_up, box2_down_r}
 #import deptheos::focus
 #import deptheos::accum::{FinishParams, finish_rgb}
@@ -50,8 +50,8 @@ fn bandpass_diff(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 // =============================================================================
-// BILINEAR UPSAMPLE — map-grid depth → full resolution, with the map
-// grid's pixel-center mapping (x+0.5)·ratio − 0.5.
+// BILINEAR UPSAMPLE — map-grid depth → full resolution (`upsampled_sample`),
+// for the frame map. The blend reads the same values from the map grid.
 // =============================================================================
 
 @group(0) @binding(0) var us_src: texture_2d<f32>;
@@ -63,10 +63,7 @@ fn upsample_bilinear(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dst_dims.x || gid.y >= dst_dims.y) {
         return;
     }
-    let src_dims = vec2f(textureDimensions(us_src));
-    let ratio = src_dims / vec2f(dst_dims);
-    let pos = (vec2f(gid.xy) + 0.5) * ratio - 0.5;
-    let v = bilinear_sample(us_src, pos).r;
+    let v = upsampled_sample(us_src, dst_dims, gid.xy).r;
     textureStore(us_dst, gid.xy, vec4f(v, 0.0, 0.0, 0.0));
 }
 
@@ -494,7 +491,8 @@ fn gauss_down2(
     textureStore(g2_dst, gid.xy, acc / (sx * sy));
 }
 
-// Depth pyramid: D[L+1] = box average of D[L] (built once in begin_blend).
+// Depth pyramid: D[L+1] = box average of D[L] (built once in begin_blend);
+// level 0 is the map grid upsampled, never stored at full size.
 @group(0) @binding(0) var bd_src: texture_2d<f32>;
 @group(0) @binding(1) var bd_dst: texture_storage_2d<r32float, write>;
 
@@ -505,6 +503,41 @@ fn box_down2_r(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     textureStore(bd_dst, gid.xy, vec4f(box2_down_r(bd_src, vec2i(gid.xy)), 0.0, 0.0, 0.0));
+}
+
+// The full size the map grid is upsampled to.
+struct BoxDownSize {
+    width: u32,
+    height: u32,
+}
+
+@group(0) @binding(2) var<uniform> bd_size: BoxDownSize;
+
+// Pixel `p` of the map grid `bd_src` upsampled to `bd_size`.
+fn bd_upsampled(p: vec2i) -> f32 {
+    return upsampled_sample(bd_src, vec2u(bd_size.width, bd_size.height), vec2u(p)).r;
+}
+
+// Level 1 from the map grid: `box2_down_r` over the map upsampled to full
+// size, each value made as it is read.
+@compute @workgroup_size(16, 16)
+fn box_down2_r_map(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(bd_dst);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
+        return;
+    }
+    let n = vec2i(i32(bd_size.width), i32(bd_size.height));
+    let x0 = 2 * i32(gid.x);
+    let x1 = x0 + 1;
+    let y0 = 2 * i32(gid.y);
+    let y1 = min(y0 + 1, n.y - 1);
+    let left = bd_upsampled(vec2i(x0, y0)) + bd_upsampled(vec2i(x0, y1));
+    var v = left * 0.5;
+    if (x1 < n.x) {
+        let right = bd_upsampled(vec2i(x1, y0)) + bd_upsampled(vec2i(x1, y1));
+        v = (left + right) * 0.25;
+    }
+    textureStore(bd_dst, gid.xy, vec4f(v, 0.0, 0.0, 0.0));
 }
 
 struct BlendParams {
@@ -528,20 +561,35 @@ fn blend_weight(z: f32, params: BlendParams) -> f32 {
 @group(0) @binding(3) var<storage, read_write> bl_acc: array<vec4f>;
 @group(0) @binding(4) var<uniform> bl_params: BlendParams;
 
+// Pixel `p`'s share at depth `z`.
+fn blend_level_add(p: vec2u, dims: vec2u, z: f32) {
+    let w = blend_weight(z, bl_params);
+    if (w <= 0.0) {
+        return;
+    }
+    let lap = textureLoad(bl_fine, p, 0).rgb - gauss2_up(bl_coarse, vec2i(p)).rgb;
+    let i = p.y * dims.x + p.x;
+    let cur = bl_acc[i];
+    bl_acc[i] = vec4f(cur.rgb + lap * w, cur.a + w);
+}
+
 @compute @workgroup_size(16, 16)
 fn blend_level(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(bl_fine);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let w = blend_weight(textureLoad(bl_depth, gid.xy, 0).r, bl_params);
-    if (w <= 0.0) {
+    blend_level_add(gid.xy, dims, textureLoad(bl_depth, gid.xy, 0).r);
+}
+
+// Level 0, with `bl_depth` the map grid, upsampled as it is read.
+@compute @workgroup_size(16, 16)
+fn blend_level_map(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(bl_fine);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let lap = textureLoad(bl_fine, gid.xy, 0).rgb - gauss2_up(bl_coarse, vec2i(gid.xy)).rgb;
-    let i = gid.y * dims.x + gid.x;
-    let cur = bl_acc[i];
-    bl_acc[i] = vec4f(cur.rgb + lap * w, cur.a + w);
+    blend_level_add(gid.xy, dims, upsampled_sample(bl_depth, dims, gid.xy).r);
 }
 
 // Coarsest level: the Gaussian residual itself (no upsample).
@@ -551,20 +599,35 @@ fn blend_level(@builtin(global_invocation_id) gid: vec3u) {
 @group(0) @binding(2) var<storage, read_write> bt_acc: array<vec4f>;
 @group(0) @binding(3) var<uniform> bt_params: BlendParams;
 
+// Pixel `p`'s share at depth `z`.
+fn blend_top_add(p: vec2u, dims: vec2u, z: f32) {
+    let w = blend_weight(z, bt_params);
+    if (w <= 0.0) {
+        return;
+    }
+    let src = textureLoad(bt_top, p, 0).rgb;
+    let i = p.y * dims.x + p.x;
+    let cur = bt_acc[i];
+    bt_acc[i] = vec4f(cur.rgb + src * w, cur.a + w);
+}
+
 @compute @workgroup_size(16, 16)
 fn blend_top(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(bt_top);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let w = blend_weight(textureLoad(bt_depth, gid.xy, 0).r, bt_params);
-    if (w <= 0.0) {
+    blend_top_add(gid.xy, dims, textureLoad(bt_depth, gid.xy, 0).r);
+}
+
+// A one-level pyramid's top, level 0: `bt_depth` is the map grid.
+@compute @workgroup_size(16, 16)
+fn blend_top_map(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(bt_top);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let src = textureLoad(bt_top, gid.xy, 0).rgb;
-    let i = gid.y * dims.x + gid.x;
-    let cur = bt_acc[i];
-    bt_acc[i] = vec4f(cur.rgb + src * w, cur.a + w);
+    blend_top_add(gid.xy, dims, upsampled_sample(bt_depth, dims, gid.xy).r);
 }
 
 // An accumulator divided by its weight; a pixel no frame reached keeps its

@@ -24,8 +24,14 @@ pub struct DepthPipelines {
     pub blend_warp: ComputePipeline,
     pub gauss_down2: ComputePipeline,
     pub box_down2_r: ComputePipeline,
+    /// The depth pyramid's level 1, from the map grid.
+    pub box_down2_r_map: ComputePipeline,
     pub blend_level: ComputePipeline,
+    /// `blend_level` at level 0, reading the map grid.
+    pub blend_level_map: ComputePipeline,
     pub blend_top: ComputePipeline,
+    /// `blend_top` for a one-level pyramid, reading the map grid.
+    pub blend_top_map: ComputePipeline,
     pub collapse_level: ComputePipeline,
     pub blend_resolve_top: ComputePipeline,
 
@@ -37,6 +43,16 @@ pub struct DepthPipelines {
 }
 
 impl DepthPipelines {
+    /// `blend_level` for pyramid level `level`.
+    pub fn blend_level_at(&self, level: usize) -> &ComputePipeline {
+        if level == 0 { &self.blend_level_map } else { &self.blend_level }
+    }
+
+    /// `blend_top` for a pyramid whose top is level `top`.
+    pub fn blend_top_at(&self, top: usize) -> &ComputePipeline {
+        if top == 0 { &self.blend_top_map } else { &self.blend_top }
+    }
+
     pub fn new(ctx: &GpuContext) -> Self {
         let module = ctx.create_shader_module_composed(
             include_str!("depth.wgsl"),
@@ -60,8 +76,11 @@ impl DepthPipelines {
             // Tiled kernel: every tile entry is written before it is read.
             gauss_down2: create_tiled_compute_pipeline(device, &module, "gauss_down2"),
             box_down2_r: make("box_down2_r"),
+            box_down2_r_map: make("box_down2_r_map"),
             blend_level: make("blend_level"),
+            blend_level_map: make("blend_level_map"),
             blend_top: make("blend_top"),
+            blend_top_map: make("blend_top_map"),
             collapse_level: make("collapse_level"),
             blend_resolve_top: make("blend_resolve_top"),
             map: MapPipelines::new(ctx, MapReduce::Average),

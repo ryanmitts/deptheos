@@ -539,7 +539,10 @@ impl Engine {
             _ => None,
         };
         let saved = RenderAdjustments { adjustments: adjustments.clone(), reframe: Reframe::NONE };
-        Ok(self.presented(output.stack, &saved, display))
+        let presented = self.presented(output.stack, &saved, display);
+        // The run's pooled textures go: no later draw is their size.
+        deptheos_gpu::trim_pools(0);
+        Ok(presented)
     }
 
     /// Stacks the frames `feed` brings as they are shot, on the calling
@@ -626,6 +629,7 @@ impl Engine {
         };
         let saved = RenderAdjustments { adjustments: adjustments.clone(), reframe: Reframe::NONE };
         let presented = self.presented(output.stack, &saved, display);
+        deptheos_gpu::trim_pools(0);
         tracing::debug!("live stack: finishing → completed");
         on_step(LiveStep::Completed);
         Ok(presented)

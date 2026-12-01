@@ -131,4 +131,8 @@ fn a_picture_shows_before_its_clipping_is_counted_the_same() {
     let first = histograms[0].clone().with_clipping(histograms[1].clipping);
     assert_eq!(first, histograms[1]);
     assert!(histograms[1].clipping.highlights_clipped());
+    // The small draw misses pixels that clip: the count delivered last is
+    // the one over every pixel.
+    let ends = |h: &Histogram| (h.clipping.shadows, h.clipping.highlights);
+    assert_ne!(ends(&histograms[0]), ends(&histograms[1]));
 }

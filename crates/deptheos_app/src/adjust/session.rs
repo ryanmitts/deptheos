@@ -636,10 +636,11 @@ impl Inner {
     /// `event` to the machine, its actions carried out, under the lock.
     fn feed(&self, core: &mut Core, event: Event, updates: &mut Vec<Update>) {
         let actions = core.machine.on(event);
+        // Before a free, so a draw it ends sees its token canceled.
+        core.drop_unwanted();
         for action in actions {
             self.act(core, action, updates);
         }
-        core.drop_unwanted();
     }
 
     /// A change of the value shown made by `to` from it and the panel,
@@ -747,6 +748,11 @@ impl Inner {
             Action::CountHistogram { id, value } => {
                 let Some(open) = core.current.clone() else { return };
                 self.count(id, open, value);
+            }
+            Action::CountClipping { id, value } => {
+                let Some(open) = core.current.clone() else { return };
+                let cancel = core.begin_full(id);
+                self.clip(id, open, value, cancel);
             }
             Action::Show(id) => match core.drawn.remove(&id) {
                 Some(Drawn::Preview { picture, histogram }) => {
@@ -1180,12 +1186,9 @@ impl Inner {
                 let drawn = match inner.drawing(id, &open, &value, marks, &cancel) {
                     Err(_) if cancel.is_canceled() => {
                         inner.observer.timed(Timing::FullDropped);
-                        return tracing::debug!("adjust: a full picture canceled");
+                        return tracing::debug!("adjust: a full picture or its clipping canceled");
                     }
-                    Ok(None) => {
-                        inner.observer.timed(Timing::FullDropped);
-                        return tracing::debug!("adjust: a stale full picture not drawn");
-                    }
+                    Ok(None) => return inner.observer.timed(Timing::FullDropped),
                     Ok(Some(drawn)) => Ok(drawn),
                     Err(e) => Err(e),
                 };
@@ -1248,6 +1251,48 @@ impl Inner {
                 }
                 inner.changed.notify_all();
                 inner.deliver();
+            })
+            .detach();
+    }
+
+    /// Count the clipping of `value` of `open` on the pool, over every pixel
+    /// of a full draw in sRGB, the full picture on screen already showing
+    /// it; then its histogram, from the reduced copy.
+    fn clip(&self, id: RequestId, open: Opened, value: RenderAdjustments, cancel: Cancel) {
+        let me = self.me.clone();
+        work::pool()
+            .run(Lane::Interactive, Key::of("adjust-clip", id), work::root(), move || {
+                let Some(inner) = me.upgrade() else { return };
+                if !crate::lock(&inner.core).machine.wants_full(id) {
+                    return tracing::debug!("adjust: a stale clipping not counted");
+                }
+                let engine = &inner.engine;
+                let crop = value.reframe.crop;
+                let counted = {
+                    let mut gpu = crate::lock(&inner.copies);
+                    Self::copies_for(&mut gpu, &open, &value).and_then(|(copies, drawing)| {
+                        let full = copies.draw_full_until(engine, &drawing.counted, &cancel)?;
+                        let tilt = drawing.counted.tilt();
+                        let clipping = histogram::clipping(engine, &full, tilt, crop)?;
+                        let histogram =
+                            copies.histogram(engine, &drawing.counted, crop, Draft::Settled)?;
+                        Ok(histogram.with_clipping(clipping))
+                    })
+                };
+                match counted {
+                    Err(_) if cancel.is_canceled() => {
+                        tracing::debug!("adjust: a clipping count canceled")
+                    }
+                    Ok(histogram) => {
+                        let drawn = Drawn::Histogram { key: open.key.clone(), histogram };
+                        inner.land(id, Some(drawn), Event::Clipped(id));
+                    }
+                    Err(e) => {
+                        tracing::warn!("adjust: {}'s clipping not counted: {e}", open.key.as_str());
+                        let why = say!(inner.engine.words(), "adjust-draw-failed");
+                        inner.land(id, None, Event::DrawFailed { id, why });
+                    }
+                }
             })
             .detach();
     }
@@ -1322,6 +1367,7 @@ impl Inner {
         let crop = value.reframe.crop;
         let wanted = || crate::lock(&self.core).machine.wants_full(id);
         if !wanted() {
+            tracing::debug!("adjust: a stale full picture not drawn");
             return Ok(None);
         }
         let count = |full: &wgpu::Texture, tilt: Option<&Tilt>| -> crate::Result<_> {
@@ -1363,6 +1409,7 @@ impl Inner {
             ((picture, drawing.shown.tilt().is_some()), counted, small)
         };
         if counted.is_none() && !wanted() {
+            tracing::debug!("adjust: a full picture drawn but no longer wanted");
             return Ok(None);
         }
         let orient = Self::orient(open, value);
@@ -1377,6 +1424,7 @@ impl Inner {
                 let drawn = Drawn::Settled { key: key.clone(), picture, histogram, laid: None };
                 self.land(id, Some(drawn), Event::PictureDrawn(id));
                 if !wanted() {
+                    tracing::debug!("adjust: a full picture shown, its clipping no longer wanted");
                     return Ok(None);
                 }
                 None

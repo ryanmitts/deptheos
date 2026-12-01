@@ -657,14 +657,110 @@ fn the_overlay_turned_on_while_clipping_is_counted_previews_then_settles() {
     assert_eq!((full_marks(&a), fulls(&a)[0].1), (Some(true), 1.0));
 }
 
+fn clips_counted(actions: &[Action]) -> Vec<(RequestId, f64)> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::CountClipping { id, value } => Some((*id, value.adjustments.exposure)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Once the copies are made again, the clipping of the picture on screen
+/// is counted, and only that: the picture isn't drawn or shown again.
+fn counts_the_clipping_again(m: &mut Machine, full: RequestId, upload: RequestId) {
+    let a = m.on(Event::ReducedReady(upload));
+    assert!(fulls(&a).is_empty() && counts(&a).is_empty() && shown(&a).is_empty(), "{a:?}");
+    let [(clip, 1.0)] = clips_counted(&a)[..] else { panic!("{a:?}") };
+    assert!(m.wants_full(clip) && !m.is_settling(clip));
+    assert!(shown(&m.on(Event::Clipped(full))).is_empty(), "the first count is stale");
+    assert!(shown(&m.on(Event::PictureDrawn(full))).is_empty(), "shown once");
+    assert_eq!(shown(&m.on(Event::Clipped(clip))), [clip]);
+    assert!(!m.wants_full(clip));
+    // Counted, it is settled: a commit or another open of the copies
+    // counts nothing more.
+    assert!(m.on(Event::Commit).is_empty());
+    m.on(Event::Away);
+    let upload = uploads(&m.on(Event::Back))[0];
+    let a = m.on(Event::ReducedReady(upload));
+    assert!(clips_counted(&a).is_empty() && counts(&a).len() == 1, "{a:?}");
+}
+
 #[test]
-fn a_clipping_count_that_fails_fails_adjust_and_keeps_the_picture() {
+fn a_clipping_count_that_fails_fails_adjust_and_counts_again_on_retry() {
     let (mut m, full) = clipping();
     m.on(Event::DrawFailed { id: full, why: "lost".into() });
     assert_eq!(phase(&m), Some(Phase::Failed("lost".into())));
     let upload = uploads(&m.on(Event::Retry))[0];
+    counts_the_clipping_again(&mut m, full, upload);
+    // A recount that fails fails again, and counts again on retry.
+    let (mut m, full) = clipping();
+    m.on(Event::DrawFailed { id: full, why: "lost".into() });
+    let upload = uploads(&m.on(Event::Retry))[0];
+    let clip = clips_counted(&m.on(Event::ReducedReady(upload)))[0].0;
+    m.on(Event::DrawFailed { id: clip, why: "lost".into() });
+    assert_eq!(phase(&m), Some(Phase::Failed("lost".into())));
+    let upload = uploads(&m.on(Event::Retry))[0];
+    assert_eq!(clips_counted(&m.on(Event::ReducedReady(upload))).len(), 1);
+}
+
+#[test]
+fn away_while_clipping_is_counted_counts_it_once_back() {
+    let (mut m, full) = clipping();
+    let a = m.on(Event::Away);
+    assert_eq!(a.first(), Some(&Action::FreeGpu));
+    assert!(!m.wants_full(full));
+    let upload = uploads(&m.on(Event::Back))[0];
+    counts_the_clipping_again(&mut m, full, upload);
+}
+
+#[test]
+fn a_critical_shed_while_clipping_is_counted_counts_it_once_back() {
+    let (mut m, full) = clipping();
+    let a = m.on(Event::Shed(Shed::Critical));
+    assert_eq!(a.first(), Some(&Action::FreeGpu));
+    assert_eq!(phase(&m), Some(Phase::Away));
+    let upload = uploads(&m.on(Event::Back))[0];
+    counts_the_clipping_again(&mut m, full, upload);
+}
+
+#[test]
+fn a_change_while_away_from_a_clipping_count_draws_in_full_once_back() {
+    let (mut m, _) = clipping();
+    m.on(Event::Away);
+    m.on(Event::Set(at(2.0)));
+    m.on(Event::Commit);
+    let upload = uploads(&m.on(Event::Back))[0];
     let a = m.on(Event::ReducedReady(upload));
-    assert!(fulls(&a).is_empty() && counts(&a).len() == 1, "{a:?}");
+    assert!(clips_counted(&a).is_empty(), "{a:?}");
+    assert_eq!(fulls(&a).iter().map(|f| f.1).collect::<Vec<_>>(), [2.0]);
+    // A changed stored picture draws in full too.
+    let (mut m, _) = clipping();
+    m.on(Event::Away);
+    m.on(Event::StoredChanged);
+    let upload = uploads(&m.on(Event::Back))[0];
+    let a = m.on(Event::ReducedReady(upload));
+    assert!(clips_counted(&a).is_empty() && fulls(&a).len() == 1, "{a:?}");
+}
+
+#[test]
+fn a_clipping_count_once_back_ends_with_a_change() {
+    let (mut m, _) = clipping();
+    m.on(Event::Away);
+    let upload = uploads(&m.on(Event::Back))[0];
+    let clip = clips_counted(&m.on(Event::ReducedReady(upload)))[0].0;
+    m.on(Event::Set(at(2.0)));
+    assert!(!m.wants_full(clip));
+    assert!(shown(&m.on(Event::Clipped(clip))).is_empty(), "stale");
+    // With the overlay turned on while away, its marks follow the count.
+    let (mut m, _) = clipping();
+    m.on(Event::Away);
+    m.on(Event::ToggleClipping);
+    let upload = uploads(&m.on(Event::Back))[0];
+    let clip = clips_counted(&m.on(Event::ReducedReady(upload)))[0].0;
+    let a = m.on(Event::Clipped(clip));
+    assert_eq!((shown(&a), marking(&a).len()), (vec![clip], 1));
 }
 
 fn marking(actions: &[Action]) -> Vec<RequestId> {

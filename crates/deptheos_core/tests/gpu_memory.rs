@@ -62,12 +62,19 @@ fn assert_covers(what: &str, estimate: u64, measured: u64) {
     assert!((1.0..1.15).contains(&ratio), "{what}: estimate/measured = {ratio:.3}");
 }
 
-/// What completing holds (`finished` plus the readbacks: rgba32f result,
-/// r32float map and its 16-bit copy) is under the stacking estimate, the
-/// only phase the session counts.
-fn assert_completion_fits(what: &str, estimate: u64, finished: u64) {
-    let readbacks = u64::from(WIDTH) * u64::from(HEIGHT) * (16 + 4 + 2);
-    let completing = finished + readbacks;
+/// What completing holds is under the stacking estimate, the only phase
+/// the session counts: `finished` and, where the result is packed, its
+/// rgba16 copy, the map's 16-bit copy and the map's readback bands (two of
+/// 32 MB at most); elsewhere the result's 16-bit RGB, the map's copy and a
+/// cropped rgba32f result.
+fn assert_completion_fits(ctx: &GpuContext, what: &str, estimate: u64, finished: u64) {
+    let pixels = u64::from(WIDTH) * u64::from(HEIGHT);
+    let beside = if ctx.format_support.rgba16unorm_storage {
+        pixels * 17 / 2 + pixels * 2 + (pixels * 4).min(64 << 20)
+    } else {
+        pixels * (6 + 2 + 17)
+    };
+    let completing = finished + beside;
     eprintln!("{what}: completing {} MB, estimate {} MB", completing >> 20, estimate >> 20);
     assert!(completing < estimate, "{what}: completing holds more than stacking");
 }
@@ -169,7 +176,7 @@ fn stack_and_measure<S: Stack>(
     stacker.finalize();
     m.note(ctx);
     assert_covers(what, estimate, m.peak);
-    assert_completion_fits(what, estimate, m.now(ctx));
+    assert_completion_fits(ctx, what, estimate, m.now(ctx));
 }
 
 #[test]
@@ -184,7 +191,7 @@ fn estimates_match_the_measured_peak() {
         let frames: Vec<_> = (0..FRAMES).map(|i| frame(i, depth)).collect();
         let upload = upload_buffer(&ctx, depth);
 
-        // Pyramid: everything is allocated up front, and finalize reuses it.
+        // Pyramid: the peak is stacking; finalize frees before it allocates.
         let stacker = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), info);
         let estimate = PyramidStacker::gpu_bytes(&ctx, WIDTH, HEIGHT, depth) + upload;
         stack_and_measure(&ctx, &format!("pyramid, {depth:?}-bit"), stacker, &frames, estimate);

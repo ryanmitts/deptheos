@@ -33,6 +33,9 @@ pub struct DepthPipelines {
     /// `blend_top` for a one-level pyramid, reading the map grid.
     pub blend_top_map: ComputePipeline,
     pub collapse_level: ComputePipeline,
+    /// Level 0 of the collapse, over its accumulator, then into the result.
+    pub collapse_base: ComputePipeline,
+    pub store_base: ComputePipeline,
     pub blend_resolve_top: ComputePipeline,
 
     // Visualization
@@ -82,6 +85,8 @@ impl DepthPipelines {
             blend_top: make("blend_top"),
             blend_top_map: make("blend_top_map"),
             collapse_level: make("collapse_level"),
+            collapse_base: make("collapse_base"),
+            store_base: make("store_base"),
             blend_resolve_top: make("blend_resolve_top"),
             map: MapPipelines::new(ctx, MapReduce::Average),
             fill: FillPipeline::new(ctx),

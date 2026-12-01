@@ -13,6 +13,11 @@
 #import deptheos::focus
 #import deptheos::accum::{FinishParams, finish_rgb}
 #import deptheos::plane::plane_weight
+#import deptheos::bands::{Band, band_texel}
+
+// The rows a blend warp, downsample or level-0 blend covers. Its banded
+// image is the one it warps into, or reads as the finer level.
+@group(1) @binding(0) var<uniform> band: Band;
 
 // =============================================================================
 // FOCUS METRIC — the shared focus module's kernels, on the map grid.
@@ -403,16 +408,16 @@ fn feather_depth(z: f32) -> f32 {
 
 @compute @workgroup_size(16, 16)
 fn blend_warp(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(bw_dst);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
+    let p = vec2u(gid.x, gid.y + band.first_row);
+    if (p.x >= textureDimensions(bw_dst).x || p.y >= band.height) {
         return;
     }
     let color = keys_sample(
         bw_src,
-        warp_src_pos(bw_params, gid.xy),
+        warp_src_pos(bw_params, p),
     );
     let corrected = vec4f(apply_exposure(color.rgb, bw_params.brightness), color.a);
-    textureStore(bw_dst, gid.xy, corrected);
+    textureStore(bw_dst, band_texel(p, band), corrected);
 }
 
 // Frame pyramid: G[L+1] = the Gaussian σ = 0.666 2:1 downsample of G[L]
@@ -435,14 +440,15 @@ fn gauss_down2(
     @builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_index) li: u32,
 ) {
-    let n = vec2i(textureDimensions(g2_src));
+    let n = vec2i(i32(textureDimensions(g2_src).x), i32(band.height));
+    let pixel = vec2u(gid.x, gid.y + band.first_row);
     // Source coordinate of tile[0]: the first tap of the group's first output.
-    let origin = 2 * vec2i(wg.xy * G2_GROUP) - 3;
+    let origin = 2 * vec2i(wg.xy * G2_GROUP + vec2u(0u, band.first_row)) - 3;
     for (var k = li; k < G2_TILE * G2_TILE; k += G2_GROUP * G2_GROUP) {
         let p = origin + vec2i(i32(k % G2_TILE), i32(k / G2_TILE));
         var v = vec4f(0.0); // outside the image: never read (zero weight)
         if (all(p >= vec2i(0)) && all(p < n)) {
-            v = textureLoad(g2_src, vec2u(p), 0);
+            v = textureLoad(g2_src, band_texel(vec2u(p), band), 0);
         }
         g2_tile[k] = v;
     }
@@ -450,10 +456,10 @@ fn gauss_down2(
     workgroupBarrier();
 
     let dims = textureDimensions(g2_dst);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
+    if (pixel.x >= dims.x || pixel.y >= dims.y) {
         return;
     }
-    let first = 2 * vec2i(gid.xy) - 3;
+    let first = 2 * vec2i(pixel) - 3;
     var wx: array<f32, 8>;
     var wy: array<f32, 8>;
     var sx = 0.0;
@@ -469,8 +475,8 @@ fn gauss_down2(
     }
     if (sx <= 0.0 || sy <= 0.0) {
         // No surviving tap (sub-2px image): nearest at floor(center).
-        let p = clamp(2 * vec2i(gid.xy), vec2i(0), n - 1);
-        textureStore(g2_dst, gid.xy, textureLoad(g2_src, vec2u(p), 0));
+        let p = clamp(2 * vec2i(pixel), vec2i(0), n - 1);
+        textureStore(g2_dst, pixel, textureLoad(g2_src, band_texel(vec2u(p), band), 0));
         return;
     }
 
@@ -488,7 +494,7 @@ fn gauss_down2(
             acc += g2_tile[row + u32(t.x + i)] * (wx[i] * wy[j]);
         }
     }
-    textureStore(g2_dst, gid.xy, acc / (sx * sy));
+    textureStore(g2_dst, pixel, acc / (sx * sy));
 }
 
 // Depth pyramid: D[L+1] = box average of D[L] (built once in begin_blend);
@@ -561,13 +567,13 @@ fn blend_weight(z: f32, params: BlendParams) -> f32 {
 @group(0) @binding(3) var<storage, read_write> bl_acc: array<vec4f>;
 @group(0) @binding(4) var<uniform> bl_params: BlendParams;
 
-// Pixel `p`'s share at depth `z`.
-fn blend_level_add(p: vec2u, dims: vec2u, z: f32) {
+// Pixel `p`'s share at depth `z`; its fine texel is `texel`.
+fn blend_level_add(p: vec2u, texel: vec2u, dims: vec2u, z: f32) {
     let w = blend_weight(z, bl_params);
     if (w <= 0.0) {
         return;
     }
-    let lap = textureLoad(bl_fine, p, 0).rgb - gauss2_up(bl_coarse, vec2i(p)).rgb;
+    let lap = textureLoad(bl_fine, texel, 0).rgb - gauss2_up(bl_coarse, vec2i(p)).rgb;
     let i = p.y * dims.x + p.x;
     let cur = bl_acc[i];
     bl_acc[i] = vec4f(cur.rgb + lap * w, cur.a + w);
@@ -579,17 +585,18 @@ fn blend_level(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    blend_level_add(gid.xy, dims, textureLoad(bl_depth, gid.xy, 0).r);
+    blend_level_add(gid.xy, gid.xy, dims, textureLoad(bl_depth, gid.xy, 0).r);
 }
 
 // Level 0, with `bl_depth` the map grid, upsampled as it is read.
 @compute @workgroup_size(16, 16)
 fn blend_level_map(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(bl_fine);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
+    let dims = vec2u(textureDimensions(bl_fine).x, band.height);
+    let p = vec2u(gid.x, gid.y + band.first_row);
+    if (p.x >= dims.x || p.y >= dims.y) {
         return;
     }
-    blend_level_add(gid.xy, dims, upsampled_sample(bl_depth, dims, gid.xy).r);
+    blend_level_add(p, band_texel(p, band), dims, upsampled_sample(bl_depth, dims, p).r);
 }
 
 // Coarsest level: the Gaussian residual itself (no upsample).
@@ -652,6 +659,37 @@ fn collapse_level(@builtin(global_invocation_id) gid: vec3u) {
     }
     let v = normalized(cl_lap[gid.y * dims.x + gid.x]) + gauss2_up(cl_coarse, vec2i(gid.xy)).rgb;
     textureStore(cl_dst, gid.xy, vec4f(finish_rgb(v, cl_finish), 1.0));
+}
+
+// Level 0 of the collapse in place: `collapse_level` written over the
+// accumulator, each pixel reading and writing its own, so level 1 can be
+// freed before the result is made (`store_base`).
+@group(0) @binding(0) var cb_coarse: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> cb_acc: array<vec4f>;
+@group(0) @binding(2) var<uniform> cb_finish: FinishParams;
+// The frame's size.
+@group(0) @binding(3) var<uniform> cb_size: BoxDownSize;
+
+@compute @workgroup_size(16, 16)
+fn collapse_base(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x >= cb_size.width || gid.y >= cb_size.height) {
+        return;
+    }
+    let i = gid.y * cb_size.width + gid.x;
+    let v = normalized(cb_acc[i]) + gauss2_up(cb_coarse, vec2i(gid.xy)).rgb;
+    cb_acc[i] = vec4f(finish_rgb(v, cb_finish), 1.0);
+}
+
+@group(0) @binding(0) var sb_dst: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(1) var<storage, read> sb_acc: array<vec4f>;
+
+@compute @workgroup_size(16, 16)
+fn store_base(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(sb_dst);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
+        return;
+    }
+    textureStore(sb_dst, gid.xy, sb_acc[gid.y * dims.x + gid.x]);
 }
 
 // =============================================================================

@@ -4,6 +4,7 @@
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+use deptheos_core::pyramid::PyramidStacker;
 use deptheos_core::{CoreError, FrameDepth, StagingPool, io};
 use deptheos_gpu::{GpuContext, GpuError, MemoryBudget, MemoryPool, StagedFrames};
 
@@ -221,7 +222,10 @@ impl StackingSession {
             }
             Some(MemoryPool::Gpu) | None => 0,
         };
-        let gpu = Stacker::gpu_bytes(&self.ctx, self.config, width, height, depth);
+        let mut gpu = Stacker::gpu_bytes(&self.ctx, self.config, width, height, depth);
+        if self.takes_snapshots {
+            gpu += u64::from(width) * u64::from(height) * PyramidStacker::COLLAPSE_BYTES_PER_PIXEL;
+        }
         MemoryNeed { gpu, frames, host }
     }
 }

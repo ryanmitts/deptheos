@@ -30,6 +30,7 @@ pub(crate) const SHARED_SHADER_MODULES: &[(&str, &str)] = &[
     (include_str!("shaders/laplacian.wgsl"), "deptheos::laplacian"),
     (include_str!("shaders/accum.wgsl"), "deptheos::accum"),
     (include_str!("shaders/plane.wgsl"), "deptheos::plane"),
+    (include_str!("shaders/bands.wgsl"), "deptheos::bands"),
 ];
 
 pub struct CommonPipelines {

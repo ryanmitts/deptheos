@@ -281,9 +281,9 @@ impl Stacker {
         }
     }
 
-    /// The stack so far (pyramid only, `PyramidStacker::collapse`); the
-    /// next frame overwrites the texture.
-    pub(crate) fn collapse(&self) -> Result<&wgpu::Texture> {
+    /// The stack so far (pyramid only, `PyramidStacker::collapse`), in a
+    /// texture of its own.
+    pub(crate) fn collapse(&self) -> Result<wgpu::Texture> {
         match self {
             Self::Pyramid(s) => s.collapse(),
             _ => Err(deptheos_core::CoreError::InvalidState(

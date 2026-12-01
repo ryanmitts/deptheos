@@ -7,6 +7,7 @@
 //! ([`wavelet`]).
 
 mod accum;
+mod bands;
 pub mod cancel;
 pub mod contribution;
 pub mod converter;

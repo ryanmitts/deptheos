@@ -265,6 +265,9 @@ pub struct StackingSession {
     options: SessionOptions,
     /// Alignment to replay instead of running the aligner.
     recorded: Option<StackGeometry>,
+    /// Whether the run takes snapshots, each a full-size texture beside
+    /// the stack.
+    takes_snapshots: bool,
     /// The aligner's pool ([`SessionOptions::align_threads`]).
     align_pool: Arc<rayon::ThreadPool>,
     /// Where frames are read, when not from `paths` themselves.
@@ -302,6 +305,7 @@ impl StackingSession {
             config,
             options,
             recorded: None,
+            takes_snapshots: false,
             align_pool: Arc::new(align_pool),
             files: None,
             words,
@@ -378,8 +382,9 @@ impl StackingSession {
         cancel: &Cancel,
     ) -> Result<SnapshotRun> {
         let files = self.files.clone();
+        let session = Self { takes_snapshots: true, ..self };
         stop_conversions_on_cancel(files, cancel, move || {
-            self.snapshots(plan, on_snapshot, on_event, cancel)
+            session.snapshots(plan, on_snapshot, on_event, cancel)
         })
     }
 
@@ -441,10 +446,11 @@ impl StackingSession {
         // Packed to rgba16 on the GPU where possible: half the read-back.
         let pixels = match &self.common.packer {
             Some(packer) => {
-                let packed = packer.pack(&self.ctx, texture, rect);
+                let packed = packer.pack(&self.ctx, &texture, rect);
+                drop(texture);
                 download_rgb(&self.ctx, &packed, Rect { x: 0, y: 0, ..rect })?
             }
-            None => download_rgb(&self.ctx, texture, rect)?,
+            None => download_rgb(&self.ctx, &texture, rect)?,
         };
         self.gpu_check()?;
         Ok(Snapshot { frame, stacked, width: rect.width, height: rect.height, pixels })

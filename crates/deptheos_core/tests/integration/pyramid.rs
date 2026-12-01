@@ -492,7 +492,7 @@ fn a_collapse_after_k_frames_is_the_k_frame_stack() {
         for k in 1..=n as usize {
             let i = order[k - 1];
             running.accumulate(&frames[i], Some(&transforms[i])).unwrap();
-            let snapshot = read(running.collapse().unwrap());
+            let snapshot = read(&running.collapse().unwrap());
 
             let mut separate = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), srgb(n));
             for &j in &order[..k] {
@@ -572,7 +572,7 @@ fn the_small_collapse_is_the_stack_so_far_at_a_coarser_level() {
     for i in 0..2 {
         stacker.accumulate(&frames[i], Some(&transforms[i])).unwrap();
     }
-    let full = read(stacker.collapse().unwrap());
+    let full = read(&stacker.collapse().unwrap());
     let (width, height) = (frames[0].width() as usize, frames[0].height() as usize);
     let whole = stacker.collapse_small(u32::MAX).unwrap();
     assert_eq!((whole.width() as usize, whole.height() as usize), (width, height));

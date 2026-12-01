@@ -6,16 +6,16 @@
 pub(crate) mod pipeline;
 
 use deptheos_gpu::GpuContext;
-use deptheos_gpu::gpu_utils::{
-    create_bind_group, dispatch_compute, dispatch_compute_with, encode_clear, tex,
-};
+use deptheos_gpu::gpu_utils::{create_bind_group, dispatch_compute, encode_clear, tex};
 use pipeline::PyramidPipelines;
+use std::ops::Range;
 use std::sync::Arc;
 use tracing::{debug, info};
 use wgpu::Texture;
 
 use crate::StackInfo;
 use crate::accum::{FinishBuffers, check_accum_fits, create_accum, level_sizes};
+use crate::bands::{BandPass, RING_ROWS, Rows, reach, ring_bytes};
 use crate::error::{CoreError, Result};
 use crate::focus::{BlurParams, blur_half_width, iir_blur_sigma};
 use crate::plane::FramePlane;
@@ -120,6 +120,8 @@ pub(crate) const LEVEL_FLOOR_PX: f32 = 16.0;
 pub(crate) const MIN_LEVELS: usize = 2;
 /// The focus blur half-width the shader's tile holds (`FW_HALO`).
 const FOCUS_HALO: u32 = 3;
+/// The rows `focus_wta`'s tile reads either side of its outputs.
+const FW_HALO: u32 = FOCUS_HALO;
 /// The best-focus start value, below every key (masked keys are in [-1, 0)).
 const FOCUS_SENTINEL: f32 = -2.0;
 /// The finest level's WTA exponent is `EXPONENT_BASE - smoothness`.
@@ -165,15 +167,87 @@ pub(crate) fn exponent_schedule(smoothness: f32, num_levels: usize) -> Vec<f32> 
         .collect()
 }
 
+/// Rows warped a step: the focus passes' lag behind the warp and the rows
+/// they read above ([`schedule`]) fit the rest of the ring.
+const STEP_ROWS: u32 = RING_ROWS - 96;
+
+/// The rows of each pass in one step of a frame.
+#[derive(Debug, PartialEq)]
+struct Step {
+    /// Level 0, warped into the base.
+    warp: Range<u32>,
+    /// Levels 1 and 2, downsampled.
+    down: [Range<u32>; 2],
+    /// The recording level's focus, when that is level 1.
+    record: Range<u32>,
+    /// Level 0's focus.
+    finest: Range<u32>,
+}
+
+/// A frame's steps over levels of `heights`: level 0's focus reads the
+/// prior, which the recording level's focus makes from levels 1 and 2, so
+/// each pass runs as far as the one before it allows. Fewer than three
+/// levels take one step, with level 0 the recording level.
+fn schedule(base: Rows, heights: &[u32]) -> Vec<Step> {
+    let three = heights.len() > 2;
+    let height = |level: usize| if level == 0 || three { heights[level] } else { 0 };
+    let halo = FW_HALO;
+    let (mut warped, mut down1, mut down2, mut record, mut finest) = (0, 0, 0, 0, 0);
+    let advance = |from: &mut u32, to: u32| {
+        let start = std::mem::replace(from, to.max(*from));
+        start..*from
+    };
+    base.steps(STEP_ROWS)
+        .map(|end| {
+            let done = end == heights[0];
+            let warp = advance(&mut warped, end);
+            // Output row t reads rows to 2t + 2; whole 8-row workgroups.
+            let to = reach(done, heights[1], end.saturating_sub(1) / 2, 8);
+            let first = advance(&mut down1, to);
+            let to = reach(done, height(2), to.saturating_sub(1) / 2, 8);
+            let second = advance(&mut down2, to);
+            // Row y's tile reads rows to y + halo, upsampled from the next
+            // level's rows to (y + halo) / 2 + 1; whole 16-row workgroups.
+            let fine = down1.saturating_sub(halo);
+            let coarse = (2 * down2).saturating_sub(halo + 2);
+            let to = reach(done, if three { heights[1] } else { 0 }, fine.min(coarse), 16);
+            let recorded = advance(&mut record, to);
+            // Level 0 reads the prior's rows to y / 2 + 1 too.
+            let fine = end.saturating_sub(halo);
+            let coarse = (2 * down1).saturating_sub(halo + 2);
+            let prior = (2 * record).saturating_sub(2);
+            let to = reach(done, heights[0], fine.min(coarse).min(prior), 16);
+            let level0 = advance(&mut finest, to);
+            Step { warp, down: [first, second], record: recorded, finest: level0 }
+        })
+        .collect()
+}
+
+/// [`Step`]'s dispatches.
+struct StepPasses {
+    warp: Option<BandPass>,
+    down: [Option<BandPass>; 2],
+    record: Option<BandPass>,
+    finest: Option<BandPass>,
+}
+
 /// GPU resources for the accumulation phase. Buffers only a pass reads
 /// (the soft-WTA sums, focus bests, the prior pyramid) live only in the bind
 /// groups, which keep them alive.
 struct AccumResources {
     // Uploader target, warped into scratch_gaussian[0].
     source: Source,
-    /// The Gaussian pyramid, finest first; the collapse writes the result
-    /// to level 0.
+    /// Each level's size, finest first.
+    sizes: Vec<(u32, u32)>,
+    /// The Gaussian pyramid, finest first. Level 0, the warped base, is a
+    /// ring of rows (`crate::bands`).
     scratch_gaussian: Vec<Texture>,
+    /// The warp and the passes of levels 0 to 2 that follow it, in order.
+    steps: Vec<StepPasses>,
+    /// The downsamples from level 2 down, then the focus passes of levels
+    /// 2 and up, each over its whole level.
+    coarse_down: Vec<BandPass>,
+    coarse_focus: Vec<BandPass>,
     /// The winner record so far, as the winning frame's plane (r32float,
     /// at the recording level's size), decided at [`RECORD_LEVEL`].
     winners: Texture,
@@ -190,9 +264,10 @@ struct AccumResources {
     focus_wta_bgs: Vec<wgpu::BindGroup>,
     accumulate_sum_bg: wgpu::BindGroup,
     normalize_coarsest_bg: wgpu::BindGroup,
+    /// From level 1; [`PyramidStacker::encode_finishing`] makes the last.
     laplacian_add_bgs: Vec<wgpu::BindGroup>,
-    /// Each level's soft-WTA sums and the finish step, for a collapse into
-    /// a texture of its own ([`PyramidStacker::collapse_small`]).
+    /// Each level's soft-WTA sums and the finish step, for the collapse's
+    /// last level, which goes into a texture of its own.
     sums: Vec<wgpu::Buffer>,
     finish: FinishBuffers,
 }
@@ -200,21 +275,38 @@ struct AccumResources {
 impl AccumResources {
     /// The frame size, level 0's.
     fn size(&self) -> (u32, u32) {
-        let base = &self.scratch_gaussian[0];
-        (base.width(), base.height())
+        self.sizes[0]
     }
 
     /// The pyramid's levels, the coarsest last.
     fn levels(&self) -> usize {
-        self.scratch_gaussian.len()
+        self.sizes.len()
     }
 
-    /// Level 0, the result once collapsed, and the winner record; the rest
-    /// is dropped.
-    fn into_finished(self) -> (Texture, Texture) {
-        let result = self.scratch_gaussian.into_iter().next().expect("level 0");
-        (result, self.winners)
+    /// What the result and the frame map are made from once the collapse
+    /// is down to level 1; the rest is dropped.
+    fn into_collapsed(self) -> Collapsed {
+        Collapsed {
+            size: self.size(),
+            record_level: self.record_level,
+            winners: self.winners,
+            coarse: self.scratch_gaussian.into_iter().nth(1).expect("level 1"),
+            sums: self.sums.into_iter().next().expect("level 0"),
+            finish: self.finish,
+        }
     }
+}
+
+/// [`AccumResources::into_collapsed`].
+struct Collapsed {
+    size: (u32, u32),
+    record_level: usize,
+    winners: Texture,
+    /// Level 1 of the collapse.
+    coarse: Texture,
+    /// Level 0's sums.
+    sums: wgpu::Buffer,
+    finish: FinishBuffers,
 }
 
 /// Where a stack is.
@@ -312,18 +404,28 @@ impl PyramidStacker {
     }
 
     /// The peak GPU memory of a `width`×`height` stack of `depth` frames:
-    /// [`Self::BYTES_PER_PIXEL`] and the source texture, as
-    /// `stacker::gpu_bytes` counts.
+    /// [`Self::BYTES_PER_PIXEL`], the warped base and the source texture,
+    /// as `stacker::gpu_bytes` counts. A [`Self::collapse`] adds its
+    /// texture.
     pub fn gpu_bytes(ctx: &GpuContext, width: u32, height: u32, depth: FrameDepth) -> u64 {
-        let held = stacker::pixels(width, height) * Self::BYTES_PER_PIXEL;
+        let pixels = stacker::pixels(width, height);
+        let held = pixels * Self::BYTES_PER_PIXEL + ring_bytes(width, height);
         stacker::gpu_bytes(ctx, width, height, depth, held)
+            .max(pixels * Self::FINALIZE_BYTES_PER_PIXEL)
     }
 
-    /// What a stack holds a pixel besides its source, Metal's 1/16 texture
-    /// padding included: each level's Gaussian scratch and accumulator, the
-    /// focus bests and priors, and the winner record at the recording level.
-    /// `finalize` frees all but the result before making the full-size map.
-    pub const BYTES_PER_PIXEL: u64 = 53;
+    /// What a stack holds a pixel besides its source and the warped base,
+    /// Metal's 1/16 texture padding included: each level's accumulator,
+    /// the Gaussian scratch above level 0, the focus bests and priors, and
+    /// the winner record at the recording level.
+    pub const BYTES_PER_PIXEL: u64 = 36;
+
+    /// What a [`Self::collapse`] makes, per pixel, with Metal's padding.
+    pub const COLLAPSE_BYTES_PER_PIXEL: u64 = 17;
+
+    /// `finalize`'s peak: level 0's sums, level 1 of the collapse, the
+    /// result and the winner record (38.3).
+    const FINALIZE_BYTES_PER_PIXEL: u64 = 39;
 
     /// Accumulate one frame with an optional alignment. The first call sizes
     /// the pyramid (unless [`Self::allocate`] did); later frames must match.
@@ -349,71 +451,60 @@ impl PyramidStacker {
 
         // Unpack the upload into source, warp into the pyramid base.
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
-        let (width, height) = r.size();
-        dispatch_compute(
-            &mut encoder,
-            &self.pipelines.warp_rgba,
-            &r.warp_bg,
-            "warp_ingest",
-            width,
-            height,
-        );
+        let p = &self.pipelines;
+        let width = |level: usize| r.sizes[level].0;
+        let down = |encoder: &mut _, pass: &BandPass, level: usize| {
+            // 8×8 workgroups (`downsample` in the shader).
+            let bg = &r.downsample_bgs[level];
+            pass.encode(encoder, &p.downsample, bg, "downsample", width(level + 1), 8);
+        };
+        let focus = |encoder: &mut _, pass: &BandPass, level: usize| {
+            let bg = &r.focus_wta_bgs[level];
+            pass.encode(encoder, &p.focus_wta, bg, "focus_wta", width(level), 16);
+        };
+
+        // Level 1's focus writes the prior level 0's reads.
+        for step in &r.steps {
+            if let Some(pass) = &step.warp {
+                pass.encode(&mut encoder, &p.warp_rgba, &r.warp_bg, "warp_ingest", width(0), 16);
+            }
+            for (level, pass) in step.down.iter().enumerate() {
+                if let Some(pass) = pass {
+                    down(&mut encoder, pass, level);
+                }
+            }
+            if let Some(pass) = &step.record {
+                focus(&mut encoder, pass, 1);
+            }
+            if let Some(pass) = &step.finest {
+                focus(&mut encoder, pass, 0);
+            }
+        }
+
+        for (level, pass) in (2..).zip(&r.coarse_down) {
+            down(&mut encoder, pass, level);
+        }
+        // The prior is pyramided down before the coarser levels read it.
+        // Prior level `l` is the size of the pyramid's level `l`.
+        let prior_levels = &r.sizes[r.record_level + 1..];
+        for (&(width, height), bg) in prior_levels.iter().zip(&r.prior_downsample_bgs) {
+            let label = "prior_downsample";
+            dispatch_compute(&mut encoder, &p.prior_downsample, bg, label, width, height);
+        }
+        for (level, pass) in (2..).zip(&r.coarse_focus) {
+            focus(&mut encoder, pass, level);
+        }
 
         let last = r.levels() - 1;
-        for level in 0..last {
-            let dst_size = r.scratch_gaussian[level + 1].size();
-            // 8×8 workgroups (`downsample` in the shader).
-            dispatch_compute_with(
-                &mut encoder,
-                &self.pipelines.downsample,
-                &[&r.downsample_bgs[level]],
-                "downsample",
-                dst_size.width,
-                dst_size.height,
-                8,
-            );
-        }
-
-        // The recording level runs first: it writes the focus prior, which
-        // is pyramided down before the other levels read it.
-        let focus_wta = |encoder: &mut wgpu::CommandEncoder, level: usize| {
-            let size = r.scratch_gaussian[level].size();
-            dispatch_compute(
-                encoder,
-                &self.pipelines.focus_wta,
-                &r.focus_wta_bgs[level],
-                "focus_wta",
-                size.width,
-                size.height,
-            );
-        };
-        focus_wta(&mut encoder, r.record_level);
-        // Prior level `l` is the size of the pyramid's level `l`.
-        let prior_levels = &r.scratch_gaussian[r.record_level + 1..];
-        for (dst, bg) in prior_levels.iter().zip(&r.prior_downsample_bgs) {
-            let size = dst.size();
-            dispatch_compute(
-                &mut encoder,
-                &self.pipelines.prior_downsample,
-                bg,
-                "prior_downsample",
-                size.width,
-                size.height,
-            );
-        }
-        for level in (0..last).filter(|&l| l != r.record_level) {
-            focus_wta(&mut encoder, level);
-        }
-
         // Coarsest level: mask-weighted running sum, averaged at finalize.
-        let coarse_size = r.scratch_gaussian[last].size();
+        let (width, height) = r.sizes[last];
         dispatch_compute(
             &mut encoder,
-            &self.pipelines.accumulate_sum,
+            &p.accumulate_sum,
             &r.accumulate_sum_bg,
             "accumulate_sum",
-            coarse_size.width,
-            coarse_size.height,
+            width,
+            height,
         );
 
         self.ctx.submit(encoder);
@@ -421,55 +512,23 @@ impl PyramidStacker {
         Ok(())
     }
 
-    /// The stack so far, collapsed into the per-frame scratch, leaving the
-    /// stacker accumulating. The texture (rgba32float, full size) is
-    /// overwritten by the next [`Self::accumulate`], so read it back first.
-    /// A collapse after `k` frames equals a `k`-frame stack of them, up to
-    /// float rounding. [`CoreError::NoFrames`] before any frame was stacked.
-    pub fn collapse(&self) -> Result<&Texture> {
-        self.submit_collapse()?;
-        let State::Accumulating(accum) = &self.state else { unreachable!("collapse checked it") };
-        Ok(&accum.scratch_gaussian[0])
+    /// The stack so far, in a texture of its own (rgba32float, full size),
+    /// leaving the stacker accumulating. A collapse after `k` frames
+    /// equals a `k`-frame stack of them, up to float rounding.
+    /// [`CoreError::NoFrames`] before any frame was stacked.
+    pub fn collapse(&self) -> Result<Texture> {
+        Ok(self.collapse_at(self.collapsible()?, 0))
     }
 
-    /// [`Self::collapse`]'s work, and its submission.
-    fn submit_collapse(&self) -> Result<wgpu::SubmissionIndex> {
+    /// The accumulators, once a frame was stacked.
+    fn collapsible(&self) -> Result<&AccumResources> {
         if self.intake.frames.stacked_count() == 0 {
             return Err(CoreError::NoFrames);
         }
-        let State::Accumulating(accum) = &self.state else {
-            return Err(CoreError::InvalidState("collapse() requires Accumulating state".into()));
-        };
-
-        let last = accum.levels() - 1;
-        let mut encoder = self.ctx.encoder("pyramid_collapse");
-
-        // Coarsest level: mask-weighted average into scratch_gaussian[last].
-        let coarse_size = accum.scratch_gaussian[last].size();
-        dispatch_compute(
-            &mut encoder,
-            &self.pipelines.normalize,
-            &accum.normalize_coarsest_bg,
-            "normalize_coarsest",
-            coarse_size.width,
-            coarse_size.height,
-        );
-
-        // G[i] = normalize(L[i]) + Upsample(G[i+1]); the level-0 pass also
-        // finishes, so `scratch_gaussian[0]` is the result.
-        for level in (0..last).rev() {
-            let fine_size = accum.scratch_gaussian[level].size();
-            dispatch_compute(
-                &mut encoder,
-                &self.pipelines.laplacian_add,
-                &accum.laplacian_add_bgs[level],
-                "laplacian_add",
-                fine_size.width,
-                fine_size.height,
-            );
+        match &self.state {
+            State::Accumulating(accum) => Ok(accum),
+            _ => Err(CoreError::InvalidState("a collapse requires Accumulating state".into())),
         }
-
-        Ok(self.ctx.submit(encoder))
     }
 
     /// The stack so far, small: the pyramid collapsed only down to its
@@ -478,81 +537,87 @@ impl PyramidStacker {
     /// (rgba32float). It costs what that level's pixels do, so it can
     /// follow every frame; the stacker stays accumulating.
     pub fn collapse_small(&self, max_side: u32) -> Result<Texture> {
-        if self.intake.frames.stacked_count() == 0 {
-            return Err(CoreError::NoFrames);
-        }
-        let State::Accumulating(accum) = &self.state else {
-            return Err(CoreError::InvalidState(
-                "collapse_small() requires Accumulating state".into(),
-            ));
-        };
+        let accum = self.collapsible()?;
         let last = accum.levels() - 1;
         let fits = |level: &usize| {
-            let size = accum.scratch_gaussian[*level].size();
-            size.width.max(size.height) <= max_side
+            let (width, height) = accum.sizes[*level];
+            width.max(height) <= max_side
         };
         let level = (0..last).find(fits).unwrap_or(last - 1);
-        let size = accum.scratch_gaussian[level].size();
-        let small = self.ctx.create_texture(
-            size.width,
-            size.height,
+        Ok(self.collapse_at(accum, level))
+    }
+
+    /// The stack so far at `level`, finished, in a texture of its own.
+    fn collapse_at(&self, accum: &AccumResources, level: usize) -> Texture {
+        let mut encoder = self.ctx.encoder("pyramid_collapse");
+        self.encode_collapse(&mut encoder, accum, level + 1);
+        let coarse = &accum.scratch_gaussian[level + 1];
+        let (sums, finish) = (&accum.sums[level], &accum.finish);
+        let out = self.encode_finishing(&mut encoder, sums, coarse, finish, accum.sizes[level]);
+        self.ctx.submit(encoder);
+        out
+    }
+
+    /// Collapse down to `to`, 1 or coarser, in the Gaussian scratch:
+    /// G[i] = normalize(L[i]) + Upsample(G[i+1]).
+    fn encode_collapse(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        accum: &AccumResources,
+        to: usize,
+    ) {
+        let last = accum.levels() - 1;
+        let p = &self.pipelines;
+        // Coarsest level: mask-weighted average.
+        let (width, height) = accum.sizes[last];
+        let bg = &accum.normalize_coarsest_bg;
+        dispatch_compute(encoder, &p.normalize, bg, "normalize_coarsest", width, height);
+        for level in (to..last).rev() {
+            let (width, height) = accum.sizes[level];
+            let bg = &accum.laplacian_add_bgs[level - 1];
+            dispatch_compute(encoder, &p.laplacian_add, bg, "laplacian_add", width, height);
+        }
+    }
+
+    /// The collapse's last level, finished, in a new texture of its `size`:
+    /// its `sums` and the level above, `coarse`.
+    fn encode_finishing(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        sums: &wgpu::Buffer,
+        coarse: &Texture,
+        finish: &FinishBuffers,
+        (width, height): (u32, u32),
+    ) -> Texture {
+        let out = self.ctx.create_texture(
+            width,
+            height,
             wgpu::TextureFormat::Rgba32Float,
             wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            "pyramid_small",
+            "pyramid_collapsed",
         );
-        let coarse = accum.scratch_gaussian[level + 1].create_view(&Default::default());
-        let out = small.create_view(&Default::default());
-        let finishing = create_bind_group(
+        let coarse = coarse.create_view(&Default::default());
+        let view = out.create_view(&Default::default());
+        let pipeline = &self.pipelines.laplacian_add;
+        let bg = create_bind_group(
             &self.ctx.device,
-            &self.pipelines.laplacian_add,
+            pipeline,
             0,
-            "laplacian_add_small",
+            "laplacian_add_finishing",
             &[
-                accum.sums[level].as_entire_binding(),
+                sums.as_entire_binding(),
                 tex(&coarse),
-                tex(&out),
-                accum.finish.for_level(0).as_entire_binding(),
+                tex(&view),
+                finish.for_level(0).as_entire_binding(),
             ],
         );
-
-        let mut encoder = self.ctx.encoder("pyramid_collapse_small");
-        let coarse_size = accum.scratch_gaussian[last].size();
-        dispatch_compute(
-            &mut encoder,
-            &self.pipelines.normalize,
-            &accum.normalize_coarsest_bg,
-            "normalize_coarsest",
-            coarse_size.width,
-            coarse_size.height,
-        );
-        // The levels between pass through, as in `collapse`.
-        for between in (level + 1..last).rev() {
-            let fine_size = accum.scratch_gaussian[between].size();
-            dispatch_compute(
-                &mut encoder,
-                &self.pipelines.laplacian_add,
-                &accum.laplacian_add_bgs[between],
-                "laplacian_add",
-                fine_size.width,
-                fine_size.height,
-            );
-        }
-        dispatch_compute(
-            &mut encoder,
-            &self.pipelines.laplacian_add,
-            &finishing,
-            "laplacian_add_small",
-            size.width,
-            size.height,
-        );
-        self.ctx.submit(encoder);
-        Ok(small)
+        dispatch_compute(encoder, pipeline, &bg, "laplacian_add", width, height);
+        out
     }
 
-    /// [`Self::collapse`], then Finalized, keeping only the result and the
-    /// winner record.
+    /// Collapse, then Finalized, keeping only the result and the frame map.
     pub fn finalize(&mut self) -> Result<()> {
         self.finish(None)
     }
@@ -567,26 +632,20 @@ impl PyramidStacker {
 
     /// [`Self::finalize`], as a stack of `taken` frames if given.
     fn finish(&mut self, taken: Option<u32>) -> Result<()> {
-        let collapsed = self.submit_collapse()?;
+        let accum = self.collapsible()?;
+        let mut encoder = self.ctx.encoder("pyramid_collapse");
+        self.encode_collapse(&mut encoder, accum, 1);
+        let submitted = self.ctx.submit(encoder);
         // A failure is reported before the state moves on, leaving the
         // accumulators in place.
         self.ctx.check()?;
         let State::Accumulating(accum) = std::mem::replace(&mut self.state, State::Failed) else {
-            unreachable!("collapse checked the state");
+            unreachable!("collapsible checked the state");
         };
-        let (width, height) = accum.size();
-        let shift = accum.record_level as u32;
-        let (result, record) = accum.into_finished();
-        // wgpu frees the dropped accumulators once the collapse is done with
-        // them, so the full-size frame map is made after that.
-        let made = self.ctx.wait_for(collapsed).map_err(CoreError::from).and_then(|()| {
-            let planes = taken.unwrap_or(self.info.total_frames);
-            let winners = self.frame_map_from(&record, shift, width, height, planes);
-            self.ctx.check()?;
-            Ok(winners)
-        });
-        let winners = match made {
-            Ok(winners) => winners,
+        let planes = taken.unwrap_or(self.info.total_frames);
+        let made = self.finish_collapsed(accum.into_collapsed(), submitted, planes);
+        let (result, winners) = match made {
+            Ok(made) => made,
             Err(e) => {
                 debug!("pyramid stacker: failed");
                 return Err(e);
@@ -601,6 +660,30 @@ impl PyramidStacker {
         self.state = State::Finalized { result, winners };
         debug!("pyramid stacker: finalized");
         Ok(())
+    }
+
+    /// The result, and the frame map for a stack of `planes`. wgpu frees
+    /// what was dropped once the GPU is done with it, so each is made after
+    /// a wait: the result once only `from` is left of the stack, the frame
+    /// map once only the result and the winner record are.
+    fn finish_collapsed(
+        &self,
+        from: Collapsed,
+        submitted: wgpu::SubmissionIndex,
+        planes: u32,
+    ) -> Result<(Texture, Texture)> {
+        let Collapsed { size, record_level, winners, coarse, sums, finish } = from;
+        self.ctx.wait_for(submitted)?;
+        let mut encoder = self.ctx.encoder("pyramid_result");
+        let result = self.encode_finishing(&mut encoder, &sums, &coarse, &finish, size);
+        let submitted = self.ctx.submit(encoder);
+        self.ctx.check()?;
+        drop((coarse, sums));
+        self.ctx.wait_for(submitted)?;
+        let (width, height) = size;
+        let map = self.frame_map_from(&winners, record_level as u32, width, height, planes);
+        self.ctx.check()?;
+        Ok((result, map))
     }
 
     /// The frame map: the winner `record`, at recording level `shift` of a
@@ -696,15 +779,19 @@ impl PyramidStacker {
         let clear_usage = rgba_usage | wgpu::TextureUsages::RENDER_ATTACHMENT;
 
         let source = Source::new(&self.ctx, width, height, depth, "pyramid_source");
+        let sizes: Vec<_> = level_sizes(width, height, num_levels).collect();
+        // With two levels the recording level is level 0, too narrow a
+        // frame to need a ring.
+        let base = Rows::base(height, num_levels < 3);
 
         let mut scratch_gaussian = Vec::with_capacity(num_levels);
         let mut best_rgb_pyramid = Vec::with_capacity(num_levels);
         let mut best_focus_pyramid = Vec::with_capacity(num_levels);
 
-        for (level, (w, h)) in level_sizes(width, height, num_levels).enumerate() {
+        for (level, &(w, h)) in sizes.iter().enumerate() {
             scratch_gaussian.push(self.ctx.create_texture(
                 w,
-                h,
+                if level == 0 { base.held() } else { h },
                 wgpu::TextureFormat::Rgba32Float,
                 rgba_usage,
                 &format!("scratch_gaussian_{level}"),
@@ -721,22 +808,18 @@ impl PyramidStacker {
             }
         }
         let last = num_levels - 1;
-        let record_size = scratch_gaussian[record_level].size();
+        let (record_width, record_height) = sizes[record_level];
         let winners = self.ctx.create_texture(
-            record_size.width,
-            record_size.height,
+            record_width,
+            record_height,
             wgpu::TextureFormat::R32Float,
             clear_usage,
             "pyramid_winners",
         );
-        let winners_best = ScalarMap::new(
-            &self.ctx,
-            record_size.width,
-            record_size.height,
-            "pyramid_winners_best",
-        );
+        let winners_best =
+            ScalarMap::new(&self.ctx, record_width, record_height, "pyramid_winners_best");
 
-        let prior = self.prior_chain(&scratch_gaussian, record_level, last);
+        let prior = self.prior_chain(&sizes, record_level, last);
 
         let blur = focus_blur(self.config.smoothness);
         assert!(
@@ -834,7 +917,7 @@ impl PyramidStacker {
             ],
         );
         let mut laplacian_add_bgs = Vec::with_capacity(last);
-        for level in 0..last {
+        for level in 1..last {
             let coarse = scratch_gaussian[level + 1].create_view(&Default::default());
             let fine = scratch_gaussian[level].create_view(&Default::default());
             laplacian_add_bgs.push(create_bind_group(
@@ -853,9 +936,22 @@ impl PyramidStacker {
 
         self.clear_accumulators(&best_rgb_pyramid, &best_focus_pyramid, &winners, &winners_best);
 
+        let steps = self.step_passes(base, &sizes);
+        let whole = |pipeline, image: (u32, u32), out: (u32, u32)| {
+            BandPass::new(&self.ctx, pipeline, Rows::whole(image.1), 0..out.1)
+                .expect("a level has rows")
+        };
+        let p = &self.pipelines;
+        let coarse_down = (2..last).map(|l| whole(&p.downsample, sizes[l], sizes[l + 1])).collect();
+        let coarse_focus = (2..last).map(|l| whole(&p.focus_wta, sizes[l], sizes[l])).collect();
+
         AccumResources {
             source,
+            sizes,
             scratch_gaussian,
+            steps,
+            coarse_down,
+            coarse_focus,
             winners,
             record_level,
             prior_downsample_bgs: prior.downsample_bgs,
@@ -872,23 +968,35 @@ impl PyramidStacker {
         }
     }
 
+    /// [`schedule`]'s dispatches for levels of `sizes`.
+    fn step_passes(&self, base: Rows, sizes: &[(u32, u32)]) -> Vec<StepPasses> {
+        let heights: Vec<u32> = sizes.iter().map(|size| size.1).collect();
+        let level1 = Rows::whole(heights[1]);
+        let p = &self.pipelines;
+        let pass = |pipeline, image, rows| BandPass::new(&self.ctx, pipeline, image, rows);
+        schedule(base, &heights)
+            .into_iter()
+            .map(|Step { warp, down: [first, second], record, finest }| StepPasses {
+                warp: pass(&p.warp_rgba, base, warp),
+                down: [pass(&p.downsample, base, first), pass(&p.downsample, level1, second)],
+                record: pass(&p.focus_wta, level1, record),
+                finest: pass(&p.focus_wta, base, finest),
+            })
+            .collect()
+    }
+
     /// The focus prior per level from the recording level to the one above
     /// the coarsest, its downsample chain, and a 1×1 placeholder for the
     /// binding a level does not use.
-    fn prior_chain(
-        &self,
-        scratch_gaussian: &[Texture],
-        record_level: usize,
-        last: usize,
-    ) -> PriorChain {
+    fn prior_chain(&self, sizes: &[(u32, u32)], record_level: usize, last: usize) -> PriorChain {
         let prior_usage =
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
         let prior_pyramid: Vec<Texture> = (record_level..last)
             .map(|level| {
-                let s = scratch_gaussian[level].size();
+                let (width, height) = sizes[level];
                 self.ctx.create_texture(
-                    s.width,
-                    s.height,
+                    width,
+                    height,
                     wgpu::TextureFormat::R32Float,
                     prior_usage,
                     &format!("prior_{level}"),
@@ -1002,6 +1110,66 @@ mod tests {
         stacker.accumulate(&frame, None).unwrap();
         assert!(stacker.finalize().is_err());
         assert!(matches!(stacker.state, State::Accumulating(_)));
+    }
+
+    /// Each pass covers every row once, in order and from a workgroup's
+    /// start, and reads only rows already made and, of the base, held.
+    #[test]
+    fn the_schedule_reads_only_rows_the_ring_holds() {
+        use crate::bands::tests::{Ring, heights};
+        for height in heights() {
+            for levels in [2usize, 3, 8] {
+                let heights: Vec<u32> = level_sizes(height, height, levels).map(|s| s.1).collect();
+                let three = levels > 2;
+                let base = Rows::base(height, !three);
+                let mut ring = Ring::new(base);
+                // Rows done: warp, levels 1 and 2, record, level 0's focus.
+                let mut done = [0u32; 5];
+                let mut next = |pass: usize, rows: &Range<u32>, group: u32| {
+                    assert_eq!(rows.start, done[pass], "{height}: pass {pass} skips or repeats");
+                    assert!(rows.is_empty() || rows.start.is_multiple_of(group));
+                    done[pass] = rows.end;
+                    done
+                };
+                // Rows up to `last` of a level `height` tall are made.
+                let made = |last: u32, height: u32, done: u32| {
+                    assert!(last.min(height - 1) < done, "row {last} of {done} made");
+                };
+                for step in schedule(base, &heights) {
+                    next(0, &step.warp, 16);
+                    ring.warp_to(step.warp.end);
+                    let [first, second] = &step.down;
+                    next(1, first, 8);
+                    if !first.is_empty() {
+                        let (a, b) = (i64::from(first.start), i64::from(first.end - 1));
+                        ring.read(2 * a - 2, 2 * b + 2);
+                    }
+                    let now = next(2, second, 8);
+                    if !second.is_empty() {
+                        made(2 * (second.end - 1) + 2, heights[1], now[1]);
+                    }
+                    let now = next(3, &step.record, 16);
+                    if !step.record.is_empty() {
+                        let last = (step.record.end - 1 + FW_HALO).min(heights[1] - 1);
+                        made(last, heights[1], now[1]);
+                        made(last / 2 + 1, heights[2], now[2]);
+                    }
+                    let now = next(4, &step.finest, 16);
+                    if !step.finest.is_empty() {
+                        let (a, b) = (step.finest.start, step.finest.end - 1);
+                        let halo = i64::from(FW_HALO);
+                        ring.read(i64::from(a) - halo, i64::from(b) + halo);
+                        made((b + FW_HALO).min(height - 1) / 2 + 1, heights[1], now[1]);
+                        if three {
+                            made(b / 2 + 1, heights[1], now[3]);
+                        }
+                    }
+                }
+                let two = if three { heights[2] } else { 0 };
+                let record = if three { heights[1] } else { 0 };
+                assert_eq!(done, [height, heights[1], two, record, height], "{height}, {levels}");
+            }
+        }
     }
 
     #[test]

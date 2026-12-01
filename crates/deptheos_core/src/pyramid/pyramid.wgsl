@@ -10,6 +10,11 @@
 #import deptheos::metric::{BlurParams, gaussian_weight}
 #import deptheos::laplacian::{GAUSSIAN, gaussian_upsample, focus_metric}
 #import deptheos::accum::{FinishParams, finish_rgb}
+#import deptheos::bands::{Band, band_texel}
+
+// The rows a warp, downsample or focus pass covers. Its banded image is the
+// one it warps into, or reads as the finer level.
+@group(1) @binding(0) var<uniform> band: Band;
 
 // =============================================================================
 // WARP INGEST — Lanczos affine warp of the source into the pyramid base.
@@ -21,19 +26,19 @@
 
 @compute @workgroup_size(16, 16)
 fn warp_rgba(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(warp_dst);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
+    let p = vec2u(gid.x, gid.y + band.first_row);
+    if (p.x >= textureDimensions(warp_dst).x || p.y >= band.height) {
         return;
     }
     // Lanczos a=3, not bilinear: bilinear's blur varies with subpixel phase,
     // softening aligned frames and biasing the WTA toward integer shifts.
     // An identity transform reproduces the source exactly.
-    var color = warp_lanczos(warp_src, warp_params, gid.xy);
+    var color = warp_lanczos(warp_src, warp_params, p);
     // A linear-space Laplacian over-weights highlights, so encode to sRGB.
     if (warp_params.apply_srgb != 0u) {
         color = vec4f(linear_to_srgb3(color.rgb), color.a);
     }
-    textureStore(warp_dst, gid.xy, color);
+    textureStore(warp_dst, band_texel(p, band), color);
 }
 
 // =============================================================================
@@ -58,22 +63,23 @@ fn downsample(
     @builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_index) li: u32,
 ) {
-    let src_max = vec2i(textureDimensions(downsample_src)) - 1;
+    let src_max = vec2i(i32(textureDimensions(downsample_src).x), i32(band.height)) - 1;
+    let pixel = vec2u(gid.x, gid.y + band.first_row);
     // Source coordinate of tile[0]: the first tap of the group's first output.
-    let origin = 2 * vec2i(wg.xy * DS_GROUP) - 2;
+    let origin = 2 * vec2i(wg.xy * DS_GROUP + vec2u(0u, band.first_row)) - 2;
     for (var k = li; k < DS_TILE * DS_TILE; k += DS_GROUP * DS_GROUP) {
         let p = clamp(origin + vec2i(i32(k % DS_TILE), i32(k / DS_TILE)), vec2i(0), src_max);
-        ds_tile[k] = textureLoad(downsample_src, vec2u(p), 0);
+        ds_tile[k] = textureLoad(downsample_src, band_texel(vec2u(p), band), 0);
     }
     // Every thread, in range or not, must reach the barrier.
     workgroupBarrier();
 
     let dst_dims = textureDimensions(downsample_dst);
-    if (gid.x >= dst_dims.x || gid.y >= dst_dims.y) {
+    if (pixel.x >= dst_dims.x || pixel.y >= dst_dims.y) {
         return;
     }
     // Tile index of this output's center tap (source 2·gid).
-    let c = 2 * vec2i(gid.xy) - origin;
+    let c = 2 * vec2i(pixel) - origin;
 
     var sum = vec4f(0.0);
     for (var j: i32 = -2; j <= 2; j++) {
@@ -84,7 +90,7 @@ fn downsample(
         }
     }
 
-    textureStore(downsample_dst, gid.xy, sum);
+    textureStore(downsample_dst, pixel, sum);
 }
 
 // =============================================================================
@@ -252,7 +258,7 @@ fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
         }
         let p = vec2u(clamp(origin + tile, vec2i(0), level_max));
         let upsampled = gaussian_upsample(p, fw_gauss_coarse);
-        let lap_pixel = textureLoad(fw_gauss_fine, p, 0) - upsampled;
+        let lap_pixel = textureLoad(fw_gauss_fine, band_texel(p, band), 0) - upsampled;
         fw_focus[k] = focus_metric(lap_pixel, upsampled);
         if (inner) {
             fw_lap[u32(t.y) * FW_GROUP + u32(t.x)] = lap_pixel;
@@ -355,12 +361,13 @@ fn focus_wta(
     @builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_index) li: u32,
 ) {
-    let dims = textureDimensions(fw_gauss_fine);
+    let dims = vec2u(textureDimensions(fw_gauss_fine).x, band.height);
+    let pixel = vec2u(gid.x, gid.y + band.first_row);
     let r = i32(fw_blur.half_width);
     let pool_r = i32(FW_HALO);
     let record = level_records(fw_level);
 
-    load_tile(li, vec2i(wg.xy * FW_GROUP) - i32(FW_HALO), vec2i(dims) - 1, r, record);
+    load_tile(li, vec2i(wg.xy * FW_GROUP + vec2u(0u, band.first_row)) - i32(FW_HALO), vec2i(dims) - 1, r, record);
     workgroupBarrier();
 
     // Blur every tile row along x, for the focus blur and the record's pooling.
@@ -377,7 +384,7 @@ fn focus_wta(
         workgroupBarrier();
     }
 
-    if (gid.x >= dims.x || gid.y >= dims.y) {
+    if (pixel.x >= dims.x || pixel.y >= dims.y) {
         return;
     }
 
@@ -389,27 +396,27 @@ fn focus_wta(
         raw_focus = fw_focus[(lid.y + FW_HALO) * FW_TILE + lid.x + FW_HALO];
     }
 
-    let m = level_mask(gid.xy, fw_warp, fw_level);
+    let m = level_mask(pixel, fw_warp, fw_level);
 
     // The pooled metric: the winner record's score and the frame's prior.
     var pooled = 0.0;
     if (record) {
         pooled = column_blur_pool(lid.xy, pool_r, FW_POOL_SIGMA);
-        textureStore(fw_prior_out, gid.xy, vec4f(max(pooled, 0.0), 0.0, 0.0, 0.0));
+        textureStore(fw_prior_out, pixel, vec4f(max(pooled, 0.0), 0.0, 0.0, 0.0));
     }
 
     var prior: f32;
     switch fw_level.prior_source {
-        case PRIOR_FROM_LEVEL: { prior = textureLoad(fw_prior_in, gid.xy, 0).r; }
-        case PRIOR_FROM_UPSAMPLE: { prior = gaussian_upsample(gid.xy, fw_prior_in).r; }
+        case PRIOR_FROM_LEVEL: { prior = textureLoad(fw_prior_in, pixel, 0).r; }
+        case PRIOR_FROM_UPSAMPLE: { prior = gaussian_upsample(pixel, fw_prior_in).r; }
         default: { prior = pooled; }
     }
     let focus = max(raw_focus, 0.0) * pow(max(prior, 0.0) + PRIOR_EPSILON, PRIOR_EXPONENT);
 
     if (record) {
-        record_winner(gid.xy, dims.x, pooled, m);
+        record_winner(pixel, dims.x, pooled, m);
     }
-    accumulate_soft_wta(gid.xy, dims.x, encode_key(focus, m), fw_lap[li]);
+    accumulate_soft_wta(pixel, dims.x, encode_key(focus, m), fw_lap[li]);
 }
 
 // =============================================================================

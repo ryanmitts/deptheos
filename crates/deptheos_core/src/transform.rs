@@ -164,6 +164,7 @@ mod tests {
     fn shader_uniforms_match_their_rust_structs() {
         let pairs: &[(&str, &str, &[&str])] = &[
             (include_str!("accum.rs"), include_str!("shaders/accum.wgsl"), &["FinishParams"]),
+            (include_str!("bands.rs"), include_str!("shaders/bands.wgsl"), &["Band"]),
             (include_str!("upload.rs"), include_str!("upload.wgsl"), &["UploadParams"]),
             (
                 include_str!("contribution.rs"),

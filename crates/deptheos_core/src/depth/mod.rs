@@ -32,6 +32,7 @@ use wgpu::Texture;
 
 use crate::StackInfo;
 use crate::accum::check_accum_fits;
+use crate::bands::ring_bytes;
 use crate::error::{CoreError, Result, Setting};
 use crate::focus::{FocusBindings, FocusUniforms, iir_sigma};
 use crate::ledger::FrameLedger;
@@ -285,20 +286,26 @@ impl DepthStacker {
         Ok(())
     }
 
-    /// Peak GPU memory, in the blend pass: [`Self::BYTES_PER_PIXEL`] and
-    /// the source (pass 1 is freed before the blend allocates). The upload
-    /// buffer is the caller's (`stacker::gpu_bytes`).
+    /// Peak GPU memory: the blend pass's [`Self::BYTES_PER_PIXEL`], warped
+    /// base and source, or `finalize`'s (pass 1 is freed before the blend
+    /// allocates). The upload buffer is the caller's
+    /// (`stacker::gpu_bytes`).
     pub fn gpu_bytes(ctx: &GpuContext, width: u32, height: u32, depth: FrameDepth) -> u64 {
-        let held = stacker::pixels(width, height) * Self::BYTES_PER_PIXEL;
+        let pixels = stacker::pixels(width, height);
+        let held = pixels * Self::BYTES_PER_PIXEL + ring_bytes(width, height);
         stacker::gpu_bytes(ctx, width, height, depth, held)
+            .max(pixels * Self::FINALIZE_BYTES_PER_PIXEL)
     }
 
-    /// Blend bytes per pixel besides the source, with Metal's 1/16 texture
-    /// padding: the map-grid depth map (1.06 at half scale), and per level
-    /// the frame Gaussian, the accumulator and the depth level above level
-    /// 0 (a third more): 46.5. `finalize` frees the pyramids before it
-    /// allocates the full-size frame map (4.25).
-    pub const BYTES_PER_PIXEL: u64 = 47;
+    /// Blend bytes per pixel besides the source and the warped base, with
+    /// Metal's 1/16 texture padding: the map-grid depth map (1.06 at half
+    /// scale), every level's accumulator, and the frame Gaussian and the
+    /// depth level above level 0: 29.5.
+    pub const BYTES_PER_PIXEL: u64 = 30;
+
+    /// `finalize`'s peak: level 0's accumulator, the result and the
+    /// map-grid depth map (34.1).
+    const FINALIZE_BYTES_PER_PIXEL: u64 = 35;
 
     /// Accumulate one frame: grayscale → bandpass focus metric → WTA.
     pub fn accumulate<'a>(

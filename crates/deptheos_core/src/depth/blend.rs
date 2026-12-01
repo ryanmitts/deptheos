@@ -2,8 +2,9 @@
 //! proximity, then collapsed into the result.
 
 use deptheos_gpu::gpu_utils::{
-    create_bind_group, dispatch_compute, dispatch_compute_textures, dispatch_compute_with, tex,
+    create_bind_group, dispatch_compute, dispatch_compute_textures, tex,
 };
+use std::ops::Range;
 use tracing::{debug, info};
 use wgpu::Texture;
 
@@ -11,10 +12,54 @@ use super::curves::blend_pyramid_levels;
 use super::params::{BlendParams, BoxDownSize};
 use super::{AccumResources, DepthStacker, State};
 use crate::accum::{FinishBuffers, create_accum, level_sizes};
+use crate::bands::{BandPass, RING_ROWS, Rows, reach};
 use crate::error::{CoreError, Result};
 use crate::ledger::SecondPass;
 use crate::transform::{FrameAlignment, WarpParams};
 use crate::upload::{FrameInput, Source};
+
+/// Rows warped a step: the blend's lag behind the warp, and the rows the
+/// downsample reads above, fit the rest of the ring ([`schedule`]).
+const STEP_ROWS: u32 = RING_ROWS - 32;
+
+/// The rows of each pass in one step of a frame.
+struct Step {
+    /// Level 0, warped into the base.
+    warp: Range<u32>,
+    /// Level 1, downsampled.
+    down: Range<u32>,
+    /// Level 0, blended.
+    blend: Range<u32>,
+}
+
+/// A frame's steps, level 1 being `half` rows tall.
+fn schedule(base: Rows, half: u32) -> Vec<Step> {
+    let (mut warped, mut halved, mut blended) = (0, 0, 0);
+    let advance = |from: &mut u32, to: u32| {
+        let start = std::mem::replace(from, to.max(*from));
+        start..*from
+    };
+    base.steps(STEP_ROWS)
+        .map(|end| {
+            let done = end == base.height;
+            let warp = advance(&mut warped, end);
+            // Output row t reads rows 2t − 3 to 2t + 4; 8-row workgroups.
+            let down = advance(&mut halved, reach(done, half, end.saturating_sub(3) / 2, 8));
+            // Row y reads level 1 to y / 2 + 2; 16-row workgroups.
+            let limit = end.min((2 * halved).saturating_sub(4));
+            let blend = advance(&mut blended, reach(done, base.height, limit, 16));
+            Step { warp, down, blend }
+        })
+        .collect()
+}
+
+/// [`Step`]'s dispatches.
+struct StepPasses {
+    warp: Option<BandPass>,
+    /// Both `None` for a pyramid of one level.
+    down: Option<BandPass>,
+    blend: Option<BandPass>,
+}
 
 pub(super) struct BlendResources {
     /// Which frames have been blended.
@@ -25,8 +70,15 @@ pub(super) struct BlendResources {
     /// is it upsampled to full size, made as the blend reads it.
     pub(super) depth_map: Texture,
     source: Source, // reused uploader target from accumulation
-    /// Frame Gaussian pyramid; the collapse reuses it, level 0 the result.
+    /// Each level's size, finest first.
+    sizes: Vec<(u32, u32)>,
+    /// Frame Gaussian pyramid, which the collapse reuses above level 0.
+    /// Level 0, the warped base, is a ring of rows (`crate::bands`).
     gauss: Vec<Texture>,
+    /// The warp and the passes that read it, in order.
+    steps: Vec<StepPasses>,
+    /// The downsamples from level 1 down, each over its whole level.
+    coarse_down: Vec<BandPass>,
     /// Accumulator pyramid: weighted Laplacian sums (Gaussian residual on
     /// top), weight in alpha, row-major (`deptheos::accum`).
     acc: Vec<wgpu::Buffer>,
@@ -38,12 +90,26 @@ pub(super) struct BlendResources {
     blend_params_buffer: wgpu::Buffer, // rewritten each frame
 }
 
+/// What the result and the frame map are made from once the collapse is
+/// down to level 1.
+struct Collapsed {
+    size: [u32; 2],
+    depth_map: Texture,
+    /// Level 1 of the collapse; `None` for a pyramid of one level.
+    coarse: Option<Texture>,
+    /// Level 0's accumulator.
+    acc: wgpu::Buffer,
+}
+
 impl BlendResources {
-    /// The collapsed result, the map-grid depth map and the full size; the
-    /// rest is freed.
-    fn into_result(self) -> (Texture, Texture, [u32; 2]) {
-        let result = self.gauss.into_iter().next().expect("blend pyramid has at least one level");
-        (result, self.depth_map, [self.width, self.height])
+    /// What is left to finish from; the rest is freed.
+    fn into_collapsed(self) -> Collapsed {
+        Collapsed {
+            size: [self.width, self.height],
+            depth_map: self.depth_map,
+            coarse: self.gauss.into_iter().nth(1),
+            acc: self.acc.into_iter().next().expect("blend pyramid has at least one level"),
+        }
     }
 }
 
@@ -64,7 +130,10 @@ impl DepthStacker {
         let levels = blend_pyramid_levels(width, height);
         info!("depth blend: {levels}-level pyramid");
 
-        let (gauss, acc, depth_pyramid) = self.blend_targets(width, height, levels);
+        let sizes: Vec<_> = level_sizes(width, height, levels).collect();
+        // A one-level pyramid is of a tiny frame.
+        let base = Rows::base(height, levels < 2);
+        let (gauss, acc, depth_pyramid) = self.blend_targets(&sizes, base);
         self.build_depth_pyramid(&depth_map, [width, height], &depth_pyramid, &acc);
 
         let device = &self.ctx.device;
@@ -133,13 +202,24 @@ impl DepthStacker {
             ],
         );
 
+        let steps = self.step_passes(base, &sizes);
+        let coarse_down = (1..levels - 1)
+            .map(|l| {
+                let (image, rows) = (Rows::whole(sizes[l].1), 0..sizes[l + 1].1);
+                BandPass::new(&self.ctx, &p.gauss_down2, image, rows).expect("a level has rows")
+            })
+            .collect();
+
         self.state = State::Blending(BlendResources {
             pass: SecondPass::new(&self.intake.frames),
             width,
             height,
             depth_map,
             source,
+            sizes,
             gauss,
+            steps,
+            coarse_down,
             acc,
             warp_bg,
             warp_params_buffer,
@@ -151,25 +231,43 @@ impl DepthStacker {
         Ok(())
     }
 
-    /// The blend's `levels`-level Gaussian pyramid, its accumulators, and
+    /// [`schedule`]'s dispatches for levels of `sizes`.
+    fn step_passes(&self, base: Rows, sizes: &[(u32, u32)]) -> Vec<StepPasses> {
+        let p = &self.pipelines;
+        let pass = |pipeline, rows| BandPass::new(&self.ctx, pipeline, base, rows);
+        let Some(&(_, half)) = sizes.get(1) else {
+            let warp = pass(&p.blend_warp, 0..base.height);
+            return vec![StepPasses { warp, down: None, blend: None }];
+        };
+        schedule(base, half)
+            .into_iter()
+            .map(|Step { warp, down, blend }| StepPasses {
+                warp: pass(&p.blend_warp, warp),
+                down: pass(&p.gauss_down2, down),
+                blend: pass(p.blend_level_at(0), blend),
+            })
+            .collect()
+    }
+
+    /// The blend's Gaussian pyramid of `sizes`, its accumulators, and
     /// levels 1.. of the depth pyramid (level 0 is never stored).
     fn blend_targets(
         &self,
-        width: u32,
-        height: u32,
-        levels: usize,
+        sizes: &[(u32, u32)],
+        base: Rows,
     ) -> (Vec<Texture>, Vec<wgpu::Buffer>, Vec<Texture>) {
+        let levels = sizes.len();
         let rgba_usage =
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
         let mut gauss = Vec::with_capacity(levels);
         let mut acc = Vec::with_capacity(levels);
         let mut depth_pyramid = Vec::with_capacity(levels - 1);
-        for (level, (w, h)) in level_sizes(width, height, levels).enumerate() {
+        for (level, &(w, h)) in sizes.iter().enumerate() {
             gauss.push(self.ctx.create_texture(
                 w,
-                h,
+                if level == 0 { base.held() } else { h },
                 wgpu::TextureFormat::Rgba32Float,
-                rgba_usage | wgpu::TextureUsages::COPY_SRC,
+                rgba_usage,
                 &format!("blend_gauss_{level}"),
             ));
             acc.push(create_accum(&self.ctx, w, h, &format!("blend_acc_{level}")));
@@ -252,47 +350,42 @@ impl DepthStacker {
 
         let mut encoder = self.ctx.encoder("depth_blend_frame");
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
-        dispatch_compute(
-            &mut encoder,
-            &self.pipelines.blend_warp,
-            &r.warp_bg,
-            "blend_warp",
-            r.width,
-            r.height,
-        );
-        for (l, bg) in r.down_bgs.iter().enumerate() {
-            let size = r.gauss[l + 1].size();
-            // 8×8 workgroups (`gauss_down2` in the shader).
-            dispatch_compute_with(
-                &mut encoder,
-                &self.pipelines.gauss_down2,
-                &[bg],
-                "gauss_down2",
-                size.width,
-                size.height,
-                8,
-            );
-        }
         let p = &self.pipelines;
-        for (l, bg) in r.blend_bgs.iter().enumerate() {
-            let size = r.gauss[l].size();
-            dispatch_compute(
-                &mut encoder,
-                p.blend_level_at(l),
-                bg,
-                "blend_level",
-                size.width,
-                size.height,
-            );
+        let width = |level: usize| r.sizes[level].0;
+        let down = |encoder: &mut _, pass: &BandPass, level: usize| {
+            // 8×8 workgroups (`gauss_down2` in the shader).
+            let bg = &r.down_bgs[level];
+            pass.encode(encoder, &p.gauss_down2, bg, "gauss_down2", width(level + 1), 8);
+        };
+        for step in &r.steps {
+            if let Some(pass) = &step.warp {
+                pass.encode(&mut encoder, &p.blend_warp, &r.warp_bg, "blend_warp", width(0), 16);
+            }
+            if let Some(pass) = &step.down {
+                down(&mut encoder, pass, 0);
+            }
+            if let Some(pass) = &step.blend {
+                let (pipeline, bg) = (p.blend_level_at(0), &r.blend_bgs[0]);
+                pass.encode(&mut encoder, pipeline, bg, "blend_level", width(0), 16);
+            }
         }
-        let top = r.gauss.last().expect("blend pyramid has at least one level").size();
+        for (level, pass) in (1..).zip(&r.coarse_down) {
+            down(&mut encoder, pass, level);
+        }
+        for (level, bg) in r.blend_bgs.iter().enumerate().skip(1) {
+            let (width, height) = r.sizes[level];
+            let pipeline = p.blend_level_at(level);
+            dispatch_compute(&mut encoder, pipeline, bg, "blend_level", width, height);
+        }
+        let top = r.sizes.len() - 1;
+        let (width, height) = r.sizes[top];
         dispatch_compute(
             &mut encoder,
-            p.blend_top_at(r.gauss.len() - 1),
+            p.blend_top_at(top),
             &r.blend_top_bg,
             "blend_top",
-            top.width,
-            top.height,
+            width,
+            height,
         );
         self.ctx.submit(encoder);
         r.pass.mark(frame_index);
@@ -315,48 +408,24 @@ impl DepthStacker {
         // No frame comes after: the upload buffer goes with the blend.
         self.intake.finish();
 
-        let device = &self.ctx.device;
-        let p = &self.pipelines;
         let mut encoder = self.ctx.encoder("depth_finalize_blend");
 
         // The blend keeps the source's encoding: no decode at the finish.
         let finish = FinishBuffers::new(&self.ctx, false);
         let top = blend.acc.len() - 1;
 
-        // The top accumulator, normalized, into the frame pyramid's top
-        // level; for a single level that is the result.
-        {
-            let size = blend.gauss[top].size();
-            dispatch_compute_textures(
-                &mut encoder,
-                device,
-                &p.blend_resolve_top,
-                "blend_resolve_top",
-                &[&blend.gauss[top]],
-                &[blend.acc[top].as_entire_binding(), finish.for_level(top).as_entire_binding()],
-                size.width,
-                size.height,
-            );
-        }
-
-        // Collapse coarse → fine into the frame pyramid.
-        for l in (0..top).rev() {
-            let dst = &blend.gauss[l];
-            let size = dst.size();
-            dispatch_compute_textures(
-                &mut encoder,
-                device,
-                &p.collapse_level,
-                "collapse_level",
-                &[&blend.gauss[l + 1], dst],
-                &[blend.acc[l].as_entire_binding(), finish.for_level(l).as_entire_binding()],
-                size.width,
-                size.height,
-            );
+        // Down to level 1 in the frame pyramid; a single level has nothing
+        // above its result.
+        if top > 0 {
+            self.encode_resolve_top(&mut encoder, &blend.acc[top], &blend.gauss[top], &finish, top);
+            for l in (1..top).rev() {
+                let (coarse, dst) = (&blend.gauss[l + 1], &blend.gauss[l]);
+                self.encode_collapse(&mut encoder, coarse, &blend.acc[l], dst, &finish, l);
+            }
         }
         let collapsed = self.ctx.submit(encoder);
         // The collapse wrote over the frame pyramid, so a failure is final.
-        match self.finish_frame_map(blend, collapsed) {
+        match self.finish_collapsed(blend, finish, collapsed) {
             Ok((result, depth_map)) => {
                 self.state = State::Finalized { result, depth_map };
                 debug!("depth stacker: finalized");
@@ -370,17 +439,114 @@ impl DepthStacker {
         }
     }
 
-    /// The result and the full-size depth map, upsampled once `collapsed`
-    /// is done and the blend's pyramids are freed, so it adds nothing to
-    /// the blend's peak.
-    fn finish_frame_map(
+    /// The top accumulator `acc`, normalized, into `dst`, level `top`.
+    fn encode_resolve_top(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        acc: &wgpu::Buffer,
+        dst: &Texture,
+        finish: &FinishBuffers,
+        top: usize,
+    ) {
+        dispatch_compute_textures(
+            encoder,
+            &self.ctx.device,
+            &self.pipelines.blend_resolve_top,
+            "blend_resolve_top",
+            &[dst],
+            &[acc.as_entire_binding(), finish.for_level(top).as_entire_binding()],
+            dst.width(),
+            dst.height(),
+        );
+    }
+
+    /// Level `level` of the collapse into `dst`, from `coarse` above it.
+    fn encode_collapse(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        coarse: &Texture,
+        acc: &wgpu::Buffer,
+        dst: &Texture,
+        finish: &FinishBuffers,
+        level: usize,
+    ) {
+        dispatch_compute_textures(
+            encoder,
+            &self.ctx.device,
+            &self.pipelines.collapse_level,
+            "collapse_level",
+            &[coarse, dst],
+            &[acc.as_entire_binding(), finish.for_level(level).as_entire_binding()],
+            dst.width(),
+            dst.height(),
+        );
+    }
+
+    /// The result and the full-size depth map. wgpu frees what was dropped
+    /// once the GPU is done with it, so each is made after a wait: the
+    /// result once level 0 is collapsed in its accumulator and the rest is
+    /// freed, the depth map once only the result and its map grid are left.
+    fn finish_collapsed(
         &self,
         blend: BlendResources,
+        finish: FinishBuffers,
         collapsed: wgpu::SubmissionIndex,
     ) -> Result<(Texture, Texture)> {
         self.ctx.check()?;
-        let (result, depth_map, [width, height]) = blend.into_result();
+        let Collapsed { size: [width, height], depth_map, coarse, acc } = blend.into_collapsed();
         self.ctx.wait_for(collapsed)?;
+        let base_collapsed = coarse.is_some();
+        if let Some(coarse) = coarse {
+            let size = self.ctx.create_uniform_buffer(&BoxDownSize { width, height }, "base_size");
+            let mut encoder = self.ctx.encoder("depth_collapse_base");
+            dispatch_compute_textures(
+                &mut encoder,
+                &self.ctx.device,
+                &self.pipelines.collapse_base,
+                "collapse_base",
+                &[&coarse],
+                &[
+                    acc.as_entire_binding(),
+                    finish.for_level(0).as_entire_binding(),
+                    size.as_entire_binding(),
+                ],
+                width,
+                height,
+            );
+            let submitted = self.ctx.submit(encoder);
+            self.ctx.check()?;
+            drop(coarse);
+            self.ctx.wait_for(submitted)?;
+        }
+        let result = self.ctx.create_texture(
+            width,
+            height,
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            "depth_result",
+        );
+        let mut encoder = self.ctx.encoder("depth_result");
+        if base_collapsed {
+            dispatch_compute_textures(
+                &mut encoder,
+                &self.ctx.device,
+                &self.pipelines.store_base,
+                "store_base",
+                &[&result],
+                &[acc.as_entire_binding()],
+                width,
+                height,
+            );
+        } else {
+            self.encode_resolve_top(&mut encoder, &acc, &result, &finish, 0);
+        }
+        let submitted = self.ctx.submit(encoder);
+        self.ctx.check()?;
+        drop(acc);
+        self.ctx.wait_for(submitted)?;
+
         let mut encoder = self.ctx.encoder("depth_frame_map");
         let full = self.encode_upsample(&mut encoder, &depth_map, width, height);
         self.ctx.submit(encoder);
@@ -409,6 +575,35 @@ mod tests {
         stacker.blend_frame(&frame, 0, None).unwrap();
         stacker.ctx.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         Some((stacker, frame))
+    }
+
+    /// Each pass covers every row once, in order and from a workgroup's
+    /// start, and reads only rows already made and, of the base, held.
+    #[test]
+    fn the_schedule_reads_only_rows_the_ring_holds() {
+        use crate::bands::tests::{Ring, heights};
+        for height in heights() {
+            let half = height.div_ceil(2);
+            let base = Rows::base(height, false);
+            let mut ring = Ring::new(base);
+            let (mut warped, mut halved, mut blended) = (0, 0, 0);
+            for Step { warp, down, blend } in schedule(base, half) {
+                assert_eq!((warp.start, down.start, blend.start), (warped, halved, blended));
+                assert!(warp.start.is_multiple_of(16));
+                assert!(down.is_empty() || down.start.is_multiple_of(8));
+                assert!(blend.is_empty() || blend.start.is_multiple_of(16));
+                (warped, halved, blended) = (warp.end, down.end, blend.end);
+                ring.warp_to(warped);
+                if !down.is_empty() {
+                    ring.read(2 * i64::from(down.start) - 3, 2 * i64::from(down.end - 1) + 4);
+                }
+                if !blend.is_empty() {
+                    ring.read(i64::from(blend.start), i64::from(blend.end - 1));
+                    assert!(((blend.end - 1) / 2 + 2).min(half - 1) < halved, "{height}");
+                }
+            }
+            assert_eq!((warped, halved, blended), (height, half, height));
+        }
     }
 
     /// An earlier frame's failure, reported by `finalize`, leaves the

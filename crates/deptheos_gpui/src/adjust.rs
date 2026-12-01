@@ -639,9 +639,15 @@ impl Adjust {
             return;
         }
         self.before_orient = Some(orient);
+        if orient.is_none() {
+            // As stored: the viewer shares it, with no second copy.
+            self._turning = None;
+            let before = TiledImage::from_presented(before);
+            return self.viewer.update(cx, |v, cx| v.show_before(Some(before), cx));
+        }
         self._turning = Some(cx.spawn(async move |this, cx| {
             let turned = crate::work::interactive("adjust-before-turn", move || {
-                orient.presented((*before).clone())
+                orient.presented_from(&before)
             })
             .await;
             let Ok(turned) = turned else { return };

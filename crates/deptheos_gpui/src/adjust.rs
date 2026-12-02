@@ -326,31 +326,51 @@ struct TypingRatio {
     _events: Subscription,
 }
 
+/// The stored picture with its paint, unadjusted, for Before.
+///
+/// Lifecycle: making, then made; held by [`Opened`] and changed only by
+/// [`Adjust::open`] (making) and the task it starts (made). Made, it is
+/// turned as the value shown is ([`Adjust::turn_before`]).
+enum Before {
+    Making {
+        _task: Task<()>,
+    },
+    Made {
+        image: Arc<PresentedImage>,
+        /// The turn and flip it was last handed to the viewer with.
+        shown: Option<Orient>,
+        /// Turns it when the value's turn or flip changes.
+        turning: Option<Task<()>>,
+    },
+}
+
+/// Adjust open on render `key`: what the session last said of it and the
+/// panel's state.
+struct Opened {
+    key: RenderId,
+    status: Option<Status>,
+    histogram: Option<Histogram>,
+    controls: Controls,
+    /// The slider the arrow keys move: the last one touched (the angle's
+    /// only while the crop tool is open).
+    selected: Option<Control>,
+    typing: Option<Typing>,
+    typing_ratio: Option<TypingRatio>,
+    before: Before,
+}
+
 pub struct Adjust {
     session: AdjustSession,
     engine: Arc<Engine>,
     viewer: Entity<Viewer>,
     /// The window's keys, back in charge after a typed value.
     home: FocusHandle,
-    status: Option<Status>,
-    histogram: Option<Histogram>,
-    controls: Option<Controls>,
+    /// `None` while Adjust is closed: changed only by [`Self::open`] and
+    /// [`Self::leave`].
+    open: Option<Opened>,
     /// Option (Alt on Windows and Linux) is down.
     alt: bool,
-    /// The slider the arrow keys move: the last one touched (the angle's
-    /// only while the crop tool is open).
-    selected: Option<Control>,
-    typing: Option<Typing>,
-    typing_ratio: Option<TypingRatio>,
     tool: AdjustTool,
-    /// The stored picture with its paint, unadjusted, for Before; made as
-    /// Adjust opens, then turned as the value shown is.
-    _before: Option<Task<()>>,
-    before: Option<Arc<PresentedImage>>,
-    /// The turn and flip Before was last handed to the viewer with.
-    before_orient: Option<Orient>,
-    /// Turns Before when the value's turn or flip changes.
-    _turning: Option<Task<()>>,
     _updates: Task<()>,
 }
 
@@ -380,18 +400,9 @@ impl Adjust {
             engine,
             viewer,
             home,
-            status: None,
-            histogram: None,
-            controls: None,
+            open: None,
             alt: false,
-            selected: None,
-            typing: None,
-            typing_ratio: None,
             tool: AdjustTool::Sliders,
-            _before: None,
-            before: None,
-            before_orient: None,
-            _turning: None,
             _updates,
         }
     }
@@ -403,16 +414,24 @@ impl Adjust {
 
     /// Where Adjust stands, as the session last said.
     pub fn status(&self) -> Option<&Status> {
-        self.status.as_ref()
+        self.open.as_ref()?.status.as_ref()
     }
 
     pub fn histogram(&self) -> Option<&Histogram> {
-        self.histogram.as_ref()
+        self.open.as_ref()?.histogram.as_ref()
+    }
+
+    fn controls(&self) -> Option<&Controls> {
+        self.open.as_ref().map(|o| &o.controls)
+    }
+
+    fn controls_mut(&mut self) -> Option<&mut Controls> {
+        self.open.as_mut().map(|o| &mut o.controls)
     }
 
     /// Whether the clipping overlay is on.
     pub fn clipping_shown(&self) -> bool {
-        self.status.as_ref().is_some_and(|s| s.clips.resting() == Resting::Overlay)
+        self.status().is_some_and(|s| s.clips.resting() == Resting::Overlay)
     }
 
     /// The clipping overlay on or off.
@@ -441,7 +460,7 @@ impl Adjust {
 
     /// What is dragged, by its track or its number.
     pub fn dragged(&self) -> Option<Control> {
-        match self.controls.as_ref()?.drag {
+        match self.controls()?.drag {
             Drag::Track(control) | Drag::Scrubbing { control, .. } => Some(control),
             Drag::Idle | Drag::Pressed { .. } => None,
         }
@@ -452,14 +471,16 @@ impl Adjust {
     /// move it with the next pointer move, so the tracks are made again,
     /// which neither holds.
     pub fn lose_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tracked = matches!(self.controls, Some(Controls { drag: Drag::Track(_), .. }));
+        let tracked = matches!(self.controls(), Some(Controls { drag: Drag::Track(_), .. }));
         self.end_drag();
         let Some(panel) = self.panel() else { return };
         if tracked {
             cx.stop_active_drag(window);
         }
-        self.controls = Some(controls(panel, cx));
-        if let Some(status) = self.status.clone() {
+        let made = controls(panel, cx);
+        let Some(open) = &mut self.open else { return };
+        open.controls = made;
+        if let Some(status) = open.status.clone() {
             self.sync_tracks(&status, window, cx);
         }
         cx.notify();
@@ -469,7 +490,7 @@ impl Adjust {
     fn end_drag(&mut self) {
         self.alt = false;
         let dragged = self.dragged().is_some();
-        if let Some(controls) = &mut self.controls {
+        if let Some(controls) = self.controls_mut() {
             controls.set_drag(Drag::Idle);
         }
         if dragged {
@@ -480,7 +501,7 @@ impl Adjust {
     /// `control`'s number pressed at window x `x`: a click types it, a drag
     /// scrubs it.
     pub fn press_number(&mut self, control: Control, x: f32) {
-        if let Some(controls) = &mut self.controls {
+        if let Some(controls) = self.controls_mut() {
             controls.set_drag(Drag::Pressed { control, x });
         }
     }
@@ -495,10 +516,7 @@ impl Adjust {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let drag = match &self.controls {
-            Some(controls) => controls.drag,
-            None => return,
-        };
+        let Some(drag) = self.controls().map(|c| c.drag) else { return };
         let (control, scrub) = match drag {
             Drag::Idle | Drag::Track(_) => return,
             // Let go where no release was heard.
@@ -512,7 +530,7 @@ impl Adjust {
             }
             Drag::Scrubbing { control, scrub } => (control, scrub),
         };
-        let Some(controls) = &mut self.controls else { return };
+        let Some(controls) = self.controls_mut() else { return };
         let (scrub, value) = scrub.moved(x, tenfold, &control.spec(&controls.panel));
         controls.set_drag(Drag::Scrubbing { control, scrub });
         self.set(control, value, cx);
@@ -522,7 +540,7 @@ impl Adjust {
     /// The button let go: a number pressed is typed, one scrubbed is one
     /// change.
     pub fn release_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(controls) = &mut self.controls else { return };
+        let Some(controls) = self.controls_mut() else { return };
         match controls.drag {
             Drag::Idle | Drag::Track(_) => {}
             Drag::Pressed { control, .. } => {
@@ -537,7 +555,7 @@ impl Adjust {
     }
 
     pub fn panel(&self) -> Option<Panel> {
-        self.controls.as_ref().map(|c| c.panel)
+        self.controls().map(|c| c.panel)
     }
 
     pub fn tool(&self) -> AdjustTool {
@@ -545,38 +563,46 @@ impl Adjust {
     }
 
     pub fn selected(&self) -> Option<Control> {
-        self.selected
+        self.open.as_ref()?.selected
+    }
+
+    /// The slider the arrow keys move, while Adjust is open.
+    fn set_selected(&mut self, control: Option<Control>) {
+        if let Some(open) = &mut self.open {
+            open.selected = control;
+        }
     }
 
     /// The track of `control`, while its panel is shown.
     pub fn track(&self, control: impl Into<Control>) -> Option<&Entity<SliderState>> {
-        let (control, controls) = (control.into(), self.controls.as_ref()?);
+        let (control, controls) = (control.into(), self.controls()?);
         controls.tracks.iter().find(|(c, _)| *c == control).map(|(_, state)| state)
     }
 
     /// The field `control`'s value is being typed into.
     pub fn typing(&self, control: impl Into<Control>) -> Option<&Entity<InputState>> {
         let control = control.into();
-        self.typing.as_ref().filter(|t| t.control == control).map(|t| &t.input)
+        let typing = self.open.as_ref()?.typing.as_ref();
+        typing.filter(|t| t.control == control).map(|t| &t.input)
     }
 
     /// `control`'s value in the render's value now.
     pub fn value(&self, control: impl Into<Control>) -> Option<f64> {
-        let (status, panel) = (self.status.as_ref()?, self.panel()?);
+        let (status, panel) = (self.status()?, self.panel()?);
         Some(control.into().get(&status.value, &panel))
     }
 
     /// The reframe now, each change made so far in it, which the status
     /// heard can be behind.
     pub fn reframe(&self) -> Option<reframe::Reframe> {
-        let heard = self.status.as_ref()?;
+        let heard = self.status()?;
         let status = self.session.status().filter(|s| s.key == heard.key)?;
         Some(status.value.reframe)
     }
 
     /// Whether moving `control` changes nothing now (`Slider::is_inert`).
     pub fn is_inert(&self, control: Control) -> bool {
-        let (Some(status), Some(panel)) = (self.status.as_ref(), self.panel()) else {
+        let (Some(status), Some(panel)) = (self.status(), self.panel()) else {
             return false;
         };
         control.slider().is_some_and(|s| s.is_inert(&status.value.adjustments, &panel))
@@ -591,16 +617,11 @@ impl Adjust {
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine.clone();
-        self.status = None;
-        self.histogram = None;
-        self.typing = None;
         self.set_tool(AdjustTool::Sliders, cx);
-        self.controls = Some(controls(Panel::of(&stack), cx));
+        let controls = controls(Panel::of(&stack), cx);
         self.viewer.update(cx, |v, cx| v.show_before(None, cx));
-        (self.before, self.before_orient, self._turning) = (None, None, None);
-        self.session.open(key, stack.clone());
-        self.sync_view(cx);
-        self._before = Some(cx.spawn(async move |this, cx| {
+        self.session.open(key.clone(), stack.clone());
+        let making = cx.spawn(async move |this, cx| {
             let made = crate::work::interactive("adjust-before", move || {
                 let pixels = match flattened.recv() {
                     Ok(Ok(Some(pixels))) => Some(pixels),
@@ -610,40 +631,53 @@ impl Adjust {
                 engine.present_pixels(Look::stored(&stack), pixels)
             })
             .await;
-            let before = match made {
+            let image = match made {
                 Ok(Ok(before)) => Arc::new(before),
                 Ok(Err(e)) => return tracing::warn!("adjust: the picture before not drawn: {e}"),
                 Err(e) => return tracing::warn!("adjust: the picture before not drawn: {e}"),
             };
             this.update(cx, |this, cx| {
-                this.before = Some(before);
+                let Some(open) = &mut this.open else { return };
+                tracing::debug!("adjust: the picture before made");
+                open.before = Before::Made { image, shown: None, turning: None };
                 this.turn_before(cx);
             })
             .ok();
-        }));
+        });
+        self.open = Some(Opened {
+            key,
+            status: None,
+            histogram: None,
+            controls,
+            selected: None,
+            typing: None,
+            typing_ratio: None,
+            before: Before::Making { _task: making },
+        });
+        self.sync_view(cx);
         cx.notify();
     }
 
     /// Before, turned and flipped as the value shown is, to the viewer
     /// (off the UI thread) when it isn't already.
     fn turn_before(&mut self, cx: &mut Context<Self>) {
-        let (Some(before), Some(picture)) = (self.before.clone(), self.viewer.read(cx).picture())
-        else {
-            return;
-        };
-        let reframe = self.status.as_ref().map_or(reframe::Reframe::NONE, |s| s.value.reframe);
+        let Some(picture) = self.viewer.read(cx).picture() else { return };
+        let Some(open) = &mut self.open else { return };
+        let reframe = open.status.as_ref().map_or(reframe::Reframe::NONE, |s| s.value.reframe);
+        let Before::Made { image, shown, turning } = &mut open.before else { return };
         let orient = Orient::of(reframe, picture);
-        if self.before_orient == Some(orient) {
+        if *shown == Some(orient) {
             return;
         }
-        self.before_orient = Some(orient);
+        *shown = Some(orient);
+        let before = image.clone();
         if orient.is_none() {
             // As stored: the viewer shares it, with no second copy.
-            self._turning = None;
+            *turning = None;
             let before = TiledImage::from_presented(before);
             return self.viewer.update(cx, |v, cx| v.show_before(Some(before), cx));
         }
-        self._turning = Some(cx.spawn(async move |this, cx| {
+        *turning = Some(cx.spawn(async move |this, cx| {
             let turned = crate::work::interactive("adjust-before-turn", move || {
                 orient.presented_from(&before)
             })
@@ -660,10 +694,8 @@ impl Adjust {
     /// Leave Adjust, a change in progress committed.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.session.leave();
-        self.typing = None;
-        self.controls = None;
+        self.open = None;
         self.set_tool(AdjustTool::Sliders, cx);
-        (self._before, self.before, self.before_orient, self._turning) = (None, None, None, None);
         self.viewer.update(cx, |v, cx| {
             v.clear_flat(cx);
             v.show_before(None, cx);
@@ -693,7 +725,7 @@ impl Adjust {
             Control::Angle if !self.cropping() => return,
             Control::Angle => self.session.straighten(value),
         }
-        self.selected = Some(control);
+        self.set_selected(Some(control));
         cx.notify();
     }
 
@@ -712,7 +744,7 @@ impl Adjust {
 
     /// The selected slider `steps` steps along: one change.
     pub fn nudge(&mut self, steps: f64, cx: &mut Context<Self>) {
-        let (Some(control), Some(panel)) = (self.selected, self.panel()) else { return };
+        let (Some(control), Some(panel)) = (self.selected(), self.panel()) else { return };
         let Some(now) = self.value(control) else { return };
         let spec = control.spec(&panel);
         let to = now + steps * spec.step;
@@ -727,18 +759,18 @@ impl Adjust {
         let angle = self.cropping().then_some(Control::Angle);
         let sliders = panel.groups().into_iter().flat_map(|(_, s)| s).map(Control::from);
         let order: Vec<Control> = angle.into_iter().chain(sliders).collect();
-        let at = self.selected.and_then(|s| order.iter().position(|o| *o == s));
+        let at = self.selected().and_then(|s| order.iter().position(|o| *o == s));
         let next = match (at, forward) {
             (None, _) => order.first(),
             (Some(i), true) => order.get(i + 1).or(order.last()),
             (Some(i), false) => order.get(i.saturating_sub(1)),
         };
-        self.selected = next.copied();
+        self.set_selected(next.copied());
         cx.notify();
     }
 
     pub fn select(&mut self, control: impl Into<Control>, cx: &mut Context<Self>) {
-        self.selected = Some(control.into());
+        self.set_selected(Some(control.into()));
         cx.notify();
     }
 
@@ -773,12 +805,12 @@ impl Adjust {
 
     /// Steps to undo and redo.
     pub fn steps(&self) -> [usize; 2] {
-        self.status.as_ref().map_or([0, 0], |s| [s.undo, s.redo])
+        self.status().map_or([0, 0], |s| [s.undo, s.redo])
     }
 
     /// Copy Adjustments: the sliders of the render adjusted.
     pub fn copy(&self, cx: &mut App) {
-        if let Some(status) = &self.status {
+        if let Some(status) = self.status() {
             copy(status.value.adjustments.clone(), cx);
         }
     }
@@ -795,12 +827,14 @@ impl Adjust {
         if self.tool != tool {
             tracing::debug!(from = ?self.tool, to = ?tool, "adjust: tool");
             if self.cropping() && !matches!(tool, AdjustTool::Crop { .. }) {
-                self.typing_ratio = None;
-                if self.controls.as_ref().and_then(|c| c.drag.control()) == Some(Control::Angle) {
+                if let Some(open) = &mut self.open {
+                    open.typing_ratio = None;
+                }
+                if self.controls().and_then(|c| c.drag.control()) == Some(Control::Angle) {
                     self.end_drag();
                 }
                 self.leave_angle(true, cx);
-                self.selected = self.selected.filter(|&c| c != Control::Angle);
+                self.set_selected(self.selected().filter(|&c| c != Control::Angle));
             }
             self.tool = tool;
             cx.notify();
@@ -816,7 +850,7 @@ impl Adjust {
 
     /// The field a ratio is being typed into.
     pub fn typing_ratio(&self) -> Option<&Entity<InputState>> {
-        self.typing_ratio.as_ref().map(|t| &t.input)
+        self.open.as_ref()?.typing_ratio.as_ref().map(|t| &t.input)
     }
 
     /// Start typing a ratio for the crop, from the one now, if it is one.
@@ -833,18 +867,25 @@ impl Adjust {
         }
         let _events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.take_ratio(window, cx),
-            InputEvent::Blur => this.typing_ratio = None,
+            InputEvent::Blur => {
+                if let Some(open) = &mut this.open {
+                    open.typing_ratio = None;
+                }
+            }
             _ => {}
         });
+        let Some(open) = &mut self.open else { return };
         window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.typing_ratio = Some(TypingRatio { input, _events });
+        open.typing_ratio = Some(TypingRatio { input, _events });
         cx.notify();
     }
 
     /// Return: the ratio typed taken, or left to be typed again with a
     /// notice when Crop can't take it.
     fn take_ratio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(typing) = &self.typing_ratio else { return };
+        let Some(typing) = self.open.as_ref().and_then(|o| o.typing_ratio.as_ref()) else {
+            return;
+        };
         match Aspect::parse(&typing.input.read(cx).value()) {
             Some(aspect) => {
                 self.drop_ratio(window, cx);
@@ -856,7 +897,9 @@ impl Adjust {
 
     /// Done typing a ratio, the window's keys back in charge.
     pub fn drop_ratio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.typing_ratio = None;
+        if let Some(open) = &mut self.open {
+            open.typing_ratio = None;
+        }
         window.focus(&self.home, cx);
         cx.notify();
     }
@@ -891,15 +934,16 @@ impl Adjust {
                 }
                 _ => {}
             });
+        let Some(open) = &mut self.open else { return };
         window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.selected = Some(control);
-        self.typing = Some(Typing { control, input, shown: text, _events });
+        open.selected = Some(control);
+        open.typing = Some(Typing { control, input, shown: text, _events });
         cx.notify();
     }
 
     /// Done typing: the value read and set (`keep`), or dropped.
     pub fn finish_typing(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.typing.is_some() {
+        if self.open.as_ref().is_some_and(|o| o.typing.is_some()) {
             self.take_typed(keep, cx);
             // Back to the window's keys.
             window.focus(&self.home, cx);
@@ -907,7 +951,8 @@ impl Adjust {
     }
 
     fn take_typed(&mut self, keep: bool, cx: &mut Context<Self>) {
-        let Some(Typing { control, input, shown, .. }) = self.typing.take() else { return };
+        let typing = self.open.as_mut().and_then(|o| o.typing.take());
+        let Some(Typing { control, input, shown, .. }) = typing else { return };
         cx.notify();
         let text = input.read(cx).value().to_string();
         if keep
@@ -923,26 +968,30 @@ impl Adjust {
         match heard {
             Heard::Flat { flat, picture, histogram } => {
                 self.session.give_back(picture);
-                if self.status.as_ref().is_some_and(|s| s.phase == Phase::Ready) {
-                    self.histogram = Some(histogram);
+                let ready =
+                    |o: &&mut Opened| o.status.as_ref().is_some_and(|s| s.phase == Phase::Ready);
+                if let Some(open) = self.open.as_mut().filter(ready) {
+                    open.histogram = Some(histogram);
                     self.viewer.update(cx, |v, cx| v.show_flat(flat, cx));
                 }
                 cx.notify();
             }
             Heard::Settled { key, picture, histogram, marks } => {
                 let marks = marks.map(|m| self.taken(m));
-                if self.controls.is_none() {
+                match &mut self.open {
                     // Drawn as Adjust left: the result under its saved value.
-                    cx.emit(AdjustEvent::Drawn { key, picture: Some(picture).into() });
-                } else if self.status.as_ref().is_some_and(|s| s.key == key) {
-                    self.histogram = Some(histogram);
-                    self.viewer.update(cx, |v, cx| v.settle(picture, marks, cx));
+                    None => cx.emit(AdjustEvent::Drawn { key, picture: Some(picture).into() }),
+                    Some(open) if open.key == key => {
+                        open.histogram = Some(histogram);
+                        self.viewer.update(cx, |v, cx| v.settle(picture, marks, cx));
+                    }
+                    Some(_) => {}
                 }
                 cx.notify();
             }
             Heard::Marks(marks) => {
                 let marks = marks.map(|m| self.taken(m));
-                if self.controls.is_some() {
+                if self.open.is_some() {
                     self.viewer.update(cx, |v, cx| v.show_marks(marks, cx));
                 }
             }
@@ -959,26 +1008,27 @@ impl Adjust {
     fn on_update(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         match update {
             Update::Status(status) => {
+                // One of a render left before this one opened goes.
+                if self.open.as_ref().is_none_or(|o| o.key != status.key) {
+                    return;
+                }
                 self.sync_tracks(&status, window, cx);
                 let (reframe, pin) = (status.value.reframe, status.pin);
                 self.viewer.update(cx, |v, cx| v.reframe_shown(reframe, pin, cx));
-                self.status = Some(status);
+                if let Some(open) = &mut self.open {
+                    open.status = Some(status);
+                }
                 self.turn_before(cx);
                 cx.notify();
             }
             Update::DropMarked => self.viewer.update(cx, |v, cx| v.drop_flat(cx)),
             Update::Histogram { key, histogram } => {
-                if self.status.as_ref().is_some_and(|s| s.key == key) {
-                    self.histogram = Some(histogram);
+                if let Some(open) = self.open.as_mut().filter(|o| o.key == key) {
+                    open.histogram = Some(histogram);
                     cx.notify();
                 }
             }
-            Update::Closed { key, redraw } => {
-                if self.status.as_ref().is_some_and(|s| s.key == key) {
-                    self.status = None;
-                }
-                cx.emit(AdjustEvent::Closed { key, redraw });
-            }
+            Update::Closed { key, redraw } => cx.emit(AdjustEvent::Closed { key, redraw }),
             Update::Rewritten(key) => cx.emit(AdjustEvent::Rewritten(key)),
             Update::Notice(text) => cx.emit(AdjustEvent::Notice(text)),
             // Each its own `Heard`, made on the session's thread.
@@ -991,7 +1041,7 @@ impl Adjust {
 
     /// Each track where `status`'s value puts it, but the one dragged.
     fn sync_tracks(&mut self, status: &Status, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(controls) = &self.controls else { return };
+        let Some(controls) = self.controls() else { return };
         let panel = controls.panel;
         for (control, state) in &controls.tracks {
             if controls.drag == Drag::Track(*control) {
@@ -1009,9 +1059,10 @@ impl Adjust {
         if control == Control::Angle && !self.cropping() {
             return;
         }
-        let Some(controls) = &mut self.controls else { return };
+        let Some(controls) = self.controls_mut() else { return };
         let panel = controls.panel;
         let spec = control.spec(&panel);
+
         match event {
             SliderEvent::Change(at) => {
                 controls.set_drag(Drag::Track(control));

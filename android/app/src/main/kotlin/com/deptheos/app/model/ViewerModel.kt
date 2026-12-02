@@ -135,6 +135,7 @@ class ViewerModel(private val app: AppModel) {
         for (action in answer.actions) if (action is ViewAction.Show) setSelected(action.path)
         setState(answer.now, answer.contribution)
         adjustView = answer.adjust
+        if (answer.adjust?.before == true) app.adjust.beforeHeld()
         pane = answer.pane
         for (action in answer.actions) {
             when (action) {

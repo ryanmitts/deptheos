@@ -142,7 +142,9 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  * away or failed) and pictures are the engine's, read as it tells;
  * Before is a `Latest`:
  *
- *     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
+ *     before: none ──Before first held──▶ loading ──drawn──▶ loaded
+ *             loading or loaded ──a turn or flip──▶ loading
+ *             any ──away or a critical shed──▶ none
  *     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
  *              none ◀──the clipping overlay off or on──▶ marks
  *              any ──the engine drops what is marked, away or a critical shed──▶ none
@@ -346,7 +348,7 @@ class AdjustModel(private val app: AppModel) {
         return AdjustOverlay(shows, bitmap, covers, angle)
     }
 
-    /** The session's status, Before drawn again on a turn or flip. */
+    /** The session's status, a Before that is held drawn again on a turn or flip. */
     private fun refresh() {
         val session = session ?: return
         val open = open ?: return
@@ -518,10 +520,14 @@ class AdjustModel(private val app: AppModel) {
         session.view(zoom, region, angle)
     }
 
-    /** Before held up: drawn as Adjust opens and on each turn or flip. */
+    /** Before is held up (`ViewerModel.on`): drawn if it isn't. */
+    fun beforeHeld() = askBefore()
+
+    /** Before drawn once it is first held, then on each turn or flip; let go of (`dropBefore`), not until held again. */
     private fun askBefore() {
         val open = open ?: return
         val reframe = open.status?.value?.reframe() ?: return
+        if (open.before == Latest.None && app.viewer.adjustView?.before != true) return
         val current = open.before.asked ?: open.before.shown?.let { BeforeAsked(it.request, it.turn, it.flip) }
         if (current != null && current.turn == reframe.turn && current.flip == reframe.flip) return
         val session = session ?: return
@@ -543,10 +549,19 @@ class AdjustModel(private val app: AppModel) {
 
     // ------------------------------------------------------------ away and back
 
-    /** To the background: a drag ends and keeps its write; the GPU copies and what is over the photo go until `back`. */
+    /** To the background: a drag ends and keeps its write; the GPU copies and what is over the photo go until `back`, Before until held. */
     fun away() {
         session?.away()
         dropOverlay()
+        dropBefore()
+    }
+
+    /** Before's full-size picture freed; the next hold draws it again. */
+    private fun dropBefore() {
+        val open = open ?: return
+        if (open.before == Latest.None) return
+        stateLog.debug { "adjust: Before ${open.before.logName} -> none" }
+        whileOpen { it.copy(before = Latest.None) }
     }
 
     /** The overlay let go of; the settled picture shows under it. */
@@ -571,10 +586,13 @@ class AdjustModel(private val app: AppModel) {
         }
     }
 
-    /** Memory is short (ADR-153): moderate frees the preview's copies, critical goes away until `back`. */
+    /** Memory is short (ADR-153): moderate frees the preview's copies, critical goes away until `back` and drops Before. */
     fun shed(level: MemoryShed) {
         session?.shed(level)
-        if (level == MemoryShed.CRITICAL) dropOverlay()
+        if (level == MemoryShed.CRITICAL) {
+            dropOverlay()
+            dropBefore()
+        }
     }
 
     /** The render's stored pixels changed (its paint): drawn again. */

@@ -795,7 +795,7 @@ impl Engine {
 
     /// As the app sees them, each with its stack's name from `all`.
     fn infos(&self, renders: &[Render], all: &[Render]) -> Vec<RenderInfo> {
-        let stacks = self.history.stacks().unwrap_or_else(|e| {
+        let stacks = self.stacks().unwrap_or_else(|e| {
             tracing::warn!("couldn't read the stacks' names: {e}");
             Default::default()
         });

@@ -1,10 +1,6 @@
 package com.deptheos.app.ui.viewer
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.RectF
 import androidx.annotation.MainThread
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Size
@@ -12,10 +8,14 @@ import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import com.deptheos.app.engine.ask
 import com.deptheos.app.engine.toBitmap
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.hypot
-import kotlin.math.log2
+import com.deptheos.app.ui.tiles.TILE_BATCH
+import com.deptheos.app.ui.tiles.TILE_RETRY_AFTER_MS
+import com.deptheos.app.ui.tiles.Tile
+import com.deptheos.app.ui.tiles.TileDrawer
+import com.deptheos.app.ui.tiles.TileKey
+import com.deptheos.app.ui.tiles.TileWindow
+import com.deptheos.app.ui.tiles.carryUnder
+import com.deptheos.app.ui.tiles.levelFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -30,12 +30,6 @@ import uniffi.deptheos_ffi.TileFetched
 /** Each lifecycle transition, one line. */
 private val stateLog = AppLog("state")
 private val log = AppLog("viewer")
-
-/** A tile of one level of a picture. */
-data class TileKey(val level: Int, val tx: Int, val ty: Int)
-
-/** A tile as it landed: its own, or a quarter of the one a level coarser until it is in. */
-class Tile(val bitmap: Bitmap, val coarser: Boolean)
 
 /**
  * What a `TiledPicture` draws over its base.
@@ -136,7 +130,7 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
         val finest = pane.levels[0]
         // Screen pixels per pixel of the finest level.
         val perFinest = placement.scale * pane.size.width / finest.width.toFloat()
-        val k = levelFor(perFinest)
+        val k = levelFor(perFinest, pane.levels.size)
         if (placement.scale * pane.size.width <= pane.base.width || pane.levels[k].width.toInt() <= pane.base.width) {
             if (current != TiledDrawing.Base) setDrawing(TiledDrawing.Base)
             return
@@ -145,7 +139,8 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
             current
         } else {
             TiledDrawing.Tiling(k).also { next ->
-                if (current is TiledDrawing.Tiling) keepUnder(current, next)
+                // Older levels stay under until this one's land.
+                if (current is TiledDrawing.Tiling) carryUnder(current.tiles, current.under, k, next.tiles, next.under)
                 setDrawing(next)
             }
         }
@@ -153,46 +148,18 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
         fetch(tiling)
     }
 
-    /**
-     * What `from` drew stays under `to` until `to`'s tiles land; its own
-     * level's tiles from before are `to`'s at once. Older levels are kept
-     * only while few.
-     */
-    private fun keepUnder(from: TiledDrawing.Tiling, to: TiledDrawing.Tiling) {
-        val kept = if (from.under.size + from.tiles.size <= MAX_UNDER) from.under + from.tiles else from.tiles
-        for ((key, tile) in kept) {
-            if (key.level == to.level && !tile.coarser) to.tiles[key] = tile else to.under[key] = tile
-        }
-    }
-
-    /** The coarsest level still reduced on screen, so a screen pixel averages at most 2×2. */
-    private fun levelFor(perFinest: Float): Int {
-        if (perFinest >= 1f) return 0
-        return floor(log2(1f / perFinest)).toInt().coerceIn(0, pane.levels.size - 1)
-    }
-
     /** Wants the tiles in view plus a tile's width and drops the rest; `true` when that changed. */
     private fun updateWanted(tiling: TiledDrawing.Tiling, placement: Placement, view: Size): Boolean {
         val level = pane.levels[tiling.level]
-        val (lw, lh) = level.width.toFloat() to level.height.toFloat()
-        // Level pixels per screen pixel.
-        val px = lw / pane.size.width / placement.scale
-        val py = lh / pane.size.height / placement.scale
-        val core = pane.core.toFloat()
-        val x0 = (-placement.left * px - core).coerceIn(0f, lw)
-        val x1 = ((view.width - placement.left) * px + core).coerceIn(0f, lw)
-        val y0 = (-placement.top * py - core).coerceIn(0f, lh)
-        val y1 = ((view.height - placement.top) * py + core).coerceIn(0f, lh)
-        val range = { lo: Float, hi: Float, count: Int ->
-            if (hi <= lo) IntRange.EMPTY else floor(lo / core).toInt()..(ceil(hi / core).toInt() - 1).coerceIn(0, count - 1)
-        }
-        val cols = range(x0, x1, level.cols.toInt())
-        val rows = range(y0, y1, level.rows.toInt())
-        if (cols == tiling.cols && rows == tiling.rows) return false
-        tiling.cols = cols
-        tiling.rows = rows
+        val window = TileWindow.of(
+            level.width.toFloat(), level.height.toFloat(), level.cols.toInt(), level.rows.toInt(),
+            pane.core, pictureSize, placement, view,
+        )
+        if (window.cols == tiling.cols && window.rows == tiling.rows) return false
+        tiling.cols = window.cols
+        tiling.rows = window.rows
         tiling.wanted.clear()
-        for (ty in rows) for (tx in cols) tiling.wanted.add(TileKey(tiling.level, tx, ty))
+        tiling.wanted.addAll(window.keys(tiling.level))
         tiling.tiles.keys.retainAll(tiling.wanted)
         tiling.queued.retainAll(tiling.wanted)
         // A batch none of which is wanted any more is let go of.
@@ -201,12 +168,8 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
             tiling.fetching = null
         }
         val inFlight = tiling.fetching?.keys.orEmpty()
-        val midX = (view.width / 2 - placement.left) * px / core
-        val midY = (view.height / 2 - placement.top) * py / core
-        val distance = { key: TileKey -> hypot(key.tx + 0.5f - midX, key.ty + 0.5f - midY) }
         val missing = tiling.wanted.filter { it !in tiling.tiles && it !in inFlight && it !in tiling.queued }
-        tiling.queued.addAll(missing)
-        tiling.queued.sortByDescending(distance)
+        window.queueMiddleOut(tiling.queued, missing)
         dropUnderIfCovered(tiling)
         return true
     }
@@ -218,7 +181,7 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
     /** The next batch, unless one is in flight. */
     private fun fetch(tiling: TiledDrawing.Tiling) {
         if (tiling.fetching != null || tiling.queued.isEmpty() || drawing !== tiling) return
-        val keys = tiling.queued.takeLast(BATCH).reversed()
+        val keys = tiling.queued.takeLast(TILE_BATCH).reversed()
         repeat(keys.size) { tiling.queued.removeAt(tiling.queued.size - 1) }
         // A missing tile stands in with the coarser one; a shown one keeps what it shows.
         val asked = keys.map { TileAsk(it.level.toUInt(), it.tx.toUInt(), it.ty.toUInt(), it !in tiling.tiles) }
@@ -265,7 +228,7 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
         val again = fetching.keys.filter { it in tiling.wanted && it !in tiling.tiles && it !in tiling.queued }
         tiling.queued.addAll(0, again)
         scope.launch {
-            delay(RETRY_AFTER_MS)
+            delay(TILE_RETRY_AFTER_MS)
             if (tiling.fetching === fetching) tiling.fetching = null
             fetch(tiling)
         }
@@ -273,17 +236,14 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
 
     // ------------------------------------------------------------ drawing
 
-    private val paint = Paint()
-    private val src = Rect()
-    private val dst = RectF()
+    private val drawer = TileDrawer()
+    private val pictureSize: Size get() = Size(pane.size.width.toFloat(), pane.size.height.toFloat())
 
     /** The base stretched over the picture at `placement`, and the tiles over it. */
     fun draw(canvas: Canvas, placement: Placement, view: Size) {
-        val (w, h) = pane.size.width * placement.scale to pane.size.height * placement.scale
-        dst.set(placement.left, placement.top, placement.left + w, placement.top + h)
         // Magnified pixels stay sharp, reduced ones smoothed.
-        paint.isFilterBitmap = w < pane.base.width
-        canvas.drawBitmap(pane.base, null, dst, paint)
+        val filter = pane.size.width * placement.scale < pane.base.width
+        drawer.drawWhole(canvas, pane.base, pictureSize, placement, filter)
         val tiling = drawing as? TiledDrawing.Tiling ?: return
         for ((key, tile) in tiling.under) drawTile(canvas, key, tile, placement, view)
         for ((key, tile) in tiling.tiles) drawTile(canvas, key, tile, placement, view)
@@ -291,39 +251,10 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
 
     private fun drawTile(canvas: Canvas, key: TileKey, tile: Tile, placement: Placement, view: Size) {
         val level = pane.levels[key.level]
-        val core = pane.core
-        // Screen pixels per level pixel.
-        val sx = placement.scale * pane.size.width / level.width.toFloat()
-        val sy = placement.scale * pane.size.height / level.height.toFloat()
-        val coreW = minOf(core, level.width.toInt() - key.tx * core)
-        val coreH = minOf(core, level.height.toInt() - key.ty * core)
-        // Edges worked out as the neighbors' are, so tiles meet without a seam.
-        dst.set(
-            placement.left + key.tx * core * sx,
-            placement.top + key.ty * core * sy,
-            placement.left + (key.tx * core + coreW) * sx,
-            placement.top + (key.ty * core + coreH) * sy,
-        )
-        if (dst.right < 0f || dst.bottom < 0f || dst.left > view.width || dst.top > view.height) return
-        if (tile.coarser) {
-            // A quarter of the coarser tile, each pixel covering 2×2 of this one's.
-            val x = 1 + (key.tx % 2) * core / 2
-            val y = 1 + (key.ty % 2) * core / 2
-            src.set(x, y, x + (coreW + 1) / 2, y + (coreH + 1) / 2)
-        } else {
-            // Inside the gutter, which repeats the neighbors' pixels for filtering.
-            src.set(1, 1, 1 + coreW, 1 + coreH)
-        }
-        paint.isFilterBitmap = (if (tile.coarser) 2 * sx else sx) < 0.999f
-        canvas.drawBitmap(tile.bitmap, src, dst, paint)
+        drawer.drawTile(canvas, key, tile, level.width.toInt(), level.height.toInt(), pane.core, pictureSize, placement, view)
     }
 
     companion object {
-        private const val BATCH = 4
-        private const val RETRY_AFTER_MS = 500L
-        /** Tiles of older levels kept under, at most. */
-        private const val MAX_UNDER = 96
-
         /** Every pane's tiles until it leaves. */
         private val live = LinkedHashSet<PictureTiles>()
 

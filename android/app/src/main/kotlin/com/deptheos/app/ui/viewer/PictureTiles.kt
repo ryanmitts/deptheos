@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import androidx.annotation.MainThread
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Size
 import com.deptheos.app.engine.AppLog
@@ -86,9 +87,14 @@ sealed interface TiledDrawing {
  * leave the view are dropped. Main thread only; `scope` is the pane's, and
  * `leave` cancels what is in flight.
  */
+@MainThread
 class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
     private val jobs = SupervisorJob(scope.coroutineContext[Job])
     private val scope = CoroutineScope(scope.coroutineContext + jobs)
+
+    init {
+        live += this
+    }
 
     /** Read in drawing, so a tile landing redraws. */
     val version = mutableIntStateOf(0)
@@ -109,8 +115,18 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
 
     /** The pane left: nothing more is fetched. */
     fun leave() {
+        live -= this
         jobs.cancel()
         setDrawing(TiledDrawing.Gone)
+    }
+
+    /** The older levels drawn under go; what is in view stays. */
+    private fun shedUnder() {
+        val tiling = drawing as? TiledDrawing.Tiling ?: return
+        if (tiling.under.isEmpty()) return
+        log.debug { "shed: ${tiling.under.size} under" }
+        tiling.under.clear()
+        changed()
     }
 
     /** The picture at `placement` in a pane of `view`. */
@@ -302,13 +318,20 @@ class PictureTiles(private val pane: PanePicture, scope: CoroutineScope) {
         canvas.drawBitmap(tile.bitmap, src, dst, paint)
     }
 
-    private companion object {
-        const val BATCH = 4
-        const val RETRY_AFTER_MS = 500L
+    companion object {
+        private const val BATCH = 4
+        private const val RETRY_AFTER_MS = 500L
         /** Tiles of older levels kept under, at most. */
-        const val MAX_UNDER = 96
+        private const val MAX_UNDER = 96
 
-        fun TileFetched.toTile(): Tile? = when (this) {
+        /** Every pane's tiles until it leaves. */
+        private val live = LinkedHashSet<PictureTiles>()
+
+        /** Memory is short: each pane lets go of what it keeps but doesn't need to draw. */
+        @MainThread
+        fun shed() = live.toList().forEach { it.shedUnder() }
+
+        private fun TileFetched.toTile(): Tile? = when (this) {
             is TileFetched.Tile -> image.toBitmap()?.let { Tile(it.apply { prepareToDraw() }, coarser = false) }
             is TileFetched.Coarser -> image.toBitmap()?.let { Tile(it.apply { prepareToDraw() }, coarser = true) }
             TileFetched.Nothing -> null

@@ -103,7 +103,7 @@ fn camera_raw_goes_where_the_stack_says() {
     let frames = |path: &Path, raw| io::decode_bytes(path, raw, FrameDepth::Eight, 1) / 3;
     assert_eq!([frames(raw, CameraRaw::Host), frames(&mosaic, CameraRaw::Host)], [7, 7]);
     assert_eq!([frames(raw, CameraRaw::LibRaw), frames(&mosaic, CameraRaw::LibRaw)], [3, 3]);
-    assert_eq!([frames(&linear, CameraRaw::Host), frames(jpeg, CameraRaw::LibRaw)], [3, 4]);
+    assert_eq!([frames(&linear, CameraRaw::Host), frames(jpeg, CameraRaw::LibRaw)], [3, 6]);
     assert_eq!(frames(Path::new("/nowhere/frame.webp"), CameraRaw::Host), 2);
     let sixteen = io::decode_bytes(jpeg, CameraRaw::Host, FrameDepth::Sixteen, 1);
     assert_eq!(sixteen, 6 * 5, "a 16-bit standard image");

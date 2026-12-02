@@ -57,7 +57,8 @@ impl StackingSession {
     /// How this run reads its frames, decided before the first decode: the
     /// frames' depth and color space ([`Self::plan_frames`]) and the most
     /// decodes at once, up to [`SessionOptions::decodes`], that the stack
-    /// fits beside, or a refusal. A phone decodes one at a time (ADR-116).
+    /// fits beside, or a refusal. A phone decodes one at a time, or two
+    /// when asked and they fit (ADR-116).
     /// The budget is read once, here, and every later check uses it. With
     /// no header, checked once a frame says its size ([`Self::ensure_fits`]).
     pub(super) fn reading(&self, first: &Path) -> Result<Reading> {
@@ -75,6 +76,7 @@ impl StackingSession {
         let ahead = match header {
             Some(header) => {
                 let chosen = match phone {
+                    true if self.options.two_decodes_on_a_phone => ReadAhead::PHONE_MOST,
                     true => ReadAhead::FEWEST,
                     false => SessionOptions::decodes(
                         first,
@@ -279,6 +281,8 @@ impl ReadAhead {
     /// The fewest decodes at once, and a phone's: the next frame decodes
     /// while the GPU works on the last.
     const FEWEST: usize = 1;
+    /// A phone's decodes at once when two are asked for and fit.
+    const PHONE_MOST: usize = 2;
     /// The desktop's decodes at once for a stack not sized yet.
     const UNSIZED: usize = 2;
 

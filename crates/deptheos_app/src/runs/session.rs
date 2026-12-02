@@ -114,6 +114,9 @@ pub struct SessionOptions {
     pub camera_profile: DcpPreference,
     /// Decoded bytes of standard images the prefetch window may hold.
     pub prefetch_bytes: u64,
+    /// On a phone, two frames decode at once where the stack fits beside
+    /// them, for speed; otherwise one (ADR-116). Not saved.
+    pub two_decodes_on_a_phone: bool,
     /// The caller's order of the paths, recorded with the render; the
     /// session never reorders them.
     pub order: crate::frames::order::FrameOrder,
@@ -162,6 +165,7 @@ impl Default for SessionOptions {
             raw_backend: RawBackend::default(),
             camera_profile: DcpPreference::default(),
             prefetch_bytes: Self::PREFETCH_BYTES,
+            two_decodes_on_a_phone: false,
             order: crate::frames::order::FrameOrder::Name,
             live_map: false,
         }

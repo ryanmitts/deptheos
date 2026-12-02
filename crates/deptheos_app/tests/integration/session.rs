@@ -64,9 +64,21 @@ fn run_session(
     config: StackerConfig,
     cancel_after: Option<u32>,
 ) -> (Vec<SessionEvent>, Result<SessionOutput, deptheos_app::Error>) {
+    run_session_with(ctx, paths, config, cancel_after, false)
+}
+
+/// [`run_session`], with a phone's two decodes at once asked for or not.
+fn run_session_with(
+    ctx: Arc<GpuContext>,
+    paths: Vec<PathBuf>,
+    config: StackerConfig,
+    cancel_after: Option<u32>,
+    two_decodes_on_a_phone: bool,
+) -> (Vec<SessionEvent>, Result<SessionOutput, deptheos_app::Error>) {
     // No alignment: ECC finds false basins in periodic checkerboards.
     let options = SessionOptions {
         alignment: Alignment::Off { resumes: Default::default() },
+        two_decodes_on_a_phone,
         ..Default::default()
     };
     let session = StackingSession::new(
@@ -232,6 +244,12 @@ fn a_phone_s_stack_that_barely_fits_decodes_one_at_a_time() {
                 ..
             }))) => assert_eq!((needed, budget), (least, least - 1)),
             other => panic!("expected OverBudget, got {:?}", other.err()),
+        }
+        // Two asked for: two where they fit, one where only one does, with
+        // the same pixels.
+        for budget in [least, 1 << 40] {
+            let (_, two) = run_session_with(budgeted(budget), paths.clone(), config, None, true);
+            assert_eq!(two.unwrap().stack.pixels, roomy.pixels);
         }
     }
 }

@@ -116,15 +116,16 @@ fn decoder_for(path: &Path, raw: CameraRaw) -> Decoder {
 /// included, for a frame of `pixels` at `depth`. Peaks measured at 45 MP,
 /// in frames of RGB at its depth: LibRaw 2.75 and the DNG SDK 2.7 (a Mac
 /// and an Android phone), the host's RAW render up to 5.1 (CR3) and 6.3
-/// (ORF) on an iPhone and an M5 iPad, the host's standard images 4.0 (8-bit JPEG, iOS's on a Mac),
-/// 3.7 (16-bit TIFF, the same) and 4.3 (16-bit PNG, Android's), the
-/// desktop's decoders 1.1.
+/// (ORF) on an iPhone and an M5 iPad, the host's standard images 6 (8-bit
+/// JPEG: an iPhone held about 6 per decode in a 45 MP stack's second pass,
+/// four at once), 3.7 (16-bit TIFF, iOS's on a Mac) and 4.3 (16-bit PNG,
+/// Android's), the desktop's decoders 1.1.
 pub fn decode_bytes(path: &Path, raw: CameraRaw, depth: FrameDepth, pixels: u64) -> u64 {
     let frames = match decoder_for(path, raw) {
         Decoder::DngSdk | Decoder::LibRaw => 3,
         Decoder::Host(_) if is_raw_file(path) => 7,
         Decoder::Host(_) => match depth {
-            FrameDepth::Eight => 4,
+            FrameDepth::Eight => 6,
             FrameDepth::Sixteen => 5,
         },
         Decoder::Image => 2,

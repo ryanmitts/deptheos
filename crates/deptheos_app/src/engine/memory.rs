@@ -18,9 +18,12 @@ use deptheos_gpu::{GpuContext, MemoryBudget, MemoryPool};
 /// devices' logs ([`log`]).
 pub const RESERVE: u64 = 512 << 20;
 
-/// What a stack keeps left beside its largest fall between frames, or
-/// stops: half the reserve (ADR-116).
+/// What a stack on iOS keeps left, or stops: half the reserve (ADR-116).
 pub const FLOOR: u64 = RESERVE / 2;
+
+/// Whether [`left`] is the app's own limit (iOS), which a stack can stop
+/// short of, rather than what the system has (Android).
+pub const LEFT_IS_THE_APP_S: bool = cfg!(target_os = "ios");
 
 /// Bytes of display tiles in GPUI's atlas above which those not painted
 /// lately are dropped (re-uploaded when painted again).

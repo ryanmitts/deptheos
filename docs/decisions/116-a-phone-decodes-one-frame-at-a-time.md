@@ -1,4 +1,4 @@
-# ADR-116: A phone decodes one frame at a time, and its stack stops before the system ends it
+# ADR-116: A phone decodes one frame at a time, and an iPhone's stack stops before the system ends it
 
 ## Status
 
@@ -16,7 +16,7 @@ The check during the run (`Headroom`) stopped a stack only on two readings in a 
 
 - **One decode at a time on a phone.** Where the stack's budget is shared (`MemoryPool::Shared`: iOS and Android), the next frame decodes once the last is handed over, while the GPU stacks it. A stack with no header to size it by does the same. The peak is then one sum: the stacker's GPU memory, two staging buffers and one decode, and a stack that doesn't fit beside that is refused before it starts. The desktop keeps its decodes at once, sized by source type and a byte budget (ADR-111).
 - **Faster stacking asks for two.** A switch in both phones' Settings, off by default, lets two frames decode at once where the stack fits beside two decodes and a third staging buffer; otherwise the stack decodes one. It changes only the speed, and is never saved with a stack.
-- **The margin during the run is what a frame has taken.** Before each frame, the stack reads what the app has left and keeps the largest fall from one frame to the next, leaving out the fall over each pass's first frame: the stacker's memory lands with that frame's work, and the plan already counts it. A reading under that fall plus the floor waits for the GPU, which frees what finished work let go, and reads again; still under, the stack stops with `GpuError::LowMemory`.
+- **The plan is the check; during the run, iOS keeps a fixed floor.** Before each frame on iOS, a stack reads what the app has left (iOS's own figure for the app). Under 256 MB, it waits for the GPU, which frees what finished work let go, sheds the engine's caches and reads again; still under, it stops with `GpuError::LowMemory`. The check keeps nothing from one frame to the next. Android stops no stack during the run: its figure is the system's, which moves with other apps and the file cache, and its low-memory killer ends background apps before the one in front. With Verbose Logging, both log the reading before each frame.
 
 ## Alternatives considered
 
@@ -28,14 +28,15 @@ Two at once by default is about twice as fast on a stack the decoder paces, but 
 
 A measured figure per decoder on each phone would make the search safe again, but its errors would still multiply with the decodes, and the frame-to-frame climb seen on the iPhone is not yet explained. One decode leaves one figure to get right.
 
-### A fixed, larger floor
+### A margin learned from the run, or taken from the plan
 
-A fixed floor large enough for a 45 MP frame is too large for a 12 MP one and may be too small for a 100 MP RAW. The largest fall between frames in the run itself follows the frame, the decoder and the phone.
+Keeping the largest fall between frames stopped good stacks: the stacker's memory, a second staging buffer, a restart's new stacker and the decode in flight between two readings each look like a frame's fall, and the largest only grows. A margin of one decode and one staging buffer above the floor counts again what is already in use when the check reads, and refuses stacks that fit. The plan before the stack is the place to get the figures right.
 
 ## Consequences
 
 - A phone's stack is paced by its decoder: a 45 MP JPEG takes about 220 ms a frame on an iPhone, about twice as long as two at once.
-- A stack near the limit can stop where it used to finish, after a fall as large as a frame's; it stops with a message rather than the app being ended.
+- On iOS, a stack stops only once it is within 256 MB of the limit. A decode far over its figure could still pass that between two readings, so the decoders' figures are what keep a stack safe.
+- On Android, a stack that the plan let through and that outgrows the phone is ended by the system rather than stopped.
 - The phones' `prefetch_bytes` share of what is left is gone; the desktop's read-ahead budget is its setting alone.
 
 ## Code

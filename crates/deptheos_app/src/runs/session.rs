@@ -484,7 +484,7 @@ impl StackingSession {
         self.gpu_check()?;
         on_event(SessionEvent::Started { total }, &LiveMap(None));
 
-        let (mut pass, mut reading, reversed) = self.pass_one(on_event, cancel)?;
+        let (mut pass, reading, reversed) = self.pass_one(on_event, cancel)?;
 
         // The aligner ran inside pass 1, so every transform is recorded.
         check_cancel(cancel)?;
@@ -509,7 +509,6 @@ impl StackingSession {
                 .map(|i| pass.order[i].clone())
                 .collect();
             let mut frames = self.prefetcher(&reading, &blended, None, true, cancel);
-            reading.headroom.new_pass();
             for i in 0..pass.order.len() {
                 check_cancel(cancel)?;
                 if pass.is_left_out(i) {

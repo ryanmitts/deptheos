@@ -507,7 +507,6 @@ fn as_stored_rgb(samples: Samples, layout: Layout, w: u32, h: u32) -> DynamicIma
                     samples.copy_within(4 * i..4 * i + 3, 3 * i);
                 }
                 samples.truncate(3 * pixels);
-                samples.shrink_to_fit();
                 samples
             }
         }

@@ -11,6 +11,7 @@ use deptheos_gpu::{GpuContext, GpuError, MemoryBudget, MemoryPool, StagedFrames}
 use super::{SessionOptions, StackingSession};
 use crate::RawBackend;
 use crate::Result;
+use crate::engine::memory::{self, FLOOR};
 use crate::runs::stacker::Stacker;
 
 impl SessionOptions {
@@ -327,96 +328,49 @@ pub(super) struct Reading {
     pub(super) headroom: Headroom,
 }
 
-/// What the app has left before the system ends it, read before each frame
-/// with [`MemoryPool::Shared`] (a phone): the estimate's safety net
-/// (ADR-116). A reading under the floor plus the largest fall from one
-/// frame to the next so far waits for the GPU and reads again; still
-/// under, the stack stops with [`GpuError::LowMemory`]. The fall over a
-/// pass's first frame isn't counted: the stacker's memory, which the plan
-/// counts, lands with that frame's work.
-///
-/// Lifecycle: `Off` with no limit to watch; otherwise `Watching` from the
-/// first reading, each reading updating its last and its largest fall
-/// (logged at debug), its last forgotten at each pass ([`Self::new_pass`]),
-/// until a stop.
+/// The stack's safety net on iOS (ADR-116): before each frame, with
+/// Verbose Logging, the memory reading; on iOS, if what the app has left is
+/// under [`FLOOR`] once the GPU is done and the engine has shed, the stack
+/// stops with [`GpuError::LowMemory`]. Android's reading is the system's,
+/// which its own low-memory killer acts on, so there it only logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Headroom {
-    /// No limit to watch: a budget of the GPU's alone, or none.
+    /// Nothing to stop for: the desktop, Android, or a test's budget.
     Off,
-    /// The last reading, and the most one frame has taken.
-    Watching { last: Last, fall: u64 },
-}
-
-/// A pass's last reading of what is left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Last {
-    /// None yet this pass.
-    Unread,
-    /// Before the pass's first frame: the fall from it isn't a frame's.
-    First(u64),
-    /// Before a later frame.
-    Later(u64),
+    /// iOS: stops under the floor.
+    Watching,
 }
 
 impl Headroom {
     fn for_budget(budget: Option<MemoryBudget>) -> Self {
         match budget.map(|b| b.pool) {
-            Some(MemoryPool::Shared) => Self::Watching { last: Last::Unread, fall: 0 },
-            Some(MemoryPool::Gpu) | None => Self::Off,
+            Some(MemoryPool::Shared) if memory::LEFT_IS_THE_APP_S => Self::Watching,
+            Some(MemoryPool::Shared | MemoryPool::Gpu) | None => Self::Off,
         }
     }
 
-    /// A pass begins: its first frame's fall isn't counted either.
-    pub(super) fn new_pass(&mut self) {
-        if let Self::Watching { last, .. } = self {
-            *last = Last::Unread;
-        }
-    }
-
-    /// Take a reading of `left` bytes; whether it leaves less than the
-    /// floor plus the largest fall.
-    fn low(&mut self, left: u64) -> bool {
-        let Self::Watching { last, fall } = self else { return false };
-        *last = match *last {
-            Last::Unread => Last::First(left),
-            Last::First(_) => Last::Later(left),
-            Last::Later(before) => {
-                let drop = before.saturating_sub(left);
-                if drop > *fall {
-                    tracing::debug!("headroom: largest fall {} MB", drop >> 20);
-                    *fall = drop;
-                }
-                Last::Later(left)
-            }
-        };
-        left < crate::engine::memory::FLOOR + *fall
+    /// Whether `left` bytes stops the stack.
+    fn low(self, left: u64) -> bool {
+        self == Self::Watching && left < FLOOR
     }
 
     /// Read what is left; when low, again once the GPU's work is done and
-    /// what it let go is freed.
-    pub(super) fn check(&mut self, ctx: &GpuContext) -> Result<()> {
-        if *self == Self::Off {
+    /// the engine has shed.
+    pub(super) fn check(self, ctx: &GpuContext) -> Result<()> {
+        if memory::left().is_none() {
             return Ok(());
         }
         let _ = ctx.device.poll(wgpu::PollType::Poll);
-        let Some(left) = crate::engine::memory::left() else { return Ok(()) };
-        tracing::debug!("memory left: {} MB", left >> 20);
+        let Some(left) = memory::left() else { return Ok(()) };
+        tracing::debug!("memory before a frame: {}", memory::reading());
         if !self.low(left) {
             return Ok(());
         }
         ctx.wait_all().map_err(CoreError::from)?;
-        let Some(left) = crate::engine::memory::left() else { return Ok(()) };
-        tracing::debug!("memory left once the GPU is done: {} MB", left >> 20);
+        memory::shed(memory::Shed::Critical);
+        let Some(left) = memory::left() else { return Ok(()) };
         if self.low(left) {
-            let fall = match *self {
-                Self::Watching { fall, .. } => fall,
-                Self::Off => 0,
-            };
-            tracing::warn!(
-                "stopping the stack: {} MB of memory left, under the floor and a fall of {} MB",
-                left >> 20,
-                fall >> 20
-            );
+            tracing::warn!("stopping the stack: {} MB of memory left", left >> 20);
             return Err(CoreError::from(GpuError::LowMemory { left }).into());
         }
         Ok(())
@@ -474,30 +428,15 @@ impl MemoryNeed {
 mod tests {
     use super::*;
 
-    /// A reading is low under the floor plus the largest fall so far, which
-    /// only grows and leaves out each pass's first frame; with no limit
-    /// nothing is.
+    /// Only iOS stops, and only under the floor.
     #[test]
-    fn headroom_keeps_the_largest_fall_above_the_floor() {
-        use crate::engine::memory::FLOOR;
-        const MB: u64 = 1 << 20;
-        let mut headroom =
-            Headroom::for_budget(Some(MemoryBudget { usable: 0, pool: MemoryPool::Shared }));
-        assert!(!headroom.low(5200 * MB));
-        assert!(!headroom.low(3000 * MB), "the first frame's fall isn't counted");
-        assert!(!headroom.low(2000 * MB), "a fall of 1000 MB leaves 2000");
-        assert!(!headroom.low(2900 * MB));
-        assert!(headroom.low(1000 * MB + FLOOR - 1), "under the fall plus the floor");
-        assert_eq!(
-            headroom,
-            Headroom::Watching {
-                last: Last::Later(1000 * MB + FLOOR - 1),
-                fall: 1900 * MB - FLOOR + 1
-            }
-        );
-        headroom.new_pass();
-        assert!(headroom.low(FLOOR + 1900 * MB - FLOOR), "a new pass keeps the fall");
+    fn headroom_stops_only_under_the_floor() {
+        assert!(Headroom::Watching.low(FLOOR - 1));
+        assert!(!Headroom::Watching.low(FLOOR));
         assert!(!Headroom::Off.low(0));
+        let shared = Some(MemoryBudget { usable: 0, pool: MemoryPool::Shared });
+        assert_eq!(Headroom::for_budget(shared) == Headroom::Watching, cfg!(target_os = "ios"));
+        assert_eq!(Headroom::for_budget(None), Headroom::Off);
     }
 
     /// One decode at once takes a staging buffer fewer than two, and

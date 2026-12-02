@@ -261,7 +261,6 @@ fn skip_fourth<T: Copy>(mut samples: Vec<T>) -> Vec<T> {
         }
     }
     samples.truncate(pixels * 3);
-    samples.shrink_to_fit();
     samples
 }
 

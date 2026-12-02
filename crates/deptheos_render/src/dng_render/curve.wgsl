@@ -1,6 +1,7 @@
 // Contrast, Whites and Blacks (crates/deptheos_render/src/curve.rs), on
-// linear ProPhoto. Appended to each shader after the binding of
-// `curve_luts`: the tone map's table, then each present operator's.
+// linear ProPhoto, and the stages after it. Appended to each shader after
+// the binding of `curve_luts`: the tone map's table, then each present
+// operator's.
 
 // The tone map's table at scene luminance `y`: linear below its range.
 fn curve_tone_at(y: f32) -> f32 {
@@ -76,21 +77,32 @@ fn curve_op(base: u32, weight: f32, p: vec3f) -> vec3f {
     return weight * per_channel + (1.0 - weight) * scaled;
 }
 
-// `stages`: 1 the tone map, 2 Contrast, 4 Blacks; `weights`: Contrast's
-// and Blacks' per-channel shares.
+// `stages`: the LATE_CURVE bits it has; `weights`: Contrast's and
+// Blacks' per-channel shares.
 fn curve(p: vec3f, stages: u32, weights: vec4f) -> vec3f {
     var q = p;
     var base = 0u;
-    if ((stages & 1u) != 0u) {
+    if ((stages & LATE_TONE_MAP) != 0u) {
         q = curve_tone(q);
         base = TONE_N;
     }
-    if ((stages & 2u) != 0u) {
+    if ((stages & LATE_CONTRAST) != 0u) {
         q = curve_op(base, weights.x, q);
         base += OP_N;
     }
-    if ((stages & 4u) != 0u) {
+    if ((stages & LATE_BLACKS) != 0u) {
         q = curve_op(base, weights.y, q);
     }
     return q;
+}
+
+// Every stage after the tone curve that runs, in order: the curve, chroma
+// and the vignette (adjust.wgsl), at frame pixel `at` of a frame of
+// `frame.zw`.
+fn late_stages(p: vec3f, a: AdjustParams, frame: vec4u, at: vec2f) -> vec3f {
+    var q = p;
+    if ((a.stages.y & LATE_CURVE) != 0u) {
+        q = curve(q, a.stages.y, a.late);
+    }
+    return adjust::after_curve(q, a, frame, at);
 }

@@ -11,7 +11,9 @@
 #import deptheos::quantize::quantize_rgb_u16
 #import deptheos::color::linear_to_srgb_channel
 #import deptheos::render_constants::{CODES, TONE_N, OP_N, GREY, TONE_MIN_EV, TONE_MAX_EV, PRO_Y, TONE_Y, PRO_TO_2020}
+#import deptheos::render_constants::{LATE_TONE_MAP, LATE_CONTRAST, LATE_BLACKS, LATE_CURVE}
 #import deptheos::adjust
+#import deptheos::adjust::AdjustParams
 
 @group(0) @binding(0) var in_tex: texture_2d<f32>;
 #ifdef SOURCE_RGBA16UNORM
@@ -36,28 +38,10 @@ struct StandardParams {
     from_prophoto_c1: vec4f,
     from_prophoto_c2: vec4f,
     // x = 1 when the input is already linear; y = 1 to encode through the
-    // profile's curves, 0 through sRGB's; z the exposure stage (1) and the
-    // local tone's terms in it (adjust.wgsl); w the stages after the tone curve:
-    // 1, 2 and 4 the curve's (curve.wgsl), 8 chroma and 16 the vignette
-    // (adjust.wgsl).
+    // profile's curves, 0 through sRGB's.
     flags: vec4u,
-    // Exposure's gain and the shoulder's knee (adjust.wgsl).
-    exposure_gain_knee: vec4f,
-    // The curve's operators' weights (curve.wgsl), then Vibrance and
-    // Saturation (adjust.wgsl).
-    late: vec4f,
-    // Highlights', Shadows' and Clarity's strengths, exposure's stops in z
-    // (adjust.wgsl).
-    local_tone: vec4f,
-    // The fine terms' numbers: Texture's strength, then Sharpening's
-    // strength, limit and Masking (adjust.wgsl).
-    local_detail: vec4f,
-    // The vignette's numbers and the rectangle it is centered on
-    // (adjust.wgsl), as dng_render.wgsl's.
-    vignette: vec4f,
-    vignette_window: vec4f,
-    vignette_x: vec4f,
-    vignette_y: vec4f,
+    // The adjustment stages (adjust.wgsl).
+    adjustments: AdjustParams,
 }
 
 struct Placement {
@@ -120,26 +104,8 @@ fn standard_render(@builtin(global_invocation_id) gid: vec3u) {
     let stored = textureLoad(in_tex, vec2i(gid.xy + place.origins.xy), 0).rgb;
     let at = vec2i(gid.xy + place.origins.zw);
     var prophoto = to_prophoto(decoded(stored));
-    if (params.flags.z != 0u) {
-        var local = 1.0;
-        if (params.flags.z > 1u) {
-            let planes = textureLoad(local_planes, vec2i(gid.xy + place.size.zw), 0);
-            local = adjust::local_tone(planes, params.local_tone, params.local_detail, params.flags.z);
-        }
-        prophoto = adjust::exposure(prophoto, params.exposure_gain_knee, local);
-    }
-    if ((params.flags.w & 7u) != 0u) {
-        prophoto = curve(prophoto, params.flags.w, params.late);
-    }
-    if ((params.flags.w & 8u) != 0u) {
-        prophoto = adjust::chroma(prophoto, params.late.z, params.late.w);
-    }
-    if ((params.flags.w & 16u) != 0u) {
-        let window = adjust::vignette_window(params.vignette_window, place.frame);
-        let at_pixel = vec2f(gid.xy + place.frame.xy);
-        let pixel = adjust::vignette_pixel(params.vignette_x, params.vignette_y, at_pixel);
-        prophoto = adjust::vignette(prophoto, params.vignette, window, pixel);
-    }
+    prophoto = adjust::exposed(prophoto, params.adjustments, local_planes, vec2i(gid.xy + place.size.zw));
+    prophoto = late_stages(prophoto, params.adjustments, place.frame, vec2f(gid.xy + place.frame.xy));
     let out = from_prophoto(prophoto);
     if (params.flags.y != 0u) {
         let codes = vec3f(encode_code(0u, out.r), encode_code(1u, out.g), encode_code(2u, out.b));

@@ -23,6 +23,8 @@ pub(super) mod params {
 
     use glam::{UVec4, Vec4};
 
+    use super::super::stages::AdjustParams;
+
     /// Mirror of the WGSL `StandardParams` uniform.
     #[derive(Clone, Copy, Debug, PartialEq, encase::ShaderType)]
     pub(crate) struct StandardParams {
@@ -32,15 +34,10 @@ pub(super) mod params {
         pub(crate) from_prophoto_c0: Vec4,
         pub(crate) from_prophoto_c1: Vec4,
         pub(crate) from_prophoto_c2: Vec4,
+        /// x = 1 when the input is already linear, y = 1 to encode
+        /// through the profile's curves.
         pub(crate) flags: UVec4,
-        pub(crate) exposure_gain_knee: Vec4,
-        pub(crate) late: Vec4,
-        pub(crate) local_tone: Vec4,
-        pub(crate) local_detail: Vec4,
-        pub(crate) vignette: Vec4,
-        pub(crate) vignette_window: Vec4,
-        pub(crate) vignette_x: Vec4,
-        pub(crate) vignette_y: Vec4,
+        pub(crate) adjustments: AdjustParams,
     }
 }
 
@@ -72,7 +69,6 @@ impl StandardConstants {
             }
             None => input.to_prophoto,
         };
-        let (late_stages, late) = stages.late();
         let [t0, t1, t2] = columns(&to_prophoto);
         let uniform = params::StandardParams {
             to_prophoto_c0: t0,
@@ -81,22 +77,8 @@ impl StandardConstants {
             from_prophoto_c0: Vec4::ZERO,
             from_prophoto_c1: Vec4::ZERO,
             from_prophoto_c2: Vec4::ZERO,
-            flags: UVec4::new(
-                u32::from(input.decode.is_empty()),
-                0,
-                u32::from(stages.exposure.is_some()) | stages.local_tone.map_or(0, |l| l.terms()),
-                late_stages,
-            ),
-            exposure_gain_knee: stages
-                .exposure
-                .map_or(Vec4::new(1.0, 1.0, 0.0, 0.0), |exposure| exposure.gain_knee()),
-            late,
-            local_tone: stages.local_tone.map_or(Vec4::ZERO, |l| l.packed()),
-            local_detail: stages.local_tone.map_or(Vec4::ZERO, |l| l.detail()),
-            vignette: stages.vignette(),
-            vignette_window: Vec4::ZERO,
-            vignette_x: Vec4::ZERO,
-            vignette_y: Vec4::ZERO,
+            flags: UVec4::new(u32::from(input.decode.is_empty()), 0, 0, 0),
+            adjustments: stages.params(),
         };
         let (decode, curve) = (input.decode.clone(), stages.curve.clone());
         Self { uniform, decode, input, curve, output }.into_space(output)

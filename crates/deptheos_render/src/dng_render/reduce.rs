@@ -247,20 +247,12 @@ impl Constants {
     /// These constants' stages that read no neighbors and no position: no
     /// local tone and no vignette.
     fn per_pixel(&self) -> Self {
+        use super::stages::{CLARITY_TERM, LATE_VIGNETTE, SHARPEN_TERM, TEXTURE_TERM, TONE_TERM};
         let mut constants = self.clone();
-        let local = super::stages::TONE_TERM
-            | super::stages::CLARITY_TERM
-            | super::stages::TEXTURE_TERM
-            | super::stages::SHARPEN_TERM;
-        let (flags, vignette) = match &mut constants.kind {
-            Kind::Linear { uniform, .. } => (&mut uniform.flags, &mut uniform.vignette),
-            Kind::Standard(standard) => {
-                (&mut standard.uniform.flags, &mut standard.uniform.vignette)
-            }
-        };
-        flags.z &= !local;
-        flags.w &= !16;
-        *vignette = glam::Vec4::ZERO;
+        let adjust = constants.adjust_mut();
+        adjust.stages.x &= !(TONE_TERM | CLARITY_TERM | TEXTURE_TERM | SHARPEN_TERM);
+        adjust.stages.y &= !LATE_VIGNETTE;
+        adjust.vignette = glam::Vec4::ZERO;
         constants.local = None;
         constants.without_window()
     }

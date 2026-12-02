@@ -7,6 +7,7 @@
 use glam::Vec4;
 
 use super::params::DngColorParams;
+use super::stages::{AdjustParams, LATE_CHROMA, LATE_VIGNETTE};
 use super::standard::{CODES, StandardConstants};
 use crate::chroma::Chroma;
 use crate::curve::Curve;
@@ -30,14 +31,13 @@ pub(super) fn standard(
     let to = [u.to_prophoto_c0, u.to_prophoto_c1, u.to_prophoto_c2];
     let from = [u.from_prophoto_c0, u.from_prophoto_c1, u.from_prophoto_c2];
     let mut prophoto = times(to, linear);
-    if u.flags.z != 0 {
-        prophoto = exposure(prophoto, u.exposure_gain_knee);
+    if u.adjustments.stages.x != 0 {
+        prophoto = exposure(prophoto, u.adjustments.exposure_gain_knee);
     }
     if let Some(curve) = &constants.curve {
         prophoto = curve.apply(prophoto);
     }
-    prophoto = chroma(u.flags.w, u.late, prophoto);
-    prophoto = vignette(u.flags.w, [u.vignette, u.vignette_window], at, frame, prophoto);
+    prophoto = late(&u.adjustments, at, frame, prophoto);
     let out = times(from, prophoto).map(|v| v.clamp(0.0, 1.0));
     if u.flags.y != 0 {
         // The nearest code through the profile's own curves, which never
@@ -73,7 +73,7 @@ pub(super) fn linear(
     let matrix = [u.cam_to_prophoto_c0, u.cam_to_prophoto_c1, u.cam_to_prophoto_c2];
     let prophoto = times(matrix, normalized).map(|v| v.clamp(0.0, 1.0));
     let [black, slope, radius, q_scale] = u.exposure.to_array().map(f64::from);
-    let adjusted = u.flags.z != 0;
+    let adjusted = u.adjustments.stages.x != 0;
     let ramp = |x: f64| {
         if x <= black - radius {
             0.0
@@ -86,14 +86,13 @@ pub(super) fn linear(
     };
     let mut prophoto = prophoto.map(ramp);
     if adjusted {
-        prophoto = exposure(prophoto, u.exposure_gain_knee);
+        prophoto = exposure(prophoto, u.adjustments.exposure_gain_knee);
     }
     let mut toned = hue_preserving(prophoto, |v| tone_sample(tone, v));
     if let Some(curve) = curve {
         toned = curve.apply(toned);
     }
-    toned = chroma(u.flags.w, u.late, toned);
-    toned = vignette(u.flags.w, [u.vignette, u.vignette_window], at, frame, toned);
+    toned = late(&u.adjustments, at, frame, toned);
     let pro_to_output = [u.pro_to_output_c0, u.pro_to_output_c1, u.pro_to_output_c2];
     let power = f64::from(u.pro_to_output_c0.w);
     times(pro_to_output, toned).map(|v| match power {
@@ -102,27 +101,23 @@ pub(super) fn linear(
     })
 }
 
-/// Vibrance and Saturation when the late stages (`late`) hold them.
-fn chroma(stages: u32, late: Vec4, prophoto: [f64; 3]) -> [f64; 3] {
-    match stages & 8 {
-        0 => prophoto,
-        _ => Chroma { vibrance: late.z, saturation: late.w }.apply(prophoto),
+/// Vibrance and Saturation, then the vignette, those of them `a`'s late
+/// stages hold, at pixel `at` of a `frame`-sized picture.
+fn late(a: &AdjustParams, at: [u32; 2], frame: [u32; 2], prophoto: [f64; 3]) -> [f64; 3] {
+    let mut prophoto = prophoto;
+    if a.stages.y & LATE_CHROMA != 0 {
+        prophoto = Chroma { vibrance: a.late.z, saturation: a.late.w }.apply(prophoto);
     }
+    if a.stages.y & LATE_VIGNETTE != 0 {
+        prophoto = vignette([a.vignette, a.vignette_window], at, frame, prophoto);
+    }
+    prophoto
 }
 
-/// The vignette when the late stages hold it, through its port in f32
-/// (`crate::vignette`): its numbers and its window (`[vignette,
-/// vignette_window]`), at pixel `at` of a `frame`-sized picture.
-fn vignette(
-    stages: u32,
-    [v, window]: [Vec4; 2],
-    at: [u32; 2],
-    frame: [u32; 2],
-    prophoto: [f64; 3],
-) -> [f64; 3] {
-    if stages & 16 == 0 {
-        return prophoto;
-    }
+/// The vignette through its port in f32 (`crate::vignette`): its numbers
+/// and its window (`[vignette, vignette_window]`), at pixel `at` of a
+/// `frame`-sized picture.
+fn vignette([v, window]: [Vec4; 2], at: [u32; 2], frame: [u32; 2], prophoto: [f64; 3]) -> [f64; 3] {
     let vig = crate::vignette::Vig {
         amount: v.x,
         start: v.y,

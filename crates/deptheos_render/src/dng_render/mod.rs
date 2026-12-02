@@ -57,6 +57,8 @@ mod params {
 
     use glam::{UVec4, Vec4};
 
+    use super::stages::AdjustParams;
+
     /// Mirror of the WGSL `DngColorParams` uniform.
     #[derive(Clone, Copy, Debug, PartialEq, encase::ShaderType)]
     pub(super) struct DngColorParams {
@@ -71,23 +73,12 @@ mod params {
         pub(super) pro_to_output_c1: Vec4,
         pub(super) pro_to_output_c2: Vec4,
         pub(super) camera_white: Vec4,
+        /// x = HueSatMap present, y = LookTable present.
         pub(super) flags: UVec4,
         pub(super) hsm_dims: UVec4,
         pub(super) lt_dims: UVec4,
-        pub(super) exposure_gain_knee: Vec4,
-        pub(super) late: Vec4,
-        pub(super) local_tone: Vec4,
         pub(super) base_exposure: Vec4,
-        pub(super) local_detail: Vec4,
-        pub(super) vignette: Vec4,
-        /// The reframe's rectangle the vignette is centered on: left,
-        /// top, width and height; a width of 0 is the whole frame.
-        pub(super) vignette_window: Vec4,
-        /// Where a pixel is on the canvas a straightened picture is turned
-        /// on, the window's coordinates: its x and y, each a row of
-        /// (x, y, 1). `vignette_x.w` is 1 at an angle, else 0.
-        pub(super) vignette_x: Vec4,
-        pub(super) vignette_y: Vec4,
+        pub(super) adjustments: AdjustParams,
     }
 }
 
@@ -282,19 +273,11 @@ impl Constants {
         // leaves them, else the baseline.
         let ramp = stages.exposure.map_or(rp.baseline_exposure, |e| e.ramp);
         let (output, to_output) = output_encoding(output);
-        let mut uniform = pack_params(rp, ramp, to_output);
-        if let Some(exposure) = stages.exposure {
-            uniform.flags.z = 1;
-            uniform.exposure_gain_knee = exposure.gain_knee();
+        let mut uniform = pack_params(rp, ramp, to_output, stages.params());
+        if stages.local_tone.is_some() {
+            uniform.base_exposure =
+                pack_params(rp, rp.baseline_exposure, to_output, uniform.adjustments).exposure;
         }
-        if let Some(local_tone) = stages.local_tone {
-            uniform.flags.z |= local_tone.terms();
-            uniform.local_tone = local_tone.packed();
-            uniform.local_detail = local_tone.detail();
-            uniform.base_exposure = pack_params(rp, rp.baseline_exposure, to_output).exposure;
-        }
-        (uniform.flags.w, uniform.late) = stages.late();
-        uniform.vignette = stages.vignette();
         let local = stages.local_tone.map(|l| l.needs());
         let kind = Kind::Linear {
             output,
@@ -341,10 +324,7 @@ impl Constants {
     /// frame: the render function takes the reframe for it.
     pub fn framed(mut self, crop: crate::reframe::Rect) -> Self {
         let window = glam::UVec4::new(crop.x, crop.y, crop.width, crop.height).as_vec4();
-        match &mut self.kind {
-            Kind::Linear { uniform, .. } => uniform.vignette_window = window,
-            Kind::Standard(standard) => standard.uniform.vignette_window = window,
-        }
+        self.adjust_mut().vignette_window = window;
         self
     }
 
@@ -369,17 +349,18 @@ impl Constants {
         self.tilt.as_ref()
     }
 
+    /// The shared stages' numbers, whichever kind of stack.
+    fn adjust_mut(&mut self) -> &mut stages::AdjustParams {
+        match &mut self.kind {
+            Kind::Linear { uniform, .. } => &mut uniform.adjustments,
+            Kind::Standard(standard) => &mut standard.uniform.adjustments,
+        }
+    }
+
     /// The vignette's window, and its canvas's x and y.
     fn vignette_place(&mut self) -> [&mut Vec4; 3] {
-        match &mut self.kind {
-            Kind::Linear { uniform: u, .. } => {
-                [&mut u.vignette_window, &mut u.vignette_x, &mut u.vignette_y]
-            }
-            Kind::Standard(standard) => {
-                let u = &mut standard.uniform;
-                [&mut u.vignette_window, &mut u.vignette_x, &mut u.vignette_y]
-            }
-        }
+        let a = self.adjust_mut();
+        [&mut a.vignette_window, &mut a.vignette_x, &mut a.vignette_y]
     }
 
     /// These constants with the vignette on the whole frame, nothing
@@ -411,15 +392,9 @@ impl Constants {
     /// These constants without Texture and Sharpening: a reduced draw's
     /// (ADR-138).
     pub fn without_fine_detail(mut self) -> Self {
-        let fine = stages::TEXTURE_TERM | stages::SHARPEN_TERM;
-        let (flags, detail) = match &mut self.kind {
-            Kind::Linear { uniform, .. } => (&mut uniform.flags.z, &mut uniform.local_detail),
-            Kind::Standard(standard) => {
-                (&mut standard.uniform.flags.z, &mut standard.uniform.local_detail)
-            }
-        };
-        *flags &= !fine;
-        *detail = Vec4::ZERO;
+        let adjust = self.adjust_mut();
+        adjust.stages.x &= !(stages::TEXTURE_TERM | stages::SHARPEN_TERM);
+        adjust.local_detail = Vec4::ZERO;
         self.local = self
             .local
             .map(|n| crate::local_tone::Needs { texture: false, sharpen: None, ..n })
@@ -431,10 +406,7 @@ impl Constants {
     /// SDK's ramp clips: for the tests that match the SDK.
     #[doc(hidden)]
     pub fn without_shoulder(mut self) -> Self {
-        match &mut self.kind {
-            Kind::Linear { uniform, .. } => uniform.exposure_gain_knee.y = 1.0,
-            Kind::Standard(standard) => standard.uniform.exposure_gain_knee.y = 1.0,
-        }
+        self.adjust_mut().exposure_gain_knee.y = 1.0;
         self
     }
 
@@ -596,7 +568,12 @@ fn curve_table(curve: Option<&crate::curve::Curve>) -> Table {
 }
 
 /// Pack render params into the shader uniform, the ramp at `ramp` stops.
-fn pack_params(rp: &RenderParams, ramp: f64, to_output: (Mat3, f32)) -> params::DngColorParams {
+fn pack_params(
+    rp: &RenderParams,
+    ramp: f64,
+    to_output: (Mat3, f32),
+    adjustments: stages::AdjustParams,
+) -> params::DngColorParams {
     // Stage3 black level, normalized; the shader subtracts then rescales.
     let s3bl = (rp.black_level / 65535.0) as f32;
     let range_scale = if s3bl < 1.0 { 1.0 / (1.0 - s3bl) } else { 1.0 };
@@ -643,15 +620,8 @@ fn pack_params(rp: &RenderParams, ramp: f64, to_output: (Mat3, f32)) -> params::
         flags: UVec4::new(hsm_flag, lt_flag, 0, 0),
         hsm_dims,
         lt_dims,
-        exposure_gain_knee: Vec4::new(1.0, 1.0, 0.0, 0.0),
-        late: Vec4::ZERO,
-        local_tone: Vec4::ZERO,
         base_exposure: Vec4::ZERO,
-        local_detail: Vec4::ZERO,
-        vignette: Vec4::ZERO,
-        vignette_window: Vec4::ZERO,
-        vignette_x: Vec4::ZERO,
-        vignette_y: Vec4::ZERO,
+        adjustments,
     }
 }
 

@@ -22,13 +22,15 @@ pub fn struct_fields(source: &str, name: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `rust`, a Rust field type of a uniform, as WGSL writes it.
-pub fn wgsl_type(rust: &str) -> &'static str {
+/// `rust`, a Rust field type of a uniform, as WGSL writes it: a nested
+/// struct by its own name.
+pub fn wgsl_type(rust: &str) -> &str {
     match rust {
         "glam::Vec4" | "Vec4" => "vec4f",
         "UVec4" => "vec4u",
         "u32" => "u32",
         "f32" => "f32",
+        nested if nested.starts_with(char::is_uppercase) => nested,
         other => panic!("no WGSL type for {other}"),
     }
 }

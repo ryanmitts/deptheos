@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use glam::Vec4;
+use glam::{UVec4, Vec4};
 
 use super::standard;
 use crate::chroma::{self, Chroma};
@@ -30,23 +30,86 @@ pub(crate) struct Stages {
     pub(crate) vignette: Option<Vig>,
 }
 
-impl Stages {
-    /// Which stages after the tone curve run (1, 2 and 4 the curve's, 8
-    /// chroma, 16 the vignette) and their numbers: the curve's operators'
-    /// weights, then Vibrance and Saturation.
-    pub(super) fn late(&self) -> (u32, Vec4) {
-        let (_, curve, weights) = pack_curve(self.curve.as_ref());
-        let flag = u32::from(self.chroma.is_some()) << 3 | u32::from(self.vignette.is_some()) << 4;
-        let (vibrance, saturation) = self.chroma.map_or((0.0, 0.0), |c| (c.vibrance, c.saturation));
-        (curve | flag, Vec4::new(weights.x, weights.y, vibrance, saturation))
-    }
+pub(super) mod params {
+    #![allow(dead_code)] // encase derive emits layout-check fns flagged as unused
 
-    /// The vignette's numbers: its amount, start, width and how far it
-    /// takes the frame's shape (`adjust.wgsl`).
-    pub(super) fn vignette(&self) -> Vec4 {
-        self.vignette.map_or(Vec4::ZERO, |v| Vec4::new(v.amount, v.start, v.width, v.aspect_mix))
+    use glam::{UVec4, Vec4};
+
+    /// Mirror of the WGSL `AdjustParams` (`adjust.wgsl`): the stages both
+    /// kinds of stack share, inside each one's uniform.
+    #[derive(Clone, Copy, Debug, PartialEq, encase::ShaderType)]
+    pub(crate) struct AdjustParams {
+        /// x = exposure (`EXPOSURE_STAGE`) and the local tone's terms,
+        /// y = the stages after the tone curve (`LATE_*`).
+        pub(crate) stages: UVec4,
+        /// Exposure's gain and the shoulder's knee.
+        pub(crate) exposure_gain_knee: Vec4,
+        /// The curve's operators' weights, then Vibrance and Saturation.
+        pub(crate) late: Vec4,
+        /// Highlights', Shadows' and Clarity's strengths, exposure's stops
+        /// in z.
+        pub(crate) local_tone: Vec4,
+        /// Texture's strength, then Sharpening's strength, limit and
+        /// Masking.
+        pub(crate) local_detail: Vec4,
+        /// The vignette's amount, start, width and aspect mix.
+        pub(crate) vignette: Vec4,
+        /// The reframe's rectangle the vignette is centered on: left,
+        /// top, width and height; a width of 0 is the whole frame.
+        pub(crate) vignette_window: Vec4,
+        /// Where a pixel is on the canvas a straightened picture is turned
+        /// on, the window's coordinates: its x and y, each a row of
+        /// (x, y, 1). `vignette_x.w` is 1 at an angle, else 0.
+        pub(crate) vignette_x: Vec4,
+        pub(crate) vignette_y: Vec4,
     }
 }
+
+pub(crate) use params::AdjustParams;
+
+impl Stages {
+    /// The shared stages' numbers, the vignette on the whole frame.
+    pub(super) fn params(&self) -> AdjustParams {
+        let exposure = self.exposure.map_or(0, |_| EXPOSURE_STAGE);
+        let terms = self.local_tone.map_or(0, |l| l.terms());
+        let (late_stages, late) = self.late();
+        let neutral = Vec4::new(1.0, 1.0, 0.0, 0.0);
+        let vignette = |v: Vig| Vec4::new(v.amount, v.start, v.width, v.aspect_mix);
+        AdjustParams {
+            stages: UVec4::new(exposure | terms, late_stages, 0, 0),
+            exposure_gain_knee: self.exposure.map_or(neutral, |e| e.gain_knee()),
+            late,
+            local_tone: self.local_tone.map_or(Vec4::ZERO, |l| l.packed()),
+            local_detail: self.local_tone.map_or(Vec4::ZERO, |l| l.detail()),
+            vignette: self.vignette.map_or(Vec4::ZERO, vignette),
+            vignette_window: Vec4::ZERO,
+            vignette_x: Vec4::ZERO,
+            vignette_y: Vec4::ZERO,
+        }
+    }
+
+    /// Which stages after the tone curve run and their numbers: the
+    /// curve's operators' weights, then Vibrance and Saturation.
+    fn late(&self) -> (u32, Vec4) {
+        let (_, curve, weights) = pack_curve(self.curve.as_ref());
+        let chroma = if self.chroma.is_some() { LATE_CHROMA } else { 0 };
+        let vignette = if self.vignette.is_some() { LATE_VIGNETTE } else { 0 };
+        let (vibrance, saturation) = self.chroma.map_or((0.0, 0.0), |c| (c.vibrance, c.saturation));
+        (curve | chroma | vignette, Vec4::new(weights.x, weights.y, vibrance, saturation))
+    }
+}
+
+/// `stages.x`'s exposure bit; the local tone's terms are beside it.
+pub(super) const EXPOSURE_STAGE: u32 = 1;
+
+/// `stages.y`'s bits: the curve's tone map, Contrast and Blacks
+/// (`curve.wgsl`), then chroma and the vignette.
+pub(super) const LATE_TONE_MAP: u32 = 1;
+pub(super) const LATE_CONTRAST: u32 = 2;
+pub(super) const LATE_BLACKS: u32 = 4;
+pub(super) const LATE_CURVE: u32 = LATE_TONE_MAP | LATE_CONTRAST | LATE_BLACKS;
+pub(super) const LATE_CHROMA: u32 = 8;
+pub(super) const LATE_VIGNETTE: u32 = 16;
 
 /// Exposure's numbers.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,9 +142,8 @@ pub(crate) struct LocalTone {
     pub(crate) sharpen: Option<local_tone::Sharpen>,
 }
 
-/// The flag bits of the local tone's terms, beside exposure's 1 in the
-/// uniform's `flags.z`: Highlights and Shadows, Clarity, Texture,
-/// Sharpening.
+/// The flag bits of the local tone's terms, beside [`EXPOSURE_STAGE`] in
+/// `stages.x`: Highlights and Shadows, Clarity, Texture, Sharpening.
 pub(super) const TONE_TERM: u32 = 2;
 pub(super) const CLARITY_TERM: u32 = 4;
 pub(super) const TEXTURE_TERM: u32 = 8;
@@ -137,6 +199,17 @@ pub(super) fn constants_module() -> String {
     u32_const("CLARITY_TERM", CLARITY_TERM as usize);
     u32_const("TEXTURE_TERM", TEXTURE_TERM as usize);
     u32_const("SHARPEN_TERM", SHARPEN_TERM as usize);
+    for (name, value) in [
+        ("EXPOSURE_STAGE", EXPOSURE_STAGE),
+        ("LATE_TONE_MAP", LATE_TONE_MAP),
+        ("LATE_CONTRAST", LATE_CONTRAST),
+        ("LATE_BLACKS", LATE_BLACKS),
+        ("LATE_CURVE", LATE_CURVE),
+        ("LATE_CHROMA", LATE_CHROMA),
+        ("LATE_VIGNETTE", LATE_VIGNETTE),
+    ] {
+        u32_const(name, value as usize);
+    }
     for (name, value) in [
         ("STRENGTH", local_tone::STRENGTH),
         ("SHADOW_LOW", local_tone::SHADOW_EDGES[0]),
@@ -202,18 +275,19 @@ pub(super) fn constants_module() -> String {
 }
 
 /// The curve's tables as one buffer (the tone map's, then each present
-/// operator's), which stages it has (1 the tone map, 2 Contrast, 4
-/// Blacks) and the operators' weights: `curve.wgsl`'s layout.
+/// operator's), which of the `LATE_CURVE` stages it has and the
+/// operators' weights: `curve.wgsl`'s layout.
 pub(super) fn pack_curve(curve: Option<&Curve>) -> (Vec<f32>, u32, Vec4) {
     let Some(curve) = curve else { return (Vec::new(), 0, Vec4::ZERO) };
     let mut tables = curve.tone.clone().unwrap_or_default();
-    let mut stages = u32::from(curve.tone.is_some());
+    let mut stages = if curve.tone.is_some() { LATE_TONE_MAP } else { 0 };
     let mut weights = [0.0; 4];
-    for (i, op) in curve.ops.iter().enumerate() {
+    for ((op, weight), bit) in curve.ops.iter().zip(&mut weights).zip([LATE_CONTRAST, LATE_BLACKS])
+    {
         if let Some(op) = op {
             tables.extend_from_slice(&op.lut);
-            stages |= 2 << i;
-            weights[i] = op.weight;
+            stages |= bit;
+            *weight = op.weight;
         }
     }
     (tables, stages, Vec4::from_array(weights))
@@ -229,5 +303,15 @@ mod tests {
         assert!(wgsl.contains("const CODES: u32 = 65536u;"), "{wgsl}");
         assert!(wgsl.contains("const TONE_N: u32 = 4096u;"), "{wgsl}");
         assert!(wgsl.contains("const GREY: f32 = 0.18;"), "{wgsl}");
+    }
+
+    /// The shader's `AdjustParams` has the Rust struct's fields.
+    #[test]
+    fn the_adjust_params_match_their_wgsl() {
+        deptheos_gpu::wgsl_mirror::assert_mirrors(
+            include_str!("stages.rs"),
+            include_str!("adjust.wgsl"),
+            &["AdjustParams"],
+        );
     }
 }

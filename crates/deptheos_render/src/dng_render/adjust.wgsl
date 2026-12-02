@@ -11,6 +11,60 @@
 #import deptheos::render_constants::{TEXTURE_STRENGTH, TEXTURE_LIMIT, TEXTURE_TAME, TEXTURE_TAME_LOW, TEXTURE_TAME_HIGH}
 #import deptheos::render_constants::{CLARITY_STRENGTH, CLARITY_LIMIT, CLARITY_MIDTONES, CLARITY_FLOOR}
 #import deptheos::render_constants::{VIGNETTE_POWER, VIGNETTE_LIGHTEN}
+#import deptheos::render_constants::{EXPOSURE_STAGE, LATE_CHROMA, LATE_VIGNETTE}
+
+// The stages' numbers, inside each kind's uniform (`stages.rs`).
+struct AdjustParams {
+    // x = exposure (EXPOSURE_STAGE) and the local tone's terms, y = the
+    // stages after the tone curve (LATE_*).
+    stages: vec4u,
+    // Exposure's gain and the shoulder's knee.
+    exposure_gain_knee: vec4f,
+    // The curve's operators' weights (curve.wgsl), then Vibrance and
+    // Saturation.
+    late: vec4f,
+    // Highlights', Shadows' and Clarity's strengths, exposure's stops in z.
+    local_tone: vec4f,
+    // Texture's strength, then Sharpening's strength, limit and Masking.
+    local_detail: vec4f,
+    // The vignette's amount, start, width and aspect mix, and the
+    // reframe's rectangle it is centered on, a width of 0 the whole frame.
+    vignette: vec4f,
+    vignette_window: vec4f,
+    // Where a pixel is on a straightened picture's canvas, the rectangle's
+    // coordinates: its x and y, each a row of (x, y, 1); vignette_x.w is 1
+    // at an angle.
+    vignette_x: vec4f,
+    vignette_y: vec4f,
+}
+
+// Exposure and the local tone, if they run, the local tone's planes read
+// at texel `at` of `planes`.
+fn exposed(prophoto: vec3f, a: AdjustParams, planes: texture_2d<f32>, at: vec2i) -> vec3f {
+    if (a.stages.x == 0u) {
+        return prophoto;
+    }
+    var local = 1.0;
+    if ((a.stages.x & ~EXPOSURE_STAGE) != 0u) {
+        local = local_tone(textureLoad(planes, at, 0), a.local_tone, a.local_detail, a.stages.x);
+    }
+    return exposure(prophoto, a.exposure_gain_knee, local);
+}
+
+// Chroma, then the vignette, if they run, at frame pixel `at` of a frame
+// of `frame.zw`.
+fn after_curve(prophoto: vec3f, a: AdjustParams, frame: vec4u, at: vec2f) -> vec3f {
+    var p = prophoto;
+    if ((a.stages.y & LATE_CHROMA) != 0u) {
+        p = chroma(p, a.late.z, a.late.w);
+    }
+    if ((a.stages.y & LATE_VIGNETTE) != 0u) {
+        let window = vignette_window(a.vignette_window, frame);
+        let pixel = vignette_pixel(a.vignette_x, a.vignette_y, at);
+        p = vignette(p, a.vignette, window, pixel);
+    }
+    return p;
+}
 
 // Identity up to `knee`, then the gap to white closes in stops, halving
 // each stop in the end and joined at slope 1: lightcraft's roll-off (MIT

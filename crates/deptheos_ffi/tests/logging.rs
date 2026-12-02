@@ -34,7 +34,8 @@ fn installs_logs_the_apps_lines_and_zips_them() {
         .collect();
     assert_eq!(files.len(), 1, "{files:?}");
     let text = std::fs::read_to_string(&files[0]).unwrap();
-    assert!(text.contains("Deptheos (iOS) 1.2.3 (45)"), "{text}");
+    // The engine's commit beside the app's build.
+    assert!(text.contains("Deptheos (iOS) 1.2.3 (45, engine "), "{text}");
     assert!(text.contains("deptheos::ios: camera: camera resumed"), "{text}");
     assert!(text.contains("state: stack: running"), "{text}");
     assert!(!text.contains("quiet: not verbose"), "{text}");

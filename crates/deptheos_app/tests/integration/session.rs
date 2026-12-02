@@ -1371,3 +1371,38 @@ fn a_replay_never_reads_the_frames_it_left_out() {
     assert_eq!(left_out.iter().map(|l| l.index).collect::<Vec<_>>(), [3]);
     assert_eq!(left_out[0].reason, "couldn't be read as an image file", "as recorded");
 }
+
+/// A canceled stack frees the pool's textures, as a finished one does.
+#[test]
+fn a_canceled_stack_trims_the_pool() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_frames(dir.path());
+    let words = deptheos_app::Words::english(deptheos_app::Platform::Desktop);
+    let engine = deptheos_app::Engine::with_gpu(ctx.clone(), words);
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+    drop(ctx.pooled_texture(SIZE, SIZE, wgpu::TextureFormat::Rgba16Float, usage, "pooled"));
+    assert!(ctx.pooled_bytes() > 0);
+
+    let cancel = deptheos_app::Cancel::root();
+    let options = SessionOptions {
+        alignment: Alignment::Off { resumes: Default::default() },
+        ..Default::default()
+    };
+    let result = engine.stack(
+        paths,
+        StackerConfig::Pyramid(PyramidConfig::default()),
+        options,
+        &Adjustments::NEUTRAL,
+        SIZE,
+        &cancel,
+        |event| {
+            if matches!(event, SessionEvent::Accumulated { .. }) {
+                cancel.cancel();
+            }
+        },
+        |_| {},
+    );
+    assert!(matches!(result, Err(deptheos_app::Error::Canceled)), "{:?}", result.err());
+    assert_eq!(ctx.pooled_bytes(), 0);
+}

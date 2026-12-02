@@ -500,6 +500,7 @@ impl Engine {
     ) -> Result<PresentedStack> {
         // Past the session's run too: its result is read back after.
         let _stacking = crate::engine::work::stacking();
+        let _trim = TrimPoolsOnDrop;
         let session = self.session(paths, config, options)?;
         let mailbox = LiveMapMailbox::default();
         let output = std::thread::scope(|scope| {
@@ -539,10 +540,7 @@ impl Engine {
             _ => None,
         };
         let saved = RenderAdjustments { adjustments: adjustments.clone(), reframe: Reframe::NONE };
-        let presented = self.presented(output.stack, &saved, display);
-        // The run's pooled textures go: no later draw is their size.
-        deptheos_gpu::trim_pools(0);
-        Ok(presented)
+        Ok(self.presented(output.stack, &saved, display))
     }
 
     /// Stacks the frames `feed` brings as they are shot, on the calling
@@ -565,6 +563,7 @@ impl Engine {
         on_preview: impl Fn(PresentedImage) + Sync,
     ) -> Result<PresentedStack> {
         let _stacking = crate::engine::work::stacking();
+        let _trim = TrimPoolsOnDrop;
         tracing::debug!("live stack: waiting");
         on_step(LiveStep::Waiting);
         let first = feed.first(cancel)?;
@@ -629,7 +628,6 @@ impl Engine {
         };
         let saved = RenderAdjustments { adjustments: adjustments.clone(), reframe: Reframe::NONE };
         let presented = self.presented(output.stack, &saved, display);
-        deptheos_gpu::trim_pools(0);
         tracing::debug!("live stack: finishing → completed");
         on_step(LiveStep::Completed);
         Ok(presented)
@@ -1042,6 +1040,16 @@ impl<T> LiveMapMailbox<T> {
                 Slot::Open => slot = self.changed.wait(slot).unwrap_or_else(|e| e.into_inner()),
             }
         }
+    }
+}
+
+/// Frees a run's pooled textures as it ends, canceled or failed too: no
+/// later draw is their size.
+struct TrimPoolsOnDrop;
+
+impl Drop for TrimPoolsOnDrop {
+    fn drop(&mut self) {
+        deptheos_gpu::trim_pools(0);
     }
 }
 

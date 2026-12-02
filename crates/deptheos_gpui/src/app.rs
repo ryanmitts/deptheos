@@ -661,7 +661,7 @@ impl AppView {
             }
             ViewerEvent::Eyedrop { x, y } => {
                 let at = (*x, *y);
-                self.adjust.update(cx, |a, cx| a.eyedrop(at, cx));
+                self.adjust.read(cx).eyedrop(at);
                 self.set_adjust_tool(crate::adjust::AdjustTool::Sliders, cx);
             }
             ViewerEvent::Crop(reframe) => self.crop_moved(*reframe, cx),

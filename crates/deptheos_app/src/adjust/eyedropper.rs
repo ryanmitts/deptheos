@@ -1,6 +1,6 @@
 //! The white balance eyedropper: the stored pixels with paint under a
-//! click, before any adjustment, set as gray. The click is on the picture
-//! as shown, mapped back through the reframe to the stored pixel under it.
+//! click, before any adjustment, set as gray. The apps map the click to
+//! the stored pixel under it.
 //! A camera RAW stack's white is the DNG SDK's for the patch's camera
 //! neutral; a standard stack's is the relative value whose matrix draws the
 //! patch gray (`deptheos_render::relative_for_gray`).
@@ -50,16 +50,11 @@ impl Refused {
     }
 }
 
-/// The stored pixels the eyedropper reads for `at`, a point on the picture
-/// as shown (its pixel centers at index plus a half) under `reframe`: the
-/// [`PATCH`]-sided patch around the stored pixel under it, moved inside
-/// the picture at its edges.
-pub fn patch(
-    picture: Size,
-    reframe: Reframe,
-    at: (f64, f64),
-) -> std::result::Result<PixelRect, Refused> {
-    let (x, y) = reframe.to_stored(picture, at).map_err(|_| Refused::Outside)?;
+/// The stored pixels the eyedropper reads for stored point `at` (a
+/// pixel's center at its index plus a half): the [`PATCH`]-sided patch
+/// around the pixel under it, moved inside the picture at its edges.
+pub fn patch(picture: Size, at: (f64, f64)) -> std::result::Result<PixelRect, Refused> {
+    let (x, y) = at;
     let inside = |v: f64, side: u32| v >= 0.0 && v < f64::from(side);
     if !(inside(x, picture.width) && inside(y, picture.height)) {
         return Err(Refused::Outside);
@@ -143,8 +138,6 @@ fn as_stored(stack: &CompletedStack) -> Result<Box<deptheos_render::dng_render::
 
 #[cfg(test)]
 mod tests {
-    use deptheos_render::reframe::{Flip, Rect, Turn};
-
     use super::*;
 
     const W: u32 = 40;
@@ -154,10 +147,9 @@ mod tests {
     fn eyedrop(
         stack: &CompletedStack,
         pixels: &[u16],
-        reframe: Reframe,
         at: (f64, f64),
     ) -> std::result::Result<WhiteBalance, Refused> {
-        let rect = patch(Size { width: stack.width, height: stack.height }, reframe, at)?;
+        let rect = patch(Size { width: stack.width, height: stack.height }, at)?;
         white(stack, &cut(stack, pixels, rect))
     }
 
@@ -221,7 +213,7 @@ mod tests {
             let plain = standard([20000; 3], [20000; 3]);
             let spot = lit_gray(&plain, t, tint);
             let stack = standard([20000; 3], spot);
-            let got = eyedrop(&stack, &stack.pixels, Reframe::NONE, (30.5, 7.5)).unwrap();
+            let got = eyedrop(&stack, &stack.pixels, (30.5, 7.5)).unwrap();
             // Under it the patch draws gray.
             let drawn = constants(&stack, got).stored_in_prophoto(spot).unwrap();
             let spread = drawn.iter().fold(0.0f64, |a, &c| a.max((c / drawn[1] - 1.0).abs()));
@@ -272,7 +264,7 @@ mod tests {
         for (kelvin, tint) in [(3200.0, 0.0), (5000.0, 12.0), (7500.0, -8.0)] {
             let white = Temperature { kelvin, tint }.white();
             let stack = raw_gray(dir.path(), white, 0.3);
-            let got = eyedrop(&stack, &stack.pixels, Reframe::NONE, (10.5, 10.5)).unwrap();
+            let got = eyedrop(&stack, &stack.pixels, (10.5, 10.5)).unwrap();
             let WhiteBalance::Kelvin { temperature, tint: got_tint } = got else {
                 panic!("{got:?}")
             };
@@ -284,34 +276,23 @@ mod tests {
     #[test]
     fn a_clipped_or_dark_patch_or_a_click_off_the_picture_refuses() {
         let clipped = standard([20000; 3], [65535, 30000, 30000]);
-        assert_eq!(
-            eyedrop(&clipped, &clipped.pixels, Reframe::NONE, (30.5, 7.5)),
-            Err(Refused::Clipped)
-        );
+        assert_eq!(eyedrop(&clipped, &clipped.pixels, (30.5, 7.5)), Err(Refused::Clipped));
         let dark = standard([20000; 3], [0, 0, 0]);
-        assert_eq!(eyedrop(&dark, &dark.pixels, Reframe::NONE, (30.5, 7.5)), Err(Refused::Dark));
-        assert_eq!(eyedrop(&dark, &dark.pixels, Reframe::NONE, (-1.0, 7.5)), Err(Refused::Outside));
-        assert_eq!(eyedrop(&dark, &dark.pixels, Reframe::NONE, (40.5, 7.5)), Err(Refused::Outside));
+        assert_eq!(eyedrop(&dark, &dark.pixels, (30.5, 7.5)), Err(Refused::Dark));
+        assert_eq!(eyedrop(&dark, &dark.pixels, (-1.0, 7.5)), Err(Refused::Outside));
+        assert_eq!(eyedrop(&dark, &dark.pixels, (40.5, 7.5)), Err(Refused::Outside));
     }
 
-    /// A click on a cropped, flipped and turned view samples the stored
-    /// pixel under it.
+    /// The patch is centered on the pixel under the point, and moved
+    /// inside the picture at its edges.
     #[test]
-    fn a_click_on_a_reframed_view_samples_the_stored_pixel_under_it() {
-        let stack = standard([20000; 3], [0, 0, 0]);
-        let reframe = Reframe {
-            angle: 0.0,
-            crop: Some(Rect { x: 20, y: 2, width: 16, height: 12 }),
-            flip: Flip::Horizontal,
-            turn: Turn::Quarter,
-        };
+    fn the_patch_is_moved_inside_the_picture() {
         let picture = Size { width: W, height: H };
-        let (ox, oy) = reframe.to_output(picture, (30.5, 7.5)).unwrap();
-        assert_eq!(eyedrop(&stack, &stack.pixels, reframe, (ox, oy)), Err(Refused::Dark));
-        // The same output point unframed is on the background.
-        assert!(eyedrop(&stack, &stack.pixels, Reframe::NONE, (ox, oy)).is_ok());
-        let tilted = Reframe { angle: -9.0, crop: None, ..reframe };
-        let at = tilted.to_output(picture, (30.5, 7.5)).unwrap();
-        assert_eq!(eyedrop(&stack, &stack.pixels, tilted, at), Err(Refused::Dark));
+        let rect = |x, y, width, height| Ok(PixelRect { x, y, width, height });
+        assert_eq!(patch(picture, (30.5, 7.5)), rect(28, 5, PATCH, PATCH));
+        assert_eq!(patch(picture, (0.2, 29.9)), rect(0, H - PATCH, PATCH, PATCH));
+        assert_eq!(patch(picture, (39.0, 1.0)), rect(W - PATCH, 0, PATCH, PATCH));
+        let small = Size { width: 3, height: 2 };
+        assert_eq!(patch(small, (1.5, 1.5)), rect(0, 0, 3, 2));
     }
 }

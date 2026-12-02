@@ -473,9 +473,9 @@ impl AdjustSession {
         self.inner.change(true, |current, panel| pasted(&copied, current, panel.kind));
     }
 
-    /// Set the white balance from the stored pixels under `at`, a point on
-    /// the picture as shown under its reframe: one change, or a notice of
-    /// why not.
+    /// Set the white balance from the stored pixels around `at`, a stored
+    /// point (a pixel's center at its index plus a half): one change, or a
+    /// notice of why not.
     pub fn eyedrop(&self, at: (f64, f64)) {
         self.inner.eyedrop(at);
     }
@@ -1534,7 +1534,7 @@ impl Inner {
     }
 
     fn eyedrop(&self, at: (f64, f64)) {
-        let (token, open, value) = {
+        let (token, open) = {
             let mut core = crate::lock(&self.core);
             let (Some(status), Some(open)) = (core.machine.status(), core.current.clone()) else {
                 return;
@@ -1543,9 +1543,9 @@ impl Inner {
                 return;
             }
             core.eyedrops += 1;
-            (core.eyedrops, open, status.value)
+            (core.eyedrops, open)
         };
-        let rect = match eyedropper::patch(size_of(&open.stack), value.reframe, at) {
+        let rect = match eyedropper::patch(size_of(&open.stack), at) {
             Ok(rect) => rect,
             Err(refused) => return self.eyedropped(token, &open.key, Err(refused)),
         };

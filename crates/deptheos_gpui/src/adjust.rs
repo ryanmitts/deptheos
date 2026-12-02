@@ -17,8 +17,6 @@ use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::history::History;
 use deptheos_app::paint::Flattened;
 use deptheos_app::slider::SliderSpec;
-use deptheos_app::view::Pane;
-use deptheos_app::view::framing::Framing;
 use deptheos_app::{
     Adjustments, CompletedStack, Engine, Look, PresentedImage, RenderId, Words, reframe,
 };
@@ -863,14 +861,10 @@ impl Adjust {
         cx.notify();
     }
 
-    /// A click with the eyedropper at stored pixel `at`: the white balance
-    /// from there, mapped to the picture as shown under its reframe.
-    pub fn eyedrop(&mut self, at: (f64, f64), cx: &mut Context<Self>) {
-        let Some(status) = &self.status else { return };
-        let Some(picture) = self.viewer.read(cx).picture() else { return };
-        let framing = Framing::of(picture, status.value.reframe, Pane::Result);
-        let shown = framing.to_shown(at);
-        self.session.eyedrop(shown);
+    /// A click with the eyedropper at stored point `at`: the white balance
+    /// from there.
+    pub fn eyedrop(&self, at: (f64, f64)) {
+        self.session.eyedrop(at);
     }
 
     /// Start typing `control`'s value, keeping any value being typed.

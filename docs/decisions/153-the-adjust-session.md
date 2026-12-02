@@ -36,7 +36,7 @@ Adjust modifies a render's sliders and reframe (ADR-136, ADR-137) without alteri
 - **`AdjustSession` drives the machine** on the engine's store thread and interactive pool (ADR-143), pulling painted pixels from the paint worker so copies, the eyedropper, and thumbnails include retouching. Damaged files open neutral with a notice; unreadable files refuse to open.
 - **On both phones (iOS and Android)**, GPU copies allocate only if `engine::memory::limit()` holds them; otherwise open fails with a worded reason.
 - **The UniFFI bridge keeps Swift and Kotlin slider-free**: panel metadata and per-slider formatting, parsing (a decimal point or comma), and normalized track positions live in the engine, and previews cross as in-place buffers (ADR-139).
-- **The eyedropper** maps clicks back through the reframe to stored pixels, reads only the small patch there (with its paint, from the paint worker), averages it, rejects clipped or near-black samples, and commits the neutralizing white balance.
+- **The eyedropper** takes the stored point under the click, which each app finds from the picture it shows, reads only the small patch there (with its paint, from the paint worker), averages it, rejects clipped or near-black samples, and commits the neutralizing white balance.
 - **Mode exclusivity stays with each front end**: desktop, iOS, and Android close Retouch before opening Adjust and vice versa. Preview tiers belong to ADR-135 and ADR-138; viewer presentation belongs to ADR-149.
 
 ## Alternatives considered

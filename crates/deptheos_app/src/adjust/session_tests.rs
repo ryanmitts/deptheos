@@ -280,10 +280,16 @@ fn the_eyedropper_sets_the_spot_gray_and_refuses_a_clipped_one() {
     let library = made([30000, 24000, 18000]);
     let (session, heard) = start(engine.clone(), &library);
     session.open(library.key.clone(), library.stack.clone());
-    let at = heard.wait_for(0, "status Ready");
+    heard.wait_for(0, "status Ready");
+    // The point is stored, whatever the reframe.
+    let turned = deptheos_render::reframe::Turn::Quarter;
+    let flip = deptheos_render::reframe::Flip::Horizontal;
+    session.set_reframe(Reframe { turn: turned, flip, ..Reframe::NONE });
+    session.commit();
     session.eyedrop((70.5, 20.5));
-    heard.wait_for(at, "settled");
-    let set = session.status().unwrap().value.adjustments.white_balance;
+    let white = || session.status().unwrap().value.adjustments.white_balance;
+    wait_until(|| !white().is_as_shot());
+    let set = white();
     let WhiteBalance::Relative { temperature, .. } = set else { panic!("{set:?}") };
     // A warm spot is corrected cooler.
     assert!(temperature < 0.0, "{set:?}");

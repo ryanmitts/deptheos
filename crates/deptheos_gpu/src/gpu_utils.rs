@@ -266,6 +266,9 @@ pub fn download_texture_with(
 /// than one buffer the region's size (800 MB for 100 MP Rgba16Unorm).
 const READBACK_BAND: u64 = 32 << 20;
 
+/// The most a readback's staging buffers hold at once.
+pub const READBACK_BYTES: u64 = 2 * READBACK_BAND;
+
 /// [`download_texture_with`] a band at a time, for converting in parallel:
 /// `rows` gets the band's first row (from the region's top), its mapped
 /// bytes, the row `stride` and `row_bytes`. Bands come top to bottom.

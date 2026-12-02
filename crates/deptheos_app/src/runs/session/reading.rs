@@ -224,7 +224,8 @@ impl StackingSession {
         };
         let mut gpu = Stacker::gpu_bytes(&self.ctx, self.config, width, height, depth);
         if self.takes_snapshots {
-            gpu += u64::from(width) * u64::from(height) * PyramidStacker::COLLAPSE_BYTES_PER_PIXEL;
+            let packs = self.common.packer.is_some();
+            gpu += PyramidStacker::snapshot_bytes(width, height, packs);
         }
         MemoryNeed { gpu, frames, host }
     }

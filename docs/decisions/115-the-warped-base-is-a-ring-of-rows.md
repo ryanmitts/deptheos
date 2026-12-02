@@ -23,12 +23,12 @@ The passes that read the base are local. Pyramid's downsample and level-0 focus 
 
 - **Pyramid** collapses down to level 1, frees everything the last step doesn't read, writes level 0 into a new result texture, then makes the frame map.
 - **Depth** collapses down to level 1, collapses level 0 in place in its accumulator, where each pixel reads and writes only its own entry, frees level 1 and copies the accumulator into the result. Writing level 0 straight into a new texture would have held both at once and made finalize the peak of an 8-bit stack.
-- **A snapshot's collapse is a texture of its own.** A run that takes snapshots says so, and the planner adds that texture to its need.
+- **A snapshot's collapse is a texture of its own.** A run that takes snapshots says so, and the planner adds what a snapshot holds to its need: that texture, the rgba16 copy packed from it and the readback's staging (`PyramidStacker::snapshot_bytes`).
 - **A late failure loses the stack.** Once finalize has freed the accumulators, a GPU failure leaves the stacker failed, not accumulating.
 
 ### The estimate
 
-A stack's GPU need is a per-pixel factor for what scales with the frame (36 bytes for Pyramid, 30 for Depth), the ring, which scales with the width alone, and the source; or finalize's own factor (39 and 35 bytes a pixel) where that is larger. The memory test holds both against Metal's measurement.
+A stack's GPU need is a per-pixel factor for what scales with the frame (36 bytes for Pyramid, 30 for Depth), the ring, which scales with the width alone, and the source; or finalize's own factor (39 and 35 bytes a pixel) where that is larger. The memory test samples Metal's allocations while stacking, inside finalize and through a snapshot, and holds the estimate above each.
 
 ### What it costs
 

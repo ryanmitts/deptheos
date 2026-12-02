@@ -117,26 +117,19 @@ fn complete<S: Stack>(ctx: &GpuContext, stacker: S, packer: Option<&U16Packer>) 
     }
 }
 
-/// What a stacker allocates past what was allocated before it (`base`):
-/// the most at any point noted (`peak`).
-struct Measured {
-    base: u64,
-    peak: u64,
-}
-
-impl Measured {
-    fn new(ctx: &GpuContext) -> Self {
-        Self { base: allocated(ctx), peak: 0 }
-    }
-
-    /// Note what is allocated now.
-    fn note(&mut self, ctx: &GpuContext) {
-        self.peak = self.peak.max(allocated(ctx) - self.base);
-    }
-
-    /// What is allocated now.
-    fn now(&self, ctx: &GpuContext) -> u64 {
-        allocated(ctx) - self.base
+/// A snapshot as the session takes one (`snapshot` in
+/// `crates/deptheos_app/src/runs/session.rs`): the collapse, packed to
+/// rgba16 where a `packer` is given and then dropped, read back.
+fn snapshot(ctx: &GpuContext, stacker: &PyramidStacker, packer: Option<&U16Packer>) {
+    let texture = stacker.collapse().unwrap();
+    match packer {
+        Some(packer) => {
+            let region = Rect { x: 0, y: 0, width: texture.width(), height: texture.height() };
+            let packed = packer.pack(ctx, &texture, region);
+            drop(texture);
+            read_back(ctx, &packed);
+        }
+        None => read_back(ctx, &texture),
     }
 }
 
@@ -203,39 +196,36 @@ macro_rules! blending_stack {
 blending_stack!(DepthStacker);
 blending_stack!(WaveletStacker);
 
-/// Stack `frames`, noting allocations after each step, and check them
-/// against `estimate`.
+/// Stack `frames`, sampling allocations while stacking and inside
+/// `finalize`, and check the larger peak against `estimate`.
 fn stack_and_measure<S: Stack>(
     ctx: &GpuContext,
     what: &str,
     mut stacker: S,
-    frames: &[DynamicImage],
+    frames: &[StagedUpload],
     estimate: u64,
     packer: Option<&U16Packer>,
 ) {
-    let mut m = Measured::new(ctx);
-    for f in frames {
-        stacker.accumulate(&staged(ctx, f));
-        m.note(ctx);
-    }
-    if S::BLENDS {
-        stacker.end_pass_one();
-        m.note(ctx);
-        for (i, f) in frames.iter().enumerate() {
-            stacker.blend_frame(&staged(ctx, f), i as u32);
-            m.note(ctx);
+    let base = allocated(ctx);
+    let stacking = peak_during(ctx, || {
+        frames.iter().for_each(|f| Stack::accumulate(&mut stacker, f));
+        if S::BLENDS {
+            stacker.end_pass_one();
+            frames.iter().enumerate().for_each(|(i, f)| stacker.blend_frame(f, i as u32));
         }
-    }
-    stacker.finalize();
-    m.note(ctx);
-    assert_covers(what, estimate, m.peak);
+    }) - base;
+    let finalizing = peak_during(ctx, || stacker.finalize()) - base;
+    eprintln!(
+        "{what}: stacking {} MB, in finalize {} MB at its peak",
+        stacking >> 20,
+        finalizing >> 20
+    );
+    assert_covers(what, estimate, stacking.max(finalizing));
 
     // Completing is not counted by the session: it must fit under stacking.
-    let finished = m.now(ctx);
-    let completing = peak_during(ctx, || complete(ctx, stacker, packer)) - m.base;
+    let completing = peak_during(ctx, || complete(ctx, stacker, packer)) - base;
     eprintln!(
-        "{what}: finished {} MB, completing {} MB at its peak, estimate {} MB",
-        finished >> 20,
+        "{what}: completing {} MB at its peak, estimate {} MB",
         completing >> 20,
         estimate >> 20
     );
@@ -254,7 +244,7 @@ fn estimates_match_the_measured_peak() {
     let packer = packer.as_ref();
     let info = StackInfo { total_frames: FRAMES, is_linear: false };
     for depth in [FrameDepth::Eight, FrameDepth::Sixteen] {
-        let frames: Vec<_> = (0..FRAMES).map(|i| frame(i, depth)).collect();
+        let frames: Vec<_> = (0..FRAMES).map(|i| staged(&ctx, &frame(i, depth))).collect();
         let upload = upload_buffer(&ctx, depth);
 
         // Pyramid: the peak is stacking; finalize frees before it allocates.
@@ -262,6 +252,17 @@ fn estimates_match_the_measured_peak() {
         let estimate = PyramidStacker::gpu_bytes(&ctx, WIDTH, HEIGHT, depth) + upload;
         let what = format!("pyramid, {depth:?}-bit");
         stack_and_measure(&ctx, &what, stacker, &frames, estimate, packer);
+
+        // A Pyramid that takes snapshots: the stack's peak plus a snapshot's.
+        let mut stacker = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), info);
+        let estimate = estimate + PyramidStacker::snapshot_bytes(WIDTH, HEIGHT, packer.is_some());
+        let base = allocated(&ctx);
+        let peak = peak_during(&ctx, || {
+            frames.iter().for_each(|f| Stack::accumulate(&mut stacker, f));
+            snapshot(&ctx, &stacker, packer);
+        });
+        assert_covers(&format!("pyramid snapshot, {depth:?}-bit"), estimate, peak - base);
+        drop(stacker);
 
         // Depth: the peak is the blend pass.
         let stacker = DepthStacker::new(ctx.clone(), DepthConfig::default(), info);

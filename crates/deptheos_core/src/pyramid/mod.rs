@@ -6,7 +6,7 @@
 pub(crate) mod pipeline;
 
 use deptheos_gpu::GpuContext;
-use deptheos_gpu::gpu_utils::{create_bind_group, dispatch_compute, encode_clear, tex};
+use deptheos_gpu::gpu_utils::{self, create_bind_group, dispatch_compute, encode_clear, tex};
 use pipeline::PyramidPipelines;
 use std::ops::Range;
 use std::sync::Arc;
@@ -405,8 +405,8 @@ impl PyramidStacker {
 
     /// The peak GPU memory of a `width`×`height` stack of `depth` frames:
     /// [`Self::BYTES_PER_PIXEL`], the warped base and the source texture,
-    /// as `stacker::gpu_bytes` counts. A [`Self::collapse`] adds its
-    /// texture.
+    /// as `stacker::gpu_bytes` counts. A snapshot adds
+    /// [`Self::snapshot_bytes`].
     pub fn gpu_bytes(ctx: &GpuContext, width: u32, height: u32, depth: FrameDepth) -> u64 {
         let pixels = stacker::pixels(width, height);
         let held = pixels * Self::BYTES_PER_PIXEL + ring_bytes(width, height);
@@ -421,7 +421,15 @@ impl PyramidStacker {
     pub const BYTES_PER_PIXEL: u64 = 36;
 
     /// What a [`Self::collapse`] makes, per pixel, with Metal's padding.
-    pub const COLLAPSE_BYTES_PER_PIXEL: u64 = 17;
+    const COLLAPSE_BYTES_PER_PIXEL: u64 = 17;
+
+    /// What taking a snapshot adds to a stack's peak: the collapse, the
+    /// rgba16 copy packed from it when `packs`, and the readback's staging.
+    pub fn snapshot_bytes(width: u32, height: u32, packs: bool) -> u64 {
+        let pixels = stacker::pixels(width, height);
+        let packed = if packs { pixels * 8 + pixels * 8 / 16 } else { 0 };
+        pixels * Self::COLLAPSE_BYTES_PER_PIXEL + packed + gpu_utils::READBACK_BYTES
+    }
 
     /// `finalize`'s peak: level 0's sums, level 1 of the collapse, the
     /// result and the winner record (38.3).

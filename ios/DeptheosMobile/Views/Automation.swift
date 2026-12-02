@@ -165,7 +165,7 @@ enum Automation {
                 model.adjust.commit()
                 try? await Task.sleep(for: .seconds(2))
             }
-            if Automation.flag("AdjustCrop") { model.view(.tool(tool: .crop)) }
+            if Automation.flag("AdjustCrop") { model.openCrop() }
             if Automation.flag("AdjustBefore") { model.view(.holdBefore(held: true)) }
             if Automation.flag("AdjustDone") {
                 try? await Task.sleep(for: .seconds(1))

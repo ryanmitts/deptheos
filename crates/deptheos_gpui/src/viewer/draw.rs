@@ -115,7 +115,8 @@ impl Viewer {
             hitbox,
             divider_hitbox: None,
             dragging: matches!(self.gesture, Gesture::Pan(_)),
-            crosshair: matches!(self.tool, Tool::Paint | Tool::Eyedropper),
+            crosshair: self.tool == Tool::Paint
+                || self.adjust_tool() == deptheos_app::view::Tool::Eyedropper,
             held: self.held.clone(),
             tracking: self.tracking.clone(),
             pointer: self.pointer.clone(),
@@ -133,7 +134,7 @@ impl Viewer {
         frame.marks =
             self.panes.iter().filter_map(|&(c, r)| Some((c, self.crop_mark(r)?))).collect();
         // The crop tool draws its crop, whole picture or not, with handles.
-        if matches!(self.tool, Tool::Crop(_))
+        if self.crop_aspect().is_some()
             && let (Some(&(clip, rect)), Some(area)) = (self.panes.last(), self.crop_area())
         {
             let (per, on) = (self.per_pixel(rect), self.crop_offset());

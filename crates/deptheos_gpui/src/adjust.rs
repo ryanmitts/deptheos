@@ -134,25 +134,6 @@ fn marks_flat(marks: FlatPicture) -> (Flat, FlatPicture) {
     (flat(&marks, FlatShows::Marks), marks)
 }
 
-/// Which tool a click on the photo is, in Adjust.
-///
-/// Lifecycle: `Sliders`, `Eyedropper` or `Crop`, held by [`Adjust`] and
-/// changed only by [`Adjust::set_tool`]: `Sliders` → `Eyedropper` by W or
-/// its button; back by W, the button, Esc, a click on the photo, or Adjust
-/// opening or leaving. `Sliders` → `Crop` by C or the Crop button, holding
-/// the reframe it opened on; back by C, Done or Return (the crop kept), Esc
-/// (the reframe it opened on put back), or Adjust leaving. `Crop` → `Crop`
-/// when its aspect changes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum AdjustTool {
-    /// Clicks and drags pan.
-    Sliders,
-    /// A click sets the white balance from the spot.
-    Eyedropper,
-    /// The picture uncropped, the crop's handles dragged.
-    Crop { opened: reframe::Reframe, aspect: Aspect },
-}
-
 /// Copy Adjustments' sliders, for Paste Adjustments in any window.
 #[derive(Default)]
 struct Copied(Option<Adjustments>);
@@ -370,7 +351,6 @@ pub struct Adjust {
     open: Option<Opened>,
     /// Option (Alt on Windows and Linux) is down.
     alt: bool,
-    tool: AdjustTool,
     _updates: Task<()>,
 }
 
@@ -395,16 +375,7 @@ impl Adjust {
                 }
             }
         });
-        Self {
-            session,
-            engine,
-            viewer,
-            home,
-            open: None,
-            alt: false,
-            tool: AdjustTool::Sliders,
-            _updates,
-        }
+        Self { session, engine, viewer, home, open: None, alt: false, _updates }
     }
 
     #[cfg(test)]
@@ -558,10 +529,6 @@ impl Adjust {
         self.controls().map(|c| c.panel)
     }
 
-    pub fn tool(&self) -> AdjustTool {
-        self.tool
-    }
-
     pub fn selected(&self) -> Option<Control> {
         self.open.as_ref()?.selected
     }
@@ -617,7 +584,9 @@ impl Adjust {
         cx: &mut Context<Self>,
     ) {
         let engine = self.engine.clone();
-        self.set_tool(AdjustTool::Sliders, cx);
+        if self.cropping(cx) {
+            self.leave_crop_tool(cx);
+        }
         let controls = controls(Panel::of(&stack), cx);
         self.viewer.update(cx, |v, cx| v.show_before(None, cx));
         self.session.open(key.clone(), stack.clone());
@@ -695,7 +664,6 @@ impl Adjust {
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.session.leave();
         self.open = None;
-        self.set_tool(AdjustTool::Sliders, cx);
         self.viewer.update(cx, |v, cx| {
             v.clear_flat(cx);
             v.show_before(None, cx);
@@ -722,15 +690,15 @@ impl Adjust {
         let control = control.into();
         match control {
             Control::Slider(slider) => self.session.set_slider(slider, value),
-            Control::Angle if !self.cropping() => return,
+            Control::Angle if !self.cropping(cx) => return,
             Control::Angle => self.session.straighten(value),
         }
         self.set_selected(Some(control));
         cx.notify();
     }
 
-    fn cropping(&self) -> bool {
-        matches!(self.tool, AdjustTool::Crop { .. })
+    fn cropping(&self, cx: &App) -> bool {
+        self.viewer.read(cx).crop_aspect().is_some()
     }
 
     pub fn commit(&self) {
@@ -756,7 +724,7 @@ impl Adjust {
     /// The slider before or after the selected one, in panel order.
     pub fn select_next(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(panel) = self.panel() else { return };
-        let angle = self.cropping().then_some(Control::Angle);
+        let angle = self.cropping(cx).then_some(Control::Angle);
         let sliders = panel.groups().into_iter().flat_map(|(_, s)| s).map(Control::from);
         let order: Vec<Control> = angle.into_iter().chain(sliders).collect();
         let at = self.selected().and_then(|s| order.iter().position(|o| *o == s));
@@ -821,24 +789,18 @@ impl Adjust {
         self.session.paste(copied);
     }
 
-    /// The one place the tool changes. The angle's row goes with the crop
-    /// tool: a drag of it ends, and an angle being typed is kept.
-    pub fn set_tool(&mut self, tool: AdjustTool, cx: &mut Context<Self>) {
-        if self.tool != tool {
-            tracing::debug!(from = ?self.tool, to = ?tool, "adjust: tool");
-            if self.cropping() && !matches!(tool, AdjustTool::Crop { .. }) {
-                if let Some(open) = &mut self.open {
-                    open.typing_ratio = None;
-                }
-                if self.controls().and_then(|c| c.drag.control()) == Some(Control::Angle) {
-                    self.end_drag();
-                }
-                self.leave_angle(true, cx);
-                self.set_selected(self.selected().filter(|&c| c != Control::Angle));
-            }
-            self.tool = tool;
-            cx.notify();
+    /// The crop tool is about to close: the angle's row goes with it, a
+    /// drag of it ends, and an angle being typed is kept.
+    pub fn leave_crop_tool(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.open {
+            open.typing_ratio = None;
         }
+        if self.controls().and_then(|c| c.drag.control()) == Some(Control::Angle) {
+            self.end_drag();
+        }
+        self.leave_angle(true, cx);
+        self.set_selected(self.selected().filter(|&c| c != Control::Angle));
+        cx.notify();
     }
 
     /// Done typing an angle, if one is being typed: kept or not.
@@ -855,7 +817,7 @@ impl Adjust {
 
     /// Start typing a ratio for the crop, from the one now, if it is one.
     pub fn start_typing_ratio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let AdjustTool::Crop { aspect, .. } = self.tool else { return };
+        let Some(aspect) = self.viewer.read(cx).crop_aspect() else { return };
         self.finish_typing(true, window, cx);
         let example = say!(cx, "adjust-aspect-custom-placeholder");
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(example));
@@ -1056,7 +1018,7 @@ impl Adjust {
     }
 
     fn on_slider(&mut self, control: Control, event: &SliderEvent, cx: &mut Context<Self>) {
-        if control == Control::Angle && !self.cropping() {
+        if control == Control::Angle && !self.cropping(cx) {
             return;
         }
         let Some(controls) = self.controls_mut() else { return };

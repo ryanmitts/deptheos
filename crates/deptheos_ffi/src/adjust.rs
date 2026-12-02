@@ -21,7 +21,7 @@ use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::adjustments::rules::StackKind;
 use deptheos_app::library::history::RenderId;
 use deptheos_app::library::thumbnails::rewrite::Rewrote;
-use deptheos_app::view::{Framing, Pane, Placement, Tool};
+use deptheos_app::view::{self, Framing, Pane, Placement};
 use deptheos_render::dng_render::Region;
 use deptheos_render::reframe::{Flip, Rect, Size, Turn};
 use deptheos_render::{Reframe, slider::Track};
@@ -108,11 +108,34 @@ pub enum Pane {
     Stored,
 }
 
-/// Adjust's tools (`deptheos_app::view::Tool`).
-#[uniffi::remote(Enum)]
+/// Adjust's tool on the photo (`deptheos_app::view::Tool`): the sliders,
+/// the white balance eyedropper, or the crop tool with its shape and the
+/// reframe it opened on, which canceling puts back.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
 pub enum Tool {
     Sliders,
-    Crop,
+    Eyedropper,
+    Crop { aspect: crate::crop::CropAspect, opened: Reframe },
+}
+
+impl From<Tool> for view::Tool {
+    fn from(tool: Tool) -> Self {
+        match tool {
+            Tool::Sliders => Self::Sliders,
+            Tool::Eyedropper => Self::Eyedropper,
+            Tool::Crop { aspect, opened } => Self::Crop { aspect: aspect.into(), opened },
+        }
+    }
+}
+
+impl From<view::Tool> for Tool {
+    fn from(tool: view::Tool) -> Self {
+        match tool {
+            view::Tool::Sliders => Self::Sliders,
+            view::Tool::Eyedropper => Self::Eyedropper,
+            view::Tool::Crop { aspect, opened } => Self::Crop { aspect: aspect.into(), opened },
+        }
+    }
 }
 
 /// One slider as the panel draws it: its words and numbers. `kelvin`: the

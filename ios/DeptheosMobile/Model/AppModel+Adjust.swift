@@ -228,3 +228,17 @@ extension AppModel {
         if old != new { stateLog.debug("level result: \(old, privacy: .public) → \(new, privacy: .public)") }
     }
 }
+
+extension Tool {
+    /// The crop tool is up.
+    var isCrop: Bool { if case .crop = self { true } else { false } }
+}
+
+extension AppModel {
+    /// Crop opened on the value now: its shape the reframe's own
+    /// (`cropAspectOpening`), the reframe kept for Esc to put back.
+    func openCrop() {
+        guard let reframe = adjust.value?.reframe() else { return }
+        view(.tool(tool: .crop(aspect: cropAspectOpening(reframe: reframe), opened: reframe)))
+    }
+}

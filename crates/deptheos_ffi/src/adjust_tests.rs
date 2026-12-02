@@ -354,7 +354,11 @@ fn adjust_views_and_panes_through_the_bindings() {
     assert!(view.on(ViewEvent::Previewed).adjust.unwrap().preview);
     assert_eq!(view.on(ViewEvent::HoldBefore { held: true }).pane, Pane::Stored);
     view.on(ViewEvent::HoldBefore { held: false });
-    assert_eq!(view.on(ViewEvent::Tool { tool: Tool::Crop }).pane, Pane::Crop);
+    let crop = Tool::Crop { aspect: crate::crop::CropAspect::Free, opened: Reframe::NONE };
+    assert_eq!(view.on(ViewEvent::Tool { tool: crop }).pane, Pane::Crop);
+    let square = crate::crop::CropAspect::Ratio { width: 1, height: 1 };
+    let shaped = view.on(ViewEvent::Aspect { aspect: square }).adjust.unwrap().tool;
+    assert_eq!(shaped, Tool::Crop { aspect: square, opened: Reframe::NONE });
     assert!(view.on(ViewEvent::Adjust { on: false }).adjust.is_none());
 
     let reframe = Reframe {

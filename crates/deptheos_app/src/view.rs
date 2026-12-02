@@ -12,6 +12,8 @@ pub mod framing;
 pub use framing::{Framing, Pane, Placement};
 
 use crate::Overlay;
+use crate::adjust::crop::Aspect;
+use crate::reframe::Reframe;
 
 /// The overlay chosen, kept from frame to frame, and whether this frame
 /// supplied part of the result. Over a frame that didn't, Contribution stays
@@ -309,7 +311,7 @@ pub struct Facts {
 }
 
 /// What happened, from the user or the app.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event<F, R> {
     /// A look chosen. Needs a result; no Flicker in Retouch.
     Look(Look),
@@ -355,18 +357,38 @@ pub enum Event<F, R> {
     /// In Adjust: the render without its adjustments held up (`true`)
     /// or let go.
     HoldBefore(bool),
-    /// In Adjust: a tool picked.
+    /// In Adjust: a tool picked. Crop picked while it is up stays as it is.
     Tool(Tool),
+    /// In Adjust's crop tool: the crop's shape picked.
+    Aspect(Aspect),
 }
 
-/// Adjust's tools.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Adjust's tool on the photo, held by [`Adjusting`].
+///
+/// Lifecycle: sliders, eyedropper or crop; changed only by [`View::on`]:
+/// any → another by [`Event::Tool`] (Crop picked while up stays); Crop →
+/// Crop by [`Event::Aspect`]; back to Sliders as Adjust opens again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tool {
     /// The sliders, over the result reframed.
     #[default]
     Sliders,
-    /// The crop tool, over the whole picture with the crop marked.
-    Crop,
+    /// The white balance eyedropper: a click on the photo picks the spot.
+    Eyedropper,
+    /// The crop tool, over the whole picture with the crop marked, its
+    /// drags shaped by `aspect`; `opened`, the reframe it opened on, which
+    /// canceling puts back.
+    Crop { aspect: Aspect, opened: Reframe },
+}
+
+impl Tool {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Sliders => "sliders",
+            Self::Eyedropper => "eyedropper",
+            Self::Crop { .. } => "crop",
+        }
+    }
 }
 
 /// The picture Adjust shows.
@@ -389,7 +411,7 @@ pub enum Hold {
 }
 
 /// What Adjust shows, inside its place.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Adjusting {
     pub tool: Tool,
     pub picture: Picture,
@@ -401,8 +423,8 @@ impl Adjusting {
     pub fn pane(&self) -> Pane {
         match (self.hold, self.tool) {
             (Hold::Before, _) => Pane::Stored,
-            (Hold::Released, Tool::Sliders) => Pane::Result,
-            (Hold::Released, Tool::Crop) => Pane::Crop,
+            (Hold::Released, Tool::Sliders | Tool::Eyedropper) => Pane::Result,
+            (Hold::Released, Tool::Crop { .. }) => Pane::Crop,
         }
     }
 }
@@ -453,7 +475,7 @@ pub struct Answer<F, R> {
 ///
 /// In `Adjust`: `Settled` → `Preview` as a drag's preview lands, back as
 /// the settled picture does; `Hold` held and let go; `Tool` picked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Place {
     Viewer,
     /// Its layout used last: the one Compare turns on there.
@@ -601,7 +623,22 @@ impl<F: Clone + PartialEq + std::fmt::Debug, R: Clone + PartialEq + std::fmt::De
                 Event::HoldBefore(held) => {
                     adjusting.hold = if held { Hold::Before } else { Hold::Released };
                 }
-                Event::Tool(tool) => adjusting.tool = tool,
+                Event::Tool(tool) => {
+                    if !matches!((adjusting.tool, tool), (Tool::Crop { .. }, Tool::Crop { .. })) {
+                        tracing::debug!(
+                            from = adjusting.tool.name(),
+                            to = tool.name(),
+                            "adjust tool"
+                        );
+                        adjusting.tool = tool;
+                    }
+                }
+                Event::Aspect(to) => {
+                    if let Tool::Crop { aspect, .. } = &mut adjusting.tool {
+                        tracing::debug!(from = ?*aspect, ?to, "adjust: crop aspect");
+                        *aspect = to;
+                    }
+                }
                 Event::Shown { result, supplied, .. } => {
                     self.result = result;
                     self.supplied = supplied && result.is_some_and(|r| r.lights);
@@ -798,7 +835,11 @@ impl<F: Clone + PartialEq + std::fmt::Debug, R: Clone + PartialEq + std::fmt::De
                 }
             }
             // Adjust's own, outside it.
-            Event::Previewed | Event::Settled | Event::HoldBefore(_) | Event::Tool(_) => {}
+            Event::Previewed
+            | Event::Settled
+            | Event::HoldBefore(_)
+            | Event::Tool(_)
+            | Event::Aspect(_) => {}
         }
     }
 
@@ -1703,6 +1744,10 @@ mod tests {
         let adjusting = |tool, picture, hold| Some(Adjusting { tool, picture, hold });
         use Hold::{Before, Released};
         use Picture::{Preview, Settled};
+        let turned = Reframe { turn: crate::reframe::Turn::Quarter, ..Reframe::NONE };
+        let crop = |aspect| Tool::Crop { aspect, opened: turned };
+        let other = Tool::Crop { aspect: Aspect::Free, opened: Reframe::NONE };
+        let square = Aspect::Ratio(1, 1);
         let rows: Vec<(&str, Vec<E>, Option<Adjusting>, Pane)> = vec![
             ("opens settled", vec![], adjusting(Tool::Sliders, Settled, Released), Pane::Result),
             (
@@ -1730,21 +1775,51 @@ mod tests {
                 Pane::Result,
             ),
             (
+                "the eyedropper: reframed",
+                vec![Event::Tool(Tool::Eyedropper)],
+                adjusting(Tool::Eyedropper, Settled, Released),
+                Pane::Result,
+            ),
+            (
                 "the crop tool: the whole canvas",
-                vec![Event::Tool(Tool::Crop)],
-                adjusting(Tool::Crop, Settled, Released),
+                vec![Event::Tool(crop(Aspect::Original))],
+                adjusting(crop(Aspect::Original), Settled, Released),
                 Pane::Crop,
             ),
             (
+                "the crop tool from the eyedropper",
+                vec![Event::Tool(Tool::Eyedropper), Event::Tool(crop(Aspect::Original))],
+                adjusting(crop(Aspect::Original), Settled, Released),
+                Pane::Crop,
+            ),
+            (
+                "a shape picked, the reframe it opened on kept",
+                vec![Event::Tool(crop(Aspect::Original)), Event::Aspect(square)],
+                adjusting(crop(square), Settled, Released),
+                Pane::Crop,
+            ),
+            (
+                "crop picked again while up: as it was",
+                vec![Event::Tool(crop(square)), Event::Tool(other)],
+                adjusting(crop(square), Settled, Released),
+                Pane::Crop,
+            ),
+            (
+                "a shape outside the crop tool: nothing",
+                vec![Event::Aspect(square)],
+                adjusting(Tool::Sliders, Settled, Released),
+                Pane::Result,
+            ),
+            (
                 "the sliders again: reframed",
-                vec![Event::Tool(Tool::Crop), Event::Tool(Tool::Sliders)],
+                vec![Event::Tool(crop(Aspect::Free)), Event::Tool(Tool::Sliders)],
                 adjusting(Tool::Sliders, Settled, Released),
                 Pane::Result,
             ),
             (
                 "opens again with the sliders, settled",
                 vec![
-                    Event::Tool(Tool::Crop),
+                    Event::Tool(crop(Aspect::Free)),
                     Event::Previewed,
                     Event::Adjust(false),
                     Event::Adjust(true),
@@ -1755,7 +1830,7 @@ mod tests {
             ("closed", vec![Event::Adjust(false)], None, Pane::Result),
             (
                 "Adjust's events outside it",
-                vec![Event::Adjust(false), Event::Previewed, Event::Tool(Tool::Crop)],
+                vec![Event::Adjust(false), Event::Previewed, Event::Tool(crop(square))],
                 None,
                 Pane::Result,
             ),

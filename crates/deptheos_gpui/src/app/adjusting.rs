@@ -24,10 +24,10 @@ use gpui_kit::component::{
 use super::AppView;
 use super::actions::*;
 use super::retouch::{ALT, key_cap, redo_tip, undo_tip};
-use crate::adjust::{Adjust, AdjustTool, Control};
+use crate::adjust::{Adjust, Control};
 use crate::r#type::TypeStyled as _;
-use crate::viewer::Tool;
 use crate::words::{Wording as _, say};
+use deptheos_app::view::Tool as AdjustTool;
 
 /// The histogram's height in the panel.
 const HISTOGRAM_HEIGHT: f32 = 72.0;
@@ -50,7 +50,7 @@ impl AppView {
         if self.adjusting().is_none() || self.cancel_crop(cx) {
             return;
         }
-        if self.adjust.read(cx).tool() == AdjustTool::Eyedropper {
+        if self.adjust_tool(cx) == AdjustTool::Eyedropper {
             self.set_adjust_tool(AdjustTool::Sliders, cx);
         } else {
             self.set_mode(super::mode::Mode::Viewing, cx);
@@ -70,19 +70,23 @@ impl AppView {
         if self.adjusting().is_none() {
             return;
         }
-        let on = self.adjust.read(cx).tool() == AdjustTool::Eyedropper;
+        let on = self.adjust_tool(cx) == AdjustTool::Eyedropper;
         self.set_adjust_tool(if on { AdjustTool::Sliders } else { AdjustTool::Eyedropper }, cx);
     }
 
-    /// Adjust's tool, and the viewer's pointer with it.
+    /// Adjust's tool on the photo, the view's (`view::Tool`).
+    pub(crate) fn adjust_tool(&self, cx: &App) -> AdjustTool {
+        self.viewer.read(cx).adjust_tool()
+    }
+
+    /// Adjust's tool picked: leaving the crop tool, the panel lets go of
+    /// its angle first.
     pub(crate) fn set_adjust_tool(&mut self, tool: AdjustTool, cx: &mut Context<Self>) {
-        self.adjust.update(cx, |a, cx| a.set_tool(tool, cx));
-        let pointer = match tool {
-            AdjustTool::Sliders => Tool::Pan,
-            AdjustTool::Eyedropper => Tool::Eyedropper,
-            AdjustTool::Crop { aspect, .. } => Tool::Crop(aspect),
-        };
-        self.viewer.update(cx, |v, cx| v.set_tool(pointer, cx));
+        let cropping = matches!(self.adjust_tool(cx), AdjustTool::Crop { .. });
+        if cropping && !matches!(tool, AdjustTool::Crop { .. }) {
+            self.adjust.update(cx, |a, cx| a.leave_crop_tool(cx));
+        }
+        self.viewer.update(cx, |v, cx| v.set_adjust_tool(tool, cx));
     }
 
     /// Whether Copy Adjustments has a render: the saved render shown, on
@@ -254,7 +258,7 @@ impl AppView {
         }
         let Some(panel_of) = adjust.panel() else { return panel };
         panel = panel.child(section().child(crop));
-        let eyedropping = adjust.tool() == AdjustTool::Eyedropper;
+        let eyedropping = self.adjust_tool(cx) == AdjustTool::Eyedropper;
         for (group, sliders) in panel_of.groups() {
             let mut heading = h_flex().justify_between().items_center().child(
                 div()
@@ -416,7 +420,7 @@ impl AppView {
     /// The keys Adjust takes, under the sliders.
     fn render_adjust_keys(&self, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let cropping = matches!(self.adjust.read(cx).tool(), AdjustTool::Crop { .. });
+        let cropping = matches!(self.adjust_tool(cx), AdjustTool::Crop { .. });
         let keys: Vec<(&[&'static str], String)> = if cropping {
             vec![
                 (&["X"], say!(cx, "adjust-key-aspect-swap")),

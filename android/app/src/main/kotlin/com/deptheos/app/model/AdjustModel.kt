@@ -148,7 +148,7 @@ data class BeforeMade(override val request: Ticket, val picture: PanePicture, va
  *     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
  *              none ◀──the clipping overlay off or on──▶ marks
  *              any ──the engine drops what is marked, away or a critical shed──▶ none
- *     eyedropping: off ──the eyedropper──▶ on ──a pick, the eyedropper again, Crop──▶ off
+ *     the tool on the photo (sliders, eyedropper, crop): the engine's view's
  *     notice: none ──the session's notice──▶ shown ──its time up──▶ none
  */
 data class AdjustOpen(
@@ -163,12 +163,6 @@ data class AdjustOpen(
     val overlay: AdjustOverlay? = null,
     val histogram: AdjustHistogram? = null,
     val before: Latest<BeforeAsked, BeforeMade> = Latest.None,
-    /** A tap on the photo picks the white balance. */
-    val eyedropping: Boolean = false,
-    /** The crop's shape while dragging it. */
-    val aspect: CropAspect = CropAspect.Original,
-    /** The reframe Crop last opened on, which Back puts back. */
-    val cropOpened: Reframe = opened,
     /** Said briefly over the photo (the eyedropper's refusal). */
     val notice: String? = null,
 )
@@ -213,20 +207,23 @@ class AdjustModel(private val app: AppModel) {
             stateLog.debug { "adjust: notice ${if (to == null) "gone" else "shown"}" }
             whileOpen { it.copy(notice = to) }
         }
+    /** Adjust's tool on the photo, the engine's view's. */
+    private val tool: Tool get() = app.viewer.adjustView?.tool ?: Tool.Sliders
+
+    /** A tap on the photo picks the white balance; turned on only from the sliders. */
     var eyedropping: Boolean
-        get() = open?.eyedropping == true
+        get() = tool == Tool.Eyedropper
         set(to) {
-            if (open == null || open?.eyedropping == to) return
-            stateLog.debug { "adjust: eyedropping ${if (to) "on" else "off"}" }
-            whileOpen { it.copy(eyedropping = to) }
+            when {
+                to && tool == Tool.Sliders -> app.viewer.on(ViewEvent.Tool(Tool.Eyedropper))
+                !to && tool == Tool.Eyedropper -> app.viewer.on(ViewEvent.Tool(Tool.Sliders))
+            }
         }
+
+    /** The crop's shape while dragging it; picking one keeps the reframe Crop opened on. */
     var aspect: CropAspect
-        get() = open?.aspect ?: CropAspect.Original
-        set(to) {
-            if (open == null || open?.aspect == to) return
-            stateLog.debug { "adjust: aspect $to" }
-            whileOpen { it.copy(aspect = to) }
-        }
+        get() = (tool as? Tool.Crop)?.aspect ?: CropAspect.Original
+        set(to) = app.viewer.on(ViewEvent.Aspect(to))
 
     val open: AdjustOpen? get() = (app.mode as? RenderMode.Adjusting)?.open
     val render: String? get() = open?.render
@@ -423,17 +420,14 @@ class AdjustModel(private val app: AppModel) {
     /** The crop tool, its aspect Free over a crop already made, so its first drag keeps its shape. */
     fun openCrop() {
         val reframe = value?.reframe() ?: return
-        eyedropping = false
-        aspect = cropAspectOpening(reframe)
-        whileOpen { it.copy(cropOpened = reframe) }
-        app.viewer.on(ViewEvent.Tool(Tool.CROP))
+        app.viewer.on(ViewEvent.Tool(Tool.Crop(cropAspectOpening(reframe), reframe)))
     }
 
     /** Back out of the crop tool: the reframe it opened on put back, as one change with any drag going on. */
     fun cancelCrop() {
-        open?.let { setReframe(it.cropOpened) }
+        (tool as? Tool.Crop)?.let { setReframe(it.opened) }
         commit()
-        app.viewer.on(ViewEvent.Tool(Tool.SLIDERS))
+        app.viewer.on(ViewEvent.Tool(Tool.Sliders))
     }
 
     fun setReframe(reframe: Reframe) = session?.setReframe(reframe)

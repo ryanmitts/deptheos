@@ -91,7 +91,7 @@ fun AdjustScreen(model: AppModel) {
     BackHandler {
         when {
             model.adjust.eyedropping -> model.adjust.eyedropping = false
-            model.viewer.adjustView?.tool == Tool.CROP -> model.adjust.cancelCrop()
+            model.viewer.adjustView?.tool is Tool.Crop -> model.adjust.cancelCrop()
             else -> model.stopAdjusting()
         }
     }
@@ -129,7 +129,7 @@ fun AdjustScreen(model: AppModel) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         AdjustPhoto(model, Modifier.fillMaxSize())
-                        if (!column && adjust.histogramShown && adjustView?.tool != Tool.CROP && !holdingBefore) {
+                        if (!column && adjust.histogramShown && adjustView?.tool !is Tool.Crop && !holdingBefore) {
                             adjust.open?.histogram?.let {
                                 AdjustHistogram(model, it, Modifier.align(Alignment.TopEnd).padding(12.dp).size(132.dp, 48.dp))
                             }
@@ -191,7 +191,7 @@ fun AdjustScreen(model: AppModel) {
                             drawerOpen = drawerOpen,
                             enabled = draggingSlider == null,
                             onPickGroup = { picked ->
-                                if (adjustView?.tool == Tool.SLIDERS && group == picked) {
+                                if (adjustView?.tool == Tool.Sliders && group == picked) {
                                     drawerOpen = !drawerOpen
                                 } else {
                                     group = picked
@@ -199,7 +199,7 @@ fun AdjustScreen(model: AppModel) {
                                 }
                             },
                             onToggleCrop = {
-                                if (adjustView?.tool == Tool.CROP) {
+                                if (adjustView?.tool is Tool.Crop) {
                                     drawerOpen = !drawerOpen
                                 } else {
                                     drawerOpen = true

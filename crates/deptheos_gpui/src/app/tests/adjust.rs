@@ -6,7 +6,7 @@ use deptheos_app::adjust::machine::Phase;
 use gpui::{MouseButton, Pixels, VisualTestContext, px};
 
 use super::*;
-use crate::adjust::AdjustTool;
+use deptheos_app::view::Tool as AdjustTool;
 
 /// What Adjust says: the render, ready, and its undo and redo steps.
 fn seen(cx: &mut TestAppContext, app: &Entity<AppView>) -> Option<(RenderId, bool, [usize; 2])> {
@@ -288,7 +288,7 @@ fn before_shows_while_held(cx: &mut TestAppContext) {
 fn the_eyedropper_click_reaches_the_session(cx: &mut TestAppContext) {
     let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
     cx.simulate_keystrokes(window, "w");
-    let tool = |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.adjust.read(cx).tool());
+    let tool = |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.adjust_tool(cx));
     assert_eq!(tool(cx), AdjustTool::Eyedropper);
     // Esc drops the tool first, Adjust stays.
     cx.simulate_keystrokes(window, "escape");
@@ -740,7 +740,7 @@ fn the_crop_tool_drags_turns_and_cancels(cx: &mut TestAppContext) {
     let reframe = |cx: &mut TestAppContext| {
         app.read_with(cx, |app, cx| app.adjust.read(cx).status().unwrap().value.reframe)
     };
-    let tool = |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.adjust.read(cx).tool());
+    let tool = |cx: &mut TestAppContext| app.read_with(cx, |app, cx| app.adjust_tool(cx));
     cx.simulate_keystrokes(window, "c");
     assert_eq!(tool(cx), AdjustTool::Crop { opened: Reframe::NONE, aspect: Aspect::Original });
     let viewer = app.read_with(cx, |app, _| app.viewer.clone());
@@ -809,7 +809,7 @@ fn the_crop_tool_cycles_guides_and_takes_a_typed_ratio(cx: &mut TestAppContext) 
     }
 
     let aspect = |cx: &mut TestAppContext| {
-        app.read_with(cx, |app, cx| match app.adjust.read(cx).tool() {
+        app.read_with(cx, |app, cx| match app.adjust_tool(cx) {
             AdjustTool::Crop { aspect, .. } => Some(aspect),
             _ => None,
         })

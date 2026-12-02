@@ -68,10 +68,10 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
     val slop = LocalViewConfiguration.current.touchSlop
     // None from when the tool closes, before that is drawn.
     val drag = remember(adjust) {
-        CropDrag(adjust, reach, slop) { toolNow.value?.takeIf { model.viewer.adjustView?.tool == Tool.CROP } }
+        CropDrag(adjust, reach, slop) { toolNow.value?.takeIf { model.viewer.adjustView?.tool is Tool.Crop } }
     }
     val layout = model.layout(picture, drag.canvas)
-    val framed = layout?.takeIf { !holding && view?.tool == Tool.CROP }?.framing
+    val framed = layout?.takeIf { !holding && view?.tool is Tool.Crop }?.framing
     // One frame while the render and reframe stay, closed once replaced or gone.
     val frame = remember(framed) { framed?.let { CropFrame(it.width, it.height, it.reframe) } }
     DisposableEffect(frame) { onDispose { frame?.close() } }

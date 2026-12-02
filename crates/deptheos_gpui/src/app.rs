@@ -662,7 +662,7 @@ impl AppView {
             ViewerEvent::Eyedrop { x, y } => {
                 let at = (*x, *y);
                 self.adjust.read(cx).eyedrop(at);
-                self.set_adjust_tool(crate::adjust::AdjustTool::Sliders, cx);
+                self.set_adjust_tool(deptheos_app::view::Tool::Sliders, cx);
             }
             ViewerEvent::Crop(reframe) => self.crop_moved(*reframe, cx),
             ViewerEvent::CropEnd => self.crop_released(cx),

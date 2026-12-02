@@ -23,6 +23,7 @@ mod level;
 mod loads;
 mod transform;
 
+use deptheos_app::adjust::crop::Aspect;
 use deptheos_app::frames::names::file_label;
 use deptheos_app::library::history::RenderId;
 use deptheos_app::paint::{Dab, DisplayPatch};
@@ -136,15 +137,12 @@ pub enum PaintInput {
     End,
 }
 
-/// What a left drag does.
+/// What a left drag does; in Adjust, its eyedropper and crop tool
+/// (`view::Tool`) take it over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Pan,
     Paint,
-    /// Adjust's white balance eyedropper: a click picks the spot.
-    Eyedropper,
-    /// Adjust's crop tool, its drags shaped by the aspect.
-    Crop(deptheos_app::adjust::crop::Aspect),
 }
 
 /// The brush ring: radius in image pixels, and hardness.
@@ -557,15 +555,42 @@ impl Viewer {
         if tool != self.tool {
             self.end_crop_drag(cx);
         }
-        // The crop tool shows the picture uncropped (`view::Tool::Crop`).
-        let crop = |t: Tool| matches!(t, Tool::Crop(_));
-        let changed = crop(tool) != crop(self.tool);
         self.tool = tool;
-        if changed && self.state.adjusting().is_some() {
-            let to = if crop(tool) { view::Tool::Crop } else { view::Tool::Sliders };
-            self.on(ViewEvent::Tool(to), cx);
-        }
         self.sync_tracking();
+        cx.notify();
+    }
+
+    /// Adjust's tool on the photo; the sliders outside Adjust.
+    pub fn adjust_tool(&self) -> view::Tool {
+        self.state.adjusting().map_or(view::Tool::Sliders, |a| a.tool)
+    }
+
+    /// The crop tool's aspect, while it is up.
+    pub fn crop_aspect(&self) -> Option<Aspect> {
+        match self.adjust_tool() {
+            view::Tool::Crop { aspect, .. } => Some(aspect),
+            view::Tool::Sliders | view::Tool::Eyedropper => None,
+        }
+    }
+
+    /// Adjust's tool picked (`view::Event::Tool`); another tool ends a crop
+    /// drag. The crop tool shows the picture uncropped.
+    pub fn set_adjust_tool(&mut self, tool: view::Tool, cx: &mut Context<Self>) {
+        let kind = |t: view::Tool| std::mem::discriminant(&t);
+        if kind(tool) != kind(self.adjust_tool()) {
+            self.end_crop_drag(cx);
+        }
+        self.on(ViewEvent::Tool(tool), cx);
+        cx.notify();
+    }
+
+    /// The crop tool's shape picked (`view::Event::Aspect`); another ends a
+    /// crop drag.
+    pub fn set_aspect(&mut self, aspect: Aspect, cx: &mut Context<Self>) {
+        if self.crop_aspect().is_some_and(|a| a != aspect) {
+            self.end_crop_drag(cx);
+        }
+        self.on(ViewEvent::Aspect(aspect), cx);
         cx.notify();
     }
 
@@ -1038,7 +1063,6 @@ mod tests {
     /// The crop tool on a 100 × 100 picture cropped to its left 80
     /// columns, drawn 1:1 in a pane clipped at x = 90.
     fn cropping(v: &mut Viewer, cx: &mut Context<Viewer>) {
-        use deptheos_app::adjust::crop::Aspect;
         use deptheos_app::reframe::{Rect, Size};
         let crop = Some(Rect { x: 0, y: 0, width: 80, height: 100 });
         v.set_reframe(
@@ -1046,11 +1070,23 @@ mod tests {
             Reframe { crop, ..Reframe::NONE },
             cx,
         );
-        v.set_tool(Tool::Crop(Aspect::Free), cx);
+        crop_tool(v, cx);
         v.framed.shown = (100, 100);
         let clip = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(90.0), px(100.0)) };
         let rect = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(100.0), px(100.0)) };
         v.panes = vec![(clip, rect)];
+    }
+
+    /// Adjust open on a result, its crop tool up with a free shape.
+    fn crop_tool(v: &mut Viewer, cx: &mut Context<Viewer>) {
+        if v.adjusting().is_none() {
+            let facts = Facts { map: false, lights: false };
+            v.on(ViewEvent::Shown { result: Some(facts), keep: false, supplied: false }, cx);
+            v.on(ViewEvent::Adjust(true), cx);
+        }
+        let free = deptheos_app::adjust::crop::Aspect::Free;
+        v.set_adjust_tool(view::Tool::Crop { aspect: free, opened: Reframe::NONE }, cx);
+        v.set_aspect(free, cx);
     }
 
     /// A crop handle dragged out of the pane follows the pointer, the
@@ -1077,8 +1113,8 @@ mod tests {
         let f = fixture(cx);
         let at = |x: f32| point(px(x), px(50.0));
         let changes: [fn(&mut Viewer, &mut Context<Viewer>); 3] = [
-            |v, cx| v.set_tool(Tool::Crop(Aspect::Ratio(1, 1)), cx),
-            |v, cx| v.set_tool(Tool::Pan, cx),
+            |v, cx| v.set_aspect(Aspect::Ratio(1, 1), cx),
+            |v, cx| v.set_adjust_tool(view::Tool::Sliders, cx),
             |v, cx| {
                 let turned = Reframe { turn: Turn::Quarter, ..v.reframe_of_shown() };
                 v.reframe_shown(turned, turned, cx)
@@ -1116,12 +1152,8 @@ mod tests {
     /// The crop tool on [`PICTURE`] under `reframe`, its main picture drawn
     /// level and 1:1 at the window's corner.
     fn cropping_large(v: &mut Viewer, reframe: Reframe, cx: &mut Context<Viewer>) {
-        use deptheos_app::adjust::crop::Aspect;
-        let facts = Facts { map: false, lights: false };
-        v.on(ViewEvent::Shown { result: Some(facts), keep: false, supplied: false }, cx);
-        v.on(ViewEvent::Adjust(true), cx);
         v.set_reframe(Some(PICTURE), reframe, cx);
-        v.set_tool(Tool::Crop(Aspect::Free), cx);
+        crop_tool(v, cx);
         v.frame((400, 300), 0.0);
         let pane = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(400.0), px(300.0)) };
         v.panes = vec![(pane, pane)];
@@ -1240,11 +1272,11 @@ mod tests {
             let shown = (held.size().width, held.size().height);
             for pane in [Pane::Result, Pane::Crop] {
                 f.viewer.update(cx, |v, cx| {
-                    v.set_tool(Tool::Pan, cx);
+                    v.set_adjust_tool(view::Tool::Sliders, cx);
                     v.framed = framed::Framed::default();
                     cropping_large(v, now, cx);
                     if pane == Pane::Result {
-                        v.set_tool(Tool::Pan, cx);
+                        v.set_adjust_tool(view::Tool::Sliders, cx);
                     }
                     assert_eq!(v.state.pane(), pane);
                     v.frame(shown, old.angle);

@@ -2,7 +2,7 @@
 //! scrolls and pinches that change it (window coordinates).
 
 use deptheos_app::paint::Dab;
-use deptheos_app::view::Pane;
+use deptheos_app::view::{self, Pane};
 use gpui::{Context, MouseButton, Pixels, Point, ScrollDelta};
 
 use deptheos_app::adjust::crop::{Area, CropFrame, Handle};
@@ -141,7 +141,7 @@ impl Viewer {
             Gesture::Pan(button)
         } else if on_divider {
             Gesture::Divider(button)
-        } else if self.tool == Tool::Eyedropper && !self.held_keys.space {
+        } else if self.adjust_tool() == view::Tool::Eyedropper && !self.held_keys.space {
             // The pixel's middle; beside the picture picks nothing.
             if let Some((x, y)) = self.pixel_at(position) {
                 cx.emit(ViewerEvent::Eyedrop { x: f64::from(x) + 0.5, y: f64::from(y) + 0.5 });
@@ -205,7 +205,7 @@ impl Viewer {
     /// A press with the crop tool on one of the crop's handles, or inside
     /// it: the drag it starts; outside, one that turns the picture.
     fn crop_press(&self, position: Point<Pixels>, button: MouseButton) -> Option<Gesture> {
-        if !matches!(self.tool, Tool::Crop(_)) || self.held_keys.space {
+        if self.crop_aspect().is_none() || self.held_keys.space {
             return None;
         }
         let (frame, area) = (self.crop_frame()?, self.crop_area()?);
@@ -296,7 +296,7 @@ impl Viewer {
                 else {
                     return false;
                 };
-                let Tool::Crop(aspect) = self.tool else { return false };
+                let Some(aspect) = self.crop_aspect() else { return false };
                 let by = (p.0 - at.0, p.1 - at.1);
                 let now = frame.drag(from, handle, by, aspect);
                 self.set_gesture(Gesture::Crop { button, pane, handle, at, from, now });

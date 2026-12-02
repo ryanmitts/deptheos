@@ -1,34 +1,6 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-private let stateLog = AppLog(category: "state")
-
-/// The tool on the photo beside the sliders, held by `AdjustSessionView`
-/// and changed only by its `setPhotoTool`. That Crop is up is the engine's
-/// view's to say; this follows it.
-///
-/// Lifecycle: none, eyedropping (a tap on the photo picks the white
-/// balance) or cropping (the crop's shape while dragging it, and the
-/// reframe Crop opened on, which Esc puts back).
-///
-///     none ◀──the eyedropper's button, a pick or Esc──▶ eyedropping
-///     none, eyedropping ──Crop opened──▶ cropping
-///     cropping ──a shape picked──▶ cropping
-///     cropping ──Crop left──▶ none
-enum AdjustPhotoTool {
-    case none
-    case eyedropping
-    case cropping(aspect: CropAspect, opened: Reframe?)
-
-    var logName: String {
-        switch self {
-        case .none: "none"
-        case .eyedropping: "eyedropping"
-        case .cropping: "cropping"
-        }
-    }
-}
-
 /// Adjust over Stacking (ADR-171): the photo with the preview over it, the
 /// toolbar, and the deck. In a window taller than wide the deck is a bottom
 /// group bar with an overlay slider drawer that fades out while dragging; in a
@@ -47,27 +19,21 @@ struct AdjustSessionView: View {
     @State private var place = DeckPlace.under
     /// The strip's histogram, over the photo's corner.
     @AppStorage("adjustHistogramShown") private var histogramShown = false
-    /// The tool on the photo, changed only by `setPhotoTool`.
-    @State private var photoTool = AdjustPhotoTool.none
 
     private var adjust: AdjustModel { model.adjust }
     private var column: Bool { place != .under }
 
-    private func setPhotoTool(_ new: AdjustPhotoTool) {
-        if photoTool.logName != new.logName {
-            stateLog.debug("adjust photo tool: \(photoTool.logName, privacy: .public) → \(new.logName, privacy: .public)")
-        }
-        photoTool = new
-    }
+    /// The tool on the photo, the engine's view's.
+    private var tool: Tool { model.adjustView?.tool ?? .sliders }
 
-    /// The eyedropper is up; turned on only outside Crop.
+    /// The eyedropper is up; turned on only from the sliders.
     private var eyedropping: Binding<Bool> {
         Binding(
-            get: { if case .eyedropping = photoTool { true } else { false } },
+            get: { tool == .eyedropper },
             set: { on in
-                switch (photoTool, on) {
-                case (.none, true): setPhotoTool(.eyedropping)
-                case (.eyedropping, false): setPhotoTool(.none)
+                switch (tool, on) {
+                case (.sliders, true): model.view(.tool(tool: .eyedropper))
+                case (.eyedropper, false): model.view(.tool(tool: .sliders))
                 default: break
                 }
             })
@@ -76,11 +42,8 @@ struct AdjustSessionView: View {
     /// The crop's shape; picking one keeps the reframe Crop opened on.
     private var aspect: Binding<CropAspect> {
         Binding(
-            get: { if case .cropping(let aspect, _) = photoTool { aspect } else { .original } },
-            set: { new in
-                let opened: Reframe? = if case .cropping(_, let opened) = photoTool { opened } else { nil }
-                setPhotoTool(.cropping(aspect: new, opened: opened))
-            })
+            get: { if case .crop(let aspect, _) = tool { aspect } else { .original } },
+            set: { model.view(.aspect(aspect: $0)) })
     }
 
     var body: some View {
@@ -97,7 +60,7 @@ struct AdjustSessionView: View {
                                 .scrollEdgeEffectHidden(true, for: .all)
                                 .ignoresSafeArea(.container, edges: column ? .all : [.top, .horizontal])
                             if !column, histogramShown,
-                               model.adjustView?.tool != .crop,
+                               !tool.isCrop,
                                model.adjustView?.before != true,
                                let histogram = adjust.histogram {
                                 AdjustHistogramView(histogram: histogram)
@@ -177,15 +140,6 @@ struct AdjustSessionView: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .onChange(of: model.adjustView?.tool, initial: true) { _, tool in
-            guard tool == .crop else {
-                if case .cropping = photoTool { setPhotoTool(.none) }
-                return
-            }
-            let opened = adjust.value?.reframe()
-            let shape = opened.map { cropAspectOpening(reframe: $0) } ?? aspect.wrappedValue
-            setPhotoTool(.cropping(aspect: shape, opened: opened))
-        }
     }
 
     /// The picture shown: Before while held, else the result with a drag's
@@ -208,18 +162,18 @@ struct AdjustSessionView: View {
     }
 
     /// The eyedropper or Crop is up: Esc leaves it before Adjust.
-    private var inTool: Bool { eyedropping.wrappedValue || model.adjustView?.tool == .crop }
+    private var inTool: Bool { tool != .sliders }
 
     /// Esc: the eyedropper off, or Crop closed with the reframe it opened
     /// on put back, as one change with any drag going on.
     private func leaveTool() {
-        switch photoTool {
-        case .eyedropping:
-            setPhotoTool(.none)
-        case .cropping(_, let opened):
-            if let opened { adjust.setReframe(opened) }
+        switch tool {
+        case .eyedropper:
+            model.view(.tool(tool: .sliders))
+        case .crop(_, let opened):
+            adjust.setReframe(opened)
             fallthrough
-        case .none:
+        case .sliders:
             adjust.commit()
             model.view(.tool(tool: .sliders))
         }
@@ -227,7 +181,7 @@ struct AdjustSessionView: View {
 
     /// The crop tool, on a picture laid out for it (`AppModel.laidOut`).
     private func cropTool(on picture: PanePicture) -> CropTool? {
-        guard model.adjustView?.tool == .crop, picture.layout?.canvas != nil,
+        guard tool.isCrop, picture.layout?.canvas != nil,
               let result = model.result?.stack, let value = adjust.value
         else { return nil }
         let stored = result.storedSize
@@ -389,7 +343,7 @@ struct AdjustDeck: View {
     /// The crop deck, or the sliders.
     @ViewBuilder
     private var controls: some View {
-        if model.adjustView?.tool == .crop {
+        if model.adjustView?.tool.isCrop == true {
             AdjustCropDeck(aspect: $aspect)
         } else if let panel = adjust.panel, let value = adjust.value {
             if let histogram = adjust.histogram {
@@ -421,11 +375,11 @@ struct AdjustDeck: View {
         Picker(
             LocalizedStringResource("Tool", comment: "Adjust: picks between the sliders and Crop."),
             selection: Binding(
-                get: { model.adjustView?.tool ?? .sliders },
-                set: { model.view(.tool(tool: $0)) })
+                get: { model.adjustView?.tool.isCrop == true },
+                set: { $0 ? model.openCrop() : model.view(.tool(tool: .sliders)) })
         ) {
-            Text(LocalizedStringResource("Adjust", comment: "Adjust's tool picker: the sliders.")).tag(Tool.sliders)
-            Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")).tag(Tool.crop)
+            Text(LocalizedStringResource("Adjust", comment: "Adjust's tool picker: the sliders.")).tag(false)
+            Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")).tag(true)
         }
         .pickerStyle(.segmented)
         .fixedSize()
@@ -457,7 +411,7 @@ private struct AdjustCompactDrawer: View {
                     .padding(.horizontal, 8)
             }
             Group {
-                if model.adjustView?.tool == .crop {
+                if model.adjustView?.tool.isCrop == true {
                     VStack(spacing: 8) {
                         drawerHeader(
                             title: Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")),
@@ -594,7 +548,7 @@ private struct AdjustCompactDock: View {
                         let reframe = value.reframe()
                         let cropEdited = reframe.angle != 0 || reframe.crop != nil || reframe.flip != .none
                             || reframe.turn != .none
-                        let cropSelected = tool == .crop
+                        let cropSelected = tool.isCrop
                         tabButton(
                             label: Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")),
                             selected: cropSelected,
@@ -604,9 +558,7 @@ private struct AdjustCompactDock: View {
                             if cropSelected {
                                 withAnimation(.easeInOut(duration: 0.2)) { drawerOpen.toggle() }
                             } else {
-                                eyedropping = false
-                                aspect = cropAspectOpening(reframe: reframe)
-                                model.view(.tool(tool: .crop))
+                                model.openCrop()
                                 withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true }
                             }
                         }

@@ -17,7 +17,9 @@ use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 
 use super::AppView;
 use super::actions::*;
-use crate::adjust::{AdjustTool, Control};
+use deptheos_app::view::Tool as AdjustTool;
+
+use crate::adjust::Control;
 use crate::prefs::{prefs, update_prefs};
 use crate::words::{Wording as _, say};
 
@@ -42,10 +44,7 @@ impl AppView {
 
     /// The crop tool's aspect, while it is open.
     fn crop_aspect(&self, cx: &gpui::App) -> Option<Aspect> {
-        match self.adjust.read(cx).tool() {
-            AdjustTool::Crop { aspect, .. } => Some(aspect),
-            _ => None,
-        }
+        self.viewer.read(cx).crop_aspect()
     }
 
     /// C or the Crop button: the crop tool open, or kept and closed.
@@ -70,7 +69,7 @@ impl AppView {
     /// Esc in the crop tool: the reframe it opened on, back as one change.
     /// `false` when the tool isn't open.
     pub(super) fn cancel_crop(&mut self, cx: &mut Context<Self>) -> bool {
-        let AdjustTool::Crop { opened, .. } = self.adjust.read(cx).tool() else { return false };
+        let AdjustTool::Crop { opened, .. } = self.adjust_tool(cx) else { return false };
         self.adjust.update(cx, |a, cx| a.leave_angle(false, cx));
         self.reframe_to(opened, cx);
         self.set_adjust_tool(AdjustTool::Sliders, cx);
@@ -82,8 +81,8 @@ impl AppView {
     pub(super) fn turn(&mut self, right: bool, cx: &mut Context<Self>) {
         let Some(now) = self.reframe_now(cx) else { return };
         self.reframe_to(if right { now.turned_right() } else { now.turned_left() }, cx);
-        if let AdjustTool::Crop { opened, aspect } = self.adjust.read(cx).tool() {
-            self.set_adjust_tool(AdjustTool::Crop { opened, aspect: aspect.turned() }, cx);
+        if let Some(aspect) = self.crop_aspect(cx) {
+            self.viewer.update(cx, |v, cx| v.set_aspect(aspect.turned(), cx));
         }
     }
 
@@ -97,16 +96,18 @@ impl AppView {
     /// Reset Crop: no angle, crop, turn or flip.
     pub(super) fn reset_crop(&mut self, cx: &mut Context<Self>) {
         self.reframe_to(Reframe::NONE, cx);
-        if let AdjustTool::Crop { opened, .. } = self.adjust.read(cx).tool() {
-            self.set_adjust_tool(AdjustTool::Crop { opened, aspect: Aspect::Original }, cx);
+        if self.crop_aspect(cx).is_some() {
+            self.viewer.update(cx, |v, cx| v.set_aspect(Aspect::Original, cx));
         }
     }
 
     /// An aspect picked: the crop the largest of its shape inside the one
     /// now, centered.
     pub(super) fn set_aspect(&mut self, aspect: Aspect, cx: &mut Context<Self>) {
-        let AdjustTool::Crop { opened, .. } = self.adjust.read(cx).tool() else { return };
-        self.set_adjust_tool(AdjustTool::Crop { opened, aspect }, cx);
+        if self.crop_aspect(cx).is_none() {
+            return;
+        }
+        self.viewer.update(cx, |v, cx| v.set_aspect(aspect, cx));
         let (Some(now), Some(picture)) = (self.reframe_now(cx), self.viewer.read(cx).picture())
         else {
             return;

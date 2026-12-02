@@ -303,7 +303,8 @@ enum TileFetched::Coarser { image: DisplayImage }
 enum TileFetched::Nothing
 enum TileFetched::Tile { image: DisplayImage }
 enum Tool
-enum Tool::Crop
+enum Tool::Crop { aspect: CropAspect, opened: Reframe }
+enum Tool::Eyedropper
 enum Tool::Sliders
 enum Turn
 enum Turn::Half
@@ -317,6 +318,7 @@ enum ViewAction::Show { path: String }
 enum ViewAction::Unlight
 enum ViewEvent
 enum ViewEvent::Adjust { on: bool }
+enum ViewEvent::Aspect { aspect: CropAspect }
 enum ViewEvent::CompareFrame { frame: FramePick }
 enum ViewEvent::CompareRender { id: String }
 enum ViewEvent::HoldBefore { held: bool }

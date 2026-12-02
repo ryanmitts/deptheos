@@ -116,7 +116,7 @@ pub struct ContributionToggle {
 }
 
 /// What happened (`deptheos_app::view::Event`).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum ViewEvent {
     Look {
         look: Look,
@@ -169,18 +169,22 @@ pub enum ViewEvent {
     HoldBefore {
         held: bool,
     },
-    /// In Adjust: a tool picked.
+    /// In Adjust: a tool picked; Crop picked while it is up stays as it is.
     Tool {
-        tool: view::Tool,
+        tool: crate::Tool,
+    },
+    /// In Adjust's crop tool: the crop's shape picked.
+    Aspect {
+        aspect: crate::crop::CropAspect,
     },
 }
 
 /// What Adjust shows (`deptheos_app::view::Adjusting`): its tool, a drag's
 /// preview over the settled picture, the render without its adjustments
 /// held up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct AdjustView {
-    pub tool: view::Tool,
+    pub tool: crate::Tool,
     pub preview: bool,
     pub before: bool,
 }
@@ -201,7 +205,7 @@ pub enum ViewAction {
 
 /// The answer to an event: what to do, the view now, and Contribution's
 /// toggle, none with no frame on screen.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ViewAnswer {
     pub actions: Vec<ViewAction>,
     pub now: ViewState,
@@ -242,7 +246,7 @@ impl ViewControl {
             can_change: o.supplied,
         });
         let adjust = view.adjusting().map(|a| AdjustView {
-            tool: a.tool,
+            tool: a.tool.into(),
             preview: a.picture == view::Picture::Preview,
             before: a.hold == view::Hold::Before,
         });
@@ -316,7 +320,8 @@ impl From<ViewEvent> for view::Event<String, String> {
             ViewEvent::Previewed => Self::Previewed,
             ViewEvent::Settled => Self::Settled,
             ViewEvent::HoldBefore { held } => Self::HoldBefore(held),
-            ViewEvent::Tool { tool } => Self::Tool(tool),
+            ViewEvent::Tool { tool } => Self::Tool(tool.into()),
+            ViewEvent::Aspect { aspect } => Self::Aspect(aspect.into()),
         }
     }
 }

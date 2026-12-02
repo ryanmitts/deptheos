@@ -131,7 +131,7 @@ internal fun AdjustDeck(model: AppModel) {
         }
         if (phase != null && !ready) PhaseLine(model, phase)
         val value = adjust.value
-        if (model.viewer.adjustView?.tool == Tool.CROP) {
+        if (model.viewer.adjustView?.tool is Tool.Crop) {
             AdjustCropDeck(model, enabled = ready)
         } else if (panel != null && value != null) {
             adjust.open?.histogram?.let { AdjustHistogram(model, it, Modifier.fillMaxWidth().height(80.dp)) }
@@ -200,7 +200,7 @@ internal fun AdjustCompactDrawer(
             if (phase != null && !ready) {
                 Box(Modifier.padding(horizontal = 10.dp)) { PhaseLine(model, phase) }
             }
-            if (model.viewer.adjustView?.tool == Tool.CROP) {
+            if (model.viewer.adjustView?.tool is Tool.Crop) {
                 Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DrawerHeader(stringResource(R.string.adjust_tool_crop), showEyedropper = false, model, ready, onCollapse)
                     AdjustCropDeck(model, enabled = ready)
@@ -323,7 +323,7 @@ internal fun AdjustCompactDock(
     val ready = enabled && adjust.status?.phase == AdjustPhase.Ready
     val panel = adjust.open?.panel
     val value = adjust.value
-    val tool = model.viewer.adjustView?.tool ?: Tool.SLIDERS
+    val tool = model.viewer.adjustView?.tool ?: Tool.Sliders
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = HudBackground,
@@ -345,12 +345,12 @@ internal fun AdjustCompactDock(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     for (info in panel.groups) {
-                        val selected = tool == Tool.SLIDERS && group == info.group
+                        val selected = tool == Tool.Sliders && group == info.group
                         val edited = info.sliders.any { !value.isDefault(it.slider) }
                         FilterChip(
                             selected = selected && drawerOpen,
                             onClick = {
-                                if (tool != Tool.SLIDERS) model.viewer.on(ViewEvent.Tool(Tool.SLIDERS))
+                                if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
                                 onPickGroup(info.group)
                             },
                             enabled = ready,
@@ -366,7 +366,7 @@ internal fun AdjustCompactDock(
                     }
                     val reframe = value.reframe()
                     val cropEdited = reframe.angle != 0.0 || reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE
-                    val cropSelected = tool == Tool.CROP
+                    val cropSelected = tool is Tool.Crop
                     FilterChip(
                         selected = cropSelected && drawerOpen,
                         onClick = {
@@ -396,14 +396,18 @@ internal fun AdjustCompactDock(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = Modifier) {
-    val tool = model.viewer.adjustView?.tool ?: Tool.SLIDERS
-    val tools = listOf(Tool.SLIDERS to R.string.adjust_tool_sliders, Tool.CROP to R.string.adjust_tool_crop)
+    val cropping = model.viewer.adjustView?.tool is Tool.Crop
+    val tools = listOf(false to R.string.adjust_tool_sliders, true to R.string.adjust_tool_crop)
     SingleChoiceSegmentedButtonRow(modifier) {
-        tools.forEachIndexed { i, (each, label) ->
+        tools.forEachIndexed { i, (crop, label) ->
             SegmentedButton(
-                selected = tool == each,
+                selected = cropping == crop,
                 onClick = {
-                    if (each == Tool.CROP && tool != Tool.CROP) model.adjust.openCrop() else model.viewer.on(ViewEvent.Tool(each))
+                    when {
+                        crop == cropping -> {}
+                        crop -> model.adjust.openCrop()
+                        else -> model.viewer.on(ViewEvent.Tool(Tool.Sliders))
+                    }
                 },
                 shape = SegmentedButtonDefaults.itemShape(i, tools.size),
                 enabled = enabled,

@@ -57,9 +57,9 @@ impl StackingSession {
     /// How this run reads its frames, decided before the first decode: the
     /// frames' depth and color space ([`Self::plan_frames`]) and the most
     /// decodes at once, up to [`SessionOptions::decodes`], that the stack
-    /// fits beside, or a refusal. The budget is read once, here, and
-    /// every later check uses it. With no header, one frame ahead, checked
-    /// once a frame says its size ([`Self::ensure_fits`]).
+    /// fits beside, or a refusal. A phone decodes one at a time (ADR-116).
+    /// The budget is read once, here, and every later check uses it. With
+    /// no header, checked once a frame says its size ([`Self::ensure_fits`]).
     pub(super) fn reading(&self, first: &Path) -> Result<Reading> {
         // Free what was let go before the stack once the GPU is done with it.
         self.ctx.wait_all().map_err(CoreError::from)?;
@@ -71,14 +71,18 @@ impl StackingSession {
             Some(_) => None,
             None => io::header_info(first, self.options.raw_backend.camera_raw()),
         };
+        let phone = budget.is_some_and(|b| b.pool == MemoryPool::Shared);
         let ahead = match header {
             Some(header) => {
-                let chosen = SessionOptions::decodes(
-                    first,
-                    header,
-                    crate::engine::memory::prefetch_bytes(self.options.prefetch_bytes),
-                    self.options.raw_backend,
-                );
+                let chosen = match phone {
+                    true => ReadAhead::FEWEST,
+                    false => SessionOptions::decodes(
+                        first,
+                        header,
+                        self.options.prefetch_bytes,
+                        self.options.raw_backend,
+                    ),
+                };
                 let frame = FrameShape::new(header.width, header.height, depth);
                 let decodes = self.fit(budget, ReadAhead::FEWEST.min(chosen)..=chosen, frame)?;
                 if decodes < chosen {
@@ -88,7 +92,9 @@ impl StackingSession {
                 }
                 ReadAhead::Sized { decodes, frame }
             }
-            None => ReadAhead::Unsized,
+            None => ReadAhead::Unsized {
+                decodes: if phone { ReadAhead::FEWEST } else { ReadAhead::UNSIZED },
+            },
         };
         tracing::debug!("read-ahead: {ahead:?}");
         Ok(Reading {
@@ -263,25 +269,24 @@ fn window_that_fits<E>(
 /// fit is refused. Transitions are logged at debug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadAhead {
-    /// No header to size by yet: a frame ahead beside the one waited for.
-    Unsized,
+    /// No header to size by yet: `decodes` at once, a phone's one.
+    Unsized { decodes: usize },
     /// Checked for `frame`'s shape: the most decodes at once that fit.
     Sized { decodes: usize, frame: FrameShape },
 }
 
 impl ReadAhead {
-    /// The fewest decodes at once: the next frame decodes while the GPU
-    /// works on the last.
+    /// The fewest decodes at once, and a phone's: the next frame decodes
+    /// while the GPU works on the last.
     const FEWEST: usize = 1;
-    /// The decodes at once of a stack not sized yet.
+    /// The desktop's decodes at once for a stack not sized yet.
     const UNSIZED: usize = 2;
 
     /// The frames decoding at once, as the prefetcher is told
     /// (`deptheos_core::io::FramePrefetcher`).
     pub(super) fn decodes(self) -> usize {
         match self {
-            Self::Unsized => Self::UNSIZED,
-            Self::Sized { decodes, .. } => decodes,
+            Self::Unsized { decodes } | Self::Sized { decodes, .. } => decodes,
         }
     }
 
@@ -445,7 +450,8 @@ mod tests {
         let sized = |decodes| ReadAhead::Sized { decodes, frame };
         assert_eq!([1, 2, 3, 5].map(ReadAhead::staged), [2, 3, 4, 6]);
         assert_eq!([1, 2, 3, 5].map(|d| sized(d).ahead()), [1, 1, 2, 4]);
-        assert_eq!((ReadAhead::Unsized.decodes(), ReadAhead::Unsized.ahead()), (2, 1));
+        let pending = ReadAhead::Unsized { decodes: ReadAhead::UNSIZED };
+        assert_eq!((pending.decodes(), pending.ahead()), (2, 1));
     }
 
     /// The most decodes at once that fit; refused only when one doesn't.

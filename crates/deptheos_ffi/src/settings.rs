@@ -111,8 +111,8 @@ impl StackSettings {
 }
 
 /// What [`Engine::stack`] stacks with: `settings`, and Grid search as
-/// `alignment` sets it (clamped). The read-ahead is the session's, within
-/// what the app has left (`deptheos_app::engine::memory::prefetch_bytes`).
+/// `alignment` sets it (clamped). A phone decodes one frame at a time
+/// (ADR-116).
 pub(crate) fn stack_options(
     settings: &StackSettings,
     alignment: AlignmentPreferences,

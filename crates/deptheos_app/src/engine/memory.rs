@@ -6,8 +6,8 @@
 //! has none and checks only what the GPU can hold, its budgets scaled to
 //! RAM so a Mac doesn't page.
 //!
-//! Budgets read from here each time: [`stack_budget`], [`prefetch_bytes`],
-//! [`Budget`] and [`DISPLAY_ATLAS`]. A [`shed`] asks every paint worker to
+//! Budgets read from here each time: [`stack_budget`], [`Budget`] and
+//! [`DISPLAY_ATLAS`]. A [`shed`] asks every paint worker to
 //! let go at a [`Shed`] level and empties the GPU's texture pool; the app
 //! sheds its own memory beside it.
 
@@ -74,15 +74,6 @@ pub fn stack_budget(ctx: &GpuContext) -> Option<MemoryBudget> {
         }
         (Some(gpu), _) => Some(gpu),
         (None, limit) => limit.map(shared),
-    }
-}
-
-/// Decoded bytes the read-ahead may hold, at most `asked`; under a limit,
-/// a sixth of what is left, between two small frames and two large ones.
-pub(crate) fn prefetch_bytes(asked: u64) -> u64 {
-    match left() {
-        Some(left) => asked.min((left / 6).clamp(128 << 20, 768 << 20)),
-        None => asked,
     }
 }
 
@@ -280,7 +271,6 @@ mod tests {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             assert_eq!(limit(), None);
-            assert_eq!(prefetch_bytes(1200 << 20), 1200 << 20);
             assert!(Budget::PaintSources.bytes(0) >= 3 << 29);
             assert!((512 << 20..=4 << 30).contains(&Budget::PaintHistory.bytes(0)));
         }

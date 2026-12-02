@@ -37,6 +37,7 @@ of a record, cites only records in this folder.
 - [113](113-golden-references-and-where-the-tests-run.md) Golden references hold each stacker's output within a GPU's rounding; the Rust tests run on the developer's GPU and on CI's software GPUs
 - [114](114-gpu-memory-for-an-open-render.md) An open render keeps its full-size source, a reduced copy and the local tone's planes for one generation of its pixels, within a stated budget; large passes reuse pooled textures
 - [115](115-the-warped-base-is-a-ring-of-rows.md) Pyramid and Depth hold their warped base as a ring of rows and make the result in finalize
+- [116](116-a-phone-decodes-one-frame-at-a-time.md) A phone decodes one frame at a time
 
 ## Stacking algorithms
 

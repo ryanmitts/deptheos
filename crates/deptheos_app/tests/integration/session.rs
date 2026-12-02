@@ -186,10 +186,11 @@ fn cancel_stops_between_frames() {
     );
 }
 
-/// A stack short of memory reads fewer frames ahead with the same pixels, or
-/// is refused with what it needs; the budget counts CPU decodes too (iOS).
+/// A phone's stack (a shared budget) decodes one frame at a time with the
+/// same pixels, or is refused with what it needs; the budget counts CPU
+/// decodes too.
 #[test]
-fn a_stack_that_barely_fits_reads_fewer_frames_ahead() {
+fn a_phone_s_stack_that_barely_fits_decodes_one_at_a_time() {
     use deptheos_core::CoreError;
     use deptheos_gpu::{GpuError, MemoryBudget, MemoryPool};
 
@@ -207,7 +208,7 @@ fn a_stack_that_barely_fits_reads_fewer_frames_ahead() {
         StackerConfig::Depth(DepthConfig::default()),
     ] {
         let roomy = run_session(ctx.clone(), paths.clone(), config, None).1.unwrap().stack;
-        // A budget of nothing is refused with the least it needs (one ahead).
+        // A budget of nothing is refused with the least it needs.
         let least = match run_session(budgeted(1), paths.clone(), config, None).1 {
             Err(deptheos_app::Error::Core(CoreError::Gpu(GpuError::OverBudget {
                 needed,
@@ -219,7 +220,7 @@ fn a_stack_that_barely_fits_reads_fewer_frames_ahead() {
             }
             other => panic!("expected OverBudget, got {:?}", other.err()),
         };
-        // Exactly that fits, reading fewer ahead, with the same pixels.
+        // Exactly that fits, with the same pixels.
         let (events, tight) = run_session(budgeted(least), paths.clone(), config, None);
         assert_eq!(tight.unwrap().stack.pixels, roomy.pixels);
         assert_eq!(events.last(), Some(&SessionEvent::Completed));
@@ -235,10 +236,10 @@ fn a_stack_that_barely_fits_reads_fewer_frames_ahead() {
     }
 }
 
-/// A stack with no header to size it by reads one frame ahead and is
-/// checked at its reference frame, for the two decodes under way by then.
+/// A phone's stack with no header to size it by is checked at its
+/// reference frame, for the one decode under way, as a sized one is.
 #[test]
-fn an_unsized_stack_that_barely_fits_reads_one_frame_ahead() {
+fn an_unsized_stack_that_barely_fits_is_checked_at_its_reference() {
     use deptheos_core::CoreError;
     use deptheos_gpu::{GpuError, MemoryBudget, MemoryPool};
 
@@ -259,7 +260,7 @@ fn an_unsized_stack_that_barely_fits_reads_one_frame_ahead() {
     let paths = ten_frames(dir.path(), &[(0, true)]);
     let config = StackerConfig::Pyramid(PyramidConfig::default());
     let roomy = run_session(ctx, paths.clone(), config, None).1.unwrap().stack;
-    // A frame with no header counts as 16-bit: sized as 16-bit frames, one ahead.
+    // A frame with no header counts as 16-bit.
     let deep = tempfile::tempdir().unwrap();
     let sixteen: Vec<PathBuf> = paths[1..]
         .iter()
@@ -274,9 +275,7 @@ fn an_unsized_stack_that_barely_fits_reads_one_frame_ahead() {
     let unsized16: Vec<PathBuf> = std::iter::once(unread).chain(sixteen.iter().cloned()).collect();
     let least = refused(run_session(budgeted(1), paths.clone(), config, None).1);
     assert_eq!(least, refused(run_session(budgeted(1), unsized16, config, None).1));
-    // A sized stack narrows to one decode before it is refused; this one
-    // has two under way.
-    assert!(least > refused(run_session(budgeted(1), sixteen, config, None).1));
+    assert_eq!(least, refused(run_session(budgeted(1), sixteen, config, None).1));
     let (events, tight) = run_session(budgeted(least), paths.clone(), config, None);
     let tight = tight.unwrap().stack;
     assert_eq!(tight.pixels, roomy.pixels);

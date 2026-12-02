@@ -191,7 +191,7 @@ impl AppView {
         if !free || self.entities_running(cx) || !crate::stacking::Stacking::can_start(&frames) {
             return false;
         }
-        self.leave_paint(cx);
+        self.leave_editing(cx);
         self.drop_split_offer(window, cx);
         self.set_last_stack(LastStack::Nothing, cx);
         // The settings a stack runs with are worth keeping.

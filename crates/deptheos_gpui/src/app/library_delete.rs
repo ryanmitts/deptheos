@@ -144,7 +144,7 @@ impl AppView {
     /// The Library is gone: the window is as at first launch, blank Library
     /// and empty stack (settings kept), nothing open.
     pub(super) fn library_deleted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_paint(cx);
+        self.leave_editing(cx);
         self.viewer.update(cx, |v, cx| v.clear_compare(cx));
         self.forget_result(window, cx);
         let settings = self.working(cx).settings;

@@ -81,7 +81,7 @@ impl AppView {
         self.set_mode(Mode::Retouch(painting), cx);
     }
 
-    /// Back to stack mode, keeping the painted canvas on screen.
+    /// Leave Retouch, keeping the painted canvas on screen.
     pub(crate) fn leave_paint(&mut self, cx: &mut Context<Self>) {
         if self.is_retouching() {
             self.set_mode(Mode::Viewing, cx);

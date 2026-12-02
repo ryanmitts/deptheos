@@ -207,8 +207,8 @@ impl AppView {
         };
         let store = self.renders.read(cx).store().clone();
         let job = GrowJob { store, from, render: id, name: info.name, parent, options };
-        // Paint closes first: a sequence locks what a stack does.
-        self.leave_paint(cx);
+        // Retouch or Adjust closes first: a sequence locks what a stack does.
+        self.leave_editing(cx);
         let awake = super::run::Awake::new("Deptheos is writing a grow sequence", cx);
         self.set_running(Running::Sequence { _awake: awake }, cx);
         self.sequences.update(cx, |s, cx| s.start_grow(job, cx));
@@ -226,7 +226,7 @@ impl AppView {
         if self.batch_sequence_ended(event, window, cx) {
             return;
         }
-        self.leave_paint(cx);
+        self.leave_editing(cx);
         if matches!(self.running, Running::Sequence { .. }) {
             self.set_running(Running::Idle, cx);
         }

@@ -42,8 +42,9 @@ impl AppView {
         if self.screen == screen {
             return;
         }
-        // The Library (⌥⌘2) is reached from Retouch too: it is done first.
-        self.leave_paint(cx);
+        // The Library (⌥⌘2) is reached from Retouch and Adjust too: either is
+        // left first.
+        self.leave_editing(cx);
         tracing::debug!("screen: {:?} -> {screen:?}", self.screen);
         self.screen = screen;
         // Space's preview and Recently Deleted's list are the Library's:

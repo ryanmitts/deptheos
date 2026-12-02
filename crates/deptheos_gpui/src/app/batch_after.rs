@@ -241,8 +241,9 @@ impl AppView {
             skipped,
             notes,
         };
-        // The batch holds the lock already; paint closes for the sequence.
-        self.leave_paint(cx);
+        // The batch holds the lock already; Retouch or Adjust closes for the
+        // sequence.
+        self.leave_editing(cx);
         cx.notify();
         self.sequences.update(cx, |s, cx| s.start_turntable(job, cx));
         None

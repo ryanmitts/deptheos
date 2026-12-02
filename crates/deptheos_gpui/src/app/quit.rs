@@ -152,6 +152,9 @@ impl AppView {
         if !matches!(self.quitting, Quitting::Staying) {
             return;
         }
+        // An Adjust change in progress is committed, so its write is one of
+        // those waited for; Adjust stays open, for a user who stays.
+        self.with_adjust(cx, |a, _| a.commit());
         // Nothing is abandoned until the quit is decided (`quit_now`): a
         // canceled root can't be undone, and the user may still stay.
         if self.must_finish(cx) {

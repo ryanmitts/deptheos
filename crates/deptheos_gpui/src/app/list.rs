@@ -501,8 +501,9 @@ impl AppView {
             return;
         };
         // The first added is shown over the render shown, which stays the
-        // render shown (ADR-142). Retouch closes: the frame isn't the render's.
-        self.leave_paint(cx);
+        // render shown (ADR-142). Retouch or Adjust closes: the frame isn't
+        // the render's.
+        self.leave_editing(cx);
         self.show_file(first, window, cx);
         self.suggest_converter(window, cx);
         // What was offered for the frames added before goes.
@@ -839,7 +840,7 @@ impl AppView {
     /// screen, the render shown was deleted, or the list was emptied without
     /// one. Adding or removing frames never does.
     pub(super) fn forget_result(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_paint(cx);
+        self.leave_editing(cx);
         self.stacking.update(cx, |s, cx| s.clear(cx));
         self.renders.update(cx, |r, cx| r.clear_shown(cx));
         self.viewer.update(cx, |v, cx| v.clear(cx));

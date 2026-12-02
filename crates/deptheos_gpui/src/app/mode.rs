@@ -25,7 +25,9 @@ use crate::viewer::{Tool, ViewEvent};
 /// - `Retouch` → `Retouch`, `Adjust` → `Adjust`: another render shown.
 /// - `Retouch` → `Adjust`, `Adjust` → `Retouch`: the one left closed
 ///   first, as leaving it for `Viewing` does.
-/// - `Retouch`, `Adjust` → `Viewing`: left, or the render deleted.
+/// - `Retouch`, `Adjust` → `Viewing`: left, or what it was open on is no
+///   longer shown ([`AppView::leave_editing`]): the Library shown, a stack
+///   or sequence started, frames added, the result or its render gone.
 pub(crate) enum Mode {
     Viewing,
     Retouch(Painting),
@@ -61,6 +63,13 @@ impl AppView {
         self.sync_on_screen(cx);
         cx.notify();
         before
+    }
+
+    /// Leave Retouch or Adjust, whichever is open.
+    pub(crate) fn leave_editing(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.mode, Mode::Viewing) {
+            self.set_mode(Mode::Viewing, cx);
+        }
     }
 
     /// Close `before`; `switching` keeps its session open for another render.

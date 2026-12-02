@@ -578,7 +578,7 @@ impl AppView {
                 }
                 // A deleted render's picture goes with it.
                 if self.stacking.read(cx).shown_render().is_some_and(|r| ids.contains(r)) {
-                    self.leave_paint(cx);
+                    self.leave_editing(cx);
                     self.show_own_result(window, cx);
                 }
             }

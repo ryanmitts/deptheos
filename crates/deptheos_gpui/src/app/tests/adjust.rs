@@ -1161,3 +1161,55 @@ fn a_compare_shows_a_straightened_result_level(cx: &mut TestAppContext) {
     });
     assert!(viewer.read_with(cx, |v, _| v.crop_window()).is_some());
 }
+
+/// Adjust left for good: the window's mode, the viewer and the session.
+fn left(cx: &mut TestAppContext, app: &Entity<AppView>) {
+    app.read_with(cx, |app, cx| {
+        assert!(app.adjusting().is_none() && !app.is_retouching(), "the window is viewing");
+        assert!(app.viewer.read(cx).adjusting().is_none());
+    });
+    wait_until(cx, "Adjust left", |cx| {
+        app.read_with(cx, |app, cx| app.adjust.read(cx).session().adjusting().is_none())
+    });
+}
+
+/// The Library shown with Adjust open: Adjust is left, and a render opened
+/// after is only viewed.
+#[gpui::test]
+fn the_library_leaves_adjust(cx: &mut TestAppContext) {
+    let Some((Fixture { dir: _dir, window, app, .. }, render)) = adjusting(cx) else { return };
+    act(cx, window, &app, |app, window, cx| app.set_screen(Screen::Library, window, cx));
+    left(cx, &app);
+    act(cx, window, &app, |app, window, cx| app.set_screen(Screen::Stacking, window, cx));
+    open_render(cx, window, &app, &render);
+    app.read_with(cx, |app, _| assert!(app.adjusting().is_none()));
+}
+
+/// A stack started with Adjust open: Adjust is left, a change in progress
+/// committed.
+#[gpui::test]
+fn a_stack_started_leaves_adjust(cx: &mut TestAppContext) {
+    let Some((Fixture { dir: _dir, window, app, .. }, render)) = adjusting(cx) else { return };
+    app.update(cx, |app, cx| app.adjust.update(cx, |a, cx| a.set(Slider::Exposure, 0.5, cx)));
+    exclude_first(cx, &app);
+    stack(cx, window, &app);
+    left(cx, &app);
+    // The change was written with the leave: the render opens under it.
+    open_render(cx, window, &app, &render);
+    cx.simulate_keystrokes(window, "a");
+    wait_until(cx, "Adjust ready", |cx| seen(cx, &app).is_some_and(|s| s.1));
+    assert_eq!(value(cx, &app, Slider::Exposure), Some(0.5));
+}
+
+/// The render adjusted is deleted: Adjust is left.
+#[gpui::test]
+fn deleting_the_adjusted_render_leaves_adjust(cx: &mut TestAppContext) {
+    let Some((Fixture { dir: _dir, window, app, .. }, render)) = adjusting(cx) else { return };
+    act(cx, window, &app, |app, window, cx| {
+        app.renders.update(cx, |r, cx| r.delete(vec![render.clone()], window, cx))
+    });
+    wait_until(cx, "the delete", |cx| {
+        app.read_with(cx, |app, cx| app.renders.read(cx).renders().is_empty())
+    });
+    left(cx, &app);
+}

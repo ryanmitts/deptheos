@@ -9,6 +9,7 @@ use deptheos_dng::Temperature;
 use deptheos_render::reframe::Size;
 use deptheos_render::{Adjustments, Draw, OutputSpace, Reframe, WhiteBalance, slider};
 
+use crate::engine::present::PixelRect;
 use crate::runs::session::{CompletedStack, StackColor};
 use crate::words::{Words, say};
 use crate::{Look, Result};
@@ -49,22 +50,40 @@ impl Refused {
     }
 }
 
-/// The white balance that makes the patch under `at` gray: `at` a point on
-/// the picture as shown (its pixel centers at index plus a half) under
-/// `reframe`, `pixels` the stored picture with its paint.
-pub fn eyedrop(
-    stack: &CompletedStack,
-    pixels: &[u16],
+/// The stored pixels the eyedropper reads for `at`, a point on the picture
+/// as shown (its pixel centers at index plus a half) under `reframe`: the
+/// [`PATCH`]-sided patch around the stored pixel under it, moved inside
+/// the picture at its edges.
+pub fn patch(
+    picture: Size,
     reframe: Reframe,
     at: (f64, f64),
-) -> std::result::Result<WhiteBalance, Refused> {
-    let picture = Size { width: stack.width, height: stack.height };
+) -> std::result::Result<PixelRect, Refused> {
     let (x, y) = reframe.to_stored(picture, at).map_err(|_| Refused::Outside)?;
     let inside = |v: f64, side: u32| v >= 0.0 && v < f64::from(side);
-    if !(inside(x, stack.width) && inside(y, stack.height)) {
+    if !(inside(x, picture.width) && inside(y, picture.height)) {
         return Err(Refused::Outside);
     }
-    let patch = patch(stack, pixels, (x as u32, y as u32));
+    let start = |v: u32, side: u32| v.saturating_sub(PATCH / 2).min(side.saturating_sub(PATCH));
+    let (x0, y0) = (start(x as u32, picture.width), start(y as u32, picture.height));
+    let (x1, y1) = ((x0 + PATCH).min(picture.width), (y0 + PATCH).min(picture.height));
+    Ok(PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+}
+
+/// `rect`'s pixels of `pixels`, a whole `stack`'s interleaved RGB.
+pub fn cut(stack: &CompletedStack, pixels: &[u16], rect: PixelRect) -> Vec<u16> {
+    let mut out = Vec::with_capacity(3 * (rect.width * rect.height) as usize);
+    for row in rect.y..rect.bottom() {
+        let i = 3 * (row * stack.width + rect.x) as usize;
+        out.extend_from_slice(&pixels[i..i + 3 * rect.width as usize]);
+    }
+    out
+}
+
+/// The white balance that makes `patch` gray: the [`patch`]'s pixels of
+/// the stored picture with its paint, as interleaved RGB.
+pub fn white(stack: &CompletedStack, patch: &[u16]) -> std::result::Result<WhiteBalance, Refused> {
+    let patch = patch.as_chunks::<3>().0;
     if patch.iter().flatten().any(|&c| c >= CLIPPED) {
         return Err(Refused::Clipped);
     }
@@ -72,7 +91,7 @@ pub fn eyedrop(
         StackColor::Linear { metadata, render_params } => {
             let black = render_params.black_level;
             let range = (65535.0 - black).max(1.0);
-            let mean = mean(&patch, |rgb| rgb.map(|c| (f64::from(c) - black) / range));
+            let mean = mean(patch, |rgb| rgb.map(|c| (f64::from(c) - black) / range));
             if mean.iter().any(|&c| c < DARK) {
                 return Err(Refused::Dark);
             }
@@ -86,7 +105,7 @@ pub fn eyedrop(
         StackColor::Srgb { .. } => {
             let constants = as_stored(stack).map_err(|_| Refused::NoWhite)?;
             let linear = |rgb: [u16; 3]| constants.stored_in_prophoto(rgb).unwrap_or([0.0; 3]);
-            let mean = mean(&patch, linear);
+            let mean = mean(patch, linear);
             // A NaN counts as dark.
             if !mean.iter().all(|&c| c >= DARK) {
                 return Err(Refused::Dark);
@@ -99,22 +118,6 @@ pub fn eyedrop(
             })
         }
     }
-}
-
-/// The [`PATCH`]-sided patch around stored pixel `(x, y)`, inside the
-/// picture.
-fn patch(stack: &CompletedStack, pixels: &[u16], (x, y): (u32, u32)) -> Vec<[u16; 3]> {
-    let start = |v: u32, side: u32| v.saturating_sub(PATCH / 2).min(side.saturating_sub(PATCH));
-    let (x0, y0) = (start(x, stack.width), start(y, stack.height));
-    let (x1, y1) = ((x0 + PATCH).min(stack.width), (y0 + PATCH).min(stack.height));
-    let mut patch = Vec::with_capacity((PATCH * PATCH) as usize);
-    for row in y0..y1 {
-        for col in x0..x1 {
-            let i = ((row * stack.width + col) * 3) as usize;
-            patch.push([pixels[i], pixels[i + 1], pixels[i + 2]]);
-        }
-    }
-    patch
 }
 
 fn mean(patch: &[[u16; 3]], of: impl Fn([u16; 3]) -> [f64; 3]) -> [f64; 3] {
@@ -146,6 +149,17 @@ mod tests {
 
     const W: u32 = 40;
     const H: u32 = 30;
+
+    /// The white of the patch under `at`, as the session finds it.
+    fn eyedrop(
+        stack: &CompletedStack,
+        pixels: &[u16],
+        reframe: Reframe,
+        at: (f64, f64),
+    ) -> std::result::Result<WhiteBalance, Refused> {
+        let rect = patch(Size { width: stack.width, height: stack.height }, reframe, at)?;
+        white(stack, &cut(stack, pixels, rect))
+    }
 
     /// A standard stack of `background`, with `spot` at stored (30, 7).
     fn standard(background: [u16; 3], spot: [u16; 3]) -> CompletedStack {

@@ -298,6 +298,52 @@ fn the_eyedropper_sets_the_spot_gray_and_refuses_a_clipped_one() {
     assert!(session.status().unwrap().value.adjustments.white_balance.is_as_shot());
 }
 
+/// On a painted render the eyedropper reads the patch with its paint: a
+/// warm spot painted over a gray one is corrected cooler.
+#[test]
+fn the_eyedropper_reads_the_patch_with_its_paint() {
+    use crate::paint::{Brush, Command, Dab, Output, PaintWorker, SourceKind, SourceLoader};
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([24000; 3]);
+    let (undo, steps) = std::sync::mpsc::channel();
+    let worker = PaintWorker::spawn(engine.clone(), library.history.clone(), move |o| {
+        if let Output::State(Some(state)) = o {
+            let _ = undo.send(state.undo);
+        }
+    });
+    let stack = library.stack.clone();
+    worker.send(Command::Open { key: library.key.clone(), stack: stack.clone() });
+    let warm: Vec<u16> = (0..W * H).flat_map(|_| [30000, 24000, 18000]).collect();
+    let shown = engine.clone();
+    let load: SourceLoader = Arc::new(move |with_pixels| {
+        let display = shown.present_pixels(Look::stored(&stack), &warm);
+        Ok((with_pixels.then(|| warm.clone()), display.map_err(|e| e.to_string())?))
+    });
+    let path = library.stack.paths[0].clone();
+    worker.send(Command::SetSource {
+        kind: SourceKind::Frame { path },
+        load,
+        scrub: false,
+        pick: 0,
+    });
+    let brush = Brush { radius: 12.0, hardness: 1.0, flow: 1.0, ..Brush::default() };
+    worker.send(Command::BeginStroke { brush });
+    let dab = |x| Dab { x, y: 20.5, pressure: 1.0 };
+    worker.send(Command::Dabs(vec![dab(64.5), dab(70.5), dab(76.5)]));
+    worker.send(Command::EndStroke);
+    while steps.recv_timeout(WAIT).unwrap() != 1 {}
+    worker.send(Command::Close);
+
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    let at = heard.wait_for(0, "status Ready");
+    session.eyedrop((70.5, 20.5));
+    heard.wait_for(at, "settled");
+    let set = session.status().unwrap().value.adjustments.white_balance;
+    let WhiteBalance::Relative { temperature, .. } = set else { panic!("{set:?}") };
+    assert!(temperature < 0.0, "{set:?}");
+}
+
 #[test]
 fn a_damaged_file_opens_neutral_and_says_so() {
     let Some(engine) = crate::test_support::engine() else { return };

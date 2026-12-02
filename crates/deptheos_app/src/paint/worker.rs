@@ -31,7 +31,7 @@ use super::tile::TileId;
 use super::undo::{Blob, Change, UndoStack};
 use crate::engine::memory::Budget;
 use crate::engine::orient::Orient;
-use crate::engine::present::PresentedImage;
+use crate::engine::present::{PixelRect, PresentedImage};
 use crate::library::adjustments::RenderAdjustments;
 use crate::library::history::History;
 use crate::words::explain::{Explain, Kind};
@@ -115,6 +115,14 @@ pub enum Command {
     Flatten {
         key: RenderId,
         stack: Arc<CompletedStack>,
+        reply: Sender<Flattened>,
+    },
+    /// [`Command::Flatten`] of `rect` (stored pixels) only, as interleaved
+    /// RGB: `None` when nothing is painted.
+    Read {
+        key: RenderId,
+        stack: Arc<CompletedStack>,
+        rect: PixelRect,
         reply: Sender<Flattened>,
     },
     /// Paint from `kind`. `scrub` builds its display only, and is skipped
@@ -437,6 +445,13 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) {
     }
 }
 
+/// The commands of `library`'s paint worker, while one runs.
+fn worker_of(library: &Path) -> Option<Arc<Sender<Command>>> {
+    let mut started = crate::lock(&WORKERS);
+    started.retain(|w| w.commands.strong_count() > 0);
+    started.iter().find(|w| w.library == library).and_then(|w| w.commands.upgrade())
+}
+
 /// `key`'s painted pixels over `stack` from `library`'s paint worker
 /// ([`Command::Flatten`]); `None` with no worker running.
 pub(crate) fn flatten(
@@ -444,13 +459,23 @@ pub(crate) fn flatten(
     key: RenderId,
     stack: Arc<CompletedStack>,
 ) -> Option<Receiver<Flattened>> {
-    let commands = {
-        let mut started = crate::lock(&WORKERS);
-        started.retain(|w| w.commands.strong_count() > 0);
-        started.iter().find(|w| w.library == library).and_then(|w| w.commands.upgrade())
-    }?;
+    let commands = worker_of(library)?;
     let (reply, rx) = channel();
     commands.send(Command::Flatten { key, stack, reply }).ok()?;
+    Some(rx)
+}
+
+/// `key`'s painted pixels of `rect` over `stack` from `library`'s paint
+/// worker ([`Command::Read`]); `None` with no worker running.
+pub(crate) fn read(
+    library: &Path,
+    key: RenderId,
+    stack: Arc<CompletedStack>,
+    rect: PixelRect,
+) -> Option<Receiver<Flattened>> {
+    let commands = worker_of(library)?;
+    let (reply, rx) = channel();
+    commands.send(Command::Read { key, stack, rect, reply }).ok()?;
     Some(rx)
 }
 
@@ -813,6 +838,14 @@ impl Worker {
                 });
                 let _ = reply.send(flattened);
             }
+            Command::Read { key, stack, rect, reply } => {
+                let read = self.painted_with(&key, stack, |canvas| canvas.read(rect));
+                let read = read.map_err(|unread| {
+                    tracing::warn!("{}'s retouching not read: {unread}", key.as_str());
+                    Error::PaintUnread(unread)
+                });
+                let _ = reply.send(read);
+            }
             Command::SetSource { kind, load, scrub, pick } => {
                 self.set_source(kind, load, scrub, pick)
             }
@@ -945,6 +978,17 @@ impl Worker {
         key: &RenderId,
         stack: Arc<CompletedStack>,
     ) -> Result<Option<Vec<u16>>, store::Unread> {
+        self.painted_with(key, stack, Canvas::flatten)
+    }
+
+    /// What `read` takes from `key`'s painted canvas over `stack`, as
+    /// [`Self::painted`] finds it.
+    fn painted_with<T>(
+        &mut self,
+        key: &RenderId,
+        stack: Arc<CompletedStack>,
+        read: impl Fn(&Canvas) -> T,
+    ) -> Result<Option<T>, store::Unread> {
         let render_dir = self.history.render_path(key);
         let mut loaded;
         let restored = self.docs.get_mut(key).map(|doc| {
@@ -969,10 +1013,10 @@ impl Worker {
             return Ok(None);
         }
         if doc.canvas().is_some() {
-            return Ok(doc.canvas().map(|c| c.flatten()));
+            return Ok(doc.canvas().map(&read));
         }
         doc.open(stack);
-        let flat = doc.canvas().map(|c| c.flatten()).filter(|_| doc.is_painted());
+        let flat = doc.canvas().map(&read).filter(|_| doc.is_painted());
         doc.put_away();
         Ok(flat)
     }

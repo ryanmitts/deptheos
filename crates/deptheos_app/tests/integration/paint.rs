@@ -458,6 +458,16 @@ fn paint_survives_a_restart_and_history_does_not() {
     h.worker.send(Command::Flatten { key: key(1), stack: a.clone(), reply });
     let flat = flat.recv().unwrap().unwrap().expect("painted");
     same(&engine.present_pixels(Look::stored(&a), &flat).unwrap(), &painted, "flattened from disk");
+    // A rect read is that rect of the whole, across tiles.
+    let rect = deptheos_app::engine::present::PixelRect { x: 250, y: 200, width: 30, height: 7 };
+    let (reply, read) = channel();
+    h.worker.send(Command::Read { key: key(1), stack: a.clone(), rect, reply });
+    let read = read.recv().unwrap().unwrap().expect("painted");
+    let rows = (200..207).flat_map(|y| {
+        let at = 3 * (y * 700 + 250);
+        flat[at..at + 3 * 30].iter().copied()
+    });
+    assert!(read == rows.collect::<Vec<_>>(), "read");
 
     open(&h, 1, &a);
     let mut shown = h.canvas();

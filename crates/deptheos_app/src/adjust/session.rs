@@ -26,7 +26,7 @@ use deptheos_render::{Adjustments, Reframe};
 
 use super::copies::{GpuCopies, RenderMemory};
 use super::crop::CropFrame;
-use super::eyedropper::eyedrop;
+use super::eyedropper;
 use super::histogram::{self, Histogram};
 use super::machine::{Action, AdjustClosed, Event, Machine, Phase, Report, RequestId, Status};
 use super::marks::{ClipView, End, Marks};
@@ -1545,16 +1545,23 @@ impl Inner {
             core.eyedrops += 1;
             (core.eyedrops, open, status.value)
         };
+        let rect = match eyedropper::patch(size_of(&open.stack), value.reframe, at) {
+            Ok(rect) => rect,
+            Err(refused) => return self.eyedropped(token, &open.key, Err(refused)),
+        };
         let me = self.me.clone();
         work::pool()
             .run(Lane::Interactive, Key::of("adjust-eyedrop", token), work::root(), move || {
                 let Some(inner) = me.upgrade() else { return };
-                let painted = inner
-                    .painted(&open.key, &open.stack)
-                    .and_then(|rx| rx.recv().ok())
-                    .and_then(|flat| flat.ok().flatten());
-                let pixels = painted.as_deref().unwrap_or(&open.stack.pixels);
-                let white = eyedrop(&open.stack, pixels, value.reframe, at);
+                // Only the patch is read, with its paint if any.
+                let library = inner.history.root();
+                let painted =
+                    crate::paint::worker::read(library, open.key.clone(), open.stack.clone(), rect)
+                        .and_then(|rx| rx.recv().ok())
+                        .and_then(|read| read.ok().flatten());
+                let patch = painted
+                    .unwrap_or_else(|| eyedropper::cut(&open.stack, &open.stack.pixels, rect));
+                let white = eyedropper::white(&open.stack, &patch);
                 inner.eyedropped(token, &open.key, white);
             })
             .detach();

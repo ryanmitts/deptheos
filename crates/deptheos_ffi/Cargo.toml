@@ -64,3 +64,8 @@ zip = { workspace = true }
 #   cargo run --release -p deptheos_ffi --features examples --example smoke -- <folder>...
 name = "smoke"
 required-features = ["examples"]
+
+[[example]]
+# The process's memory through a session, step by step (its doc says how).
+name = "footprint"
+required-features = ["examples"]

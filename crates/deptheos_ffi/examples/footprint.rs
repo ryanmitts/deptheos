@@ -8,10 +8,9 @@
 //!
 //! `cargo run --release -p deptheos_ffi --features examples --example footprint -- FOLDER`
 //!
-//! `FOOTPRINT_AGAIN` stacks the frames once more at the end, `FOOTPRINT_SETTLE`
-//! waits and sheds after the stack, and `FOOTPRINT_VM` takes each allocation
-//! of a megabyte or more from the kernel (`mapped` is what it holds). iOS ends
-//! a launch that takes over 20 s.
+//! `FOOTPRINT_AGAIN` stacks the frames once more at the end, and
+//! `FOOTPRINT_SETTLE` waits and sheds after the stack. iOS ends a launch that
+//! takes over 20 s.
 //! `FOOTPRINT_FRAMES` takes that many frames (3), `FOOTPRINT_STEPS` the
 //! steps after the stack, comma-separated (`adjust,retouch`), and
 //! `FOOTPRINT_SIDE` the display's long side (2752). The `image` crate
@@ -28,78 +27,6 @@ use deptheos_app::paint::{Brush, SourceKind};
 use deptheos_app::{AlignMode, FrameOrder, RawBackend};
 use deptheos_ffi::*;
 use futures::executor::block_on;
-
-/// With `FOOTPRINT_VM` set, an allocation of a megabyte or more comes
-/// straight from the kernel and goes back to it when freed.
-#[cfg(target_vendor = "apple")]
-mod vm {
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::sync::atomic::{AtomicU8, Ordering};
-
-    unsafe extern "C" {
-        fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
-        fn munmap(addr: *mut u8, len: usize) -> i32;
-        fn getenv(name: *const u8) -> *const u8;
-    }
-
-    const LARGE: usize = 1 << 20;
-    static ON: AtomicU8 = AtomicU8::new(0);
-    /// The bytes of large blocks now mapped.
-    pub static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-    fn on() -> bool {
-        match ON.load(Ordering::Relaxed) {
-            0 => {
-                // SAFETY: a NUL-terminated name; the result is only compared with null.
-                let set = !unsafe { getenv(c"FOOTPRINT_VM".as_ptr().cast()) }.is_null();
-                ON.store(if set { 1 } else { 2 }, Ordering::Relaxed);
-                set
-            }
-            state => state == 1,
-        }
-    }
-
-    pub struct Large;
-
-    // SAFETY: a large block is a private anonymous mapping of its own,
-    // page-aligned and zeroed, unmapped whole; the rest is the system's.
-    unsafe impl GlobalAlloc for Large {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            if layout.size() >= LARGE && layout.align() <= 4096 && on() {
-                let p = unsafe { mmap(std::ptr::null_mut(), layout.size(), 3, 0x1002, -1, 0) };
-                if p as isize == -1 {
-                    std::ptr::null_mut()
-                } else {
-                    LIVE.fetch_add(layout.size(), Ordering::Relaxed);
-                    p
-                }
-            } else {
-                unsafe { System.alloc(layout) }
-            }
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            if layout.size() >= LARGE && layout.align() <= 4096 && on() {
-                unsafe { self.alloc(layout) }
-            } else {
-                unsafe { System.alloc_zeroed(layout) }
-            }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            if layout.size() >= LARGE && layout.align() <= 4096 && on() {
-                LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-                unsafe { munmap(ptr, layout.size()) };
-            } else {
-                unsafe { System.dealloc(ptr, layout) }
-            }
-        }
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-#[global_allocator]
-static LARGE: vm::Large = vm::Large;
 
 struct ImageCrateDecoder;
 
@@ -226,14 +153,6 @@ fn heap() -> Option<u64> {
     None
 }
 
-/// The large blocks `FOOTPRINT_VM` has mapped, in MB.
-fn mapped() -> u64 {
-    #[cfg(target_vendor = "apple")]
-    return mb(vm::LIVE.load(Ordering::Relaxed) as u64);
-    #[cfg(not(target_vendor = "apple"))]
-    0
-}
-
 fn mb(bytes: u64) -> u64 {
     bytes / 1_000_000
 }
@@ -256,14 +175,13 @@ fn step<T>(what: &str, step: impl FnOnce() -> T) -> T {
     });
     let after = memory::footprint().unwrap_or(0);
     println!(
-        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB  heap {:?} MB  mapped {} MB",
+        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB  heap {:?} MB",
         started.elapsed().as_secs_f64(),
         mb(before),
         mb(peak.into_inner()),
         mb(after),
         memory::left().map(mb),
         heap().map(mb),
-        mapped()
     );
     out
 }

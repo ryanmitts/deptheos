@@ -122,6 +122,11 @@ test-words:
     cargo test -p deptheos_app --lib words
     cargo test -p deptheos_gpui --bin deptheos-gui words
 
+# The process's memory through a session's steps, from a folder of frames (crates/deptheos_ffi/examples/footprint.rs)
+[group('test')]
+footprint folder:
+    cargo run --release -p deptheos_ffi --features examples --example footprint -- {{quote(folder)}}
+
 # Adjust at 45 MP against its frame budgets (ADR-138): synthetic, or a RAW given
 [group('test')]
 adjust-bench *raw:

@@ -15,13 +15,14 @@ The check during the run (`Headroom`) stopped a stack only on two readings in a 
 ## Decision
 
 - **One decode at a time on a phone.** Where the stack's budget is shared (`MemoryPool::Shared`: iOS and Android), the next frame decodes once the last is handed over, while the GPU stacks it. A stack with no header to size it by does the same. The peak is then one sum: the stacker's GPU memory, two staging buffers and one decode, and a stack that doesn't fit beside that is refused before it starts. The desktop keeps its decodes at once, sized by source type and a byte budget (ADR-111).
+- **Faster stacking asks for two.** A switch in both phones' Settings, off by default, lets two frames decode at once where the stack fits beside two decodes and a third staging buffer; otherwise the stack decodes one. It changes only the speed, and is never saved with a stack.
 - **The margin during the run is what a frame has taken.** Before each frame, the stack reads what the app has left and keeps the largest fall from one frame to the next. A reading under that fall plus the floor waits for the GPU, which frees what finished work let go, and reads again; still under, the stack stops with `GpuError::LowMemory`.
 
 ## Alternatives considered
 
 ### Two decodes at once, or a cap chosen per phone
 
-Two at once is about twice as fast on a stack the decoder paces, but it counts the decoder's figure twice and needs a fallback to one, so a stack's memory depends on what the app held when it started. A cap per phone would be a number with nothing measured behind it.
+Two at once by default is about twice as fast on a stack the decoder paces, but it counts the decoder's figure twice and needs a fallback to one, so a stack's memory depends on what the app held when it started. It is offered as Faster stacking instead, for those who want the speed. A cap per phone would be a number with nothing measured behind it.
 
 ### Correcting the decode figures and keeping the search
 
@@ -42,3 +43,4 @@ A fixed floor large enough for a 45 MP frame is too large for a 12 MP one and ma
 - `crates/deptheos_app/src/runs/session/reading.rs`
 - `crates/deptheos_app/src/engine/memory.rs`
 - `crates/deptheos_core/src/io/prefetch.rs`
+- `crates/deptheos_app/src/preferences.rs`

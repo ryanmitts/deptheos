@@ -2,7 +2,9 @@
 //! each step through the bridge as the phones call it: stack a folder's
 //! frames, show the result, save it, adjust it, retouch it. Each step
 //! prints the footprint before it, at its peak (sampled every
-//! millisecond) and after, and what the system says the app has left.
+//! millisecond) and after, what the system says the app has left, and on
+//! Apple platforms the heap in use: the footprint above it is memory
+//! already freed that the allocator hasn't returned yet.
 //!
 //! `cargo run --release -p deptheos_ffi --features examples --example footprint -- FOLDER`
 //!
@@ -123,6 +125,31 @@ impl PaintObserver for Held {
     fn notice(&self, _: String, _: String) {}
 }
 
+/// Bytes allocated and not freed, in every malloc zone; Apple platforms.
+fn heap() -> Option<u64> {
+    #[cfg(target_vendor = "apple")]
+    {
+        // `malloc_statistics_t`.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Statistics {
+            blocks_in_use: u32,
+            size_in_use: usize,
+            max_size_in_use: usize,
+            size_allocated: usize,
+        }
+        unsafe extern "C" {
+            fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut Statistics);
+        }
+        let mut stats = Statistics::default();
+        // SAFETY: a null zone sums every zone into `stats`.
+        unsafe { malloc_zone_statistics(std::ptr::null_mut(), &raw mut stats) };
+        Some(stats.size_in_use as u64)
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    None
+}
+
 fn mb(bytes: u64) -> u64 {
     bytes / 1_000_000
 }
@@ -145,12 +172,13 @@ fn step<T>(what: &str, step: impl FnOnce() -> T) -> T {
     });
     let after = memory::footprint().unwrap_or(0);
     println!(
-        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB",
+        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB  heap {:?} MB",
         started.elapsed().as_secs_f64(),
         mb(before),
         mb(peak.into_inner()),
         mb(after),
-        memory::left().map(mb)
+        memory::left().map(mb),
+        heap().map(mb)
     );
     out
 }
@@ -239,7 +267,7 @@ fn main() {
         block_on(stacking).unwrap()
     });
     println!("  {}x{}", result.width(), result.height());
-    // Held as the viewer holds it.
+    // Held as the viewer holds it; the save lets go of the result's own.
     let _display = step("show", || {
         block_on(result.clone().picture(Request::new(), PictureOf::Display, side)).unwrap()
     });
@@ -285,14 +313,20 @@ fn main() {
             "retouch" => {
                 let held = Arc::new(Held::default());
                 let paint = engine.paint_session(held.clone(), side);
-                step("retouch open", || {
+                let opened = held.opened.load(Ordering::SeqCst);
+                step("retouch canvas", || {
                     paint.open(result.clone(), render.id.clone(), None).unwrap();
+                    wait("Retouch's canvas", 60, || held.opened.load(Ordering::SeqCst) > opened);
+                });
+                step("retouch source", || {
                     wait("Retouch opening", 60, || {
                         let failed = held.failed.lock().unwrap().clone();
                         assert!(failed.is_none(), "Retouch failed: {failed:?}");
                         paint.status().is_some_and(|s| s.canvas == PaintCanvas::Ready && s.ready)
                     });
                 });
+                // The neighbor frame is fetched ahead once the source is in.
+                step("retouch prefetch", || std::thread::sleep(Duration::from_millis(1500)));
                 step("retouch stroke", || {
                     let (w, h) = (result.width() as f32, result.height() as f32);
                     let brush = Brush {

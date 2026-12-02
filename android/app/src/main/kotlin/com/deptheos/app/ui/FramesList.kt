@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -446,6 +447,11 @@ private fun StateLine(text: String) {
 /** The frame's thumbnail, or a placeholder until it loads. */
 @Composable
 private fun Thumbnail(model: AppModel, file: String, modifier: Modifier) {
+    // Read while its row is drawn.
+    DisposableEffect(file) {
+        model.frames.thumbnailAppeared(file)
+        onDispose { model.frames.thumbnailDisappeared(file) }
+    }
     val bitmap = model.frames.thumbnail(file)
     val shape = RoundedCornerShape(6.dp)
     if (bitmap != null) {

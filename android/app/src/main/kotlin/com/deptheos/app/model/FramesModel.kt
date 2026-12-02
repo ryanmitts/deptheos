@@ -29,13 +29,14 @@ private val log = AppLog("files")
 /**
  * A frame's thumbnail in the Frames list.
  *
- * Lifecycle: none until wanted with its file there, loading (its job),
- * shown or failed (the file's stamp). Changed only by
+ * Lifecycle: none until its row is in view with its file there, loading
+ * (its job), shown or failed (the file's stamp). Changed only by
  * `FramesModel.setThumb`.
  *
- *     (none) ──wanted, its file there──▶ loading ──read──▶ shown
- *                                           └──unreadable──▶ failed
+ *     (none) ──its row in view, its file there──▶ loading ──read──▶ shown
+ *                                                    └──unreadable──▶ failed
  *     failed ──its file changed (`checkFiles`)──▶ (none)
+ *     loading, shown ──out of view past the few kept, or memory short──▶ (none), a load canceled
  *     any ──its row gone──▶ (none), a load canceled
  */
 sealed interface FrameThumb {
@@ -109,6 +110,15 @@ class FramesModel(private val model: AppModel) {
 
     private val thumbs = mutableStateMapOf<String, FrameThumb>()
 
+    /** The rows drawn, one entry each time a row's thumbnail is. */
+    private val inView = mutableListOf<String>()
+
+    /** Rows out of view whose thumbnails are kept, the longest out first: at most `KEPT`. */
+    private val left = LinkedHashSet<String>()
+
+    /** The frames the last look found there: the only ones a thumbnail is read of. */
+    private var there: Set<String> = emptySet()
+
     /** The list's frames that can't be read, by path. */
     var unavailable: Map<String, FrameState> by mutableStateOf(emptyMap())
         private set
@@ -162,6 +172,35 @@ class FramesModel(private val model: AppModel) {
 
     fun thumbnail(file: String): Bitmap? = (thumbs[file] as? FrameThumb.Shown)?.bitmap
 
+    /** `file`'s row is drawn: its thumbnail is read. */
+    fun thumbnailAppeared(file: String) {
+        inView += file
+        left -= file
+        loadThumbnail(file)
+    }
+
+    /** `file`'s row is no longer drawn: its thumbnail is kept while few are. */
+    fun thumbnailDisappeared(file: String) {
+        inView -= file
+        if (file in inView || thumbs[file] == null) return
+        left -= file
+        left += file
+        while (left.size > KEPT) drop(left.first())
+    }
+
+    /** Memory is short: only the thumbnails in view stay. */
+    fun shedThumbnails() {
+        if (left.isEmpty()) return
+        log.debug { "shed: ${left.size} frame thumbnails out of view" }
+        left.toList().forEach(::drop)
+    }
+
+    /** A thumbnail out of view goes; a failed one, which holds nothing, stays failed. */
+    private fun drop(file: String) {
+        left -= file
+        if (thumbs[file] !is FrameThumb.Failed) setThumb(file, null)
+    }
+
     /** The list's missing frames, in order. */
     val missing: List<String> get() = model.rows.map { it.file }.filter { unavailable[it] == FrameState.Missing }
 
@@ -178,7 +217,7 @@ class FramesModel(private val model: AppModel) {
 
     /**
      * Look again at which frames of the list are there, their roots held
-     * open (`listLease`), then load thumbnails. A frame whose drive isn't
+     * open (`listLease`), then load the thumbnails in view. A frame whose drive isn't
      * mounted is not connected rather than missing.
      */
     fun checkFiles() {
@@ -187,6 +226,7 @@ class FramesModel(private val model: AppModel) {
         val failed = thumbs.mapNotNull { (file, thumb) -> (thumb as? FrameThumb.Failed)?.let { file to it.stamp } }
         // Rows gone: their loads stop, their thumbnails go.
         thumbs.keys.filter { it !in files }.forEach { setThumb(it, null) }
+        left.retainAll(files.toSet())
         model.launch {
             val lease = model.access(files)
             if (!fileChecks.isCurrent(check)) return@launch lease.close()
@@ -211,8 +251,9 @@ class FramesModel(private val model: AppModel) {
                 }
             }.toMap()
             listRoots = roots.filterNotNull().distinctBy { it.root }
+            there = files.filter { it !in unavailable }.toSet()
             for (file in changed) if (thumbs[file] is FrameThumb.Failed) setThumb(file, null)
-            loadThumbnails()
+            inView.distinct().forEach(::loadThumbnail)
         }
     }
 
@@ -228,29 +269,26 @@ class FramesModel(private val model: AppModel) {
     }
 
     /**
-     * Load each missing thumbnail, of a file that is there: the platform's
-     * decode at a reduced sample size (a RAW's embedded preview), on the
-     * background lane, the file opened through `FrameFiles` (ADR-174). A
-     * failed one waits for its file to change.
+     * Load `file`'s thumbnail if it has none and the file is there: the
+     * platform's decode at a reduced sample size (a RAW's embedded
+     * preview), on the background lane, the file opened through
+     * `FrameFiles` (ADR-174). A failed one waits for its file to change.
      */
-    private fun loadThumbnails() {
-        for (row in model.rows) {
-            val file = row.file
-            if (thumbs[file] != null || unavailable[file] != null) continue
-            val job = model.launch {
-                val read = Blocking.run(urgent = false) {
-                    val bitmap = readThumbnail(file)
-                    bitmap to (if (bitmap == null) stamp(file) else null)
-                }
-                // Its row gone meanwhile: nothing applied.
-                if (!isActive || thumbs[file] !is FrameThumb.Loading) {
-                    read.first?.recycle()
-                    return@launch
-                }
-                setThumb(file, read.first?.let { FrameThumb.Shown(it) } ?: FrameThumb.Failed(read.second))
+    private fun loadThumbnail(file: String) {
+        if (thumbs[file] != null || file !in there) return
+        val job = model.launch {
+            val read = Blocking.run(urgent = false) {
+                val bitmap = readThumbnail(file)
+                bitmap to (if (bitmap == null) stamp(file) else null)
             }
-            setThumb(file, FrameThumb.Loading(job))
+            // Its row gone or dropped meanwhile: nothing applied.
+            if (!isActive || (thumbs[file] as? FrameThumb.Loading)?.job !== coroutineContext[Job]) {
+                read.first?.recycle()
+                return@launch
+            }
+            setThumb(file, read.first?.let { FrameThumb.Shown(it) } ?: FrameThumb.Failed(read.second))
         }
+        setThumb(file, FrameThumb.Loading(job))
     }
 
     /** The only place `thumbs` changes; a load left is canceled. */
@@ -264,6 +302,9 @@ class FramesModel(private val model: AppModel) {
     companion object {
         /** About the list's 36 dp at the densest screens. */
         private const val SIDE = 160
+
+        /** Thumbnails kept out of view, at most: a few screens of rows scrolled back to. */
+        private const val KEPT = 32
 
         private fun readThumbnail(path: String): Bitmap? = try {
             ImageDecoder.decodeBitmap(

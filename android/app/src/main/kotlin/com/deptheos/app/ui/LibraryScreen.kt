@@ -189,19 +189,18 @@ private fun LibraryActions(model: AppModel) {
     IconButton(onClick = { model.setScreen(Screen.Settings) }) {
         Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.library_settings))
     }
-    var open by remember { mutableStateOf(false) }
-    var samples by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(MoreMenu.CLOSED) }
     Box {
-        IconButton(onClick = { open = true }) {
+        IconButton(onClick = { menu = MoreMenu.ACTIONS }) {
             Icon(painterResource(R.drawable.ic_more), stringResource(R.string.library_more))
         }
-        DropdownMenu(expanded = open && !samples, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = menu == MoreMenu.ACTIONS, onDismissRequest = { menu = MoreMenu.CLOSED }) {
             if (model.canTakeBurst) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.camera_take_burst)) },
                     enabled = model.engine != null && !model.held,
                     onClick = {
-                        open = false
+                        menu = MoreMenu.CLOSED
                         model.openCamera()
                     },
                 )
@@ -210,39 +209,33 @@ private fun LibraryActions(model: AppModel) {
                 text = { Text(stringResource(R.string.library_new_batch)) },
                 enabled = model.engine != null && !model.libraryHeld,
                 onClick = {
-                    open = false
+                    menu = MoreMenu.CLOSED
                     model.openNewBatch()
                 },
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.try_sample_stack)) },
                 enabled = model.engine != null && !model.libraryHeld,
-                onClick = { samples = true },
+                onClick = { menu = MoreMenu.SAMPLES },
             )
             if (!library.isEmpty) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.library_select)) },
                     onClick = {
-                        open = false
+                        menu = MoreMenu.CLOSED
                         library.setSelecting(LibrarySelecting.On(emptySet()))
                     },
                 )
             }
         }
-        DropdownMenu(
-            expanded = open && samples,
-            onDismissRequest = {
-                open = false
-                samples = false
-            },
-        ) {
-            SampleItems(model) {
-                open = false
-                samples = false
-            }
+        DropdownMenu(expanded = menu == MoreMenu.SAMPLES, onDismissRequest = { menu = MoreMenu.CLOSED }) {
+            SampleItems(model) { menu = MoreMenu.CLOSED }
         }
     }
 }
+
+/** The Library's More menu: closed, its actions, or the sample stacks Try a Sample Stack lists in their place. */
+private enum class MoreMenu { CLOSED, ACTIONS, SAMPLES }
 
 /** While selecting: how many, and Delete. */
 @OptIn(ExperimentalMaterial3Api::class)

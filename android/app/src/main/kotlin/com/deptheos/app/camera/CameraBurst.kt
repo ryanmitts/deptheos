@@ -20,6 +20,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import uniffi.deptheos_ffi.captureSpaceReserve
 
 /**
  * Where a burst is.
@@ -202,7 +203,7 @@ internal const val MAX_FRAMES = 120
 /** Dropped frames in a row that cut a burst short. */
 internal const val MAX_FAILED_IN_ROW = 5
 /** Once a written frame leaves less, the burst is cut short, with room to stack it. */
-internal const val SPACE_RESERVE = 500_000_000L
+internal val SPACE_RESERVE: Long = captureSpaceReserve().toLong()
 /** Asking faster than the pipeline finishes backs it up; under the RAW reader's 5 images. */
 internal const val MAX_IN_FLIGHT = 3
 /** Retakes of a dropped bracket step before it goes on without it. */

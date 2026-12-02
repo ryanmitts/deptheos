@@ -3,6 +3,8 @@ package com.deptheos.app.camera
 import android.content.Context
 import androidx.annotation.StringRes
 import com.deptheos.app.R
+import uniffi.deptheos_ffi.CaptureFormat
+import uniffi.deptheos_ffi.CaptureResolution
 
 /** The two kinds of burst (ADR-162). `stored` is what the preferences keep, iOS's: it never changes. */
 enum class CaptureMode(val stored: String, @StringRes val label: Int) {
@@ -24,6 +26,14 @@ enum class PhotoFormat(val stored: String, @StringRes val label: Int, val extens
      * so frames differ only in focus.
      */
     RAW("raw", R.string.camera_format_raw, "dng"),
+    ;
+
+    /** As the engine's capture rules know it. */
+    val capture: CaptureFormat get() = when (this) {
+        JPEG -> CaptureFormat.JPEG
+        HEIC -> CaptureFormat.HEIC
+        RAW -> CaptureFormat.RAW
+    }
 }
 
 /** Where the stack so far shows while a burst is stacked as it is shot (ADR-176). `stored` never changes. */
@@ -38,6 +48,13 @@ enum class LiveStackShown(val stored: String, @StringRes val label: Int) {
 /** A photo size, as the menu names it: about 12 MP, or the largest where it is 40 MP or more. */
 enum class PhotoResolution(val stored: Int) {
     TWELVE(12), LARGEST(48),
+    ;
+
+    /** As the engine's capture rules know it. */
+    val capture: CaptureResolution get() = when (this) {
+        TWELVE -> CaptureResolution.TWELVE
+        LARGEST -> CaptureResolution.LARGEST
+    }
 }
 
 /** A back camera the photographer can pick, as its button shows it. */
@@ -149,18 +166,6 @@ data class CameraChoices(
     val stacksLive: Boolean get() = liveStack && method == "PYRAMID"
 
     companion object {
-        val RATES = listOf(5, 10, 15, 0)
-
-        /**
-         * The most frames a second a sweep takes while it is stacked as it
-         * is shot, the rate its frames stack at: slower, a hand-held sweep
-         * moves too far between frames for them to align.
-         */
-        fun liveRate(format: PhotoFormat, resolution: PhotoResolution): Int = when {
-            format == PhotoFormat.RAW -> 5
-            resolution == PhotoResolution.TWELVE -> 10
-            else -> 5
-        }
         val BRACKET_COUNTS = listOf(5, 10, 15, 20)
         val DELAYS = listOf(0, 2, 5)
         val TORCH_LEVELS = listOf(0.25f, 0.5f, 1f)

@@ -19,12 +19,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.AddPlan
+import uniffi.deptheos_ffi.AddingPick
 import uniffi.deptheos_ffi.FrameOrder
 import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Listed
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.WorkingInfo
 import uniffi.deptheos_ffi.addPlan
+import uniffi.deptheos_ffi.addingAsks
 import uniffi.deptheos_ffi.isFrame
 import uniffi.deptheos_ffi.listExpand
 import uniffi.deptheos_ffi.listRemove
@@ -91,11 +93,14 @@ data class PickPlan(val items: List<PlanItem>, val copyFolders: Boolean, val fre
 
     /** Something to choose or be told first: a folder off the device, many single images from one folder, or a large copy. */
     val asks: Boolean
-        get() {
-            if (folders.any { it.source != FileSource.Device }) return true
-            if (looseFolder != null && loose.size >= MANY_LOOSE) return true
-            return loose.filter { it.source != FileSource.Device }.sumOf { it.bytes } > LARGE_COPY
-        }
+        get() = addingAsks(
+            AddingPick(
+                foldersOffDevice = folders.count { it.source != FileSource.Device }.toUInt(),
+                loose = loose.size.toUInt(),
+                looseInOneFolder = looseFolder != null,
+                looseOffDeviceBytes = loose.filter { it.source != FileSource.Device }.sumOf { it.bytes }.toULong(),
+            ),
+        )
 
     /** How many files the copy takes, as far as known: its progress's start. */
     val fetchCount: Int get() = copied.sumOf { it.images.size }
@@ -109,14 +114,6 @@ data class PickPlan(val items: List<PlanItem>, val copyFolders: Boolean, val fre
             if (item.picked.isFolder) item else item.copy(coveredBy = Documents.coveringTree(item.picked.uri, trees))
         },
     )
-
-    companion object {
-        /** Above this, copying single images from off the device is said first. */
-        const val LARGE_COPY: Long = 1L shl 30
-
-        /** From this many single images in one folder, their copy is said first, offering to use them in place. */
-        const val MANY_LOOSE = 10
-    }
 }
 
 /** How far a copy has come. */

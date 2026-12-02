@@ -38,19 +38,6 @@ struct CameraView: View {
     static let delays = [0, 2, 5]
     /// Frames a second; 0 is as fast as the camera can.
     @AppStorage("BurstFramesPerSecond") var framesPerSecond = 10
-    static let rates = [5, 10, 15, 0]
-    /// The most frames a second a sweep takes while it is stacked as it is
-    /// shot: at 12 MP a RAW frame takes about 170 ms to stack and a HEIC
-    /// about 80. A 48 MP HEIC takes about 240, and is shot a little faster
-    /// than that: slower, a hand-held sweep moves too far between frames
-    /// for them to align.
-    static func liveRate(_ format: PhotoFormat, _ resolution: PhotoResolution) -> Int {
-        switch (format, resolution) {
-        case (.raw, _): 5
-        case (.heic, .twelve): 10
-        case (.heic, .fortyEight): 5
-        }
-    }
     @AppStorage("CameraMode") var mode = CaptureMode.sweep
     @AppStorage("BracketFrames") var bracketFrames = 10
     static let bracketCounts = [5, 10, 15, 20]
@@ -785,15 +772,7 @@ struct CameraView: View {
     /// `CameraController.spaceReserve`.
     private func shortOfSpace() -> ErrorMessage? {
         guard mode == .bracket, let free = AppFiles.freeSpace() else { return nil }
-        let megabytes: Int64 =
-            switch (shownFormat, shownResolution) {
-            case (.raw, _): 26
-            case (.heic, .twelve): 4
-            case (.heic, _): 12
-            }
-        let frames = bracketPositions.count
-        // With the reserve a burst leaves, past which it would stop.
-        let need = Int64(frames) * megabytes * 1_000_000 + CameraController.spaceReserve
+        let need = Self.bracketBytes(bracketPositions.count, shownFormat, shownResolution)
         guard free < need else { return nil }
         return ErrorMessage(
             title: LocalizedStringResource(

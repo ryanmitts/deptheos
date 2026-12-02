@@ -33,13 +33,6 @@ struct AddPlan: Sendable {
     var copyFolders: Bool
     let free: Int64?
 
-    /// Above this, copying single images from off the device is said first.
-    static let largeCopy: Int64 = 1 << 30
-    /// From this many single images in one folder, their copy is said
-    /// first, offering to use them in place: a stack's worth, where the
-    /// folder would have done.
-    static let manyLoose = 10
-
     /// Single images no folder Deptheos reads holds: always copied.
     var loose: [Item] { items.filter { !$0.isFolder && $0.source != .owned && !$0.covered } }
     /// Single images inside a folder Deptheos reads: added in place.
@@ -72,10 +65,12 @@ struct AddPlan: Sendable {
     /// Something to choose or be told first: a folder off the device, many
     /// single images from one folder, or a large copy from off the device.
     var asks: Bool {
-        if folders.contains(where: { $0.source != .device }) { return true }
-        if looseFolder != nil, loose.count >= Self.manyLoose { return true }
         let away = loose.filter { $0.source != .device }.reduce(0) { $0 + $1.bytes }
-        return away > Self.largeCopy
+        return addingAsks(pick: AddingPick(
+            foldersOffDevice: UInt32(folders.filter { $0.source != .device }.count),
+            loose: UInt32(loose.count),
+            looseInOneFolder: looseFolder != nil,
+            looseOffDeviceBytes: UInt64(max(away, 0))))
     }
 
     /// How many files fetching copies or downloads, as far as known before

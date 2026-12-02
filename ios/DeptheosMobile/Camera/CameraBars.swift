@@ -543,17 +543,13 @@ extension CameraView {
     /// The Burst Rate menu's rates: those a sweep can take as it is set
     /// now, or the one it is held to when that is under them all.
     private var offeredRates: [Int] {
-        guard let most = liveSweepRate else { return Self.rates }
-        let within = Self.rates.filter { $0 > 0 && $0 <= most }
-        return within.isEmpty ? [most] : within
+        Self.offeredRates(live: liveSweepRate)
     }
 
     /// Frames a second a sweep takes as it is set now: the rate chosen,
     /// within `liveSweepRate`. `nil` is as fast as the camera can.
     var sweepRate: Int? {
-        let chosen = framesPerSecond > 0 ? framesPerSecond : nil
-        guard let most = liveSweepRate else { return chosen }
-        return min(chosen ?? most, most)
+        Self.sweepRate(chosen: framesPerSecond, live: liveSweepRate)
     }
 
     /// A burst can be stacked as it is shot: with Pyramid.

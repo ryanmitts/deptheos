@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.captureOfferedRates
 
 private val log = AppLog("camera")
 
@@ -89,7 +90,7 @@ class CameraPreferences(context: Context) {
         val d = CameraChoices()
         return CameraChoices(
             mode = CaptureMode.entries.firstOrNull { it.stored == from[Key.mode] } ?: d.mode,
-            framesPerSecond = from[Key.rate]?.takeIf { it in CameraChoices.RATES } ?: d.framesPerSecond,
+            framesPerSecond = from[Key.rate]?.takeIf { it >= 0 && it.toUInt() in captureOfferedRates(null) } ?: d.framesPerSecond,
             bracketFrames = from[Key.frames]?.takeIf { it in CameraChoices.BRACKET_COUNTS } ?: d.bracketFrames,
             bracketStep = from[Key.step]?.coerceIn(CameraChoices.STEP_MIN, CameraChoices.STEP_MAX) ?: d.bracketStep,
             bracketNear = from[Key.near]?.coerceIn(0f, CameraChoices.NEAR_MAX) ?: d.bracketNear,

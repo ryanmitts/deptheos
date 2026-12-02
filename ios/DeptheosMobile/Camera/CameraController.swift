@@ -169,9 +169,6 @@ nonisolated final class CameraController: NSObject, @unchecked Sendable {
     static let maxFrames = 120
     /// Dropped frames in a row that cut a burst short (`FramesDropped`).
     static let maxFailedInRow = 5
-    /// Once a written frame leaves less, the burst is cut short
-    /// (`OutOfSpace`), with room to stack it.
-    static let spaceReserve: Int64 = 500_000_000
     /// Asking faster than the pipeline finishes backs it up until it
     /// refuses every request.
     static let maxInFlight = 3

@@ -27,7 +27,6 @@ import com.deptheos.app.camera.PhotoFormat
 import com.deptheos.app.camera.PhotoResolution
 import com.deptheos.app.camera.SessionState
 import com.deptheos.app.camera.MAX_FRAMES
-import com.deptheos.app.camera.SPACE_RESERVE
 import com.deptheos.app.camera.beginBurst
 import com.deptheos.app.camera.cancelBurst
 import com.deptheos.app.camera.endBurst
@@ -48,6 +47,10 @@ import uniffi.deptheos_ffi.ListInfo
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.WorkingInfo
+import uniffi.deptheos_ffi.captureBracketBytes
+import uniffi.deptheos_ffi.captureLiveRate
+import uniffi.deptheos_ffi.captureOfferedRates
+import uniffi.deptheos_ffi.captureSweepRate
 import uniffi.deptheos_ffi.listAdd
 import uniffi.deptheos_ffi.listRows
 import uniffi.deptheos_ffi.newStackId
@@ -371,11 +374,7 @@ class CameraModel internal constructor(private val model: AppModel) {
     private fun shortOfSpace(): ErrorMessage? {
         if (choices.mode != CaptureMode.BRACKET) return null
         val free = controller.freeBytes ?: return null
-        val megabytes = when (shownFormat) {
-            PhotoFormat.RAW -> 26L
-            PhotoFormat.HEIC, PhotoFormat.JPEG -> if (shownResolution == PhotoResolution.TWELVE) 6L else 16L
-        }
-        val need = choices.bracketPositions.size * megabytes * 1_000_000 + SPACE_RESERVE
+        val need = captureBracketBytes(choices.bracketPositions.size.toUInt(), shownFormat.capture, shownResolution.capture).toLong()
         if (free >= need) return null
         return ErrorMessage(
             model.string(R.string.camera_no_space_title),
@@ -533,22 +532,15 @@ class CameraModel internal constructor(private val model: AppModel) {
 
     /** The most frames a second a sweep takes as it is set now, while it would be stacked as it is shot; `null` otherwise. */
     val liveSweepRate: Int?
-        get() = if (choices.stacksLive) CameraChoices.liveRate(shownFormat, shownResolution) else null
+        get() = if (choices.stacksLive) captureLiveRate(shownFormat.capture, shownResolution.capture).toInt() else null
 
     /** Frames a second a sweep takes as it is set now: the rate chosen, within `liveSweepRate`; `null` is as fast as the camera can. */
     val sweepRate: Int?
-        get() {
-            val chosen = choices.framesPerSecond.takeIf { it > 0 }
-            val most = liveSweepRate ?: return chosen
-            return minOf(chosen ?: most, most)
-        }
+        get() = captureSweepRate(choices.framesPerSecond.coerceAtLeast(0).toUInt(), liveSweepRate?.toUInt())?.toInt()
 
     /** The Burst Rate menu's rates: those a sweep can take as it is set now. */
     val offeredRates: List<Int>
-        get() {
-            val most = liveSweepRate ?: return CameraChoices.RATES
-            return CameraChoices.RATES.filter { it in 1..most }.ifEmpty { listOf(most) }
-        }
+        get() = captureOfferedRates(liveSweepRate?.toUInt()).map { it.toInt() }
 
     private fun discard(folder: File) {
         model.launch { Blocking.run(urgent = false) { folder.deleteRecursively() } }

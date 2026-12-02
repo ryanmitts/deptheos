@@ -42,6 +42,13 @@ enum BenchUpdate::Warmup
 enum BundledSample
 enum BundledSample::CircuitBoard
 enum BundledSample::Hornet
+enum CaptureFormat
+enum CaptureFormat::Heic
+enum CaptureFormat::Jpeg
+enum CaptureFormat::Raw
+enum CaptureResolution
+enum CaptureResolution::Largest
+enum CaptureResolution::Twelve
 enum CompareLayout
 enum CompareLayout::Flicker { source: bool }
 enum CompareLayout::SideBySide
@@ -339,12 +346,18 @@ enum WorkMode::Adjusting
 enum WorkMode::Retouching
 enum WorkMode::Viewing
 fn add_plan(files: Vec<PathBuf>, into: String, on_screen: String, running: bool, list: ListInfo, words: Arc<Words>) -> AddPlan
+fn adding_asks(pick: AddingPick) -> bool
 fn adjust_angle_at(p: f64) -> f64
 fn adjust_angle_parse(text: String) -> Option<f64>
 fn adjust_angle_position(value: f64) -> f64
 fn algorithm_ranges() -> AlgorithmRanges
 fn brush_ranges() -> BrushRanges
 fn bundled_samples() -> Vec<BundledSample>
+fn capture_bracket_bytes(frames: u32, format: CaptureFormat, resolution: CaptureResolution) -> u64
+fn capture_live_rate(format: CaptureFormat, resolution: CaptureResolution) -> u32
+fn capture_offered_rates(live: Option<u32>) -> Vec<u32>
+fn capture_space_reserve() -> u64
+fn capture_sweep_rate(chosen: u32, live: Option<u32>) -> Option<u32>
 fn chooses_raw_decoder(request: Arc<Request>, paths: Vec<PathBuf>) async -> bool throws EngineError
 fn crash_on_purpose(kind: CrashKind)
 fn crop_aspect_opening(reframe: Reframe) -> CropAspect
@@ -663,6 +676,11 @@ object StackResult
 object ThumbnailPolicy
 object ViewControl
 object Words
+record AddingPick
+record AddingPick.folders_off_device: u32
+record AddingPick.loose: u32
+record AddingPick.loose_in_one_folder: bool
+record AddingPick.loose_off_device_bytes: u64
 record AdjustAngleInfo
 record AdjustAngleInfo.help: String
 record AdjustAngleInfo.label: String

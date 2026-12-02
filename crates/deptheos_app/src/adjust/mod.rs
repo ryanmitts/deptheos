@@ -9,6 +9,7 @@ pub mod histogram;
 pub mod machine;
 pub mod marks;
 pub mod preview;
+#[cfg(any(test, feature = "examples"))]
 pub mod replay;
 pub mod scrub;
 pub mod session;

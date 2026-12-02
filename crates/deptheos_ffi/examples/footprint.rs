@@ -8,6 +8,7 @@
 //!
 //! `cargo run --release -p deptheos_ffi --features examples --example footprint -- FOLDER`
 //!
+//! `FOOTPRINT_AGAIN` stacks the frames once more at the end.
 //! `FOOTPRINT_FRAMES` takes that many frames (3), `FOOTPRINT_STEPS` the
 //! steps after the stack, comma-separated (`adjust,retouch`), and
 //! `FOOTPRINT_SIDE` the display's long side (2752). The `image` crate
@@ -24,6 +25,70 @@ use deptheos_app::paint::{Brush, SourceKind};
 use deptheos_app::{AlignMode, FrameOrder, RawBackend};
 use deptheos_ffi::*;
 use futures::executor::block_on;
+
+/// With `FOOTPRINT_VM` set, an allocation of a megabyte or more comes
+/// straight from the kernel and goes back to it when freed.
+#[cfg(target_vendor = "apple")]
+mod vm {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    unsafe extern "C" {
+        fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
+        fn munmap(addr: *mut u8, len: usize) -> i32;
+        fn getenv(name: *const u8) -> *const u8;
+    }
+
+    const LARGE: usize = 1 << 20;
+    static ON: AtomicU8 = AtomicU8::new(0);
+
+    fn on() -> bool {
+        match ON.load(Ordering::Relaxed) {
+            0 => {
+                // SAFETY: a NUL-terminated name; the result is only compared with null.
+                let set = !unsafe { getenv(c"FOOTPRINT_VM".as_ptr().cast()) }.is_null();
+                ON.store(if set { 1 } else { 2 }, Ordering::Relaxed);
+                set
+            }
+            state => state == 1,
+        }
+    }
+
+    pub struct Large;
+
+    // SAFETY: a large block is a private anonymous mapping of its own,
+    // page-aligned and zeroed, unmapped whole; the rest is the system's.
+    unsafe impl GlobalAlloc for Large {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if layout.size() >= LARGE && layout.align() <= 4096 && on() {
+                let p = unsafe { mmap(std::ptr::null_mut(), layout.size(), 3, 0x1002, -1, 0) };
+                if p as isize == -1 { std::ptr::null_mut() } else { p }
+            } else {
+                unsafe { System.alloc(layout) }
+            }
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            if layout.size() >= LARGE && layout.align() <= 4096 && on() {
+                unsafe { self.alloc(layout) }
+            } else {
+                unsafe { System.alloc_zeroed(layout) }
+            }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if layout.size() >= LARGE && layout.align() <= 4096 && on() {
+                unsafe { munmap(ptr, layout.size()) };
+            } else {
+                unsafe { System.dealloc(ptr, layout) }
+            }
+        }
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[global_allocator]
+static LARGE: vm::Large = vm::Large;
 
 struct ImageCrateDecoder;
 
@@ -350,6 +415,28 @@ fn main() {
             }
             other => panic!("no step {other}"),
         }
+    }
+    // The same frames stacked again, the first result let go of first.
+    if env("FOOTPRINT_AGAIN").is_some() {
+        step("let go of the result", || {
+            drop(_display);
+            drop(result);
+            shed_memory(MemoryShed::Critical);
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        let again = step("stack again", || {
+            let stacking = engine.stack(
+                frames.clone(),
+                FrameOrder::Name,
+                settings,
+                preferences.alignment,
+                1024,
+                Request::new(),
+                Arc::new(Quiet),
+            );
+            block_on(stacking).unwrap()
+        });
+        println!("  {}x{}", again.width(), again.height());
     }
     println!("ok");
 }

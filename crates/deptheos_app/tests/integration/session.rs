@@ -235,8 +235,8 @@ fn a_stack_that_barely_fits_reads_fewer_frames_ahead() {
     }
 }
 
-/// A stack with no header to size it by reads the fewest frames ahead and is
-/// checked at its reference frame.
+/// A stack with no header to size it by reads one frame ahead and is
+/// checked at its reference frame, for the two decodes under way by then.
 #[test]
 fn an_unsized_stack_that_barely_fits_reads_one_frame_ahead() {
     use deptheos_core::CoreError;
@@ -269,7 +269,14 @@ fn an_unsized_stack_that_barely_fits_reads_one_frame_ahead() {
             path
         })
         .collect();
-    let least = refused(run_session(budgeted(1), sixteen, config, None).1);
+    let unread = deep.path().join(paths[0].file_name().unwrap());
+    std::fs::copy(&paths[0], &unread).unwrap();
+    let unsized16: Vec<PathBuf> = std::iter::once(unread).chain(sixteen.iter().cloned()).collect();
+    let least = refused(run_session(budgeted(1), paths.clone(), config, None).1);
+    assert_eq!(least, refused(run_session(budgeted(1), unsized16, config, None).1));
+    // A sized stack narrows to one decode before it is refused; this one
+    // has two under way.
+    assert!(least > refused(run_session(budgeted(1), sixteen, config, None).1));
     let (events, tight) = run_session(budgeted(least), paths.clone(), config, None);
     let tight = tight.unwrap().stack;
     assert_eq!(tight.pixels, roomy.pixels);

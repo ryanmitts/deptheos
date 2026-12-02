@@ -9,7 +9,7 @@ use deptheos_app::library::history::{
     Batch, History, Made, PaintClosed, Render, RenderId, StackId, StoreError, Unsaved,
 };
 use deptheos_app::library::stacks::{self, Compared, StackInfo, StackReads, Working};
-use deptheos_app::preferences::AlignmentPreferences;
+use deptheos_app::preferences::{AlignmentPreferences, StackingPreferences};
 use deptheos_app::runs::session::Progress;
 use deptheos_app::words::ios::Line;
 use deptheos_app::{
@@ -100,7 +100,8 @@ impl Engine {
     /// `order`, which put them in that order, is recorded with the render.
     /// Grid search's limits and exposure compensation come from the
     /// preferences and are recorded with the render, as on the desktop;
-    /// they never make a working version edited.
+    /// they never make a working version edited. `stacking` is never
+    /// recorded.
     #[allow(clippy::too_many_arguments)]
     pub async fn stack(
         &self,
@@ -108,13 +109,17 @@ impl Engine {
         order: FrameOrder,
         settings: StackSettings,
         alignment: AlignmentPreferences,
+        stacking: StackingPreferences,
         live_side: u32,
         request: Arc<Request>,
         observer: Arc<dyn StackObserver>,
     ) -> Result<Arc<StackResult>> {
         // The viewer shows the live map for every stack, a batch's too.
-        let options =
-            SessionOptions { live_map: true, order, ..stack_options(&settings, alignment) };
+        let options = SessionOptions {
+            live_map: true,
+            order,
+            ..stack_options(&settings, alignment, stacking)
+        };
         let config = settings.algorithm.config();
         let mut progress = Progress::new(paths.len() as u32, config.needs_blend());
         let engine = self.engine.clone();

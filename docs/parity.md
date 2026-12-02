@@ -34,6 +34,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Long work outlasting the screen | — | `Model/ContinuedWork.swift` (ADR-165) | `model/ContinuedWork.kt` (ADR-173) | — | — |
 | Try a sample stack | `gpui/src/app/sample.rs` | `Model/AppModel+Sample.swift` | `model/Samples.kt` | — | — |
 | Settings | `gpui/src/prefs_window.rs` | `Views/SettingsSheet.swift` | `settings/SettingsScreen.kt` | `cli/src/args.rs` | — |
+| Faster stacking: two frames decoding at once | ADR-116 | `Views/SettingsSheet.swift` | `settings/SettingsScreen.kt` | ADR-116 | — |
 | Storage and Delete Library | `gpui/src/app/library_delete.rs` | `Views/StorageSection.swift` | `settings/StoragePage.kt` | ADR-103 | — |
 | Benchmark | `gpui/src/bench_dialog.rs` | `Views/BenchmarkView.swift` | `settings/BenchmarkPage.kt` | `cli/src/bench.rs` | — |
 | Verbose logging and diagnostics | `gpui/src/app/diagnostics.rs` | `Views/AboutView.swift` | `settings/DiagnosticsPage.kt` | `cli/src/main.rs` | `web/src/pages/docs/troubleshooting/` |

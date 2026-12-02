@@ -1,6 +1,6 @@
 //! A stack's settings: its method, alignment and their ranges and words.
 
-use deptheos_app::preferences::AlignmentPreferences;
+use deptheos_app::preferences::{AlignmentPreferences, StackingPreferences};
 use deptheos_app::{
     AlignMode, AlignSettings, Alignment, DepthConfig, GridConfig, PyramidConfig, RawBackend,
     SessionOptions, SettingHelp, StackerConfig, WaveletConfig,
@@ -110,14 +110,15 @@ impl StackSettings {
     }
 }
 
-/// What [`Engine::stack`] stacks with: `settings`, and Grid search as
-/// `alignment` sets it (clamped). A phone decodes one frame at a time
-/// (ADR-116).
+/// What [`Engine::stack`] stacks with: `settings`, Grid search as
+/// `alignment` sets it (clamped), and one frame decoding at a time unless
+/// `stacking` asks for two (ADR-116).
 pub(crate) fn stack_options(
     settings: &StackSettings,
     alignment: AlignmentPreferences,
+    stacking: StackingPreferences,
 ) -> SessionOptions {
-    alignment.sanitized().apply(settings.options())
+    stacking.apply(alignment.sanitized().apply(settings.options()))
 }
 
 /// A slider's range, step and default.

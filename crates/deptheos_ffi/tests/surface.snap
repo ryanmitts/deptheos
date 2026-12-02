@@ -193,6 +193,7 @@ enum PictureOf::LitMap { frame: PathBuf }
 enum PictureOf::Map
 enum Preference
 enum Preference::ExposureCompensation
+enum Preference::FasterStacking
 enum Preference::FileName
 enum Preference::GridHorizontal
 enum Preference::GridMagnification
@@ -493,7 +494,7 @@ method Engine.keep_working(working: WorkingInfo) throws EngineError
 method Engine.list_failures(request: Arc<Request>) async -> Vec<FailureInfo> throws EngineError
 method Engine.list_renders(request: Arc<Request>) async -> Vec<RenderInfo> throws EngineError
 method Engine.list_unstacked(request: Arc<Request>) async -> Vec<UnstackedInfo> throws EngineError
-method Engine.live_stack(feed: Arc<LiveFeed>, most_frames: u32, settings: StackSettings, alignment: AlignmentPreferences, preview_side: Option<u32>, request: Arc<Request>, observer: Arc<LiveStackObserver>) async -> Arc<StackResult> throws EngineError
+method Engine.live_stack(feed: Arc<LiveFeed>, most_frames: u32, settings: StackSettings, alignment: AlignmentPreferences, stacking: StackingPreferences, preview_side: Option<u32>, request: Arc<Request>, observer: Arc<LiveStackObserver>) async -> Arc<StackResult> throws EngineError
 method Engine.load_render(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
 method Engine.load_render_pixels(request: Arc<Request>, id: String) async -> Arc<StackResult> throws EngineError
 method Engine.locate(old: PathBuf, new: PathBuf, bookmark: Option<Vec<u8>>) async -> LocatedInfo throws EngineError
@@ -522,7 +523,7 @@ method Engine.save_failure(label: String, frames: Vec<PathBuf>, order: FrameOrde
 method Engine.save_render(frames: Vec<PathBuf>, result: Arc<StackResult>, stack: String, made: RenderMade) async -> RenderInfo throws EngineError
 method Engine.set_render_picked(id: String, picked: bool) async throws EngineError
 method Engine.showings(request: Arc<Request>, working: WorkingInfo, shown: Option<String>, renders: Vec<String>) async -> ShowingsInfo throws EngineError
-method Engine.stack(paths: Vec<PathBuf>, order: FrameOrder, settings: StackSettings, alignment: AlignmentPreferences, live_side: u32, request: Arc<Request>, observer: Arc<StackObserver>) async -> Arc<StackResult> throws EngineError
+method Engine.stack(paths: Vec<PathBuf>, order: FrameOrder, settings: StackSettings, alignment: AlignmentPreferences, stacking: StackingPreferences, live_side: u32, request: Arc<Request>, observer: Arc<StackObserver>) async -> Arc<StackResult> throws EngineError
 method Engine.switch_stack(outgoing: WorkingInfo, to: String, fallback: Option<WorkingInfo>) async -> Option<WorkingInfo> throws EngineError
 method Engine.take_copy(folder: PathBuf, copy: PathBuf) async -> Vec<FolderMove> throws EngineError
 method Engine.unreadable(request: Arc<Request>) async -> UnreadableInfo throws EngineError
@@ -1086,6 +1087,7 @@ record SharedPreferences
 record SharedPreferences.alignment: AlignmentPreferences
 record SharedPreferences.crop: CropPreferences
 record SharedPreferences.export: ExportPreferences
+record SharedPreferences.stacking: StackingPreferences
 record ShowingInfo
 record ShowingInfo.base: Option<u32>
 record ShowingInfo.base_tile_line: Option<String>
@@ -1119,6 +1121,8 @@ record StackSettings.align: bool
 record StackSettings.align_method: AlignMode
 record StackSettings.crop: bool
 record StackSettings.raw_decoder: RawBackend
+record StackingPreferences
+record StackingPreferences.faster_stacking: bool
 record TileAsk
 record TileAsk.level: u32
 record TileAsk.stand_in: bool

@@ -1214,6 +1214,10 @@ pref-exposure-compensation
     Exposure compensation
 pref-exposure-compensation-help
     Scale each frame to the first frame's brightness. For stacks shot at varying exposure only: on a normal rail stack it measures vignetting, not exposure, and darkens the result.
+pref-faster-stacking
+    Faster stacking
+pref-faster-stacking-help
+    Decodes two frames at once when the stack fits in memory beside them. Uses more memory.
 adjust-group-white-balance
     White Balance
 adjust-group-tone

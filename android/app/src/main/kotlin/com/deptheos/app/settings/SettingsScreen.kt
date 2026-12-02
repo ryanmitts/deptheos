@@ -103,7 +103,8 @@ class SettingsNavigation(private val leave: () -> Unit) {
  * Settings, from the Library's gear: the app's options as pages, a first
  * page of rows each opening one, in iOS's order. Export and Alignment are
  * the preferences the apps share, named and ranged by the engine
- * (ADR-150); then Storage, the Benchmark, Diagnostics and About. A
+ * (ADR-150); Faster stacking, a switch on the first page; then Storage,
+ * the Benchmark, Diagnostics and About. A
  * stack's own settings are never here.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,7 +137,7 @@ fun SettingsScreen(model: AppModel) {
             label = "settings page",
         ) { page ->
             when (page) {
-                SettingsPage.HOME -> Home(navigation)
+                SettingsPage.HOME -> Home(model, navigation)
                 SettingsPage.EXPORT -> ExportPage(model)
                 SettingsPage.ALIGNMENT -> AlignmentPage(model)
                 SettingsPage.STORAGE -> StoragePage(model, navigation)
@@ -152,7 +153,7 @@ fun SettingsScreen(model: AppModel) {
 }
 
 @Composable
-private fun Home(navigation: SettingsNavigation) {
+private fun Home(model: AppModel, navigation: SettingsNavigation) {
     val groups = listOf(
         listOf(SettingsPage.EXPORT, SettingsPage.ALIGNMENT),
         listOf(SettingsPage.STORAGE),
@@ -166,6 +167,11 @@ private fun Home(navigation: SettingsNavigation) {
                     headlineContent = { Text(stringResource(page.title)) },
                     modifier = Modifier.clickable { navigation.push(page) },
                 )
+            }
+            // Under the preferences, as on iOS.
+            if (index == 0) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                FasterStacking(model)
             }
         }
     }

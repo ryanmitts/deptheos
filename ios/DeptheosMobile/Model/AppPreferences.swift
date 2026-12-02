@@ -3,7 +3,8 @@ import Observation
 @preconcurrency import DeptheosEngine
 
 /// The preferences iOS shares with the desktop (ADR-150): exports, Grid
-/// search and the Crop tool's guide. Defaults, ranges and words are the engine's; values live in
+/// search and the Crop tool's guide; and the phones' Faster stacking.
+/// Defaults, ranges and words are the engine's; values live in
 /// `UserDefaults`, clamped as read (`sanitizedPreferences`). Also the
 /// Export sheet's format per kind of stack.
 @Observable
@@ -18,6 +19,10 @@ final class AppPreferences {
     /// The Crop tool's guide.
     var crop: CropPreferences {
         didSet { if crop != oldValue { save() } }
+    }
+    /// Faster stacking (ADR-116).
+    var stacking: StackingPreferences {
+        didSet { if stacking != oldValue { save() } }
     }
 
     /// The kinds of stack the Export sheet remembers a format for.
@@ -36,6 +41,7 @@ final class AppPreferences {
         export = stored.export
         alignment = stored.alignment
         crop = stored.crop
+        stacking = stored.stacking
     }
 
     func lastFormat(for kind: ExportKind) -> ExportFormat? {
@@ -60,6 +66,7 @@ final class AppPreferences {
         static let gridMagnification = "GridMagnificationPercent"
         static let exposureCompensation = "ExposureCompensation"
         static let cropGuide = "CropGuide"
+        static let fasterStacking = "FasterStacking"
 
         static func format(_ kind: ExportKind) -> String { "ExportFormat-\(kind.rawValue)" }
     }
@@ -90,6 +97,7 @@ final class AppPreferences {
         if let guide = defaults.string(forKey: Key.cropGuide).flatMap({ cropGuideFromKey(key: $0) }) {
             shared.crop.guide = guide
         }
+        if let on = defaults.object(forKey: Key.fasterStacking) as? Bool { shared.stacking.fasterStacking = on }
         return sanitizedPreferences(preferences: shared)
     }
 
@@ -105,6 +113,7 @@ final class AppPreferences {
         defaults.set(Double(alignment.gridMagnificationPct), forKey: Key.gridMagnification)
         defaults.set(alignment.exposureCompensation, forKey: Key.exposureCompensation)
         defaults.set(cropGuideKey(guide: crop.guide), forKey: Key.cropGuide)
+        defaults.set(stacking.fasterStacking, forKey: Key.fasterStacking)
     }
 }
 

@@ -22,6 +22,7 @@ import uniffi.deptheos_ffi.LiveStep
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.StackSettings
+import uniffi.deptheos_ffi.StackingPreferences
 
 /**
  * A burst stacked as it is shot (ADR-176): the camera pushes each frame's
@@ -40,6 +41,7 @@ class LiveStack internal constructor(
     most: Int,
     settings: StackSettings,
     alignment: AlignmentPreferences,
+    stacking: StackingPreferences,
     side: UInt?,
 ) {
     /**
@@ -85,7 +87,7 @@ class LiveStack internal constructor(
         }
         val made = try {
             Result.success(
-                request.ask { engine.liveStack(feed, most.toUInt(), settings, alignment, side, it, news) },
+                request.ask { engine.liveStack(feed, most.toUInt(), settings, alignment, stacking, side, it, news) },
             )
         } catch (e: CancellationException) {
             throw e

@@ -165,9 +165,9 @@ private suspend fun AppModel.runBatchStack(run: BatchRun, frames: List<String>):
             )
         }
     }
-    val alignment = preferences.alignment
+    val (alignment, stacking) = preferences.alignment to preferences.stacking
     val ran = try {
-        val made = request.ask { engine.stack(frames, run.order, run.settings, alignment, AppModel.LIVE_SIDE, it, news) }
+        val made = request.ask { engine.stack(frames, run.order, run.settings, alignment, stacking, AppModel.LIVE_SIDE, it, news) }
         BatchStackRun.Made(made)
     } catch (e: EngineException.Canceled) {
         BatchStackRun.Canceled

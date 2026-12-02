@@ -7,7 +7,7 @@ use deptheos_app::frames::list::List;
 use deptheos_app::library::export::ExportFormat;
 use deptheos_app::library::history::{Batch, StackId};
 use deptheos_app::library::stacks::SetupPart;
-use deptheos_app::preferences::{AlignmentPreferences, Preference};
+use deptheos_app::preferences::{AlignmentPreferences, Preference, StackingPreferences};
 use deptheos_app::runs::batch::Split;
 use deptheos_app::view::Facts;
 use deptheos_app::words::ios::Line;
@@ -1465,7 +1465,7 @@ fn a_stack_takes_the_alignment_preferences() {
         exposure_compensation: true,
         ..default_preferences().alignment
     };
-    let options = stack_options(&settings, alignment);
+    let options = stack_options(&settings, alignment, default_preferences().stacking);
     let deptheos_app::Alignment::On(deptheos_app::AlignSettings {
         mode: AlignMode::Grid,
         grid,
@@ -1480,11 +1480,41 @@ fn a_stack_takes_the_alignment_preferences() {
     // Against the defaults' options only what the Settings window sets
     // differs: the aligner, crop and decoder a working version counts are
     // the same.
-    let plain = stack_options(&settings, default_preferences().alignment);
+    let plain =
+        stack_options(&settings, default_preferences().alignment, default_preferences().stacking);
     assert_eq!(options.alignment.mode(), plain.alignment.mode());
     assert_eq!(options.alignment.crops(), plain.alignment.crops());
     assert_eq!(options.raw_backend, RawBackend::LibRaw);
     assert_eq!(options.raw_backend, plain.raw_backend);
+}
+
+/// Faster stacking is off by default; on, a stack decodes two frames at
+/// once where they fit (ADR-116), and nothing else it records changes.
+#[test]
+fn a_stack_takes_faster_stacking() {
+    let settings = StackSettings {
+        algorithm: Algorithm::Pyramid { smoothness: 4.0 },
+        align: true,
+        align_method: AlignMode::Ecc,
+        crop: true,
+        raw_decoder: RawBackend::Apple,
+    };
+    let defaults = default_preferences();
+    assert!(!defaults.stacking.faster_stacking);
+    let plain = stack_options(&settings, defaults.alignment, defaults.stacking);
+    assert!(!plain.two_decodes_on_a_phone);
+    let faster = StackingPreferences { faster_stacking: true };
+    let options = stack_options(&settings, defaults.alignment, faster);
+    assert!(options.two_decodes_on_a_phone);
+    let shared = SharedPreferences { stacking: faster, ..default_preferences() };
+    assert!(sanitized_preferences(shared).stacking.faster_stacking, "kept as read");
+    assert_eq!(options.alignment.mode(), plain.alignment.mode());
+    assert_eq!(options.alignment.crops(), plain.alignment.crops());
+    assert_eq!(options.raw_backend, plain.raw_backend);
+    assert_eq!(options.prefetch_bytes, plain.prefetch_bytes);
+    assert!(preference_range(Preference::FasterStacking).is_none());
+    let words = Words::new("en".into());
+    assert_eq!(words.preference_label(Preference::FasterStacking), "Faster stacking");
 }
 
 /// Align Frames off keeps the aligner, crop and reverse check, so turning
@@ -1931,6 +1961,7 @@ fn a_stack_is_awaited_and_its_final_progress_is_heard() {
         FrameOrder::CaptureTime,
         stack_settings(),
         alignment,
+        default_preferences().stacking,
         64,
         req(),
         heard.clone(),
@@ -1976,8 +2007,16 @@ fn a_live_stack_takes_its_feed_and_is_awaited() {
         feed.push(path.clone());
     }
     feed.finish();
-    let stacking =
-        engine.live_stack(feed, 120, stack_settings(), alignment, Some(64), req(), heard.clone());
+    let stacking = engine.live_stack(
+        feed,
+        120,
+        stack_settings(),
+        alignment,
+        default_preferences().stacking,
+        Some(64),
+        req(),
+        heard.clone(),
+    );
     let result = now(stacking).unwrap();
     assert_eq!(result.frames(), paths);
     let steps = heard.steps.lock().unwrap().clone();
@@ -1992,8 +2031,16 @@ fn a_live_stack_takes_its_feed_and_is_awaited() {
         feed.push(path.clone());
     }
     feed.finish();
-    let stacking =
-        engine.live_stack(feed, 120, stack_settings(), alignment, None, req(), unseen.clone());
+    let stacking = engine.live_stack(
+        feed,
+        120,
+        stack_settings(),
+        alignment,
+        default_preferences().stacking,
+        None,
+        req(),
+        unseen.clone(),
+    );
     assert_eq!(now(stacking).unwrap().frames(), paths);
     assert_eq!(unseen.previews.load(std::sync::atomic::Ordering::Relaxed), 0);
 
@@ -2003,6 +2050,7 @@ fn a_live_stack_takes_its_feed_and_is_awaited() {
         120,
         stack_settings(),
         alignment,
+        default_preferences().stacking,
         Some(64),
         request.clone(),
         Arc::new(LiveHeard::default()),
@@ -2025,8 +2073,16 @@ fn a_two_pass_stacks_progress_never_goes_back() {
         ..stack_settings()
     };
     let alignment = default_preferences().alignment;
-    let stacking =
-        engine.stack(paths, FrameOrder::Name, settings, alignment, 64, req(), heard.clone());
+    let stacking = engine.stack(
+        paths,
+        FrameOrder::Name,
+        settings,
+        alignment,
+        default_preferences().stacking,
+        64,
+        req(),
+        heard.clone(),
+    );
     now(stacking).unwrap();
     let progress = heard.progress.lock().unwrap().clone();
     assert!(progress.iter().any(|p| p.phase == StackPhase::Blending), "{progress:?}");
@@ -2058,8 +2114,16 @@ fn a_canceled_request_ends_its_stack_promptly() {
         })
     };
     let alignment = default_preferences().alignment;
-    let stacking =
-        engine.stack(paths, FrameOrder::Name, stack_settings(), alignment, 64, request, heard);
+    let stacking = engine.stack(
+        paths,
+        FrameOrder::Name,
+        stack_settings(),
+        alignment,
+        default_preferences().stacking,
+        64,
+        request,
+        heard,
+    );
     let ended = now(stacking);
     let canceled_at = canceler.join().unwrap();
     assert!(matches!(ended, Err(EngineError::Canceled)), "{:?}", ended.err());

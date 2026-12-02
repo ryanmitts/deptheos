@@ -79,7 +79,8 @@ class EngineTest {
         )
         val started = System.nanoTime()
         val result = engine.stack(
-            frames, FrameOrder.NAME, settings, defaultPreferences().alignment, 1024u, Request.lasting(), observer,
+            frames, FrameOrder.NAME, settings, defaultPreferences().alignment, defaultPreferences().stacking, 1024u,
+            Request.lasting(), observer,
         )
         val seconds = (System.nanoTime() - started) / 1e9
         Log.i("EngineTest", "stacked ${frames.size} frames: ${result.width()}×${result.height()} in $seconds s")

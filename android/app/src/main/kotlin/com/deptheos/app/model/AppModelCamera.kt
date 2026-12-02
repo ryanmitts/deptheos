@@ -497,7 +497,7 @@ class CameraModel internal constructor(private val model: AppModel) {
         stackLarge = choices.liveStackShown == LiveStackShown.LARGE
         // Not shown, the stack so far isn't made.
         val side = AppModel.LIVE_SIDE.takeIf { choices.liveStackShown != LiveStackShown.HIDDEN }
-        return LiveStack(model, engine, most, settings, model.preferences.alignment, side).also { setLive(it) }
+        return LiveStack(model, engine, most, settings, model.preferences.alignment, model.preferences.stacking, side).also { setLive(it) }
     }
 
     private fun setLive(to: LiveStack?) {

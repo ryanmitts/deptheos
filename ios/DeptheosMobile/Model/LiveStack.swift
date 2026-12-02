@@ -45,7 +45,10 @@ final class LiveStack {
     /// Starts at once, waiting for the burst's first frame. `most` is the
     /// most frames the burst can bring, and `side` the stack so far's
     /// longest side (`nil`: not made).
-    init(engine: Engine, most: Int, settings: StackSettings, alignment: AlignmentPreferences, side: UInt32?) {
+    init(
+        engine: Engine, most: Int, settings: StackSettings, alignment: AlignmentPreferences,
+        stacking: StackingPreferences, side: UInt32?
+    ) {
         let (feed, request) = (feed, request)
         let observer = LiveStackObserverBridge(request: request)
         let listening = Task { [weak self] in
@@ -60,7 +63,7 @@ final class LiveStack {
             do {
                 made = .success(try await request.run {
                     try await engine.liveStack(
-                        feed: feed, mostFrames: UInt32(most), settings: settings, alignment: alignment,
+                        feed: feed, mostFrames: UInt32(most), settings: settings, alignment: alignment, stacking: stacking,
                         previewSide: side, request: $0, observer: observer)
                 })
             } catch {

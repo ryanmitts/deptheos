@@ -1,8 +1,10 @@
 //! The preferences both apps offer (ADR-150): export format, space and
-//! naming, Grid search's limits, and the Crop tool's guide. Each front end
-//! stores and shows them its own way; this module holds the fields,
-//! defaults, ranges, clamping, labels, and how they reach a stack
-//! ([`AlignmentPreferences::apply`]) and an export
+//! naming, Grid search's limits, and the Crop tool's guide; and the phones'
+//! Faster stacking ([`StackingPreferences`]). Each front end stores and
+//! shows them its own way; this module holds the fields, defaults, ranges,
+//! clamping, labels, and how they reach a stack
+//! ([`AlignmentPreferences::apply`], [`StackingPreferences::apply`]) and an
+//! export
 //! ([`ExportPreferences::save_options`], [`ExportPreferences::file_stem`]).
 //!
 //! The serde names are the desktop `preferences.json` keys. A missing key
@@ -151,6 +153,21 @@ impl AlignmentPreferences {
     }
 }
 
+/// How a phone's stacks use memory (ADR-116); the desktop has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StackingPreferences {
+    /// Two frames decode at once where the stack fits beside them. Off by
+    /// default.
+    pub faster_stacking: bool,
+}
+
+impl StackingPreferences {
+    /// `options` decoding as these ask; not saved with the stack.
+    pub fn apply(&self, options: SessionOptions) -> SessionOptions {
+        SessionOptions { two_decodes_on_a_phone: self.faster_stacking, ..options }
+    }
+}
+
 /// How Adjust's Crop tool is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -171,6 +188,7 @@ pub enum Preference {
     GridRotation,
     GridMagnification,
     ExposureCompensation,
+    FasterStacking,
 }
 
 /// A number preference's lowest value and step ([`Preference::range`]).
@@ -181,7 +199,7 @@ pub struct Lowest {
 }
 
 impl Preference {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::JpegQuality,
         Self::TiffCompression,
         Self::FileName,
@@ -190,6 +208,7 @@ impl Preference {
         Self::GridRotation,
         Self::GridMagnification,
         Self::ExposureCompensation,
+        Self::FasterStacking,
     ];
 
     /// What the control is called.
@@ -203,6 +222,7 @@ impl Preference {
             Self::GridRotation => say!(words, "pref-grid-rotation"),
             Self::GridMagnification => say!(words, "pref-grid-magnification"),
             Self::ExposureCompensation => say!(words, "pref-exposure-compensation"),
+            Self::FasterStacking => say!(words, "pref-faster-stacking"),
         }
     }
 
@@ -216,6 +236,7 @@ impl Preference {
             Self::GridRotation => say!(words, "pref-grid-rotation-help"),
             Self::GridMagnification => say!(words, "pref-grid-magnification-help"),
             Self::ExposureCompensation => say!(words, "pref-exposure-compensation-help"),
+            Self::FasterStacking => say!(words, "pref-faster-stacking-help"),
         }
     }
 
@@ -235,7 +256,7 @@ impl Preference {
                 range(GridConfig::MAGNIFICATION_PCT_RANGE, GridConfig::MAGNIFICATION_PCT_STEP)
             }
             Self::TiffCompression | Self::FileName => None,
-            Self::ExposureCompensation => None,
+            Self::ExposureCompensation | Self::FasterStacking => None,
         }
     }
 }
@@ -321,6 +342,17 @@ mod tests {
             assert_eq!(applied.settings().grid.rotation_deg, 4.0);
             assert_eq!(applied.is_on(), alignment.is_on());
         }
+    }
+
+    /// Faster stacking is off by default and reaches only the decodes.
+    #[test]
+    fn faster_stacking_asks_for_two_decodes() {
+        let options = SessionOptions::default();
+        assert!(!StackingPreferences::default().apply(options).two_decodes_on_a_phone);
+        let faster = StackingPreferences { faster_stacking: true }.apply(options);
+        assert!(faster.two_decodes_on_a_phone);
+        assert_eq!(faster.alignment.is_on(), options.alignment.is_on());
+        assert_eq!(faster.prefetch_bytes, options.prefetch_bytes);
     }
 
     #[test]

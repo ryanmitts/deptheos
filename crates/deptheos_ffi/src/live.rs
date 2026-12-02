@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use deptheos_app::Adjustments;
 pub use deptheos_app::LiveStep;
-use deptheos_app::preferences::AlignmentPreferences;
+use deptheos_app::preferences::{AlignmentPreferences, StackingPreferences};
 
 use crate::request::on_thread;
 use crate::{
@@ -73,11 +73,12 @@ impl Engine {
         most_frames: u32,
         settings: StackSettings,
         alignment: AlignmentPreferences,
+        stacking: StackingPreferences,
         preview_side: Option<u32>,
         request: Arc<Request>,
         observer: Arc<dyn LiveStackObserver>,
     ) -> Result<Arc<StackResult>> {
-        let options = stack_options(&settings, alignment);
+        let options = stack_options(&settings, alignment, stacking);
         let config = settings.algorithm.config();
         let engine = self.engine.clone();
         let feed = feed.feed.clone();

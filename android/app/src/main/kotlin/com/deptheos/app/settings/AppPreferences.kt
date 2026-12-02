@@ -25,6 +25,7 @@ import uniffi.deptheos_ffi.ExportFormat
 import uniffi.deptheos_ffi.ExportPreferences
 import uniffi.deptheos_ffi.ExportSpace
 import uniffi.deptheos_ffi.SharedPreferences
+import uniffi.deptheos_ffi.StackingPreferences
 import uniffi.deptheos_ffi.TiffCompression
 import uniffi.deptheos_ffi.cropGuideFromKey
 import uniffi.deptheos_ffi.cropGuideKey
@@ -35,8 +36,8 @@ private val log = AppLog("settings")
 
 /**
  * The preferences Android shares with the desktop and iOS (ADR-150):
- * exports, Grid search and the Crop tool's guide, with the engine's
- * defaults, ranges and words;
+ * exports, Grid search and the Crop tool's guide, and the phones' Faster
+ * stacking, with the engine's defaults, ranges and words;
  * and the app's own, the Export sheet's format per kind of stack. Kept in
  * DataStore under iOS's keys, read once at launch (`load`), clamped as
  * read (`sanitizedPreferences`), and written on the background lane, the
@@ -64,6 +65,7 @@ class AppPreferences(file: File) {
     val export: ExportPreferences get() = stored.shared.export
     val alignment: AlignmentPreferences get() = stored.shared.alignment
     val crop: CropPreferences get() = stored.shared.crop
+    val stacking: StackingPreferences get() = stored.shared.stacking
 
     init {
         scope.launch {
@@ -104,6 +106,10 @@ class AppPreferences(file: File) {
         if (crop != this.crop) save(stored.copy(shared = shared.copy(crop = crop)))
     }
 
+    fun setStacking(stacking: StackingPreferences) {
+        if (stacking != this.stacking) save(stored.copy(shared = shared.copy(stacking = stacking)))
+    }
+
     fun lastFormat(kind: ExportKind): ExportFormat? = stored.formats[kind]
 
     fun remember(format: ExportFormat, kind: ExportKind) {
@@ -127,6 +133,7 @@ class AppPreferences(file: File) {
         val gridMagnification = floatPreferencesKey("GridMagnificationPercent")
         val exposureCompensation = booleanPreferencesKey("ExposureCompensation")
         val cropGuide = stringPreferencesKey("CropGuide")
+        val fasterStacking = booleanPreferencesKey("FasterStacking")
 
         fun format(kind: ExportKind) = stringPreferencesKey("ExportFormat-${kind.stored}")
     }
@@ -157,7 +164,8 @@ class AppPreferences(file: File) {
             from[Key.format(kind)]?.let(::exportFormat)?.let { kind to it }
         }.toMap()
         val crop = CropPreferences(from[Key.cropGuide]?.let(::cropGuideFromKey) ?: defaults.crop.guide)
-        return Stored(sanitizedPreferences(SharedPreferences(export, alignment, crop)), formats)
+        val stacking = StackingPreferences(from[Key.fasterStacking] ?: defaults.stacking.fasterStacking)
+        return Stored(sanitizedPreferences(SharedPreferences(export, alignment, crop, stacking)), formats)
     }
 
     private fun write(to: MutablePreferences, from: Stored) {
@@ -174,6 +182,7 @@ class AppPreferences(file: File) {
         to[Key.gridMagnification] = alignment.gridMagnificationPct
         to[Key.exposureCompensation] = alignment.exposureCompensation
         to[Key.cropGuide] = cropGuideKey(from.shared.crop.guide)
+        to[Key.fasterStacking] = from.shared.stacking.fasterStacking
         from.formats.forEach { (kind, format) -> to[Key.format(kind)] = format.stored }
     }
 }

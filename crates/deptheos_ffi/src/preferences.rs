@@ -1,11 +1,13 @@
-//! The preferences iOS shares with the desktop (ADR-150): defaults, ranges
-//! and words, and the calls that use them. The app keeps the values, hands
+//! The preferences iOS shares with the desktop (ADR-150), and the phones'
+//! Faster stacking: defaults, ranges and words, and the calls that use them. The app keeps the values, hands
 //! them to every stack and export, and clamps what it reads through
 //! [`sanitized_preferences`]. Defined in `deptheos_app::preferences`.
 
 use deptheos_app::adjust::crop::Guide;
 pub use deptheos_app::preferences::ExportPreferences;
-use deptheos_app::preferences::{AlignmentPreferences, CropPreferences, Preference};
+use deptheos_app::preferences::{
+    AlignmentPreferences, CropPreferences, Preference, StackingPreferences,
+};
 use deptheos_app::{ExportSpace, TiffCompression};
 
 use crate::SettingRange;
@@ -67,6 +69,15 @@ pub struct AlignmentPreferences {
     pub exposure_compensation: bool,
 }
 
+/// How a phone's stacks use memory, given to every stack
+/// (`deptheos_app::preferences::StackingPreferences`, ADR-116).
+#[uniffi::remote(Record)]
+pub struct StackingPreferences {
+    /// Two frames decode at once where the stack fits beside them. Off by
+    /// default.
+    pub faster_stacking: bool,
+}
+
 /// How Adjust's Crop tool is drawn
 /// (`deptheos_app::preferences::CropPreferences`).
 #[uniffi::remote(Record)]
@@ -81,6 +92,7 @@ pub struct SharedPreferences {
     pub export: ExportPreferences,
     pub alignment: AlignmentPreferences,
     pub crop: CropPreferences,
+    pub stacking: StackingPreferences,
 }
 
 /// The defaults, as on the desktop.
@@ -90,6 +102,7 @@ pub fn default_preferences() -> SharedPreferences {
         export: ExportPreferences::default(),
         alignment: AlignmentPreferences::default(),
         crop: CropPreferences::default(),
+        stacking: StackingPreferences::default(),
     }
 }
 
@@ -101,6 +114,7 @@ pub fn sanitized_preferences(preferences: SharedPreferences) -> SharedPreference
         export: preferences.export.sanitized(),
         alignment: preferences.alignment.sanitized(),
         crop: preferences.crop,
+        stacking: preferences.stacking,
     }
 }
 
@@ -116,6 +130,7 @@ pub enum Preference {
     GridRotation,
     GridMagnification,
     ExposureCompensation,
+    FasterStacking,
 }
 
 /// A number preference's range, step and default; `None` for a switch, a
@@ -130,9 +145,10 @@ pub fn preference_range(preference: Preference) -> Option<SettingRange> {
         Preference::GridVertical => alignment.grid_vertical_pct,
         Preference::GridRotation => alignment.grid_rotation_deg,
         Preference::GridMagnification => alignment.grid_magnification_pct,
-        Preference::TiffCompression | Preference::FileName | Preference::ExposureCompensation => {
-            return None;
-        }
+        Preference::TiffCompression
+        | Preference::FileName
+        | Preference::ExposureCompensation
+        | Preference::FasterStacking => return None,
     };
     Some(SettingRange { min: lowest.min, max, step: lowest.step, default_value })
 }

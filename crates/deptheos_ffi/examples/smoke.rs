@@ -123,6 +123,7 @@ fn main() {
                 FrameOrder::Name,
                 settings,
                 preferences.alignment,
+                preferences.stacking,
                 1024,
                 Request::new(),
                 Arc::new(Printer),

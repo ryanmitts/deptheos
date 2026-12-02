@@ -67,7 +67,7 @@ extension AppModel {
         captureLog.info("live stack: begun for at most \(most) frames; \(memoryReading(), privacy: .public)")
         let live = LiveStack(
             engine: engine, most: most, settings: settings, alignment: preferences.alignment,
-            side: shown ? Self.liveSide : nil)
+            stacking: preferences.stacking, side: shown ? Self.liveSide : nil)
         setRunning(.live(live))
         return live
     }

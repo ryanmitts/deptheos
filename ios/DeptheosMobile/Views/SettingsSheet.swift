@@ -4,8 +4,9 @@ import UIKit
 
 /// Settings, from the Library's gear: the app's options as pages, a first
 /// page of rows each opening one. Export and Alignment are preferences the
-/// desktop shares, named and ranged by the engine (ADR-150); then Retouch's
-/// Pencil options (iPad), Storage, Diagnostics and About. A preferences
+/// desktop shares, named and ranged by the engine (ADR-150); Faster
+/// stacking, a switch on the first page; then Retouch's Pencil options
+/// (iPad), Storage, Diagnostics and About. A preferences
 /// page ends with Reset to Defaults. A stack's own settings are never here.
 struct SettingsSheet: View {
     static let title = LocalizedStringResource(
@@ -25,6 +26,7 @@ struct SettingsSheet: View {
                         row(.retouch)
                     }
                 }
+                FasterStackingSection(preferences: model.preferences)
                 Section {
                     row(.storage)
                 }
@@ -279,6 +281,20 @@ private struct AlignmentSection: View {
             Toggle(isOn: $preferences.alignment.exposureCompensation) {
                 Text(verbatim: preferenceText(.exposureCompensation))
                 Text(verbatim: preferenceHelpText(.exposureCompensation))
+            }
+        }
+    }
+}
+
+/// Two frames decoding at once where they fit, for every stack (ADR-116).
+private struct FasterStackingSection: View {
+    @Bindable var preferences: AppPreferences
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $preferences.stacking.fasterStacking) {
+                Text(verbatim: preferenceText(.fasterStacking))
+                Text(verbatim: preferenceHelpText(.fasterStacking))
             }
         }
     }

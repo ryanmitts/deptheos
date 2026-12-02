@@ -110,6 +110,18 @@ internal fun AlignmentPage(model: AppModel) {
     }
 }
 
+/** Two frames decoding at once where they fit, for every stack (ADR-116). */
+@Composable
+internal fun FasterStacking(model: AppModel) {
+    val words = model.words ?: return
+    val preferences = model.preferences
+    SwitchRow(
+        words.preferenceLabel(Preference.FASTER_STACKING),
+        words.preferenceHelp(Preference.FASTER_STACKING),
+        preferences.stacking.fasterStacking,
+    ) { preferences.setStacking(preferences.stacking.copy(fasterStacking = it)) }
+}
+
 /** Its name and value over a slider in the engine's range and step, the engine's help under it. */
 @Composable
 private fun PreferenceSlider(words: Words, preference: Preference, value: Float, onChange: (Float) -> Unit) {

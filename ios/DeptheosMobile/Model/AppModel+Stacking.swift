@@ -423,12 +423,12 @@ extension AppModel {
         }
         // The stream ends with the run, however it ends.
         defer { observer.finish() }
-        // Grid search's limits: the preferences, as they are when it starts.
-        let alignment = preferences.alignment
+        // Grid search's limits and Faster stacking: the preferences, as they are when it starts.
+        let (alignment, faster) = (preferences.alignment, preferences.stacking)
         do {
             let stack = try await request.run {
                 try await engine.stack(
-                    paths: paths, order: order, settings: settings, alignment: alignment,
+                    paths: paths, order: order, settings: settings, alignment: alignment, stacking: faster,
                     liveSide: liveSide, request: $0, observer: observer)
             }
             // What it sent before it returned lands first.

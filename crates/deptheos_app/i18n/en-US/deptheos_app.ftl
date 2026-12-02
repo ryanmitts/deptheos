@@ -1133,6 +1133,8 @@ pref-grid-magnification = Magnification (%)
 pref-grid-magnification-help = 0 turns the magnification search off.
 pref-exposure-compensation = Exposure compensation
 pref-exposure-compensation-help = Scale each frame to the first frame's brightness. For stacks shot at varying exposure only: on a normal rail stack it measures vignetting, not exposure, and darkens the result.
+pref-faster-stacking = Faster stacking
+pref-faster-stacking-help = Decodes two frames at once when the stack fits in memory beside them. Uses more memory.
 
 ## Adjust's panel (adjust/sliders.rs): each group's heading, each
 ## adjustment slider's name and what moving it does, one sentence each,

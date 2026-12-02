@@ -235,7 +235,7 @@ pub fn input_frame(path: &Path, decoded: Decoded, into: Target<'_>) -> Result<Fr
         }
         _ => None,
     };
-    image.apply_orientation(header.orientation);
+    orient(&mut image, header.orientation);
     let expected = (upright(header.width, header.height, header.orientation), Some(plan.depth));
     let made = ((image.width(), image.height()), depth_of(&image));
     if made != expected {
@@ -435,6 +435,70 @@ fn largest_opaque_rect(levels: &[u8], w: usize, h: usize) -> Option<Rect> {
         }
     }
     best.map(|(_, rect)| rect)
+}
+
+/// `image` turned upright as `orientation` says, the same pixels as
+/// `DynamicImage::apply_orientation`. A quarter turn of RGB is done here,
+/// in tiles on every core; the rest goes to `image`.
+fn orient(image: &mut DynamicImage, orientation: Orientation) {
+    use Orientation::*;
+    // Upright (x, y) reads stored (sx, sy): sx is y, from the right when
+    // `from_right`; sy is x, from the bottom when `from_bottom`.
+    let (from_right, from_bottom) = match orientation {
+        Rotate90 => (false, true),
+        Rotate270 => (true, false),
+        Rotate90FlipH => (false, false),
+        Rotate270FlipH => (true, true),
+        _ => return image.apply_orientation(orientation),
+    };
+    let (w, h) = (image.height(), image.width());
+    let space = image.color_space();
+    *image = match image {
+        DynamicImage::ImageRgb8(stored) => {
+            let turned = quarter_turn(stored, h as usize, w as usize, from_right, from_bottom);
+            DynamicImage::ImageRgb8(ImageBuffer::from_raw(w, h, turned).expect("sized"))
+        }
+        DynamicImage::ImageRgb16(stored) => {
+            let turned = quarter_turn(stored, h as usize, w as usize, from_right, from_bottom);
+            DynamicImage::ImageRgb16(ImageBuffer::from_raw(w, h, turned).expect("sized"))
+        }
+        _ => return image.apply_orientation(orientation),
+    };
+    // The space `image` was already in, so always accepted.
+    let _ = image.set_color_space(space);
+}
+
+/// The samples of a `sw`×`sh` RGB picture turned a quarter, as [`orient`]
+/// says: destination row blocks on every core, the source read in tiles.
+fn quarter_turn<T: Copy + Default + Send + Sync>(
+    src: &[T],
+    sw: usize,
+    sh: usize,
+    from_right: bool,
+    from_bottom: bool,
+) -> Vec<T> {
+    const TILE: usize = 64;
+    let (w, h) = (sh, sw);
+    let mut out = vec![T::default(); w * h * 3];
+    if w == 0 {
+        return out;
+    }
+    out.par_chunks_mut(TILE * w * 3).enumerate().for_each(|(block, rows)| {
+        let y0 = block * TILE;
+        for x0 in (0..w).step_by(TILE) {
+            let x1 = (x0 + TILE).min(w);
+            for (dy, row) in rows.chunks_exact_mut(w * 3).enumerate() {
+                let y = y0 + dy;
+                let sx = if from_right { sw - 1 - y } else { y };
+                for x in x0..x1 {
+                    let sy = if from_bottom { sh - 1 - x } else { x };
+                    let s = (sy * sw + sx) * 3;
+                    row[x * 3..x * 3 + 3].copy_from_slice(&src[s..s + 3]);
+                }
+            }
+        }
+    });
+    out
 }
 
 /// `rect` in a `w`×`h` frame stored as `orientation` says, upright.
@@ -957,5 +1021,67 @@ mod tests {
         // Adobe RGB conversion's last bits vary between machines; it is pinned on ARM64.
         let n = if cfg!(target_arch = "aarch64") { pinned.len() } else { pinned.len() - 1 };
         assert_eq!(got[..n], pinned[..n], "{got:#x?}");
+    }
+
+    const ORIENTATIONS: [Orientation; 8] = [
+        Orientation::NoTransforms,
+        Orientation::Rotate90,
+        Orientation::Rotate180,
+        Orientation::Rotate270,
+        Orientation::FlipHorizontal,
+        Orientation::FlipVertical,
+        Orientation::Rotate90FlipH,
+        Orientation::Rotate270FlipH,
+    ];
+
+    /// A `w`×`h` picture at each depth whose every sample differs.
+    fn numbered(w: u32, h: u32) -> [DynamicImage; 2] {
+        let n = (w * h * 3) as usize;
+        let eight = ImageBuffer::from_raw(w, h, (0..n).map(|i| (i * 7 % 251) as u8).collect());
+        let sixteen = ImageBuffer::from_raw(w, h, (0..n).map(|i| i as u16).collect());
+        [
+            DynamicImage::ImageRgb8(eight.expect("sized")),
+            DynamicImage::ImageRgb16(sixteen.expect("sized")),
+        ]
+    }
+
+    #[test]
+    fn orient_matches_image_for_every_orientation() {
+        for (w, h) in [(1, 1), (1, 7), (5, 1), (3, 5), (67, 129), (130, 65), (193, 191)] {
+            for image in numbered(w, h) {
+                for orientation in ORIENTATIONS {
+                    let mut expected = image.clone();
+                    expected.apply_orientation(orientation);
+                    let mut got = image.clone();
+                    orient(&mut got, orientation);
+                    assert_eq!(got, expected, "{w}×{h} {:?} {orientation:?}", image.color());
+                    assert_eq!(got.color_space(), expected.color_space());
+                }
+            }
+        }
+    }
+
+    /// `cargo test -p deptheos_core --release orient_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn orient_timing() {
+        let (w, h) = (8256, 5504);
+        for image in numbered(w, h) {
+            for orientation in [Orientation::Rotate90, Orientation::Rotate270FlipH] {
+                let mut by_image = image.clone();
+                let start = std::time::Instant::now();
+                by_image.apply_orientation(orientation);
+                let image_took = start.elapsed();
+                let mut by_orient = image.clone();
+                let start = std::time::Instant::now();
+                orient(&mut by_orient, orientation);
+                let orient_took = start.elapsed();
+                assert_eq!(by_orient, by_image);
+                println!(
+                    "{w}×{h} {:?} {orientation:?}: apply_orientation {image_took:?}, orient {orient_took:?}",
+                    image.color()
+                );
+            }
+        }
     }
 }

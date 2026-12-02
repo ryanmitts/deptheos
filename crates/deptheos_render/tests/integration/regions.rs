@@ -1,13 +1,9 @@
-//! A region draws as that region of the whole picture: across tiles, and
-//! with a stage that reads neighbors through a margin and a whole-frame
-//! input (`median.wgsl`).
+//! A region draws as that region of the whole picture, across tiles.
 
 use deptheos_dng::{DngImage, RenderParams};
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::download_texture_with;
-use deptheos_render::dng_render::{
-    DngRenderPipeline, NeighborStage, PreparedRender, Region, Source, TILE,
-};
+use deptheos_render::dng_render::{DngRenderPipeline, PreparedRender, Region, Source, TILE};
 use image::{DynamicImage, ImageBuffer, Rgb};
 
 /// Wider than a tile, so regions cross a tile's edge.
@@ -59,30 +55,6 @@ fn upload(ctx: &GpuContext) -> wgpu::Texture {
     crate::common::upload(ctx, &DynamicImage::ImageRgb16(buffer))
 }
 
-/// A small whole-frame input of distinct values.
-fn frame_input(ctx: &GpuContext) -> wgpu::Texture {
-    let (w, h) = (21, 3);
-    let texture = ctx.create_texture(
-        w,
-        h,
-        wgpu::TextureFormat::Rgba8Unorm,
-        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        "frame_input",
-    );
-    let bytes: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 251) as u8).collect();
-    ctx.queue.write_texture(
-        texture.as_image_copy(),
-        &bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * 4),
-            rows_per_image: Some(h),
-        },
-        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-    );
-    texture
-}
-
 /// `region` of `texture`, whose top-left is at frame (`at`), as bytes.
 fn read(ctx: &GpuContext, texture: &wgpu::Texture, region: Region, at: [u32; 2]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -110,48 +82,4 @@ fn a_region_draws_as_the_whole_picture_does() {
         let drawn = read(&ctx, &output, region, [region.x, region.y]);
         assert!(drawn == read(&ctx, &full, region, [0, 0]), "{region:?} differs");
     }
-}
-
-#[test]
-fn a_region_reads_its_neighbors_as_the_whole_picture_does() {
-    let Some(ctx) = GpuContext::new_or_skip() else { return };
-    let pipeline = DngRenderPipeline::new(&ctx);
-    let prepared = PreparedRender::new(&ctx, &crate::common::constants(&file_params()));
-    let median = NeighborStage::new(&ctx, include_str!("median.wgsl"), "median", 1);
-    let (source, input) = (upload(&ctx), frame_input(&ctx));
-    let whole = Region::whole(FRAME[0], FRAME[1]);
-    let draw = |region: Region| {
-        let output = DngRenderPipeline::create_output(&ctx, region.width, region.height);
-        pipeline.draw_with(
-            &ctx,
-            &prepared,
-            Source::whole(&source),
-            region,
-            &median,
-            &input,
-            &output,
-        );
-        output
-    };
-    let full = draw(whole);
-
-    // The stage changes the picture, so the comparison below means something.
-    let plain = DngRenderPipeline::create_output(&ctx, FRAME[0], FRAME[1]);
-    pipeline.draw(&ctx, &prepared, Source::whole(&source), whole, &plain);
-    assert!(read(&ctx, &plain, whole, [0, 0]) != read(&ctx, &full, whole, [0, 0]));
-
-    for region in REGIONS {
-        let drawn = read(&ctx, &draw(region), region, [region.x, region.y]);
-        assert!(drawn == read(&ctx, &full, region, [0, 0]), "{region:?} differs");
-    }
-}
-
-/// The test stage's `NeighborPlace` has the render function's fields.
-#[test]
-fn the_neighbor_uniform_matches_its_wgsl() {
-    deptheos_gpu::wgsl_mirror::assert_mirrors(
-        include_str!("../../src/dng_render/draw.rs"),
-        include_str!("median.wgsl"),
-        &["NeighborPlace"],
-    );
 }

@@ -14,7 +14,7 @@ use deptheos_core::pipelines::COLOR_MODULE;
 
 pub use clip::{ClipBits, ClipCounts, ClipTest, Clipped};
 pub use deptheos_dng::{HueSatMap, RenderParams};
-pub use draw::{Also, FULL_STRIP, KeptPlanes, NeighborStage, Region, Source, TILE};
+pub use draw::{Also, FULL_STRIP, KeptPlanes, Region, Source, TILE};
 pub use histogram::{Bins, PendingBins};
 pub use reduce::{Encoding, REDUCED_FORMAT, REDUCED_LONG, reduced_size};
 pub(crate) use stages::{Exposure, LocalTone, Stages};

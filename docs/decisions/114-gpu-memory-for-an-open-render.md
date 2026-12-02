@@ -29,7 +29,7 @@ A render's generation numbers its stored picture plus paint. Paint increments it
 
 ### The texture pool
 
-Large per-pass textures—redraw outputs, per-strip log brightness, the local tone's passes and values, neighbor-stage inputs—come from a pool on `GpuContext`. A texture is reused only at its exact size, format and usage, because draw bounds derive from texture dimensions. Dropped textures wait in a per-thread list until that thread next submits, so recorded commands can still read them; outside an active draw scope they return to the pool immediately. The pool retains at most 768 MB on desktop and 256 MB on phones (iOS and Android), freeing oldest entries first, and a memory shed empties it.
+Large per-pass textures—redraw outputs, per-strip log brightness, the local tone's passes and values—come from a pool on `GpuContext`. A texture is reused only at its exact size, format and usage, because draw bounds derive from texture dimensions. Dropped textures wait in a per-thread list until that thread next submits, so recorded commands can still read them; outside an active draw scope they return to the pool immediately. The pool retains at most 768 MB on desktop and 256 MB on phones (iOS and Android), freeing oldest entries first, and a memory shed empties it.
 
 ### The budget
 

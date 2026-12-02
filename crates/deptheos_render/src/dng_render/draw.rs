@@ -1,6 +1,6 @@
 //! The render function: a region of a source drawn through one look's
-//! constants, tile by tile, optionally followed by a stage that reads each
-//! pixel's neighbors. A region draws as that region of the whole picture.
+//! constants, tile by tile. A region draws as that region of the whole
+//! picture.
 
 use std::sync::Arc;
 
@@ -181,49 +181,6 @@ pub struct Also<'a> {
 /// What draws whose caller can't cancel them give.
 const NEVER: &str = "a draw never canceled";
 
-/// A stage that reads each pixel's neighbors, run after the per-pixel
-/// pass: the pass draws the region grown by `margin` (within what the
-/// source covers), and the stage writes the region from it.
-///
-/// Its WGSL entry point `stage` binds, in group 0: the per-pixel result
-/// around the region (`texture_2d<f32>`), the output (a write-only
-/// storage texture of `ctx.source_format()`, `SOURCE_RGBA16UNORM` defined
-/// when it is Rgba16Unorm), a `NeighborPlace` uniform (`neighbor_place`
-/// below), and a whole-frame
-/// input (`texture_2d<f32>`) read at frame coordinates. It may read up to
-/// `margin` pixels from each it writes, clamped to the input's rectangle.
-pub struct NeighborStage {
-    pipeline: wgpu::ComputePipeline,
-    margin: u32,
-}
-
-impl NeighborStage {
-    pub fn new(ctx: &GpuContext, wgsl: &str, label: &str, margin: u32) -> Self {
-        let module = ctx.create_shader_module_composed(wgsl, label, &[]);
-        let pipeline =
-            deptheos_gpu::gpu_utils::create_compute_pipeline(&ctx.device, &module, "stage");
-        Self { pipeline, margin }
-    }
-}
-
-mod neighbor_place {
-    #![allow(dead_code)] // encase derive emits layout-check fns flagged as unused
-
-    use glam::UVec4;
-
-    /// Mirror of a neighbor stage's `NeighborPlace` uniform, all in frame
-    /// pixels: its tile (x, y, width, height), the per-pixel result's
-    /// rectangle, and the output texel the tile's first pixel goes to (xy)
-    /// with the frame's size (zw).
-    #[derive(Clone, Copy, Debug, encase::ShaderType)]
-    pub(super) struct NeighborPlace {
-        pub(super) tile: UVec4,
-        pub(super) input: UVec4,
-        pub(super) out_frame: UVec4,
-    }
-}
-use neighbor_place::NeighborPlace;
-
 impl DngRenderPipeline {
     /// Draw frame `region` of `source` through `prepared` into `output`'s
     /// top-left, in tiles of [`TILE`].
@@ -236,22 +193,6 @@ impl DngRenderPipeline {
         output: &wgpu::Texture,
     ) {
         self.draw_tiled(ctx, prepared, source, region, output, TILE);
-    }
-
-    /// [`Self::draw`], then `stage` over the region, reading
-    /// `frame_input` at frame coordinates.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_with(
-        &self,
-        ctx: &GpuContext,
-        prepared: &PreparedRender,
-        source: Source<'_>,
-        region: Region,
-        stage: &NeighborStage,
-        frame_input: &wgpu::Texture,
-        output: &wgpu::Texture,
-    ) {
-        self.draw_with_tiled(ctx, prepared, source, region, stage, frame_input, output, TILE);
     }
 
     /// The log brightness the local tone's planes are taken of, over frame
@@ -738,59 +679,6 @@ impl DngRenderPipeline {
             last = Some(ctx.submit(encoder));
         }
         last
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw_with_tiled(
-        &self,
-        ctx: &GpuContext,
-        prepared: &PreparedRender,
-        source: Source<'_>,
-        region: Region,
-        stage: &NeighborStage,
-        frame_input: &wgpu::Texture,
-        output: &wgpu::Texture,
-        side: u32,
-    ) {
-        let _drawing = ctx.drawing();
-        let grown = region.grown(stage.margin, source.covers);
-        let around = Self::pooled_output(ctx, grown.width, grown.height);
-        self.draw_tiled(ctx, prepared, source, grown, &around, side);
-
-        let views =
-            [around.create_view(&Default::default()), output.create_view(&Default::default())];
-        let frame_view = frame_input.create_view(&Default::default());
-        for tile in region.tiles(side) {
-            let placement = NeighborPlace {
-                tile: glam::UVec4::new(tile.x, tile.y, tile.width, tile.height),
-                input: glam::UVec4::new(grown.x, grown.y, grown.width, grown.height),
-                out_frame: glam::UVec4::new(
-                    tile.x - region.x,
-                    tile.y - region.y,
-                    source.frame[0],
-                    source.frame[1],
-                ),
-            };
-            let placement = ctx.create_uniform_buffer(&placement, "neighbor_place");
-            let group = create_bind_group(
-                &ctx.device,
-                &stage.pipeline,
-                0,
-                "neighbor_stage",
-                &[tex(&views[0]), tex(&views[1]), placement.as_entire_binding(), tex(&frame_view)],
-            );
-            let mut encoder = ctx.encoder("neighbor_stage");
-            dispatch_compute_with(
-                &mut encoder,
-                &stage.pipeline,
-                &[&group],
-                "neighbor_stage",
-                tile.width,
-                tile.height,
-                WORKGROUP_SIZE,
-            );
-            ctx.submit(encoder);
-        }
     }
 }
 

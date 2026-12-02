@@ -387,7 +387,7 @@ fn renders_are_numbered_in_their_stack_and_numbers_never_shift() {
     history
         .delete_renders(
             std::slice::from_ref(&second.id),
-            history.close_paint(std::slice::from_ref(&second.id)),
+            history.close_paint(std::slice::from_ref(&second.id)).unwrap(),
         )
         .unwrap();
     let fourth = save(&bee);
@@ -451,7 +451,7 @@ fn deleting_the_library_deletes_what_it_lists() {
     std::fs::write(foreign.join("notes.txt"), "not the Library's").unwrap();
     std::fs::write(root.join("mine.txt"), "not the Library's").unwrap();
 
-    history.delete_library(history.close_all_paint()).unwrap();
+    history.delete_library(history.close_all_paint().unwrap()).unwrap();
 
     assert!(history.list().unwrap().is_empty());
     assert!(history.failures().unwrap().is_empty());
@@ -475,7 +475,7 @@ fn deleting_the_library_deletes_what_it_lists() {
     assert_eq!(again.number, 1);
     // An empty Library deletes as well.
     let empty = History::open(dir.path().join("empty")).unwrap();
-    empty.delete_library(empty.close_all_paint()).unwrap();
+    empty.delete_library(empty.close_all_paint().unwrap()).unwrap();
 }
 
 /// A batch's pending jobs are hidden while it runs, removed as renders save,
@@ -602,7 +602,7 @@ fn a_restored_render_keeps_its_adjustments() {
     let write = history.adjustment_writes(&render.id).send(value.clone());
     assert_eq!(write.save().unwrap(), Saved::Written);
     let ids = std::slice::from_ref(&render.id);
-    let deletion = history.delete_renders(ids, history.close_paint(ids)).unwrap();
+    let deletion = history.delete_renders(ids, history.close_paint(ids).unwrap()).unwrap();
     history.restore(&deletion.ids()).unwrap();
     let back = history.render(&render.id).unwrap();
     assert_eq!(history.adjustments(&back), Ok(value));

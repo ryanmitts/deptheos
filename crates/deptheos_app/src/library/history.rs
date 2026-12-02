@@ -968,16 +968,17 @@ impl History {
     /// Have the paint worker close the files of renders `ids`, and Adjust
     /// leave them and land their writes, and wait: the first step of
     /// deleting them ([`PaintClosed`], [`crate::paint::worker::close`],
-    /// [`crate::adjust::session::close`]). Never from the store thread,
-    /// which both wait on: there it is logged and skipped.
-    pub fn close_paint(&self, ids: &[RenderId]) -> PaintClosed {
-        let adjust = crate::adjust::session::close(&self.root, ids);
+    /// [`crate::adjust::session::close`]). Refused when Adjust is still
+    /// on one or writing it after the wait ([`StoreError::StillAdjusting`]),
+    /// and from the store thread, which both wait on.
+    pub fn close_paint(&self, ids: &[RenderId]) -> Result<PaintClosed> {
+        let adjust = crate::adjust::session::close(&self.root, ids)?;
         crate::paint::worker::close(&self.root, ids);
-        PaintClosed { _adjust: adjust }
+        Ok(PaintClosed { _adjust: adjust })
     }
 
     /// [`Self::close_paint`] for every render, for [`Self::delete_library`].
-    pub fn close_all_paint(&self) -> PaintClosed {
+    pub fn close_all_paint(&self) -> Result<PaintClosed> {
         let renders = std::fs::read_dir(self.renders_dir()).into_iter().flatten().flatten();
         let ids: Vec<RenderId> =
             renders.filter_map(|e| e.file_name().to_str().and_then(RenderId::parse)).collect();
@@ -1385,7 +1386,7 @@ pub(crate) mod tests {
         let listed = history.render(&render).unwrap();
         assert_eq!((listed.name.as_deref(), listed.picked), (Some("Beetle"), true));
         let one = [render];
-        history.delete_renders(&one, history.close_paint(&one)).unwrap();
+        history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
         assert!(history.list().unwrap().is_empty());
     }
 
@@ -1560,7 +1561,7 @@ pub(crate) mod tests {
         put_render(&history, &id(1), &["/kept/1.jpg"], None);
         put_render(&history, &id(2), &["/deleted/2.jpg"], None);
         let two = [RenderId::parse(&id(2)).unwrap()];
-        history.delete_renders(&two, history.close_paint(&two)).unwrap();
+        history.delete_renders(&two, history.close_paint(&two).unwrap()).unwrap();
         // A folder that was a root and no file names any more.
         put_render(&history, &id(3), &["/gone/3.jpg"], None);
         std::fs::remove_dir_all(history.render_path(&RenderId::parse(&id(3)).unwrap())).unwrap();
@@ -1711,7 +1712,7 @@ pub(crate) mod tests {
         put_render(&history, &id(1), &["/a/1.jpg"], None);
         let render = RenderId::parse(&id(1)).unwrap();
         let twice = [render.clone(), render];
-        history.delete_renders(&twice, history.close_paint(&twice)).unwrap();
+        history.delete_renders(&twice, history.close_paint(&twice).unwrap()).unwrap();
         assert!(std::fs::read_dir(history.renders_dir()).unwrap().next().is_none());
     }
 
@@ -1791,7 +1792,7 @@ pub(crate) mod tests {
 
         assert_eq!(history.unreadable(), Unreadable { items: 1, bytes: 1 });
         assert!(history.deleted().unwrap().is_empty());
-        history.delete_library(history.close_all_paint()).unwrap();
+        history.delete_library(history.close_all_paint().unwrap()).unwrap();
 
         assert!(!unreadable.exists());
         for link in [&render, &failure, &stack, &record] {

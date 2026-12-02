@@ -300,6 +300,10 @@ library-no-locks
     The Library folder is on a disk that can't keep two apps from changing it at once.
 library-no-locks-advice
     Choose a Library folder on another disk.
+store-still-adjusting
+    An adjustment is still being saved, so nothing was deleted.
+store-still-adjusting-advice
+    Try again in a moment.
 sources-not-folder
     <folder> isn't a folder.
 sources-not-file

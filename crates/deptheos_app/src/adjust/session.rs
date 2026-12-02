@@ -553,9 +553,9 @@ static SESSIONS: Mutex<Vec<(PathBuf, Weak<Inner>)>> = Mutex::new(Vec::new());
 
 /// Renders `ids` of `library` are about to be deleted: each session leaves
 /// any it adjusts, and their writes land, waiting up to [`CLOSE_WAIT`]
-/// ([`History::close_paint`]). Never on the store thread, which the writes
-/// need: there it is logged and skipped.
-pub(crate) fn close(library: &Path, ids: &[RenderId]) -> AdjustClosed {
+/// ([`History::close_paint`]). Refused when the wait runs out, and on the
+/// store thread, which the writes need.
+pub(crate) fn close(library: &Path, ids: &[RenderId]) -> Result<AdjustClosed, crate::StoreError> {
     let sessions: Vec<Arc<Inner>> = {
         let mut sessions = crate::lock(&SESSIONS);
         sessions.retain(|(_, s)| s.strong_count() > 0);
@@ -567,18 +567,23 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) -> AdjustClosed {
             ids.len()
         );
         debug_assert!(false, "adjust closed on the store thread");
-    } else {
-        for session in sessions {
-            session.close(ids);
-        }
+        return Err(crate::StoreError::Invalid("adjust closed on the store thread".into()));
     }
-    AdjustClosed::none_open()
+    let mut open = 0;
+    for session in sessions {
+        open += session.close(ids);
+    }
+    if open > 0 {
+        return Err(crate::StoreError::StillAdjusting { count: open });
+    }
+    Ok(AdjustClosed::none_open())
 }
 
 impl Inner {
     /// Leave Adjust if it is on one of `ids`, or drop an open of one
-    /// being read, then wait for their writes.
-    fn close(&self, ids: &[RenderId]) {
+    /// being read, then wait for their writes: how many are still open or
+    /// writing when the wait ran out.
+    fn close(&self, ids: &[RenderId]) -> usize {
         let mut updates = Vec::new();
         {
             let mut core = crate::lock(&self.core);
@@ -598,13 +603,15 @@ impl Inner {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 tracing::error!("adjust: renders still open or writing after {CLOSE_WAIT:?}");
-                return;
+                let open = |id: &&RenderId| core.machine.closed(std::slice::from_ref(id)).is_none();
+                return ids.iter().filter(open).count();
             }
             core = match self.changed.wait_timeout(core, left) {
                 Ok((core, _)) => core,
                 Err(e) => e.into_inner().0,
             };
         }
+        0
     }
 
     /// `key`'s pixels with paint, from the Library's paint worker; `None`

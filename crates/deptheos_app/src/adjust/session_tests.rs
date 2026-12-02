@@ -288,7 +288,7 @@ fn closing_for_a_delete_leaves_and_waits_for_the_write() {
     session.set_slider(Slider::Contrast, 40.0);
     let ids = std::slice::from_ref(&library.key);
     assert!(session.closed(ids).is_none());
-    let _closed = library.history.close_paint(ids);
+    let _closed = library.history.close_paint(ids).unwrap();
     assert_eq!(session.adjusting(), None);
     assert!(session.closed(ids).is_some());
     assert_eq!(saved(&library).adjustments.contrast, 40.0);
@@ -318,7 +318,7 @@ fn an_export_reads_the_written_value_and_fails_on_a_damaged_file() {
     assert_eq!(read.adjustments.exposure, 0.7);
 
     session.leave();
-    let _closed = library.history.close_paint(std::slice::from_ref(&library.key));
+    let _closed = library.history.close_paint(std::slice::from_ref(&library.key)).unwrap();
     let path = library
         .history
         .render_path(&library.key)
@@ -365,7 +365,7 @@ fn an_open_left_or_closed_while_read_doesnt_open() {
         session.open(library.key.clone(), library.stack.clone());
         match close {
             false => session.leave(),
-            true => session.inner.close(ids),
+            true => assert_eq!(session.inner.close(ids), 0),
         }
         go.send(()).unwrap();
         store().write(|| ()).wait();

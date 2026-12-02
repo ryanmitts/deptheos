@@ -274,6 +274,9 @@ library-synced-advice = Choose a folder that isn't synced.
 # from writing it at once.
 library-no-locks = The Library folder is on a disk that can't keep two apps from changing it at once.
 library-no-locks-advice = Choose a Library folder on another disk.
+# A delete refused: an adjustment of what it deletes was still being saved.
+store-still-adjusting = An adjustment is still being saved, so nothing was deleted.
+store-still-adjusting-advice = Try again in a moment.
 
 # The folders the Library's frames are in (sources).
 # $folder: the folder's quoted name.

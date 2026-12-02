@@ -428,7 +428,7 @@ impl Renders {
             move |closed| {
                 let mut deletion = Deletion::default();
                 for ((stack, renders, failures), closed) in doomed.iter().zip(closed) {
-                    deletion.0.extend(store.delete_stack(stack, renders, failures, closed)?);
+                    deletion.0.extend(store.delete_stack(stack, renders, failures, closed?)?);
                 }
                 Ok(deletion)
             },
@@ -494,7 +494,7 @@ impl Renders {
             move || closing.0.close_paint(&closing.1),
             move |closed| {
                 let doomed: Vec<RenderId> = renders.iter().chain(&failures).cloned().collect();
-                store.delete_renders(&doomed, closed)
+                store.delete_renders(&doomed, closed?)
             },
             move |this, deletion, window, cx| {
                 this.forget(&ids, window, cx);
@@ -657,7 +657,7 @@ impl Renders {
         self.run_delete(
             Doomed::Library,
             move || closing.close_all_paint(),
-            move |closed| store.delete_library(closed).map(|()| Deletion::default()),
+            move |closed| store.delete_library(closed?).map(|()| Deletion::default()),
             move |this, _, window, cx| {
                 // A star toggled while it ran is of a render gone.
                 this.saves.retain(|s| !matches!(s, SaveRequest::Pick { .. }));

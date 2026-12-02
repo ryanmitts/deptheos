@@ -675,7 +675,10 @@ fn deleting_a_render_being_painted_closes_its_paint_first() {
     assert!(render.join("paint-undo.sqlite").exists());
     h.stroke(&[[150.0, 0.0], [150.0, 199.0]], 30.0);
 
-    renders.history.delete_renders(&[key(1)], renders.history.close_paint(&[key(1)])).unwrap();
+    renders
+        .history
+        .delete_renders(&[key(1)], renders.history.close_paint(&[key(1)]).unwrap())
+        .unwrap();
     assert!(!render.exists(), "deleted");
     // The doc went with it: nothing left to save.
     assert!(h.worker.save(Duration::from_secs(30)));
@@ -702,16 +705,16 @@ fn closing_paint_reaches_only_its_own_library() {
     let h = Harness::new(&engine, &mine);
     open(&h, 1, &a);
     h.canvas();
-    mine.history.delete_renders(&[key(1)], mine.history.close_paint(&[key(1)])).unwrap();
+    mine.history.delete_renders(&[key(1)], mine.history.close_paint(&[key(1)]).unwrap()).unwrap();
     other.stroke(&[[10.0, 190.0], [290.0, 10.0]], 30.0);
     other.settle(&mut shown, |s| s.undo == 2);
     assert!(other.worker.save(Duration::from_secs(30)), "its paint saved");
     assert!(theirs.history.render_path(&key(1)).join("paint.sqlite").exists());
 
     drop(h);
-    let _ = mine.history.close_paint(&[key(2)]);
+    let _ = mine.history.close_paint(&[key(2)]).unwrap();
     let alone = Renders::new();
-    let _ = alone.history.close_paint(&[key(1)]);
+    let _ = alone.history.close_paint(&[key(1)]).unwrap();
 }
 
 /// A store-thread delete (as on iOS) of a render open in Retouch closes its
@@ -731,7 +734,7 @@ fn a_delete_on_the_store_thread_ends_with_a_render_being_painted() {
     h.stroke(&[[150.0, 0.0], [150.0, 199.0]], 30.0);
 
     let history = renders.history.clone();
-    let closed = history.close_paint(&[key(1)]);
+    let closed = history.close_paint(&[key(1)]).unwrap();
     let (tx, deleted) = std::sync::mpsc::channel();
     let _sent = deptheos_app::engine::store::store().write(move || {
         let _ = tx.send(history.delete_renders(&[key(1)], closed));

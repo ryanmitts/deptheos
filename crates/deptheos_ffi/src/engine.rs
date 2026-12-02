@@ -680,7 +680,7 @@ impl Engine {
     /// thread, so asking from it would deadlock.
     async fn close_paint(self: &Arc<Self>, ids: Option<Vec<RenderId>>) -> Result<PaintClosed> {
         let close = move |e: &Engine| {
-            Ok(match &ids {
+            e.told(match &ids {
                 Some(ids) => e.history.close_paint(ids),
                 None => e.history.close_all_paint(),
             })

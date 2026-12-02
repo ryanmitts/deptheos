@@ -617,7 +617,7 @@ mod tests {
         let (_root, history) = library();
         let before = listed_files(&history);
         let one = [render_id(2)];
-        let deletion = history.delete_renders(&one, history.close_paint(&one)).unwrap();
+        let deletion = history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
         assert_eq!(deletion.0.len(), 1);
         let item = &deletion.0[0];
         assert_eq!(item.name.as_deref(), Some("Bee"));
@@ -656,7 +656,7 @@ mod tests {
 
         let doomed = [render_id(1), render_id(2)];
         let item = history
-            .delete_stack(&stack_id(10), &doomed, &[failure], history.close_paint(&doomed))
+            .delete_stack(&stack_id(10), &doomed, &[failure], history.close_paint(&doomed).unwrap())
             .unwrap()
             .unwrap();
         assert_eq!(item.took, Took::Stack { renders: 2 });
@@ -678,7 +678,7 @@ mod tests {
         let doomed = [render_id(1), render_id(2)];
         let failure = history.failures().unwrap()[0].id.clone();
         let item = history
-            .delete_stack(&stack_id(10), &doomed, &[failure], history.close_paint(&doomed))
+            .delete_stack(&stack_id(10), &doomed, &[failure], history.close_paint(&doomed).unwrap())
             .unwrap()
             .unwrap();
         let name = format!("{}.json", stack_id(10).as_str());
@@ -704,7 +704,8 @@ mod tests {
     fn a_delete_of_several_stacks_renders_is_a_record_each() {
         let (_root, history) = library();
         let doomed = [render_id(1), render_id(3), render_id(1)];
-        let deletion = history.delete_renders(&doomed, history.close_paint(&doomed)).unwrap();
+        let deletion =
+            history.delete_renders(&doomed, history.close_paint(&doomed).unwrap()).unwrap();
         let stacks: Vec<&StackId> = deletion.0.iter().map(|i| &i.stack).collect();
         assert_eq!(stacks, [&stack_id(10), &stack_id(20)]);
         let words = crate::words::Words::english(crate::Platform::Desktop);
@@ -723,7 +724,7 @@ mod tests {
         let (_root, history) = library();
         let doomed = [render_id(1), render_id(2)];
         let item = history
-            .delete_stack(&stack_id(10), &doomed, &[], history.close_paint(&doomed))
+            .delete_stack(&stack_id(10), &doomed, &[], history.close_paint(&doomed).unwrap())
             .unwrap()
             .unwrap();
         assert_eq!(history.claim_number(&stack_id(10)).unwrap(), 3, "not #1 again");
@@ -740,9 +741,9 @@ mod tests {
         let failure = history.failures().unwrap()[0].id.clone();
         let mut ids = bee.to_vec();
         ids.push(failure);
-        let old = history.delete_renders(&ids, history.close_paint(&bee)).unwrap();
+        let old = history.delete_renders(&ids, history.close_paint(&bee).unwrap()).unwrap();
         let ant = [render_id(3)];
-        history.delete_renders(&ant, history.close_paint(&ant)).unwrap();
+        history.delete_renders(&ant, history.close_paint(&ant).unwrap()).unwrap();
         assert!(history.stacks().unwrap().contains_key(&stack_id(10)), "kept while deleted");
 
         // Bee's record as if made 30 days ago.
@@ -769,7 +770,7 @@ mod tests {
         let (root, history) = store();
         put_render_in(&history, &id(1), &["/kept/1.jpg"], None, None);
         let one = [render_id(1)];
-        let deletion = history.delete_renders(&one, history.close_paint(&one)).unwrap();
+        let deletion = history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
         drop(history);
         let again = History::open(root.path()).unwrap();
         again.list().unwrap();
@@ -784,14 +785,14 @@ mod tests {
     fn emptying_and_delete_library_remove_every_record() {
         let (root, history) = library();
         let one = [render_id(1)];
-        history.delete_renders(&one, history.close_paint(&one)).unwrap();
+        history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
         history.empty_deleted().unwrap();
         assert!(history.deleted().unwrap().is_empty());
         assert_eq!(history.list().unwrap().len(), 2);
 
         let two = [render_id(2)];
-        history.delete_renders(&two, history.close_paint(&two)).unwrap();
-        history.delete_library(history.close_all_paint()).unwrap();
+        history.delete_renders(&two, history.close_paint(&two).unwrap()).unwrap();
+        history.delete_library(history.close_all_paint().unwrap()).unwrap();
         assert!(history.deleted().unwrap().is_empty());
         assert!(history.list().unwrap().is_empty());
 

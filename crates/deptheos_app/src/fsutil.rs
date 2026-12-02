@@ -76,6 +76,11 @@ pub enum StoreError {
     #[error("{} can't be locked: {source}", library.display())]
     NoLocks { library: PathBuf, source: std::io::Error },
 
+    /// Renders about to be deleted are still open in Adjust or writing its
+    /// change after the wait ran out: the delete is refused.
+    #[error("{count} renders still open in Adjust or writing")]
+    StillAdjusting { count: usize },
+
     /// A fault: a file this build wrote isn't as written, or a misuse.
     #[error("{0}")]
     Invalid(String),

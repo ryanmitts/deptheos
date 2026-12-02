@@ -1625,7 +1625,7 @@ mod tests {
         history
             .delete_renders(
                 &[RenderId::parse(&id(1)).unwrap()],
-                history.close_paint(&[RenderId::parse(&id(1)).unwrap()]),
+                history.close_paint(&[RenderId::parse(&id(1)).unwrap()]).unwrap(),
             )
             .unwrap();
         assert_eq!(history.stacks().unwrap().len(), 2, "stack 1 still has #2");
@@ -1636,7 +1636,7 @@ mod tests {
         // Neither is on screen: the list was cleared.
         history.write_working(&Working::new(None)).unwrap();
         let two = [RenderId::parse(&id(2)).unwrap(), RenderId::parse(&id(3)).unwrap()];
-        history.delete_renders(&two, history.close_paint(&two)).unwrap();
+        history.delete_renders(&two, history.close_paint(&two).unwrap()).unwrap();
         // In Recently Deleted, to be restored to them: both kept, named.
         let stacks = history.stacks().unwrap();
         assert_eq!(stacks[&stack(2)].name.as_deref(), Some("Ant"));
@@ -1725,7 +1725,7 @@ mod tests {
         history
             .delete_renders(
                 &[RenderId::parse(&id(3)).unwrap()],
-                history.close_paint(&[RenderId::parse(&id(3)).unwrap()]),
+                history.close_paint(&[RenderId::parse(&id(3)).unwrap()]).unwrap(),
             )
             .unwrap();
         assert_eq!(history.stacks().unwrap()[&stack(2)].name.as_deref(), Some("Ant"));
@@ -1794,7 +1794,7 @@ mod tests {
         history
             .delete_renders(
                 &[RenderId::parse(&id(2)).unwrap()],
-                history.close_paint(&[RenderId::parse(&id(2)).unwrap()]),
+                history.close_paint(&[RenderId::parse(&id(2)).unwrap()]).unwrap(),
             )
             .unwrap();
         assert_eq!(next_of(&history, 1), 3, "#2 is not given again");
@@ -1807,7 +1807,7 @@ mod tests {
         history
             .delete_renders(
                 &[RenderId::parse(&id(1)).unwrap()],
-                history.close_paint(&[RenderId::parse(&id(1)).unwrap()]),
+                history.close_paint(&[RenderId::parse(&id(1)).unwrap()]).unwrap(),
             )
             .unwrap();
         assert_eq!(next_of(&history, 1), 3);
@@ -1847,7 +1847,7 @@ mod tests {
         history
             .delete_renders(
                 &[RenderId::parse(&id(5)).unwrap()],
-                history.close_paint(&[RenderId::parse(&id(5)).unwrap()]),
+                history.close_paint(&[RenderId::parse(&id(5)).unwrap()]).unwrap(),
             )
             .unwrap();
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 5);
@@ -1858,7 +1858,7 @@ mod tests {
         // from Recently Deleted: forgotten, and its file with it.
         let of_two: Vec<RenderId> =
             renders.iter().filter(|r| r.stack == stack(2)).map(|r| r.id.clone()).collect();
-        history.delete_renders(&of_two, history.close_paint(&of_two)).unwrap();
+        history.delete_renders(&of_two, history.close_paint(&of_two).unwrap()).unwrap();
         assert!(history.read_stack_file(&stack(2)).unwrap().is_some(), "kept while deleted");
         history.empty_deleted().unwrap();
         assert!(history.read_stack_file(&stack(2)).unwrap().is_none());
@@ -1888,7 +1888,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
         assert_eq!(history.stack_files_set_aside().len(), 2);
 
-        history.delete_library(history.close_all_paint()).unwrap();
+        history.delete_library(history.close_all_paint().unwrap()).unwrap();
         assert!(history.stack_files_set_aside().is_empty());
     }
 

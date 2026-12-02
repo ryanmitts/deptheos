@@ -268,7 +268,7 @@ fn write_library_fixture() {
     let third = history
         .save_render(&bees, &render_stack(library), &thumb, &bee, &Made::Stacked { base: None })
         .unwrap();
-    let closed = history.close_paint(std::slice::from_ref(&third.id));
+    let closed = history.close_paint(std::slice::from_ref(&third.id)).unwrap();
     let deletion = history.delete_renders(std::slice::from_ref(&third.id), closed).unwrap();
     assert_eq!(deletion.0.len(), 1);
     // A failed stack of the batch.

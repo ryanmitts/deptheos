@@ -139,7 +139,7 @@ fn a_delete_waits_for_the_writes_before_it(cx: &mut TestAppContext) {
             r.run_delete(
                 Doomed::Renders,
                 move || {
-                    let closed = closing.0.close_paint(std::slice::from_ref(&closing.1));
+                    let closed = closing.0.close_paint(std::slice::from_ref(&closing.1)).unwrap();
                     // A write sent meanwhile, still running.
                     drop(deptheos_app::engine::store::store().write(move || {
                         started.send(()).unwrap();

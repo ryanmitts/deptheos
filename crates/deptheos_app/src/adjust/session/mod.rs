@@ -550,11 +550,6 @@ impl AdjustSession {
     pub fn give_back(&self, picture: FlatPicture) {
         self.inner.slot.give_back(picture);
     }
-
-    /// Proof that none of `ids` is adjusted or has a write pending, now.
-    pub fn closed(&self, ids: &[RenderId]) -> Option<AdjustClosed> {
-        crate::lock(&self.inner.core).machine.closed(ids)
-    }
 }
 
 /// Every session made, held weakly, by its Library's root, for [`close`].

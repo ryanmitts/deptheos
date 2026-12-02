@@ -389,12 +389,6 @@ impl StackResult {
     pub fn height(&self) -> u32 {
         self.stack.height
     }
-    /// Whether PNG and TIFF can keep 16 bits (DNG, or 16-bit sources such as
-    /// camera RAW and 16-bit TIFF).
-    pub fn has_sixteen_bit(&self) -> bool {
-        self.stack.has_sixteen_bit()
-    }
-
     /// In the order offered.
     pub fn export_formats(&self) -> Vec<ExportFormat> {
         ExportFormat::offered(self.is_linear())

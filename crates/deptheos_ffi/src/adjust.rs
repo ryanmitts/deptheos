@@ -265,11 +265,6 @@ impl AdjustValue {
         slider.value_text(self.get(slider), &self.panel, self.engine.words())
     }
 
-    /// `value` of `slider` as the panel writes it.
-    pub fn text_of(&self, slider: Slider, value: f64) -> String {
-        slider.value_text(value, &self.panel, self.engine.words())
-    }
-
     /// A typed value of `slider`, on its range and step; `None` if it
     /// isn't a number.
     pub fn parse(&self, slider: Slider, text: String) -> Option<f64> {
@@ -316,11 +311,6 @@ impl AdjustValue {
     /// `value` as the crop tool writes an angle: "+1.25°".
     pub fn angle_text(&self, value: f64) -> String {
         angle::value_text(value, self.engine.words())
-    }
-
-    /// The process version the values are read in.
-    pub fn process_version(&self) -> u32 {
-        self.value.adjustments.process().number()
     }
 }
 
@@ -1001,36 +991,11 @@ impl PaneFraming {
         PicturePixel { x: width, y: height }
     }
 
-    /// The stored point under shown point `p`.
-    pub fn to_stored(&self, p: PicturePoint) -> PicturePoint {
-        let (x, y) = self.framing.to_stored((p.x, p.y));
-        PicturePoint { x, y }
-    }
-
-    /// The shown point over stored point `p`.
-    pub fn to_shown(&self, p: PicturePoint) -> PicturePoint {
-        let (x, y) = self.framing.to_shown((p.x, p.y));
-        PicturePoint { x, y }
-    }
-
-    /// The stored pixel under shown point `p`, if it is on the picture.
-    pub fn stored_pixel(&self, p: PicturePoint) -> Option<PicturePixel> {
-        let (x, y) = self.framing.stored_pixel((p.x, p.y))?;
-        Some(PicturePixel { x, y })
-    }
-
     /// The stored pixel seen at point `p` of a picture held from when the
     /// angle was `angle`, its whole canvas, if it is on the picture.
     pub fn stored_pixel_on(&self, angle: f64, p: PicturePoint) -> Option<PicturePixel> {
         let (x, y) = self.framing.stored_pixel_on(angle, (p.x, p.y))?;
         Some(PicturePixel { x, y })
-    }
-
-    /// The marked crop's four corners, in shown pixels and in order around
-    /// it; `None` where it isn't marked.
-    pub fn crop_mark(&self) -> Option<Vec<PicturePoint>> {
-        let mark = self.framing.crop_mark()?;
-        Some(mark.map(|(x, y)| PicturePoint { x, y }).to_vec())
     }
 
     /// The frame sharpest under shown point `p` of `result` (Sharpest

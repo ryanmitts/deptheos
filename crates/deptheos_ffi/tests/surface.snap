@@ -460,10 +460,8 @@ method AdjustValue.is_inert(slider: Slider) -> bool
 method AdjustValue.is_neutral() -> bool
 method AdjustValue.parse(slider: Slider, text: String) -> Option<f64>
 method AdjustValue.position(slider: Slider, value: f64) -> f64
-method AdjustValue.process_version() -> u32
 method AdjustValue.reframe() -> Reframe
 method AdjustValue.text(slider: Slider) -> String
-method AdjustValue.text_of(slider: Slider, value: f64) -> String
 method AdjustValue.value_at(slider: Slider, p: f64) -> f64
 method BatchQueue.cancel() -> Vec<BatchAction>
 method BatchQueue.failed(error: String) -> Vec<BatchAction>
@@ -572,7 +570,6 @@ method PaintSession.tiles(request: Arc<Request>, asked: Vec<TileAsk>) async -> V
 method PaintSession.undo()
 method PaintSession.use_brush()
 method PaintSession.use_frames()
-method PaneFraming.crop_mark() -> Option<Vec<PicturePoint>>
 method PaneFraming.frame_at(result: Arc<StackResult>, p: PicturePoint) -> Option<PathBuf>
 method PaneFraming.held() -> PicturePixel
 method PaneFraming.held_at(angle: f64) -> PicturePixel
@@ -583,10 +580,7 @@ method PaneFraming.part_of(angle: f64, canvas: f64) -> CropArea
 method PaneFraming.pinned(pin: Reframe) -> Arc<PaneFraming>
 method PaneFraming.same_point(from: f64, to: f64, p: PicturePoint) -> PicturePoint
 method PaneFraming.size() -> PicturePixel
-method PaneFraming.stored_pixel(p: PicturePoint) -> Option<PicturePixel>
 method PaneFraming.stored_pixel_on(angle: f64, p: PicturePoint) -> Option<PicturePixel>
-method PaneFraming.to_shown(p: PicturePoint) -> PicturePoint
-method PaneFraming.to_stored(p: PicturePoint) -> PicturePoint
 method PaneFraming.visible_on(angle: f64, from: PicturePoint, to: PicturePoint) -> Option<PictureRegion>
 method PaneFraming.window() -> Option<Rect>
 method Picture.angle() -> f64
@@ -605,7 +599,6 @@ method StackResult.frame_colors() -> Vec<Option<LegendColor>>
 method StackResult.frame_contributions() -> Option<Vec<FrameContribution>>
 method StackResult.frames() -> Vec<PathBuf>
 method StackResult.has_contribution() -> bool
-method StackResult.has_sixteen_bit() -> bool
 method StackResult.height() -> u32
 method StackResult.left_out() -> Vec<LeftOutInfo>
 method StackResult.notice() -> Option<String>

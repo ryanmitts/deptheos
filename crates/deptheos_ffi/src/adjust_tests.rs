@@ -371,7 +371,6 @@ fn adjust_views_and_panes_through_the_bindings() {
     let uncropped = PaneFraming::new(40, 30, reframe, Pane::Uncropped);
     assert_eq!(result.size(), PicturePixel { x: 12, y: 20 });
     assert_eq!(uncropped.size(), PicturePixel { x: 30, y: 40 });
-    assert!(result.crop_mark().is_none() && uncropped.crop_mark().is_some());
     let tool = PaneFraming::new(40, 30, reframe, Pane::Crop);
     assert_eq!((tool.held(), result.held()), (uncropped.size(), uncropped.size()));
     assert!(tool.window().is_some() && tool.window() == result.window());
@@ -379,8 +378,6 @@ fn adjust_views_and_panes_through_the_bindings() {
     let seen = tool.visible_on(0.0, zero, PicturePoint { x: 30.0, y: 10.0 });
     assert_eq!(seen.map(|r| (r.x, r.y, r.width, r.height)), Some((30, 0, 10, 30)));
     let p = PicturePoint { x: 3.5, y: 7.5 };
-    let back = result.to_shown(result.to_stored(p));
-    assert!((back.x - p.x).abs() < 1e-9 && (back.y - p.y).abs() < 1e-9);
     // Switching to the uncropped view keeps the stored point under the
     // pointer.
     let at = PicturePlacement { zoom: 2.0, origin: PicturePoint { x: 100.0, y: 50.0 } };
@@ -390,8 +387,11 @@ fn adjust_views_and_panes_through_the_bindings() {
         x: (screen.x - kept.origin.x) / kept.zoom,
         y: (screen.y - kept.origin.y) / kept.zoom,
     };
-    let (a, b) = (result.to_stored(p), uncropped.to_stored(shown));
-    assert!((a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9, "{a:?} {b:?}");
+    // On the result, `p` is in its window of the whole canvas.
+    let w = result.window().unwrap();
+    let on_canvas = PicturePoint { x: p.x + f64::from(w.x), y: p.y + f64::from(w.y) };
+    let (a, b) = (result.stored_pixel_on(0.0, on_canvas), uncropped.stored_pixel_on(0.0, shown));
+    assert!(a.is_some() && a == b, "{a:?} {b:?}");
 }
 
 #[test]

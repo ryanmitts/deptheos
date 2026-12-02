@@ -177,7 +177,12 @@ fn a_drag_previews_then_its_commit_settles_writes_and_undoes() {
     session.leave();
     let at = heard.wait_for(at, "closed");
     heard.wait_for(at, "rewritten");
-    assert!(session.closed(std::slice::from_ref(&library.key)).is_some());
+    assert!(
+        crate::lock(&session.inner.core)
+            .machine
+            .closed(std::slice::from_ref(&library.key))
+            .is_some()
+    );
 }
 
 /// Leaving a render off neutral draws its thumbnail from the copies held,
@@ -377,10 +382,10 @@ fn closing_for_a_delete_leaves_and_waits_for_the_write() {
     heard.wait_for(0, "status Ready");
     session.set_slider(Slider::Contrast, 40.0);
     let ids = std::slice::from_ref(&library.key);
-    assert!(session.closed(ids).is_none());
+    assert!(crate::lock(&session.inner.core).machine.closed(ids).is_none());
     let _closed = library.history.close_paint(ids).unwrap();
     assert_eq!(session.adjusting(), None);
-    assert!(session.closed(ids).is_some());
+    assert!(crate::lock(&session.inner.core).machine.closed(ids).is_some());
     assert_eq!(saved(&library).adjustments.contrast, 40.0);
     library.history.delete_renders(ids, _closed).unwrap();
 }

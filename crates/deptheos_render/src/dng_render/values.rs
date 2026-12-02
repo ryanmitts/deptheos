@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
+use deptheos_core::cancel::Cancel;
 use deptheos_gpu::gpu_utils::{
     WORKGROUP_SIZE, create_compute_pipeline, dispatch_compute_with, download_texture_with, tex,
 };
@@ -526,24 +527,36 @@ impl<'a> Recorder<'a> {
         self.pass(&median.detail_free, "local_detail_free", pass, &across, free, &more);
     }
 
-    fn submit(self) {
-        self.ctx.submit(self.encoder);
+    fn submit(self) -> wgpu::SubmissionIndex {
+        self.ctx.submit(self.encoder)
     }
 }
 
 impl DngRenderPipeline {
     /// The whole frame's planes `needs` names, of `source` under
-    /// `prepared`'s constants.
+    /// `prepared`'s constants. With `cancel`, until it is canceled, which
+    /// is an error: a band's passes on the GPU at a time.
     pub(super) fn build_planes(
         &self,
         ctx: &GpuContext,
         prepared: &PreparedRender,
         source: Source<'_>,
         needs: Needs,
-    ) -> LocalPlanes {
+        cancel: Option<&Cancel>,
+    ) -> deptheos_core::Result<LocalPlanes> {
         let _drawing = ctx.drawing();
         let frame = source.frame;
         let whole = Region::whole(frame[0], frame[1]);
+        // A band is done before the next is recorded, so canceling stops
+        // the rest.
+        let held = |last: wgpu::SubmissionIndex| -> deptheos_core::Result<()> {
+            let Some(cancel) = cancel else { return Ok(()) };
+            ctx.wait_for(last)?;
+            cancel.check()
+        };
+        if let Some(cancel) = cancel {
+            cancel.check()?;
+        }
         let long = frame[0].max(frame[1]) as usize;
         let light = |region| self.log_brightness(ctx, prepared, source, region);
         let small = |step: u32, label| {
@@ -597,7 +610,7 @@ impl DngRenderPipeline {
                         );
                     }
                 }
-                passes.submit();
+                held(passes.submit())?;
             }
         }
         let coarse = coarse.map(|small| self.values.median_of(ctx, &small, detail));
@@ -607,7 +620,7 @@ impl DngRenderPipeline {
         });
 
         // The base's guided filter is of the log brightness without detail.
-        let base = needs.base.then(|| {
+        let base = needs.base.then(|| -> deptheos_core::Result<BasePlanes> {
             let step = local_tone::guided_step(base_sigma) as u32;
             let free = DetailFree { detail, coarse };
             let small = small(step, "local_base");
@@ -624,14 +637,15 @@ impl DngRenderPipeline {
                     step,
                     frame,
                 );
-                passes.submit();
+                held(passes.submit())?;
             }
             let small = read_plane(ctx, &small);
             let coefficients = coefficients(ctx, &small, step, base_sigma, local_tone::BASE_EPS);
-            BasePlanes { free, coefficients }
+            Ok(BasePlanes { free, coefficients })
         });
+        let base = base.transpose()?;
         tracing::debug!("local tone planes: {needs:?} built");
-        LocalPlanes { frame, base, clarity, texture, sharpen, taps }
+        Ok(LocalPlanes { frame, base, clarity, texture, sharpen, taps })
     }
 
     /// [`Self::values_into`] a texture of its own, texel (0, 0) the

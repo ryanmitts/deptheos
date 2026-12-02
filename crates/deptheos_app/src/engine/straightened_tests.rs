@@ -132,6 +132,13 @@ fn a_display_that_does_not_fit_is_handed_over_below_full_size() {
     }
     let size = Size { width: 1000, height: 600 };
     assert!(keeps_full(size, Some(3_200_000)) && !keeps_full(size, Some(3_199_999)));
+
+    // Canceled, it is an error and no picture.
+    let canceled = Cancel::root();
+    canceled.cancel();
+    let to = ToDisplay::SRGB;
+    let stopped = present_until(&engine, &texture, &to, reframe, all, None, &canceled);
+    assert!(matches!(stopped, Err(Error::Core(deptheos_core::CoreError::Canceled))));
 }
 
 /// Beside what it is compared with, the result is turned and flipped but

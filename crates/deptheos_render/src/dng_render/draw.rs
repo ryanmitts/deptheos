@@ -285,13 +285,25 @@ impl DngRenderPipeline {
     pub fn with_planes(
         &self,
         ctx: &GpuContext,
-        mut prepared: PreparedRender,
+        prepared: PreparedRender,
         source: Source<'_>,
     ) -> PreparedRender {
-        let Planes::Needed(needs) = prepared.planes else { return prepared };
-        let planes = self.build_planes(ctx, &prepared, source, needs);
+        self.with_planes_until(ctx, prepared, source, None).expect(NEVER)
+    }
+
+    /// [`Self::with_planes`]; with `cancel`, until it is canceled, which
+    /// is an error.
+    fn with_planes_until(
+        &self,
+        ctx: &GpuContext,
+        mut prepared: PreparedRender,
+        source: Source<'_>,
+        cancel: Option<&Cancel>,
+    ) -> deptheos_core::Result<PreparedRender> {
+        let Planes::Needed(needs) = prepared.planes else { return Ok(prepared) };
+        let planes = self.build_planes(ctx, &prepared, source, needs, cancel)?;
         prepared.planes = Planes::Built(Arc::new(planes));
-        prepared
+        Ok(prepared)
     }
 
     /// [`Self::with_planes`], taking them from `kept` when it holds the
@@ -306,19 +318,45 @@ impl DngRenderPipeline {
         kept: &mut KeptPlanes,
         tables: &mut KeptTables,
     ) -> PreparedRender {
+        self.kept_planes(ctx, constants, source, kept, tables, None).expect(NEVER)
+    }
+
+    /// [`Self::with_kept_planes`] until `cancel` is canceled, which is an
+    /// error and leaves `kept` as it was.
+    pub fn with_kept_planes_until(
+        &self,
+        ctx: &GpuContext,
+        constants: &super::Constants,
+        source: Source<'_>,
+        kept: &mut KeptPlanes,
+        tables: &mut KeptTables,
+        cancel: &Cancel,
+    ) -> deptheos_core::Result<PreparedRender> {
+        self.kept_planes(ctx, constants, source, kept, tables, Some(cancel))
+    }
+
+    fn kept_planes(
+        &self,
+        ctx: &GpuContext,
+        constants: &super::Constants,
+        source: Source<'_>,
+        kept: &mut KeptPlanes,
+        tables: &mut KeptTables,
+        cancel: Option<&Cancel>,
+    ) -> deptheos_core::Result<PreparedRender> {
         let mut prepared = PreparedRender::keeping(ctx, constants, tables);
-        let Some(key) = constants.planes_key(source.frame) else { return prepared };
+        let Some(key) = constants.planes_key(source.frame) else { return Ok(prepared) };
         if let Some((held, planes)) = &kept.0
             && *held == key
         {
             prepared.planes = Planes::Built(planes.clone());
-            return prepared;
+            return Ok(prepared);
         }
-        let prepared = self.with_planes(ctx, prepared, source);
+        let prepared = self.with_planes_until(ctx, prepared, source, cancel)?;
         if let Planes::Built(planes) = &prepared.planes {
             kept.0 = Some((key, planes.clone()));
         }
-        prepared
+        Ok(prepared)
     }
 
     /// `prepared`'s constants with the planes `kept` holds when they are

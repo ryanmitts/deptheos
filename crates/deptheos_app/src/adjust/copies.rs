@@ -221,7 +221,8 @@ impl GpuCopies {
         });
         let source = Source::whole(&self.source);
         let (planes, tables) = (&mut self.planes, &mut self.tables);
-        let prepared = color.with_kept_planes(ctx, constants, source, planes, tables);
+        let prepared =
+            color.with_kept_planes_until(ctx, constants, source, planes, tables, cancel)?;
         let output = color_output(engine, frame[0], frame[1]);
         match key {
             Some(key) => {

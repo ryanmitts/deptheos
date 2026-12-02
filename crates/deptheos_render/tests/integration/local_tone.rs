@@ -228,6 +228,26 @@ fn kept_planes_draw_as_planes_made_for_each_draw() {
             let reused = read(&ctx, &draw(&ctx, &pipeline, &reused, &source, whole), whole, [0, 0]);
             assert!(made == reused, "draw {i}");
         }
+        // Canceled, the planes aren't made and none are kept; then they are.
+        let (mut kept, source_of) = (KeptPlanes::default(), Source::whole(&source));
+        let cancel = deptheos_core::cancel::Cancel::root();
+        let child = cancel.child();
+        child.cancel();
+        for (cancel, made) in [(&child, false), (&cancel, true)] {
+            let prepared = pipeline.with_kept_planes_until(
+                &ctx,
+                &first,
+                source_of,
+                &mut kept,
+                &mut tables,
+                cancel,
+            );
+            assert!(match prepared {
+                Ok(_) => made,
+                Err(e) => !made && matches!(e, deptheos_core::CoreError::Canceled),
+            });
+            assert_eq!(kept.is_kept(), made);
+        }
     }
 }
 

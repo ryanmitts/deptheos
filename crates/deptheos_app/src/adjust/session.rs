@@ -1346,7 +1346,8 @@ impl Inner {
             Some(_) => {
                 let window = straightened::canvas(value.reframe, size_of(&open.stack));
                 let limit = crate::engine::memory::limit();
-                straightened::present(engine, &full, &to, value.reframe, window, limit)?
+                let reframe = value.reframe;
+                straightened::present_until(engine, &full, &to, reframe, window, limit, cancel)?
             }
         };
         let presented = laps.lap();

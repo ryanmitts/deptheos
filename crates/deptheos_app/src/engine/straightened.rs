@@ -4,6 +4,7 @@
 //! levels. No second full-size texture and no second full-size picture are
 //! made.
 
+use deptheos_core::cancel::Cancel;
 use deptheos_render::Reframe;
 use deptheos_render::reframe::{Rect, Size};
 
@@ -41,6 +42,20 @@ pub(crate) fn present(
     window: Rect,
     limit: Option<u64>,
 ) -> Result<PresentedImage> {
+    present_until(engine, texture, to, reframe, window, limit, &Cancel::root())
+}
+
+/// [`present`] until `cancel` is canceled, which is an error: looked at
+/// before each tile.
+pub(crate) fn present_until(
+    engine: &Engine,
+    texture: &wgpu::Texture,
+    to: &ToDisplay,
+    reframe: Reframe,
+    window: Rect,
+    limit: Option<u64>,
+    cancel: &Cancel,
+) -> Result<PresentedImage> {
     let ctx = engine.gpu();
     let tilt = reframe.tilt(Size { width: texture.width(), height: texture.height() });
     let orient = Orient::of(reframe, Size { width: window.width, height: window.height });
@@ -60,8 +75,13 @@ pub(crate) fn present(
             width: from.width,
             height: from.height,
         };
+        cancel.check().map_err(Error::Core)?;
         let mut read = Ok(());
         engine.color().render_straightened(ctx, texture, None, &tilt, part, |tile, drawn| {
+            // Once canceled or failed, the band's other tiles aren't read.
+            if read.is_ok() {
+                read = cancel.check().map_err(Error::Core);
+            }
             if read.is_err() {
                 return;
             }

@@ -268,18 +268,36 @@ impl DngRenderPipeline {
         for tile in region.tiles(STRAIGHTENED_TILE) {
             let part = under(tilt, picture, size, tile);
             if touches(tilt, tile) {
-                match kept.zip(straightened_reads(tilt, tile)) {
-                    // Only what is read, where the part has it: the part's
-                    // edges stay the ones that cut the sampler short.
-                    Some((kept, reads)) => {
+                // Only what is read, where the part has it: the part's
+                // edges stay the ones that cut the sampler short.
+                match (straightened_reads(tilt, tile), kept) {
+                    (Some(reads), Some(kept)) => {
                         self.draw_reading_in(ctx, prepared, source, part, reads, kept, &drawn);
                     }
-                    None => self.draw(ctx, prepared, source, part, &drawn),
+                    (Some(reads), None) => {
+                        self.draw_reads(ctx, prepared, source, part, reads, &drawn);
+                    }
+                    (None, _) => self.draw(ctx, prepared, source, part, &drawn),
                 }
             }
             let to = [tile.x - region.x, tile.y - region.y];
             self.straighten.draw_tile(ctx, &drawn, tilt, tile, [part.x, part.y], output, to);
         }
+    }
+
+    /// `reads` of `part` drawn into `output` where [`Self::draw`] of
+    /// `part` puts it, its local tone's values made over `reads` alone.
+    fn draw_reads(
+        &self,
+        ctx: &GpuContext,
+        prepared: &PreparedRender,
+        source: Source<'_>,
+        part: Region,
+        reads: Region,
+        output: &wgpu::Texture,
+    ) {
+        let planes = self.region_planes(ctx, prepared, source, reads);
+        self.draw_reading_in(ctx, prepared, source, part, reads, (reads, &planes), output);
     }
 
     /// `drawn`, the whole stored picture at any size, resampled to `size`
@@ -339,7 +357,12 @@ impl DngRenderPipeline {
                 Some((prepared, size, drawn)) => {
                     let part = under(tilt, picture, *size, tile);
                     if touches(tilt, tile) {
-                        self.draw(ctx, prepared, source, part, drawn);
+                        match straightened_reads(tilt, tile) {
+                            Some(reads) => {
+                                self.draw_reads(ctx, prepared, source, part, reads, drawn);
+                            }
+                            None => self.draw(ctx, prepared, source, part, drawn),
+                        }
                     }
                     (drawn, [part.x, part.y])
                 }
@@ -408,5 +431,112 @@ mod tests {
             include_str!("straighten.wgsl"),
             &["StraightenParams"],
         );
+    }
+
+    /// Drawing only what the sampler reads of each part, with local tone
+    /// or without, gives the same canvas bit for bit as drawing all of it.
+    #[test]
+    fn drawing_what_is_read_draws_as_the_whole_part() {
+        use deptheos_core::upload::ImageUploader;
+        use deptheos_gpu::gpu_utils::download_texture_with;
+        let Some(ctx) = GpuContext::new_or_skip() else { return };
+        let pipeline = DngRenderPipeline::new(&ctx);
+        let bytes = |texture: &wgpu::Texture, size: [u32; 2]| {
+            let mut bytes = Vec::new();
+            download_texture_with(&ctx, texture, [0, 0], size, |row| bytes.extend_from_slice(row))
+                .unwrap();
+            bytes
+        };
+        let params = deptheos_dng::RenderParams::srgb_identity();
+        let local = crate::Adjustments {
+            highlights: -40.0,
+            clarity: 30.0,
+            texture: 25.0,
+            sharpening: crate::Sharpening { amount: 60.0, ..crate::Sharpening::NONE },
+            ..crate::Adjustments::NEUTRAL
+        };
+        let global = crate::Adjustments { contrast: 30.0, ..crate::Adjustments::NEUTRAL };
+        for (w, h) in [(2300u32, 1700u32), (900, 1300)] {
+            let pixels: Vec<u16> = (0..w * h * 3)
+                .map(|i| {
+                    let (x, y) = (i / 3 % w, i / 3 / w);
+                    let block = if (x / 90 + y / 70) % 2 == 0 { 4000 } else { 45_000 };
+                    (block + (i.wrapping_mul(2_654_435_761) >> 21) % 5000) as u16
+                })
+                .collect();
+            let mut uploader = ImageUploader::new(&ctx);
+            let prep = uploader.prepare_rgb16(&ctx, &pixels, w, h).unwrap();
+            let input = ImageUploader::create_target(&ctx, w, h, "reads_source");
+            let mut encoder = ctx.encoder("reads_upload");
+            prep.dispatch_to_rgba(&ctx, &mut encoder, &input);
+            ctx.submit(encoder);
+            let source = Source::whole(&input);
+            let picture = [w, h];
+            for angle in [-45.0, -17.0, -2.5, 0.4, 8.0, 30.0] {
+                let tilt = Tilt::of(Size { width: w, height: h }, angle);
+                let window = tilt.largest();
+                for color in [crate::Color::Linear(&params), crate::Color::Standard(None)] {
+                    for adjustments in [&local, &global] {
+                        let constants =
+                            crate::resolve_adjusted(color, adjustments, crate::OutputSpace::Srgb)
+                                .straightened(&tilt, window);
+                        let prepared = pipeline.with_planes(
+                            &ctx,
+                            PreparedRender::new(&ctx, &constants),
+                            source,
+                        );
+                        let size = part_size(picture);
+                        let drawn = DngRenderPipeline::pooled_output(&ctx, size[0], size[1]);
+                        // Each part drawn whole, into a window as large as the canvas's.
+                        let whole =
+                            DngRenderPipeline::create_output(&ctx, window.width, window.height);
+                        let region = Region {
+                            x: window.x,
+                            y: window.y,
+                            width: window.width,
+                            height: window.height,
+                        };
+                        for tile in region.tiles(STRAIGHTENED_TILE) {
+                            let part = under(&tilt, picture, size, tile);
+                            if touches(&tilt, tile) {
+                                pipeline.draw(&ctx, &prepared, source, part, &drawn);
+                            }
+                            let to = [tile.x - region.x, tile.y - region.y];
+                            let origin = [part.x, part.y];
+                            pipeline
+                                .straighten
+                                .draw_tile(&ctx, &drawn, &tilt, tile, origin, &whole, to);
+                        }
+                        let want = bytes(&whole, [window.width, window.height]);
+                        let output =
+                            DngRenderPipeline::create_output(&ctx, window.width, window.height);
+                        pipeline.draw_straightened(
+                            &ctx, &prepared, source, &tilt, region, None, &output,
+                        );
+                        let at = format!("{w}×{h} at {angle}, {adjustments:?}");
+                        assert!(bytes(&output, [window.width, window.height]) == want, "{at}");
+                        // An export's tiles, each where the whole draw put it.
+                        let stride = want.len() / window.height as usize;
+                        let texel = stride / window.width as usize;
+                        pipeline.render_straightened(
+                            &ctx,
+                            &input,
+                            Some(&constants),
+                            &tilt,
+                            window,
+                            |place, texture| {
+                                let got = bytes(texture, [place.width, place.height]);
+                                let row = place.width as usize * texel;
+                                for (y, got) in got.chunks_exact(row).enumerate() {
+                                    let from =
+                                        (place.y as usize + y) * stride + place.x as usize * texel;
+                                    assert!(got == &want[from..from + row], "{at}: {place:?}");
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
 }

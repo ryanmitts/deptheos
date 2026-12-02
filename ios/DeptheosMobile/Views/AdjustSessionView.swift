@@ -1,6 +1,34 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
+private let stateLog = AppLog(category: "state")
+
+/// The tool on the photo beside the sliders, held by `AdjustSessionView`
+/// and changed only by its `setPhotoTool`. That Crop is up is the engine's
+/// view's to say; this follows it.
+///
+/// Lifecycle: none, eyedropping (a tap on the photo picks the white
+/// balance) or cropping (the crop's shape while dragging it, and the
+/// reframe Crop opened on, which Esc puts back).
+///
+///     none ◀──the eyedropper's button, a pick or Esc──▶ eyedropping
+///     none, eyedropping ──Crop opened──▶ cropping
+///     cropping ──a shape picked──▶ cropping
+///     cropping ──Crop left──▶ none
+enum AdjustPhotoTool {
+    case none
+    case eyedropping
+    case cropping(aspect: CropAspect, opened: Reframe?)
+
+    var logName: String {
+        switch self {
+        case .none: "none"
+        case .eyedropping: "eyedropping"
+        case .cropping: "cropping"
+        }
+    }
+}
+
 /// Adjust over Stacking (ADR-171): the photo with the preview over it, the
 /// toolbar, and the deck. In a window taller than wide the deck is a bottom
 /// group bar with an overlay slider drawer that fades out while dragging; in a
@@ -19,15 +47,41 @@ struct AdjustSessionView: View {
     @State private var place = DeckPlace.under
     /// The strip's histogram, over the photo's corner.
     @AppStorage("adjustHistogramShown") private var histogramShown = false
-    /// A tap on the photo picks the white balance.
-    @State private var eyedropping = false
-    /// The crop's shape while dragging it, set as Crop opens.
-    @State private var aspect = CropAspect.original
-    /// The reframe Crop opened on, which Esc puts back.
-    @State private var cropOpened: Reframe?
+    /// The tool on the photo, changed only by `setPhotoTool`.
+    @State private var photoTool = AdjustPhotoTool.none
 
     private var adjust: AdjustModel { model.adjust }
     private var column: Bool { place != .under }
+
+    private func setPhotoTool(_ new: AdjustPhotoTool) {
+        if photoTool.logName != new.logName {
+            stateLog.debug("adjust photo tool: \(photoTool.logName, privacy: .public) → \(new.logName, privacy: .public)")
+        }
+        photoTool = new
+    }
+
+    /// The eyedropper is up; turned on only outside Crop.
+    private var eyedropping: Binding<Bool> {
+        Binding(
+            get: { if case .eyedropping = photoTool { true } else { false } },
+            set: { on in
+                switch (photoTool, on) {
+                case (.none, true): setPhotoTool(.eyedropping)
+                case (.eyedropping, false): setPhotoTool(.none)
+                default: break
+                }
+            })
+    }
+
+    /// The crop's shape; picking one keeps the reframe Crop opened on.
+    private var aspect: Binding<CropAspect> {
+        Binding(
+            get: { if case .cropping(let aspect, _) = photoTool { aspect } else { .original } },
+            set: { new in
+                let opened: Reframe? = if case .cropping(_, let opened) = photoTool { opened } else { nil }
+                setPhotoTool(.cropping(aspect: new, opened: opened))
+            })
+    }
 
     var body: some View {
         NavigationStack {
@@ -68,8 +122,8 @@ struct AdjustSessionView: View {
                                 group: $group,
                                 drawerOpen: $drawerOpen,
                                 draggingSlider: $draggingSlider,
-                                eyedropping: $eyedropping,
-                                aspect: $aspect
+                                eyedropping: eyedropping,
+                                aspect: aspect
                             )
                             .padding(.horizontal, 8)
                             .padding(.bottom, 8)
@@ -80,8 +134,8 @@ struct AdjustSessionView: View {
                         AdjustCompactDock(
                             group: $group,
                             drawerOpen: $drawerOpen,
-                            eyedropping: $eyedropping,
-                            aspect: $aspect
+                            eyedropping: eyedropping,
+                            aspect: aspect
                         )
                         .opacity(draggingSlider == nil ? 1 : 0)
                         .allowsHitTesting(draggingSlider == nil)
@@ -90,7 +144,7 @@ struct AdjustSessionView: View {
                     }
                 }
                 if case .beside(let width) = place {
-                    AdjustDeck(group: $group, eyedropping: $eyedropping, aspect: $aspect)
+                    AdjustDeck(group: $group, eyedropping: eyedropping, aspect: aspect)
                         .frame(width: width)
                         .background(.background.secondary)
                 }
@@ -124,10 +178,13 @@ struct AdjustSessionView: View {
         }
         .environment(\.colorScheme, .dark)
         .onChange(of: model.adjustView?.tool, initial: true) { _, tool in
-            guard tool == .crop else { return }
-            eyedropping = false
-            cropOpened = adjust.value?.reframe()
-            if let cropOpened { aspect = cropAspectOpening(reframe: cropOpened) }
+            guard tool == .crop else {
+                if case .cropping = photoTool { setPhotoTool(.none) }
+                return
+            }
+            let opened = adjust.value?.reframe()
+            let shape = opened.map { cropAspectOpening(reframe: $0) } ?? aspect.wrappedValue
+            setPhotoTool(.cropping(aspect: shape, opened: opened))
         }
     }
 
@@ -140,7 +197,7 @@ struct AdjustSessionView: View {
             let overlay = holding ? nil : adjust.overlay(previewing: model.adjustView?.preview == true)
             ZoomableImage(
                 picture: picture, keepsFrame: true, fitRequest: model.fitRequest,
-                onImageTap: eyedropping ? { point in pickWhite(at: point, of: picture, under: overlay) } : nil,
+                onImageTap: eyedropping.wrappedValue ? { point in pickWhite(at: point, of: picture, under: overlay) } : nil,
                 adjustOverlay: overlay,
                 onView: { zoom, visible in
                     adjust.viewChanged(zoom: zoom, visible: visible, angle: picture.angle)
@@ -151,15 +208,18 @@ struct AdjustSessionView: View {
     }
 
     /// The eyedropper or Crop is up: Esc leaves it before Adjust.
-    private var inTool: Bool { eyedropping || model.adjustView?.tool == .crop }
+    private var inTool: Bool { eyedropping.wrappedValue || model.adjustView?.tool == .crop }
 
     /// Esc: the eyedropper off, or Crop closed with the reframe it opened
     /// on put back, as one change with any drag going on.
     private func leaveTool() {
-        if eyedropping {
-            eyedropping = false
-        } else {
-            if let cropOpened { adjust.setReframe(cropOpened) }
+        switch photoTool {
+        case .eyedropping:
+            setPhotoTool(.none)
+        case .cropping(_, let opened):
+            if let opened { adjust.setReframe(opened) }
+            fallthrough
+        case .none:
             adjust.commit()
             model.view(.tool(tool: .sliders))
         }
@@ -174,7 +234,7 @@ struct AdjustSessionView: View {
         let frame = CropFrame(width: stored.width, height: stored.height, reframe: value.reframe())
         let guide = model.preferences.crop.guide
         return CropTool(
-            frame: frame, area: frame.area(), aspect: aspect, guide: guide,
+            frame: frame, area: frame.area(), aspect: aspect.wrappedValue, guide: guide,
             changed: { [adjust] in adjust.setReframe($0) }, ended: { [adjust] in adjust.commit() })
     }
 
@@ -190,7 +250,7 @@ struct AdjustSessionView: View {
         }
         guard let pixel = framing.storedPixelOn(angle: angle, p: PicturePoint(x: p.x, y: p.y)) else { return false }
         adjust.eyedrop(at: pixel)
-        eyedropping = false
+        eyedropping.wrappedValue = false
         return true
     }
 

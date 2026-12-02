@@ -87,7 +87,8 @@ extension AppModel {
     }
 
     /// Paste Adjustments: onto the render adjusted, or the one shown,
-    /// its crop and process version kept. Never canceled.
+    /// its crop and process version kept. Never canceled; shown again only
+    /// while it is still the render shown.
     func pasteAdjustments() {
         guard let copied = copiedAdjustments else { return }
         if adjusting {
@@ -95,10 +96,12 @@ extension AppModel {
             return
         }
         guard let engine, let id = result?.renderID else { return }
+        let generation = viewGeneration
         Task {
             do {
                 try await engine.pasteAdjustments(renderId: id, copied: copied)
                 history.thumbnailRewritten(id)
+                guard viewGeneration == generation, viewing, result?.renderID == id else { return }
                 await showResult(of: id)
             } catch {
                 report(error)

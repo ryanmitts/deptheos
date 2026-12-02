@@ -215,10 +215,11 @@ impl StackingSession {
         let host = match pool {
             Some(MemoryPool::Shared) => {
                 let raw = self.options.raw_backend.camera_raw();
+                let pixels = u64::from(width) * u64::from(height);
                 let decode = self
                     .paths
                     .iter()
-                    .map(|path| io::decode_bytes(path, raw, frame_bytes))
+                    .map(|path| io::decode_bytes(path, raw, depth, pixels))
                     .max()
                     .unwrap_or_default();
                 let prepared = self.new_aligner().map_or(0, |a| a.preparer().bytes(width, height));

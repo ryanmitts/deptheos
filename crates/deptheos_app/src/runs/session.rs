@@ -488,6 +488,12 @@ impl StackingSession {
 
         // The aligner ran inside pass 1, so every transform is recorded.
         check_cancel(cancel)?;
+        // Off a phone, pass 2's first reads overlap the end of pass 1; a
+        // phone's memory has no room for them beside its peak (ADR-116).
+        let mut early = match self.config.needs_blend() && !reading.shared() {
+            true => Some(self.pass_two_frames(&reading, &pass, cancel)),
+            false => None,
+        };
         {
             let _t = cpu_scope("end_pass_one");
             pass.stacker.end_pass_one()?;
@@ -498,17 +504,10 @@ impl StackingSession {
         // Pass 2 re-reads the frames in accumulation order rather than
         // holding the whole stack in memory.
         if self.config.needs_blend() {
-            // A left-out frame is not read again.
-            if let Some(files) = &self.files {
-                for l in &pass.left_out {
-                    files.release(&pass.order[l.index]);
-                }
-            }
-            let blended: Vec<PathBuf> = (0..pass.order.len())
-                .filter(|&i| !pass.is_left_out(i))
-                .map(|i| pass.order[i].clone())
-                .collect();
-            let mut frames = self.prefetcher(&reading, &blended, None, true, cancel);
+            let mut frames = match early.take() {
+                Some(frames) => frames,
+                None => self.pass_two_frames(&reading, &pass, cancel),
+            };
             for i in 0..pass.order.len() {
                 check_cancel(cancel)?;
                 if pass.is_left_out(i) {
@@ -881,6 +880,26 @@ impl StackingSession {
             profile: frame.profile,
             notes: frame.notes,
         }))
+    }
+
+    /// Pass 2's frames: every one not left out, read for the last time.
+    fn pass_two_frames(
+        &self,
+        reading: &Reading,
+        pass: &Pass,
+        cancel: &Cancel,
+    ) -> io::FramePrefetcher<LoadedFrame> {
+        // A left-out frame is not read again.
+        if let Some(files) = &self.files {
+            for l in &pass.left_out {
+                files.release(&pass.order[l.index]);
+            }
+        }
+        let blended: Vec<PathBuf> = (0..pass.order.len())
+            .filter(|&i| !pass.is_left_out(i))
+            .map(|i| pass.order[i].clone())
+            .collect();
+        self.prefetcher(reading, &blended, None, true, cancel)
     }
 
     /// Frames in `order`, each decoded, prepared by `preparer` and staged on

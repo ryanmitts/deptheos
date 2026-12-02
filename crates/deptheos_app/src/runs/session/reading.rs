@@ -328,6 +328,13 @@ pub(super) struct Reading {
     pub(super) headroom: Headroom,
 }
 
+impl Reading {
+    /// The stack shares its memory with the app: a phone's (ADR-116).
+    pub(super) fn shared(&self) -> bool {
+        self.budget.is_some_and(|b| b.pool == MemoryPool::Shared)
+    }
+}
+
 /// The stack's safety net on iOS (ADR-116): before each frame, with
 /// Verbose Logging, the memory reading; on iOS, if what the app has left is
 /// under [`FLOOR`] once the GPU is done and the engine has shed, the stack

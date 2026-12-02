@@ -40,7 +40,7 @@ pub use input::{
 };
 pub use jpeg::{JPEG_QUALITY, JPEG_QUALITY_RANGE};
 pub use load::{
-    CameraRaw, Frame, HOST_EXTENSIONS, Header, HostDecoder, LinearColor, LinearImage,
+    CameraRaw, Frame, HOST_EXTENSIONS, Header, HostDecoder, LinearColor, LinearImage, decode_bytes,
     decode_linear, header_info, host_may_decode, is_dng, is_mosaic_dng, is_raw_file, is_raw_source,
     load_frame, load_image, set_host_decoder, standard_header, supported_extensions,
 };

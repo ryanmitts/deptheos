@@ -15,6 +15,8 @@ struct Counting;
 
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// The last [`measure`]'s footprint at its peak.
+static PEAK_FOOTPRINT: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -78,6 +80,7 @@ fn measure<T>(what: &str, step: impl FnOnce() -> T) -> T {
         done.store(true, Ordering::Relaxed);
         (out, sampler.join().unwrap())
     });
+    PEAK_FOOTPRINT.store(top, Ordering::Relaxed);
     let took = started.elapsed().as_secs_f64() * 1e3;
     let peak = PEAK.load(Ordering::Relaxed) - start;
     let kept = NOW.load(Ordering::Relaxed).saturating_sub(start);
@@ -92,9 +95,35 @@ fn measure<T>(what: &str, step: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Decode `path` as a stack reads it, printing the peak in bytes per pixel
+/// against the frame's 16-bit RGBA size: the planner's allowance for one
+/// decode is three times that (`memory_need` in
+/// `crates/deptheos_app/src/runs/session/reading.rs`).
+fn decode(path: &std::path::Path) {
+    use deptheos_core::io;
+    let raw = io::CameraRaw::here();
+    let header = io::standard_header(path, raw).unwrap();
+    let space = header.as_ref().map(|h| io::StackSpace::of(path, h).unwrap());
+    let into = space.as_ref().map_or(io::Target::Own, io::Target::Stack);
+    let before = footprint();
+    let frame = measure("decode", || io::load_frame(path, io::FileCache::Use, raw, into).unwrap());
+    let image = &frame.image;
+    let pixels = f64::from(image.width()) * f64::from(image.height());
+    let rgb = image.color().bytes_per_pixel();
+    println!(
+        "  {}x{} at {rgb} B/px; footprint {:.1} B/px over before its decode",
+        image.width(),
+        image.height(),
+        PEAK_FOOTPRINT.load(Ordering::Relaxed).saturating_sub(before) as f64 / pixels
+    );
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    let case = args.next().expect("CASE WIDTH HEIGHT");
+    let case = args.next().expect("CASE WIDTH HEIGHT, or decode PATH");
+    if case == "decode" {
+        return decode(std::path::Path::new(&args.next().expect("PATH")));
+    }
     let width: u32 = args.next().and_then(|s| s.parse().ok()).expect("WIDTH");
     let height: u32 = args.next().and_then(|s| s.parse().ok()).expect("HEIGHT");
     let pixels = width as usize * height as usize;

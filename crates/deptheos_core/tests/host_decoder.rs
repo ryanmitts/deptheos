@@ -98,4 +98,11 @@ fn camera_raw_goes_where_the_stack_says() {
     assert_eq!(io::header_info(&mosaic, CameraRaw::Host), Some(HOST));
     assert!(io::is_raw_source(&mosaic, CameraRaw::LibRaw));
     assert_ne!(io::header_info(&mosaic, CameraRaw::LibRaw), Some(HOST));
+
+    // A decode is counted at its decoder's peak, in frames.
+    let frames = |path: &Path, raw| io::decode_bytes(path, raw, 1);
+    assert_eq!([frames(raw, CameraRaw::Host), frames(&mosaic, CameraRaw::Host)], [7, 7]);
+    assert_eq!([frames(raw, CameraRaw::LibRaw), frames(&mosaic, CameraRaw::LibRaw)], [3, 3]);
+    assert_eq!([frames(&linear, CameraRaw::Host), frames(jpeg, CameraRaw::LibRaw)], [3, 4]);
+    assert_eq!(frames(Path::new("/nowhere/frame.webp"), CameraRaw::Host), 2);
 }

@@ -112,6 +112,22 @@ fn decoder_for(path: &Path, raw: CameraRaw) -> Decoder {
     }
 }
 
+/// The most memory one decode of `path` under `raw` holds, its output
+/// included, for a frame of `frame_bytes` (RGB at its depth). Peaks
+/// measured at 45 MP, 16-bit, over `frame_bytes`: LibRaw 2.75, the DNG SDK
+/// 2.7, the host's RAW render on an iPhone 4.2 (CR3) and 6.1 (ORF), the
+/// host's standard images on a Mac 4.0 (8-bit JPEG) and 3.7 (16-bit TIFF),
+/// the desktop's decoders 1.1.
+pub fn decode_bytes(path: &Path, raw: CameraRaw, frame_bytes: u64) -> u64 {
+    let times = match decoder_for(path, raw) {
+        Decoder::DngSdk | Decoder::LibRaw => 3,
+        Decoder::Host(_) if is_raw_file(path) => 7,
+        Decoder::Host(_) => 4,
+        Decoder::Image => 2,
+    };
+    frame_bytes * times
+}
+
 /// `path`'s extension, lower-case; empty without one.
 fn extension(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()

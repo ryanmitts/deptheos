@@ -193,10 +193,10 @@ impl StackingSession {
 
     /// A stack's peak need with `decodes` at once: the stacker's peak and
     /// the frame-size staging and upload buffers. With
-    /// [`MemoryPool::Shared`], also the CPU's frames: each decode an RGBA
-    /// frame plus about twice it of decoder memory
-    /// (`script/check-bitmap-decode.sh`), and, when aligning, their
-    /// preparations and the reference. Pass 1 bounds pass 2.
+    /// [`MemoryPool::Shared`], also the CPU's frames: each decode what its
+    /// decoder holds at its peak ([`io::decode_bytes`], the most of any
+    /// frame's), and, when aligning, their preparations and the reference.
+    /// Pass 1 bounds pass 2.
     ///
     /// Completing the stack holds less (`deptheos_core/tests/gpu_memory.rs`).
     fn memory_need(
@@ -214,8 +214,13 @@ impl StackingSession {
         let frames = (ReadAhead::staged(decodes) as u64 + upload) * frame_bytes;
         let host = match pool {
             Some(MemoryPool::Shared) => {
-                // The RGBA destination, and twice it of the decoder's own.
-                let decode = frame_bytes / 3 * 4 * 3;
+                let raw = self.options.raw_backend.camera_raw();
+                let decode = self
+                    .paths
+                    .iter()
+                    .map(|path| io::decode_bytes(path, raw, frame_bytes))
+                    .max()
+                    .unwrap_or_default();
                 let prepared = self.new_aligner().map_or(0, |a| a.preparer().bytes(width, height));
                 let decoding = decodes as u64;
                 decoding * decode + (decoding + 1) * prepared

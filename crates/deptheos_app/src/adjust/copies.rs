@@ -341,17 +341,8 @@ impl GpuCopies {
         let Some(tilt) = tilt else {
             return find(full, Region::whole(full.width(), full.height()));
         };
-        let Size { width, height } = tilt.canvas();
-        let canvas = Rect { x: 0, y: 0, width, height };
-        let mut found = Ok(ClipBits::none(width, height));
-        color.render_straightened(ctx, full, None, tilt, canvas, |tile, drawn| {
-            let Ok(bits) = &mut found else { return };
-            match find(drawn, Region::whole(tile.width, tile.height)) {
-                Ok(part) => bits.put([tile.x, tile.y], &part),
-                Err(e) => found = Err(e),
-            }
-        });
-        found
+        let (_, bits) = super::histogram::straightened(engine, full, tilt, tilt.largest(), true)?;
+        bits.ok_or_else(|| Error::InvalidState("no marks found".into()))
     }
 
     /// The draw of `shown` as its tier draws it, its size and the part of

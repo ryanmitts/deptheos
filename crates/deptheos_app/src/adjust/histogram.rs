@@ -5,7 +5,9 @@
 //! are counted again on the GPU over the full redraw ([`clipping`]), so a
 //! highlight a pixel wide, which the reduced copy averages away, counts.
 
-use deptheos_render::dng_render::{Bins, Clipped, Region};
+use deptheos_render::dng_render::{
+    Bins, ClipBits, ClipCounts, ClipMarks, ClipTest, Clipped, Region,
+};
 use deptheos_render::reframe::{Rect, Tilt};
 
 use crate::engine::Engine;
@@ -150,32 +152,99 @@ pub fn clipping(
     })
 }
 
-/// [`clipping`] of `window` of the canvas `tilt` turns `full` on, a tile
-/// at a time.
+/// [`clipping`] and, with `marks`, the clipped pixels of all of `full`
+/// ([`super::GpuCopies::find_marks`]): at an angle both from one resample
+/// of the canvas.
+pub fn clipping_and_marks(
+    engine: &Engine,
+    full: &wgpu::Texture,
+    tilt: Option<&Tilt>,
+    crop: Option<Rect>,
+    marks: bool,
+) -> Result<(Clipping, Option<ClipBits>)> {
+    match (tilt, marks) {
+        (_, false) => Ok((clipping(engine, full, tilt, crop)?, None)),
+        (Some(tilt), true) => {
+            straightened(engine, full, tilt, crop.unwrap_or_else(|| tilt.largest()), true)
+        }
+        (None, true) => {
+            let bits = super::GpuCopies::find_marks(engine, full, None)?;
+            Ok((clipping(engine, full, None, crop)?, Some(bits)))
+        }
+    }
+}
+
+/// [`clipping`] of `window` of the canvas `tilt` turns `full` on.
 fn straightened_clipping(
     engine: &Engine,
     full: &wgpu::Texture,
     tilt: &Tilt,
     window: Rect,
 ) -> Result<Clipping> {
+    straightened(engine, full, tilt, window, false).map(|(clipping, _)| clipping)
+}
+
+/// The clipping of `window` of the canvas `tilt` turns `full` on and, with
+/// `marks`, the canvas's clipped pixels: resampled a tile at a time, the
+/// window alone without marks. The count is read back once, the marks a
+/// row of tiles at a time.
+pub(crate) fn straightened(
+    engine: &Engine,
+    full: &wgpu::Texture,
+    tilt: &Tilt,
+    window: Rect,
+    marks: bool,
+) -> Result<(Clipping, Option<ClipBits>)> {
     if !tilt.holds_crop(window) {
         return Err(Error::InvalidState(format!("crop {window:?} outside the turned picture")));
     }
-    let mut counts = Ok(([0u64; 3], [0u64; 3]));
-    engine.color().render_straightened(engine.gpu(), full, None, tilt, window, |tile, drawn| {
-        let Ok((shadows, highlights)) = &mut counts else { return };
-        let part = Region::whole(tile.width, tile.height);
-        match engine.color().clipped(engine.gpu(), drawn, part) {
-            Ok(clipped) => {
-                for c in 0..3 {
-                    shadows[c] += u64::from(clipped.shadows[c]);
-                    highlights[c] += u64::from(clipped.highlights[c]);
-                }
-            }
-            Err(e) => counts = Err(Error::Core(e.into())),
+    let (color, ctx) = (engine.color(), engine.gpu());
+    let canvas = tilt.canvas();
+    let over = match marks {
+        true => Rect { x: 0, y: 0, width: canvas.width, height: canvas.height },
+        false => window,
+    };
+    let counted = Region { x: window.x, y: window.y, width: window.width, height: window.height };
+    let counts = ClipCounts::new(ctx);
+    let mut bits = marks.then(|| Ok(ClipBits::none(canvas.width, canvas.height)));
+    // The row of tiles being marked, from its top, read when the next starts.
+    let mut row: Option<(u32, ClipMarks)> = None;
+    let keep = |bits: &mut deptheos_gpu::Result<ClipBits>, (top, found): (u32, ClipMarks)| {
+        let read = found.read(ctx);
+        match (bits.as_mut(), read) {
+            (Ok(bits), Ok(part)) => bits.put([0, top], &part),
+            (Ok(_), Err(e)) => *bits = Err(e),
+            (Err(_), _) => {}
         }
+    };
+    color.render_straightened(ctx, full, None, tilt, over, |place, drawn| {
+        let tile = Region { x: over.x + place.x, y: over.y + place.y, ..place };
+        if let Some(part) = tile.overlap(counted) {
+            let part = Region { x: part.x - tile.x, y: part.y - tile.y, ..part };
+            color.clip_into(ctx, drawn, part, &counts);
+        }
+        let Some(bits) = &mut bits else { return };
+        if row.as_ref().is_some_and(|(top, _)| *top != tile.y)
+            && let Some(done) = row.take()
+        {
+            keep(bits, done);
+        }
+        let (_, found) =
+            row.get_or_insert_with(|| (tile.y, ClipMarks::new(ctx, canvas.width, tile.height)));
+        let all = Region::whole(tile.width, tile.height);
+        color.mark_into(ctx, drawn, all, ClipTest::Either, found, [tile.x, 0]);
     });
-    counts.map(|(shadows, highlights)| Clipping { shadows, highlights, counted: Counted::Full })
+    if let (Some(bits), Some(done)) = (&mut bits, row.take()) {
+        keep(bits, done);
+    }
+    let Clipped { shadows, highlights } = counts.read(ctx).map_err(|e| Error::Core(e.into()))?;
+    let bits = bits.transpose().map_err(|e| Error::Core(e.into()))?;
+    let clipping = Clipping {
+        shadows: shadows.map(u64::from),
+        highlights: highlights.map(u64::from),
+        counted: Counted::Full,
+    };
+    Ok((clipping, bits))
 }
 
 /// `crop` (stored pixels of a `frame`-sized picture) in the pixels of a

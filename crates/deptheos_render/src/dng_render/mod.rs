@@ -12,7 +12,7 @@ use glam::{Mat3, UVec4, Vec4};
 use deptheos_core::pack::{QUANTIZE_MODULE, threshold_bind_group};
 use deptheos_core::pipelines::COLOR_MODULE;
 
-pub use clip::{ClipBits, ClipCounts, ClipTest, Clipped};
+pub use clip::{ClipBits, ClipCounts, ClipMarks, ClipTest, Clipped};
 pub use deptheos_dng::{HueSatMap, RenderParams};
 pub use draw::{Also, FULL_STRIP, KeptPlanes, Region, Source, TILE};
 pub use histogram::{Bins, PendingBins};

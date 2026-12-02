@@ -55,6 +55,37 @@ impl ClipCounts {
     }
 }
 
+/// Clipped pixels found on the GPU and not yet read back: the bits of a
+/// `width`×`height` window, every part
+/// [`super::DngRenderPipeline::mark_into`] put, none elsewhere. As large
+/// as its [`ClipBits`], so a picture's are found a band at a time.
+pub struct ClipMarks {
+    width: u32,
+    height: u32,
+    words: wgpu::Buffer,
+}
+
+impl ClipMarks {
+    pub fn new(ctx: &GpuContext, width: u32, height: u32) -> Self {
+        let bytes = ClipBits::bytes(width, height).max(4);
+        let words = ctx.create_storage_buffer("clip_marks", bytes, wgpu::BufferUsages::COPY_SRC);
+        Self { width, height, words }
+    }
+
+    /// Wait for the GPU to find them.
+    pub fn read(&self, ctx: &GpuContext) -> deptheos_gpu::Result<ClipBits> {
+        let (width, height) = (self.width, self.height);
+        let words = match ClipBits::bytes(width, height) {
+            0 => Vec::new(),
+            bytes => {
+                let bytes = download_buffer(ctx, &self.words, bytes)?;
+                bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect()
+            }
+        };
+        Ok(ClipBits { width, height, words })
+    }
+}
+
 /// What [`ClipBits`] holds of each pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipTest {
@@ -168,54 +199,72 @@ impl super::DngRenderPipeline {
         window: Region,
         test: ClipTest,
     ) -> deptheos_gpu::Result<ClipBits> {
-        let Region { x, y, width, height } = window;
-        let stride = width.div_ceil(8);
-        let band = height.min(TILE);
-        let marks = ctx.create_storage_buffer(
-            "clip_marks",
-            ClipBits::bytes(width, band),
-            wgpu::BufferUsages::COPY_SRC,
-        );
+        let mut found = ClipBits::none(window.width, window.height);
+        for top in (0..window.height).step_by(TILE as usize) {
+            let rows =
+                Region { y: window.y + top, height: TILE.min(window.height - top), ..window };
+            let marks = ClipMarks::new(ctx, rows.width, rows.height);
+            self.mark_into(ctx, picture, rows, test, &marks, [0, 0]);
+            found.put([0, top], &marks.read(ctx)?);
+        }
+        Ok(found)
+    }
+
+    /// Submit a search of `window` of `picture`, a drawn output in display
+    /// values, for the pixels `test` says are clipped, their bits put in
+    /// `marks` from (`x`, `y`). The picture may be drawn over then. `x` is
+    /// a multiple of eight, and the window ends at one or at the marks'
+    /// right edge, as [`ClipBits::put`] takes a part.
+    pub fn mark_into(
+        &self,
+        ctx: &GpuContext,
+        picture: &wgpu::Texture,
+        window: Region,
+        test: ClipTest,
+        marks: &ClipMarks,
+        [x, y]: [u32; 2],
+    ) {
+        let right = x + window.width;
+        assert!(x.is_multiple_of(8) && (right.is_multiple_of(8) || right == marks.width));
+        assert!(right <= marks.width && y + window.height <= marks.height);
+        if window.width == 0 || window.height == 0 {
+            return;
+        }
         let kind = match test {
             ClipTest::Either => 0,
             ClipTest::Shadows => 1,
             ClipTest::Highlights => 2,
         };
+        let stride = marks.width.div_ceil(8);
         let uniform = wgpu::BufferUsages::UNIFORM;
-        let kind = ctx.create_buffer_with_data("clip_kind", &words([kind, 0, 0, 0]), uniform);
+        let place = words([kind, y * stride + x / 8, stride, 0]);
+        let place = ctx.create_buffer_with_data("clip_kind", &place, uniform);
+        let area = words([window.x, window.y, window.width, window.height]);
+        let area = ctx.create_buffer_with_data("clip_window", &area, uniform);
         let view = picture.create_view(&Default::default());
-        let mut found = Vec::with_capacity(stride as usize * height as usize);
-        for top in (0..height).step_by(band.max(1) as usize) {
-            let rows = band.min(height - top);
-            let area = words([x, y + top, width, rows]);
-            let area = ctx.create_buffer_with_data("clip_window", &area, uniform);
-            let group = create_bind_group(
-                &ctx.device,
-                &self.clip.mark,
-                0,
-                "clip_mark",
-                &[
-                    tex(&view),
-                    marks.as_entire_binding(),
-                    area.as_entire_binding(),
-                    kind.as_entire_binding(),
-                ],
-            );
-            let mut encoder = ctx.encoder("clip_mark");
-            dispatch_compute_with(
-                &mut encoder,
-                &self.clip.mark,
-                &[&group],
-                "clip_mark",
-                stride,
-                rows,
-                WORKGROUP_SIZE,
-            );
-            ctx.submit(encoder);
-            let bytes = download_buffer(ctx, &marks, ClipBits::bytes(width, rows))?;
-            found.extend(bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)));
-        }
-        Ok(ClipBits { width, height, words: found })
+        let group = create_bind_group(
+            &ctx.device,
+            &self.clip.mark,
+            0,
+            "clip_mark",
+            &[
+                tex(&view),
+                marks.words.as_entire_binding(),
+                area.as_entire_binding(),
+                place.as_entire_binding(),
+            ],
+        );
+        let mut encoder = ctx.encoder("clip_mark");
+        dispatch_compute_with(
+            &mut encoder,
+            &self.clip.mark,
+            &[&group],
+            "clip_mark",
+            window.width.div_ceil(8),
+            window.height,
+            WORKGROUP_SIZE,
+        );
+        ctx.submit(encoder);
     }
 
     /// The clipping of `window` of `picture`, a drawn output in display

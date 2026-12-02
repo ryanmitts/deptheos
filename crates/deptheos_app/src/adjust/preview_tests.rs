@@ -1353,6 +1353,68 @@ fn overlaid(pixel: [u8; 4], counted: [u8; 3]) -> [u8; 4] {
     }
 }
 
+/// A straightened picture several tiles wide: one resample of its canvas
+/// gives the lights' count under a crop off the tiles' grid, as a pass of
+/// the crop alone does, and the marks, each the settled canvas's pixels.
+#[test]
+fn a_canvas_of_several_tiles_is_counted_and_marked_in_one_pass() {
+    use crate::adjust::histogram::{clipping, clipping_and_marks};
+    use crate::engine::{present::ToDisplay, straightened};
+    use deptheos_render::dng_render::STRAIGHTENED_TILE;
+    let Some(engine) = crate::test_support::engine() else { return };
+    let (w, h) = (2300u32, 1500u32);
+    let pixels: Vec<u16> = (0..w * h)
+        .flat_map(|i| match (i % w / 37 + 2 * (i / w / 29)) % 5 {
+            0 => [65535; 3],
+            1 => [0; 3],
+            2 => [65535, 9000, 9000],
+            _ => [24000; 3],
+        })
+        .collect();
+    let stack = CompletedStack::srgb(w, h, pixels, Vec::new());
+    let picture = Size { width: w, height: h };
+    let crop = Rect { x: 700, y: 500, width: 1130, height: 610 };
+    let reframe = Reframe { angle: -13.0, crop: Some(crop), ..Reframe::NONE };
+    assert!(reframe.window(picture).is_ok());
+    let tilt = reframe.tilt(picture);
+    let clipped = clipped_at_both_ends();
+    let srgb = Look::redrawn(&stack, &clipped, reframe, OutputSpace::Srgb).constants().unwrap();
+    let mut copies = GpuCopies::make(&engine, &stack, &stack.pixels, Generation::ON_DISK).unwrap();
+    let full = copies.draw_full(&engine, &srgb);
+    let (lights, bits) = clipping_and_marks(&engine, &full, Some(&tilt), Some(crop), true).unwrap();
+    let bits = bits.unwrap();
+    assert_eq!(lights, clipping(&engine, &full, Some(&tilt), Some(crop)).unwrap());
+
+    let canvas = straightened::canvas(reframe, picture);
+    assert!(canvas.width > 2 * STRAIGHTENED_TILE && canvas.height > STRAIGHTENED_TILE);
+    let to = ToDisplay::drawn(srgb.output());
+    let made = straightened::present(&engine, &full, &to, reframe.angled(), canvas, None).unwrap();
+    let image = made.levels[0].assemble();
+    assert_eq!([bits.width(), bits.height()], [image.width, image.height]);
+    let (mut low, mut high) = ([0u64; 3], [0u64; 3]);
+    for (i, p) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (i as u32 % image.width, i as u32 / image.width);
+        let rgb = rgb_of_display(*p);
+        let mark = if rgb.contains(&255) { ClipBits::HIGHLIGHT } else { 0 }
+            | if rgb.contains(&0) { ClipBits::SHADOW } else { 0 };
+        let (sx, sy) = tilt.to_stored((f64::from(x) + 0.5, f64::from(y) + 0.5));
+        let depth = sx.min(sy).min(f64::from(w) - sx).min(f64::from(h) - sy);
+        if depth < -0.01 {
+            assert_eq!(bits.at(x, y), 0, "({x}, {y}) is empty");
+        } else if depth > 0.01 {
+            assert_eq!(bits.at(x, y), mark, "({x}, {y})");
+        }
+        let inside = (crop.x..crop.x + crop.width).contains(&x)
+            && (crop.y..crop.y + crop.height).contains(&y);
+        for c in 0..3 {
+            low[c] += u64::from(inside && rgb[c] == 0);
+            high[c] += u64::from(inside && rgb[c] == 255);
+        }
+    }
+    assert_eq!((lights.shadows, lights.highlights), (low, high));
+    assert!(lights.shadows_clipped() && lights.highlights_clipped());
+}
+
 /// At an angle, flipped and turned, the lights, the painted previews and
 /// the settled layer mark the same pixels of the straightened picture, on
 /// an sRGB screen and a Display P3 one, and no empty corner.

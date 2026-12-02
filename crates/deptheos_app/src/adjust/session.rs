@@ -1320,13 +1320,8 @@ impl Inner {
             tracing::debug!("adjust: a stale full picture not drawn");
             return Ok(None);
         }
-        let count = |full: &wgpu::Texture, tilt: Option<&Tilt>| -> crate::Result<_> {
-            let clipping = histogram::clipping(engine, full, tilt, crop)?;
-            let bits = match marks {
-                true => Some(GpuCopies::find_marks(engine, full, tilt)?),
-                false => None,
-            };
-            Ok((clipping, bits))
+        let count = |full: &wgpu::Texture, tilt: Option<&Tilt>| {
+            histogram::clipping_and_marks(engine, full, tilt, crop, marks)
         };
         let mut laps = Laps::start();
         let mut gpu = crate::lock(&self.copies);

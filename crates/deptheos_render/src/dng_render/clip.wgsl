@@ -8,7 +8,8 @@
 @group(0) @binding(2) var<uniform> window: vec4u;
 // `mark`'s: four bits a pixel, eight pixels a word, lowest first.
 @group(0) @binding(1) var<storage, read_write> marks: array<u32>;
-// Its `ClipTest`.
+// Its `ClipTest` (x), and where the window's words go in `marks`: the
+// first's place (y) and a row's words there (z).
 @group(0) @binding(3) var<uniform> kind: vec4u;
 
 // u16 codes that round to 8-bit 0 and 255 (`io::u16_to_u8`).
@@ -81,5 +82,5 @@ fn mark(@builtin(global_invocation_id) id: vec3u) {
         }
         word |= bits << (4u * i);
     }
-    marks[id.y * stride + id.x] = word;
+    marks[kind.y + id.y * kind.z + id.x] = word;
 }

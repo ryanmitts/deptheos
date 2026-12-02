@@ -453,6 +453,10 @@ class ExportSheetModel internal constructor(
             val copied = try {
                 work()
                 true
+            } catch (e: CancellationException) {
+                // The app's scope ended: no error, and the file is done with.
+                discard(file)
+                throw e
             } catch (e: Exception) {
                 appLog.error { "the export couldn't be copied to $to: ${e.message}" }
                 val why = if (to == ExportDestination.PHOTOS) R.string.export_photos_failed else R.string.export_files_failed

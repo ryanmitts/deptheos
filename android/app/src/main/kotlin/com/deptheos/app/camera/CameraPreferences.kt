@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -39,6 +40,8 @@ class CameraPreferences(context: Context) {
             for (next in pending) {
                 try {
                     store.edit { write(it, next) }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log.error { "camera choices not written: ${e.message}" }
                 }
@@ -51,6 +54,8 @@ class CameraPreferences(context: Context) {
         cached?.let { return it }
         val from = try {
             store.data.first()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error { "camera choices not read, the defaults used: ${e.message}" }
             return CameraChoices()

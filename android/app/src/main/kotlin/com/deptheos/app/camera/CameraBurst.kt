@@ -17,6 +17,7 @@ import android.view.Surface
 import com.deptheos.app.engine.Blocking
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -608,6 +609,9 @@ private fun CameraController.landed(burst: Burst, id: Long, image: Image, result
                     }
                 },
             )
+        } catch (e: CancellationException) {
+            // The app's scope ended: not a frame that couldn't be saved.
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

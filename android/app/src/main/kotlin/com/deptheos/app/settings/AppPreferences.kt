@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -69,6 +70,8 @@ class AppPreferences(file: File) {
             for (next in pending) {
                 try {
                     store.edit { write(it, next) }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log.error { "preferences not written: ${e.message}" }
                 }
@@ -80,6 +83,8 @@ class AppPreferences(file: File) {
     suspend fun load() {
         val read = try {
             store.data.first()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error { "preferences not read, the defaults used: ${e.message}" }
             return

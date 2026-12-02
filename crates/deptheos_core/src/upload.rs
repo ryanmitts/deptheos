@@ -151,6 +151,9 @@ enum PreparedBytes<'a> {
     /// In a staging buffer the unpack reads itself
     /// ([`StagedFrames::InPlace`]).
     InPlace(&'a wgpu::Buffer),
+    /// In a mapped buffer of its own, which the unpack reads itself
+    /// ([`StagedFrames::InPlace`]): the one copy of a one-shot upload.
+    Own(wgpu::Buffer),
 }
 
 impl PreparedUpload<'_> {
@@ -172,14 +175,15 @@ impl PreparedUpload<'_> {
             _ => &uploader.unpack.rgba,
         };
         let written = || uploader.buffer.as_ref().expect("a prepared frame is in the buffer");
-        let buffer = match self.bytes {
+        let buffer = match &self.bytes {
             PreparedBytes::Written => written(),
             PreparedBytes::Copy { staged, size } => {
                 let buffer = written();
-                encoder.copy_buffer_to_buffer(staged, 0, buffer, 0, size);
+                encoder.copy_buffer_to_buffer(staged, 0, buffer, 0, *size);
                 buffer
             }
             PreparedBytes::InPlace(staged) => staged,
+            PreparedBytes::Own(buffer) => buffer,
         };
         // Per frame: a buffer read in place differs each time.
         let params = create_bind_group(
@@ -289,6 +293,32 @@ impl ImageUploader {
         layout: PixelLayout,
     ) -> Result<PreparedUpload<'_>> {
         let aligned_len = layout.check(ctx, bytes.len())?;
+        if ctx.staged_frames() == StagedFrames::InPlace {
+            // The unpack reads a mapped buffer itself: no second copy in
+            // the queue's staging.
+            let buffer = StagingPool::create(ctx, aligned_len.get())?;
+            // A failed device makes a buffer whose mapping panics; the
+            // queue refuses a write on one, so a write of the uniform tells.
+            let probe = wgpu::BufferSize::new(4).expect("not zero");
+            if ctx.queue.write_buffer_with(&self.params_buffer, 0, probe).is_none() {
+                ctx.check()?;
+                return Err(GpuError::Internal("the GPU refused the frame's upload".into()).into());
+            }
+            {
+                let mut view = buffer.slice(..).get_mapped_range_mut();
+                view.slice(..bytes.len()).copy_from_slice(bytes);
+                view.slice(bytes.len()..).fill(0);
+            }
+            buffer.unmap();
+            ctx.write_uniform_buffer(&self.params_buffer, &layout.params());
+            return Ok(PreparedUpload {
+                uploader: self,
+                bytes: PreparedBytes::Own(buffer),
+                depth: layout.depth(),
+                width: layout.width,
+                height: layout.height,
+            });
+        }
         let buffer = self.buffer(ctx, aligned_len.get())?;
         // Refused when the buffer or device has failed since.
         let Some(mut view) = ctx.queue.write_buffer_with(buffer, 0, aligned_len) else {

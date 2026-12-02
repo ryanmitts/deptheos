@@ -44,15 +44,16 @@ data class LongWork(
 
 /**
  * What runs that the process must outlive the screen for, read from the
- * model's state: `running`, else an export being written or copied. A new
- * `Running` is covered (as `Kind.Other`) until it has a line here.
+ * model's state: `running`, else an export being written or copied. A live
+ * stack isn't: it ends with the camera when the app leaves.
  */
 val AppModel.longWork: LongWork?
     get() {
-        val run = running
-        if (run is Running.Stacking) return stackWork(run.stack)
-        if (run is Running.Batch) return batchWork(run)
-        if (run !is Running.Idle) return LongWork(LongWork.Kind.Other, string(R.string.continued_working), null, null, false)
+        when (val run = running) {
+            is Running.Stacking -> return stackWork(run.stack)
+            is Running.Batch -> return batchWork(run)
+            Running.Idle, is Running.Live -> Unit
+        }
         val sheet = (presented as? Presented.Export)?.sheet ?: return null
         val title = string(R.string.continued_exporting)
         return when (val send = sheet.send) {

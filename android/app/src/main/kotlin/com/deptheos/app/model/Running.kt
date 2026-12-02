@@ -15,11 +15,14 @@ import uniffi.deptheos_ffi.StackResult
  * What is running, as iOS's and the desktop's `Running`. A batch runs its
  * stacks one at a time; the stack's own state is its `StackingState`.
  *
- * Lifecycle: idle, stacking (its `StackingState`) or batch (its run, with
- * its stack, if any). Changed only by `AppModel.setRunning` and
- * `setStack`, from `AppModel.stack` and the batch's driver
- * (`AppModelBatch.kt`).
+ * Lifecycle: idle, live (a burst's `LiveStack`), stacking (its
+ * `StackingState`) or batch (its run, with its stack, if any). Changed
+ * only by `AppModel.setRunning`, `setStack`, `setLive` and `setLiveEnded`,
+ * from `AppModel.stack`, the batch's driver (`AppModelBatch.kt`) and the
+ * camera (`AppModelCamera.kt`).
  *
+ *     idle ──a burst begins with Live Stack on──▶ live(l)
+ *     live(l) ──its burst ended, made or not, or was discarded──▶ idle
  *     idle ──Stack──▶ stacking(s)
  *     stacking(s) ──kept, canceled or failed──▶ idle
  *     idle ──Start in New Batch──▶ batch(run, none)
@@ -29,6 +32,8 @@ import uniffi.deptheos_ffi.StackResult
  */
 sealed interface Running {
     data object Idle : Running
+    /** A burst stacked as it is shot (ADR-176). */
+    data class Live(val live: LiveStack) : Running
     data class Stacking(override val stack: StackingState) : Running
     /** Paused, or between stacks, while `stack` is none. */
     data class Batch(val run: BatchRun, override val stack: StackingState?) : Running
@@ -38,13 +43,13 @@ sealed interface Running {
 
     val batch: BatchRun? get() = (this as? Batch)?.run
 
-    /** A stack or batch is under way: what keeps the app running in the background holds it. */
+    /** A live stack, stack or batch is under way. */
     val isActive: Boolean get() = this !is Idle
 
     /** The whole run's progress, 0 to 1: a batch's stacks done and the current one's share. */
     val fraction: Double?
         get() = when (this) {
-            Idle -> null
+            Idle, is Live -> null
             is Stacking -> stack.fraction
             is Batch -> run.queue.fraction(stack?.fraction ?: 0.0)
         }
@@ -52,6 +57,7 @@ sealed interface Running {
     val name: String
         get() = when (this) {
             Idle -> "idle"
+            is Live -> "a live stack"
             is Stacking -> "a stack"
             is Batch -> if (stack == null) "a batch, between stacks" else "a batch, stacking"
         }

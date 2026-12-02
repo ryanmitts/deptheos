@@ -402,10 +402,20 @@ class AppModel(internal val context: Context) {
         if (changed) viewer.runningChanged()
     }
 
+    /** A burst's live stack begins; only with none running. */
+    internal fun setLive(live: LiveStack) {
+        if (running is Running.Idle) setRunning(Running.Live(live))
+    }
+
+    /** `live` has ended, made or not, if it is still the one running. */
+    internal fun setLiveEnded(live: LiveStack) {
+        if ((running as? Running.Live)?.live === live) setRunning(Running.Idle)
+    }
+
     /** The stack running's progress, map or stage, alone or a batch's. */
     internal fun setStack(stack: StackingState) {
         when (val now = running) {
-            Running.Idle -> Unit
+            Running.Idle, is Running.Live -> Unit
             is Running.Stacking -> runningState.value = Running.Stacking(stack)
             is Running.Batch -> if (now.stack != null) runningState.value = now.copy(stack = stack)
         }

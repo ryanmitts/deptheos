@@ -22,7 +22,7 @@ val AppModel.now: AppNow
         },
         run = when (val now = running) {
             Running.Idle -> RunState.IDLE
-            is Running.Stacking -> RunState.STACKING
+            is Running.Live, is Running.Stacking -> RunState.STACKING
             is Running.Batch -> if (now.stack != null) RunState.STACKING else RunState.BATCH_BETWEEN
         },
         opening = when (val now = opening) {

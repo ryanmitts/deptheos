@@ -171,12 +171,8 @@ class CameraModel internal constructor(private val model: AppModel) {
     /** Counts a bracket's exposures, each a blink of the picture. A sweep's would flash many times a second, so its count says it instead. */
     var blinks by mutableIntStateOf(0)
         private set
-    /**
-     * The burst being stacked as it is shot, if one is (ADR-176). Changed
-     * only by `beginLive`, `finishLive` and `cancelLive`.
-     */
-    private val liveState = mutableStateOf<LiveStack?>(null)
-    val live: LiveStack? get() = liveState.value
+    /** The burst being stacked as it is shot, if one is (ADR-176): the model's `Running.Live`. */
+    val live: LiveStack? get() = (model.running as? Running.Live)?.live
     /** The stack so far has the viewfinder's place and the camera's picture the inset's; as chosen when the burst began, then swapped by a tap. */
     var stackLarge by mutableStateOf(false)
         private set
@@ -497,25 +493,22 @@ class CameraModel internal constructor(private val model: AppModel) {
         stackLarge = choices.liveStackShown == LiveStackShown.LARGE
         // Not shown, the stack so far isn't made.
         val side = AppModel.LIVE_SIDE.takeIf { choices.liveStackShown != LiveStackShown.HIDDEN }
-        return LiveStack(model, engine, most, settings, model.preferences.alignment, model.preferences.stacking, side).also { setLive(it) }
-    }
-
-    private fun setLive(to: LiveStack?) {
-        if ((live == null) != (to == null)) stateLog.debug { "live stack: ${if (to == null) "let go" else "begun"}" }
-        liveState.value = to
+        return LiveStack(model, engine, most, settings, model.preferences.alignment, model.preferences.stacking, side).also { model.setLive(it) }
     }
 
     /** Stop the live stack and let it go: its burst was discarded, or is stacked after. */
     private fun cancelLive() {
-        live?.cancel()
-        setLive(null)
+        val now = live ?: return
+        now.cancel()
+        model.setLiveEnded(now)
     }
 
     /** The burst has ended: its live stack once its last frame is in; `null` when there was none or it wasn't made. */
     private suspend fun finishLive(): StackResult? {
         val now = live ?: return null
         val made = now.finish()
-        if (live === now) setLive(null)
+        // Unless it was canceled and let go of while it finished.
+        model.setLiveEnded(now)
         val took = (System.nanoTime() - now.started) / 1e9
         return made.fold(
             { stack ->

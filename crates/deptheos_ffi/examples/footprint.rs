@@ -8,7 +8,10 @@
 //!
 //! `cargo run --release -p deptheos_ffi --features examples --example footprint -- FOLDER`
 //!
-//! `FOOTPRINT_AGAIN` stacks the frames once more at the end.
+//! `FOOTPRINT_AGAIN` stacks the frames once more at the end, `FOOTPRINT_SETTLE`
+//! waits and sheds after the stack, and `FOOTPRINT_VM` takes each allocation
+//! of a megabyte or more from the kernel (`mapped` is what it holds). iOS ends
+//! a launch that takes over 20 s.
 //! `FOOTPRINT_FRAMES` takes that many frames (3), `FOOTPRINT_STEPS` the
 //! steps after the stack, comma-separated (`adjust,retouch`), and
 //! `FOOTPRINT_SIDE` the display's long side (2752). The `image` crate
@@ -41,6 +44,8 @@ mod vm {
 
     const LARGE: usize = 1 << 20;
     static ON: AtomicU8 = AtomicU8::new(0);
+    /// The bytes of large blocks now mapped.
+    pub static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     fn on() -> bool {
         match ON.load(Ordering::Relaxed) {
@@ -62,7 +67,12 @@ mod vm {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if layout.size() >= LARGE && layout.align() <= 4096 && on() {
                 let p = unsafe { mmap(std::ptr::null_mut(), layout.size(), 3, 0x1002, -1, 0) };
-                if p as isize == -1 { std::ptr::null_mut() } else { p }
+                if p as isize == -1 {
+                    std::ptr::null_mut()
+                } else {
+                    LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+                    p
+                }
             } else {
                 unsafe { System.alloc(layout) }
             }
@@ -78,6 +88,7 @@ mod vm {
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
             if layout.size() >= LARGE && layout.align() <= 4096 && on() {
+                LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
                 unsafe { munmap(ptr, layout.size()) };
             } else {
                 unsafe { System.dealloc(ptr, layout) }
@@ -215,6 +226,14 @@ fn heap() -> Option<u64> {
     None
 }
 
+/// The large blocks `FOOTPRINT_VM` has mapped, in MB.
+fn mapped() -> u64 {
+    #[cfg(target_vendor = "apple")]
+    return mb(vm::LIVE.load(Ordering::Relaxed) as u64);
+    #[cfg(not(target_vendor = "apple"))]
+    0
+}
+
 fn mb(bytes: u64) -> u64 {
     bytes / 1_000_000
 }
@@ -237,13 +256,14 @@ fn step<T>(what: &str, step: impl FnOnce() -> T) -> T {
     });
     let after = memory::footprint().unwrap_or(0);
     println!(
-        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB  heap {:?} MB",
+        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB  heap {:?} MB  mapped {} MB",
         started.elapsed().as_secs_f64(),
         mb(before),
         mb(peak.into_inner()),
         mb(after),
         memory::left().map(mb),
-        heap().map(mb)
+        heap().map(mb),
+        mapped()
     );
     out
 }
@@ -332,6 +352,11 @@ fn main() {
         block_on(stacking).unwrap()
     });
     println!("  {}x{}", result.width(), result.height());
+    if env("FOOTPRINT_SETTLE").is_some() {
+        step("  wait 2 s", || std::thread::sleep(Duration::from_secs(2)));
+        step("  shed", || shed_memory(MemoryShed::Critical));
+        step("  wait 2 s", || std::thread::sleep(Duration::from_secs(2)));
+    }
     // Held as the viewer holds it; the save lets go of the result's own.
     let _display = step("show", || {
         block_on(result.clone().picture(Request::new(), PictureOf::Display, side)).unwrap()

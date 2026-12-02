@@ -509,6 +509,7 @@ impl StackingSession {
                 .map(|i| pass.order[i].clone())
                 .collect();
             let mut frames = self.prefetcher(&reading, &blended, None, true, cancel);
+            reading.headroom.new_pass();
             for i in 0..pass.order.len() {
                 check_cancel(cancel)?;
                 if pass.is_left_out(i) {

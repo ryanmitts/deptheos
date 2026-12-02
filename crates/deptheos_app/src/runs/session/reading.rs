@@ -330,25 +330,46 @@ pub(super) struct Reading {
 /// What the app has left before the system ends it, read before each frame
 /// with [`MemoryPool::Shared`] (a phone): the estimate's safety net
 /// (ADR-116). A reading under the floor plus the largest fall from one
-/// reading to the next so far waits for the GPU and reads again; still
-/// under, the stack stops with [`GpuError::LowMemory`].
+/// frame to the next so far waits for the GPU and reads again; still
+/// under, the stack stops with [`GpuError::LowMemory`]. The fall over a
+/// pass's first frame isn't counted: the stacker's memory, which the plan
+/// counts, lands with that frame's work.
 ///
 /// Lifecycle: `Off` with no limit to watch; otherwise `Watching` from the
 /// first reading, each reading updating its last and its largest fall
-/// (logged at debug), until a stop.
+/// (logged at debug), its last forgotten at each pass ([`Self::new_pass`]),
+/// until a stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Headroom {
     /// No limit to watch: a budget of the GPU's alone, or none.
     Off,
-    /// The last reading, and the most one reading has fallen from the last.
-    Watching { last: Option<u64>, fall: u64 },
+    /// The last reading, and the most one frame has taken.
+    Watching { last: Last, fall: u64 },
+}
+
+/// A pass's last reading of what is left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Last {
+    /// None yet this pass.
+    Unread,
+    /// Before the pass's first frame: the fall from it isn't a frame's.
+    First(u64),
+    /// Before a later frame.
+    Later(u64),
 }
 
 impl Headroom {
     fn for_budget(budget: Option<MemoryBudget>) -> Self {
         match budget.map(|b| b.pool) {
-            Some(MemoryPool::Shared) => Self::Watching { last: None, fall: 0 },
+            Some(MemoryPool::Shared) => Self::Watching { last: Last::Unread, fall: 0 },
             Some(MemoryPool::Gpu) | None => Self::Off,
+        }
+    }
+
+    /// A pass begins: its first frame's fall isn't counted either.
+    pub(super) fn new_pass(&mut self) {
+        if let Self::Watching { last, .. } = self {
+            *last = Last::Unread;
         }
     }
 
@@ -356,12 +377,18 @@ impl Headroom {
     /// floor plus the largest fall.
     fn low(&mut self, left: u64) -> bool {
         let Self::Watching { last, fall } = self else { return false };
-        let drop = last.map_or(0, |last| last.saturating_sub(left));
-        if drop > *fall {
-            tracing::debug!("headroom: largest fall {} MB", drop >> 20);
-            *fall = drop;
-        }
-        *last = Some(left);
+        *last = match *last {
+            Last::Unread => Last::First(left),
+            Last::First(_) => Last::Later(left),
+            Last::Later(before) => {
+                let drop = before.saturating_sub(left);
+                if drop > *fall {
+                    tracing::debug!("headroom: largest fall {} MB", drop >> 20);
+                    *fall = drop;
+                }
+                Last::Later(left)
+            }
+        };
         left < crate::engine::memory::FLOOR + *fall
     }
 
@@ -448,21 +475,28 @@ mod tests {
     use super::*;
 
     /// A reading is low under the floor plus the largest fall so far, which
-    /// only grows; with no limit nothing is.
+    /// only grows and leaves out each pass's first frame; with no limit
+    /// nothing is.
     #[test]
     fn headroom_keeps_the_largest_fall_above_the_floor() {
         use crate::engine::memory::FLOOR;
         const MB: u64 = 1 << 20;
         let mut headroom =
             Headroom::for_budget(Some(MemoryBudget { usable: 0, pool: MemoryPool::Shared }));
-        assert!(!headroom.low(3000 * MB));
+        assert!(!headroom.low(5200 * MB));
+        assert!(!headroom.low(3000 * MB), "the first frame's fall isn't counted");
         assert!(!headroom.low(2000 * MB), "a fall of 1000 MB leaves 2000");
         assert!(!headroom.low(2900 * MB));
         assert!(headroom.low(1000 * MB + FLOOR - 1), "under the fall plus the floor");
         assert_eq!(
             headroom,
-            Headroom::Watching { last: Some(1000 * MB + FLOOR - 1), fall: 1900 * MB - FLOOR + 1 }
+            Headroom::Watching {
+                last: Last::Later(1000 * MB + FLOOR - 1),
+                fall: 1900 * MB - FLOOR + 1
+            }
         );
+        headroom.new_pass();
+        assert!(headroom.low(FLOOR + 1900 * MB - FLOOR), "a new pass keeps the fall");
         assert!(!Headroom::Off.low(0));
     }
 

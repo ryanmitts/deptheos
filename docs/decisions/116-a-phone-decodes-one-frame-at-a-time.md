@@ -16,7 +16,7 @@ The check during the run (`Headroom`) stopped a stack only on two readings in a 
 
 - **One decode at a time on a phone.** Where the stack's budget is shared (`MemoryPool::Shared`: iOS and Android), the next frame decodes once the last is handed over, while the GPU stacks it. A stack with no header to size it by does the same. The peak is then one sum: the stacker's GPU memory, two staging buffers and one decode, and a stack that doesn't fit beside that is refused before it starts. The desktop keeps its decodes at once, sized by source type and a byte budget (ADR-111).
 - **Faster stacking asks for two.** A switch in both phones' Settings, off by default, lets two frames decode at once where the stack fits beside two decodes and a third staging buffer; otherwise the stack decodes one. It changes only the speed, and is never saved with a stack.
-- **The margin during the run is what a frame has taken.** Before each frame, the stack reads what the app has left and keeps the largest fall from one frame to the next. A reading under that fall plus the floor waits for the GPU, which frees what finished work let go, and reads again; still under, the stack stops with `GpuError::LowMemory`.
+- **The margin during the run is what a frame has taken.** Before each frame, the stack reads what the app has left and keeps the largest fall from one frame to the next, leaving out the fall over each pass's first frame: the stacker's memory lands with that frame's work, and the plan already counts it. A reading under that fall plus the floor waits for the GPU, which frees what finished work let go, and reads again; still under, the stack stops with `GpuError::LowMemory`.
 
 ## Alternatives considered
 

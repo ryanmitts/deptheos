@@ -198,7 +198,6 @@ class PaintModel(private val app: AppModel) {
     val painted: Boolean get() = status?.painted ?: false
     /** Why nothing painted can be saved, in the engine's words, for a notice that stays. */
     val unsaveable: String? get() = status?.unsaveable
-    val canvasReady: Boolean get() = open?.canvas is PaintCanvasState.Ready
     val peeking: Boolean get() = open?.view is PaintView.Peeking
 
     // ------------------------------------------------------------ the session

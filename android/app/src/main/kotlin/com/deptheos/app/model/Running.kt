@@ -43,9 +43,6 @@ sealed interface Running {
 
     val batch: BatchRun? get() = (this as? Batch)?.run
 
-    /** A live stack, stack or batch is under way. */
-    val isActive: Boolean get() = this !is Idle
-
     /** The whole run's progress, 0 to 1: a batch's stacks done and the current one's share. */
     val fraction: Double?
         get() = when (this) {

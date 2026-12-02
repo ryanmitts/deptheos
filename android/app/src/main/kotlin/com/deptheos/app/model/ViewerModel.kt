@@ -182,8 +182,6 @@ class ViewerModel(private val app: AppModel) {
         on(ViewEvent.Look(look))
     }
 
-    fun toggleCompare() = on(ViewEvent.ToggleCompare)
-
     /** Flicker's Flip. */
     fun flip() {
         val compare = (state as? ViewState.Compare)?.compare ?: return

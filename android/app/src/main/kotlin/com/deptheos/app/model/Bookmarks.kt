@@ -257,9 +257,6 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
 
     fun access(tree: Uri): Access? = scopes[tree.toString()]
 
-    /** The mirror's folder, while open. */
-    fun mirrorOf(tree: Uri): File? = (scopes[tree.toString()] as? Access.Open)?.mirror?.folder
-
     /**
      * Open the mirrors of `roots` and hold them until the lease closes.
      * Returns it with where each mirror opened now is, for

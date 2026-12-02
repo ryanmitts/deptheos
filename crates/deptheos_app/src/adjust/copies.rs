@@ -2,7 +2,8 @@
 //! the full-size source, the reduced copy the drag preview draws from, and
 //! the local tone's planes, all made for one generation of the stored
 //! picture with paint ([`crate::engine::generation`]). Never saved; exports
-//! and thumbnails draw from the stored pixels. The preview's two tiers
+//! draw from the stored pixels, and the thumbnail from these as Adjust
+//! leaves the render (ADR-153). The preview's two tiers
 //! draw from them ([`GpuCopies::draw_preview`], ADR-138).
 
 use deptheos_core::cancel::Cancel;

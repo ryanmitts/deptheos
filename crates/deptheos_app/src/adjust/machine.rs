@@ -135,8 +135,12 @@ pub enum Event {
 pub enum Action {
     /// Make the open render's reduced copy on the GPU.
     UploadReduced(RequestId),
-    /// Free the open render's GPU copies.
-    FreeGpu,
+    /// Free the open render's GPU copies. `left`: the render left and the
+    /// value it was left with, when [`Report::Closed`] follows, for its
+    /// thumbnail drawn from them first.
+    FreeGpu {
+        left: Option<(RenderId, RenderAdjustments)>,
+    },
     /// Free the preview's copies at the size shown, keeping the source and
     /// the reduced copy.
     TrimPreview,
@@ -395,10 +399,11 @@ enum State {
         open: Box<Open>,
         why: String,
     },
-    /// Left render `key`, its full picture `full` still drawing; `then`,
-    /// the open that follows its close.
+    /// Left render `key` at `value`, its full picture `full` still
+    /// drawing; `then`, the open that follows its close.
     Leaving {
         key: RenderId,
+        value: RenderAdjustments,
         full: Option<RequestId>,
         redraw: bool,
         then: Option<Box<Open>>,
@@ -782,11 +787,11 @@ impl Machine {
             }
             Event::Shed(Shed::Critical) | Event::Away => match self.take() {
                 State::Opening { open, .. } => {
-                    out.push(Action::FreeGpu);
+                    out.push(Action::FreeGpu { left: None });
                     self.set_state(State::Away(open));
                 }
                 State::Ready { open, pace, .. } => {
-                    out.push(Action::FreeGpu);
+                    out.push(Action::FreeGpu { left: None });
                     self.set_state(State::Away(on_screen(open, pace)));
                 }
                 State::Failed { open, .. } => self.set_state(State::Away(open)),
@@ -1087,11 +1092,11 @@ impl Machine {
         tracing::debug!("adjust: a draw failed: {why}");
         match self.take() {
             State::Ready { open, pace, .. } => {
-                out.push(Action::FreeGpu);
+                out.push(Action::FreeGpu { left: None });
                 self.set_state(State::Failed { open: on_screen(open, pace), why });
             }
-            State::Leaving { key, then, .. } => {
-                self.state = State::Leaving { key, full: None, redraw: true, then };
+            State::Leaving { key, value, then, .. } => {
+                self.state = State::Leaving { key, value, full: None, redraw: true, then };
                 self.close_if_done(out);
             }
             other => self.state = other,
@@ -1135,12 +1140,12 @@ impl Machine {
         // Drawn only where the GPU copies still are; else the viewer draws it.
         let full = (!shown && ready && draw).then(|| {
             let id = self.request();
-            out.push(Action::DrawFull { id, value: committed, marks: false });
+            out.push(Action::DrawFull { id, value: committed.clone(), marks: false });
             id
         });
         self.reported = None;
         let redraw = !shown && full.is_none();
-        self.set_state(State::Leaving { key, full, redraw, then: None });
+        self.set_state(State::Leaving { key, value: committed, full, redraw, then: None });
         self.close_if_done(out);
     }
 
@@ -1148,19 +1153,25 @@ impl Machine {
     /// waiting on it. The same render opened again isn't reported closed:
     /// it draws its full picture itself if the screen doesn't show it.
     fn close_if_done(&mut self, out: &mut Out) {
-        let State::Leaving { key, full: None, redraw, then } = &mut self.state else { return };
+        let State::Leaving { key, value, full: None, redraw, then } = &mut self.state else {
+            return;
+        };
         if self.writes.contains_key(key) {
             return;
         }
-        let (key, redraw, mut then) = (key.clone(), *redraw, then.take());
-        out.push(Action::FreeGpu);
+        let (key, value, redraw, mut then) =
+            (key.clone(), std::mem::take(value), *redraw, then.take());
         match then.as_mut() {
             Some(open) if open.key == key => {
+                out.push(Action::FreeGpu { left: None });
                 if redraw {
                     open.settled = None;
                 }
             }
-            _ => out.push(Action::Report(Report::Closed { key, redraw })),
+            _ => {
+                out.push(Action::FreeGpu { left: Some((key.clone(), value)) });
+                out.push(Action::Report(Report::Closed { key, redraw }));
+            }
         }
         self.set_state(State::Closed);
         if let Some(open) = then {

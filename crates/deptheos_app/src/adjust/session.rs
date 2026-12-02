@@ -41,6 +41,7 @@ use crate::engine::work::{self, Key, Lane};
 use crate::library::adjustments::rules::{pasted, reset_all};
 use crate::library::adjustments::{RenderAdjustments, Unread, Writes};
 use crate::library::history::History;
+use crate::library::thumbnails::rewrite::{Rewrote, Sent, draw_from};
 use crate::paint::Flattened;
 use crate::view::{Framing, Pane};
 use crate::words::say;
@@ -168,6 +169,15 @@ struct Held {
 struct Gpu {
     held: Option<Held>,
     freed: u64,
+}
+
+/// A render left at `value`, off neutral: its thumbnail, rewrite `sent`,
+/// drawn from the copies before they are freed.
+struct Thumbnail {
+    key: RenderId,
+    stack: Arc<CompletedStack>,
+    value: RenderAdjustments,
+    sent: Sent,
 }
 
 /// An open whose adjustments are being read, before the machine hears it.
@@ -714,10 +724,17 @@ impl Inner {
                 core.upload = Some((id, core.epoch));
                 self.upload(id, core.epoch, open);
             }
-            Action::FreeGpu => {
+            Action::FreeGpu { left } => {
                 core.let_go_of_marks();
                 core.upload = None;
-                self.free(core.epoch);
+                // Off neutral, its thumbnail is drawn from the copies first.
+                let thumbnail = left.and_then(|(key, value)| {
+                    let stack = core.stacks.get(&key)?.clone();
+                    let drawn = !value.adjustments.is_neutral() && core.changed.remove(&key);
+                    let sent = drawn.then(|| self.history.send_rewrite(&key))?;
+                    Some(Thumbnail { key, stack, value, sent })
+                });
+                self.free(core.epoch, thumbnail);
             }
             Action::TrimPreview => self.trim(),
             Action::DrawPreview { id, value, clips } => {
@@ -914,17 +931,25 @@ impl Inner {
     }
 
     /// Free the copies of uploads up to `epoch` and the preview's buffers,
-    /// on the pool, after any draw from them.
-    fn free(&self, epoch: u64) {
+    /// on the pool, after any draw from them, and `thumbnail`'s drawn from
+    /// them first. Quit waits for a thumbnail.
+    fn free(&self, epoch: u64, thumbnail: Option<Thumbnail>) {
         let me = self.me.clone();
+        let cancel = match thumbnail {
+            Some(_) => work::must_finish(),
+            None => work::root().clone(),
+        };
         work::pool()
-            .run(Lane::Interactive, Key::of("adjust-free", epoch), work::root(), move || {
+            .run(Lane::Interactive, Key::of("adjust-free", epoch), &cancel, move || {
                 let Some(inner) = me.upgrade() else { return };
                 let mut gpu = crate::lock(&inner.copies);
                 gpu.freed = gpu.freed.max(epoch);
-                let held = gpu.held.take_if(|h| h.epoch <= epoch);
+                let mut held = gpu.held.take_if(|h| h.epoch <= epoch);
                 drop(gpu);
                 inner.slot.clear();
+                if let Some(thumbnail) = thumbnail {
+                    inner.thumbnail(thumbnail, held.as_mut());
+                }
                 if held.is_some() {
                     drop(held);
                     deptheos_gpu::trim_pools(0);
@@ -932,6 +957,30 @@ impl Inner {
                 }
             })
             .detach();
+    }
+
+    /// Draw `thumbnail` from `held`, the copies being freed, and write it;
+    /// from the stored pixels where they are another render's or of
+    /// another generation, or the draw fails.
+    fn thumbnail(&self, thumbnail: Thumbnail, held: Option<&mut Held>) {
+        let Thumbnail { key, stack, value, sent } = thumbnail;
+        let generation = self.engine.generations().of(&key);
+        let copies = held.filter(|h| h.key == key && h.copies.generation() == generation);
+        let drawn = copies.map(|held| draw_from(&self.engine, &stack, &mut held.copies, &value));
+        let done = self.rewritten(key.clone());
+        match drawn {
+            Some(Ok(image)) => {
+                let engine = self.engine.clone();
+                self.history.write_thumbnail(engine, sent, stack, value, &image, done);
+            }
+            failed => {
+                if let Some(Err(e)) = failed {
+                    tracing::warn!("adjust: {}'s thumbnail not drawn: {e}", key.as_str());
+                }
+                let painted = self.painted(&key, &stack);
+                self.history.rewrite_sent(self.engine.clone(), sent, stack, painted, done);
+            }
+        }
     }
 
     /// Let go of the preview's copies on the pool, after the draw in
@@ -1541,24 +1590,24 @@ impl Inner {
     /// Draw `key`'s thumbnail again under what it was left with.
     fn rewrite(&self, key: RenderId, stack: Arc<CompletedStack>) {
         let painted = self.painted(&key, &stack);
+        let done = self.rewritten(key.clone());
+        self.history.rewrite_thumbnail_then(self.engine.clone(), key, stack, painted, done);
+    }
+
+    /// What a rewrite of `key`'s thumbnail does when done: the app hears
+    /// it was written.
+    fn rewritten(&self, key: RenderId) -> impl FnOnce(crate::Result<Rewrote>) + Send + 'static {
         let me = self.me.clone();
-        let done = key.clone();
-        self.history.rewrite_thumbnail_then(
-            self.engine.clone(),
-            key,
-            stack,
-            painted,
-            move |rewrote| match rewrote {
-                Ok(crate::library::thumbnails::rewrite::Rewrote::Written) => {
-                    if let Some(inner) = me.upgrade() {
-                        crate::lock(&inner.outbox).queue.push_back(Update::Rewritten(done));
-                        inner.deliver();
-                    }
+        move |rewrote| match rewrote {
+            Ok(Rewrote::Written) => {
+                if let Some(inner) = me.upgrade() {
+                    crate::lock(&inner.outbox).queue.push_back(Update::Rewritten(key));
+                    inner.deliver();
                 }
-                Ok(_) => {}
-                Err(e) => tracing::warn!("adjust: render {}'s thumbnail: {e}", done.as_str()),
-            },
-        );
+            }
+            Ok(Rewrote::Overtaken) => {}
+            Err(e) => tracing::warn!("adjust: render {}'s thumbnail: {e}", key.as_str()),
+        }
     }
 
     /// Deliver queued updates outside every lock, unless another thread

@@ -304,7 +304,8 @@ fn leaving_waits_for_its_write_then_closes() {
     assert!(m.closed(&[key(1)]).is_none());
     let a = m.on(Event::Written { key: key(1), id: write });
     assert_eq!(closed(&a), Some((key(1), false)));
-    assert!(a.contains(&Action::FreeGpu));
+    // Freed after its thumbnail is drawn from them, at the value left.
+    assert!(a.contains(&Action::FreeGpu { left: Some((key(1), at(1.0))) }));
     assert!(m.closed(&[key(1)]).is_some());
 }
 
@@ -439,7 +440,7 @@ fn leaving_drops_an_open_waiting_on_the_one_left() {
 fn away_frees_the_gpu_and_back_makes_the_reduced_copy_again() {
     let mut m = ready(1, RenderAdjustments::NONE);
     let a = m.on(Event::Away);
-    assert_eq!(a.first(), Some(&Action::FreeGpu));
+    assert_eq!(a.first(), Some(&Action::FreeGpu { left: None }));
     assert_eq!(phase(&m), Some(Phase::Away));
     // A change while away is kept and written, drawn once back.
     m.on(Event::Set(at(1.5)));
@@ -475,7 +476,7 @@ fn a_failed_upload_or_draw_fails_and_retry_opens_again() {
     m.on(Event::ReducedReady(upload));
     let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
     let a = m.on(Event::DrawFailed { id: tick, why: "device lost".into() });
-    assert!(a.contains(&Action::FreeGpu));
+    assert!(a.contains(&Action::FreeGpu { left: None }));
     assert_eq!(phase(&m), Some(Phase::Failed("device lost".into())));
     // Failed keeps the value; a commit still writes it.
     assert_eq!(writes(&m.on(Event::Commit)).len(), 1);
@@ -534,7 +535,7 @@ fn a_moderate_shed_trims_the_preview_and_a_critical_one_goes_away() {
     assert_eq!(phase(&m), Some(Phase::Ready), "still drawing");
     let tick = previews(&m.on(Event::Set(at(1.0))))[0].0;
     let a = m.on(Event::Shed(Shed::Critical));
-    assert_eq!(a.first(), Some(&Action::FreeGpu));
+    assert_eq!(a.first(), Some(&Action::FreeGpu { left: None }));
     assert_eq!(phase(&m), Some(Phase::Away));
     // Away, a moderate shed has nothing to trim; the drag's value is kept.
     assert!(m.on(Event::Shed(Shed::Moderate)).is_empty());

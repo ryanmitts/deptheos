@@ -1,9 +1,11 @@
 //! A render's thumbnail drawn again under its look, when an Adjust or
 //! Retouch session on it closes (ADR-140): its adjustments read on the
 //! store thread, in order with their writes, the picture drawn on the
-//! pool, the file written on the store thread. A rewrite sent later
-//! overtakes one not yet written, which is skipped. The app then tells its
-//! thumbnails ([`super::Event::Rewritten`]), which read it again.
+//! pool, the file written on the store thread. Adjust draws it from the
+//! copies it holds before freeing them ([`History::write_thumbnail`]). A
+//! rewrite sent later overtakes one not yet written, which is skipped. The
+//! app then tells its thumbnails ([`super::Event::Rewritten`]), which read
+//! it again.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,11 +41,24 @@ pub enum Rewrote {
 pub(crate) struct Rewrites(Arc<Mutex<HashMap<RenderId, Arc<AtomicU64>>>>);
 
 impl Rewrites {
-    /// A new rewrite of `id`: its number, and the count it is checked
-    /// against.
-    fn send(&self, id: &RenderId) -> (u64, Arc<AtomicU64>) {
+    /// A new rewrite of `id`.
+    fn send(&self, id: &RenderId) -> Sent {
         let sent = crate::lock(&self.0).entry(id.clone()).or_default().clone();
-        (sent.fetch_add(1, Ordering::AcqRel) + 1, sent)
+        Sent { id: id.clone(), number: sent.fetch_add(1, Ordering::AcqRel) + 1, sent }
+    }
+}
+
+/// A rewrite of render `id`'s thumbnail, numbered as sent: one sent later
+/// overtakes it.
+pub(crate) struct Sent {
+    id: RenderId,
+    number: u64,
+    sent: Arc<AtomicU64>,
+}
+
+impl Sent {
+    fn overtaken(&self) -> bool {
+        self.number < self.sent.load(Ordering::Acquire)
     }
 }
 
@@ -91,15 +106,28 @@ impl History {
         flattened: Option<Receiver<Flattened>>,
         done: impl FnOnce(Result<Rewrote>) + Send + 'static,
     ) {
-        let (number, sent) = self.rewrites.send(&id);
-        let overtaken = move || number < sent.load(Ordering::Acquire);
+        let sent = self.rewrites.send(&id);
+        self.rewrite_sent(engine, sent, stack, flattened, done);
+    }
+
+    /// A rewrite of `id`'s thumbnail, sent now, its picture drawn by the
+    /// caller ([`Self::write_thumbnail`]).
+    pub(crate) fn send_rewrite(&self, id: &RenderId) -> Sent {
+        self.rewrites.send(id)
+    }
+
+    /// [`Self::rewrite_thumbnail_then`] of rewrite `sent`.
+    pub(crate) fn rewrite_sent(
+        self: &Arc<Self>,
+        engine: Arc<Engine>,
+        sent: Sent,
+        stack: Arc<CompletedStack>,
+        flattened: Option<Receiver<Flattened>>,
+        done: impl FnOnce(Result<Rewrote>) + Send + 'static,
+    ) {
         let history = self.clone();
         let read = move || {
-            let value = match history.render(&id).map_err(Error::from).and_then(|render| {
-                history.adjustments(&render).map_err(|e| {
-                    Error::InvalidState(format!("render {}'s adjustments: {e}", id.as_str()))
-                })
-            }) {
+            let value = match history.saved_value(&sent.id) {
                 Ok(value) => value,
                 Err(e) => {
                     done(Err(e));
@@ -107,7 +135,7 @@ impl History {
                 }
             };
             let draw = move || {
-                if overtaken() {
+                if sent.overtaken() {
                     done(Ok(Rewrote::Overtaken));
                     return;
                 }
@@ -125,14 +153,14 @@ impl History {
                     }
                 };
                 let pixels = pixels.as_deref().unwrap_or(&stack.pixels);
-                let generation = engine.generations().of(&id);
+                let generation = engine.generations().of(&sent.id);
                 let drawn = draw(&engine, &stack, pixels, &value, generation).and_then(|image| {
                     image.map(|image| encode_thumbnail(&image).map_err(Error::from)).transpose()
                 });
                 let bytes = match drawn {
                     Ok(Some(bytes)) => bytes,
                     Ok(None) => {
-                        tracing::info!("render {}: the thumbnail kept", id.as_str());
+                        tracing::info!("render {}: the thumbnail kept", sent.id.as_str());
                         done(Ok(Rewrote::Overtaken));
                         return;
                     }
@@ -142,21 +170,7 @@ impl History {
                     }
                 };
                 let _written = crate::engine::store::store().write(move || {
-                    if overtaken() {
-                        done(Ok(Rewrote::Overtaken));
-                        return;
-                    }
-                    let path = history.render_path(&id).join(THUMBNAIL_FILE);
-                    let written = deptheos_core::io::write_replacing(&path, |tmp| {
-                        std::fs::write(tmp, &bytes).map_err(Into::into)
-                    });
-                    tracing::debug!("render {}: thumbnail rewritten", id.as_str());
-                    done(written.map(|()| Rewrote::Written).map_err(|e| {
-                        Error::from(crate::StoreError::Io {
-                            path,
-                            source: std::io::Error::other(e.to_string()),
-                        })
-                    }));
+                    done(history.write_file(&sent, &bytes));
                 });
             };
             crate::engine::work::pool()
@@ -169,6 +183,61 @@ impl History {
                 .detach();
         };
         let _read = crate::engine::store::store().write(read);
+    }
+
+    /// Write rewrite `sent`'s thumbnail, `image`, drawn under `value`, on
+    /// the store thread after the writes queued before. Drawn again from
+    /// `stack` ([`Self::rewrite_sent`]) if the render's saved adjustments
+    /// are no longer `value`, as after a failed write.
+    pub(crate) fn write_thumbnail(
+        self: &Arc<Self>,
+        engine: Arc<Engine>,
+        sent: Sent,
+        stack: Arc<CompletedStack>,
+        value: RenderAdjustments,
+        image: &RgbImage,
+        done: impl FnOnce(Result<Rewrote>) + Send + 'static,
+    ) {
+        let bytes = match encode_thumbnail(image) {
+            Ok(bytes) => bytes,
+            Err(e) => return done(Err(e.into())),
+        };
+        let history = self.clone();
+        let _written = crate::engine::store::store().write(move || {
+            if history.saved_value(&sent.id).is_ok_and(|saved| saved == value) {
+                return done(history.write_file(&sent, &bytes));
+            }
+            tracing::debug!("render {}: its thumbnail drawn again", sent.id.as_str());
+            let (root, id) = (history.root(), sent.id.clone());
+            let flattened = crate::paint::worker::flatten(root, id, stack.clone());
+            history.rewrite_sent(engine, sent, stack, flattened, done);
+        });
+    }
+
+    /// `id`'s saved adjustments, for its thumbnail.
+    fn saved_value(&self, id: &RenderId) -> Result<RenderAdjustments> {
+        let render = self.render(id)?;
+        self.adjustments(&render)
+            .map_err(|e| Error::InvalidState(format!("render {}'s adjustments: {e}", id.as_str())))
+    }
+
+    /// Write `bytes` as rewrite `sent`'s thumbnail, unless overtaken. On
+    /// the store thread.
+    fn write_file(&self, sent: &Sent, bytes: &[u8]) -> Result<Rewrote> {
+        if sent.overtaken() {
+            return Ok(Rewrote::Overtaken);
+        }
+        let path = self.render_path(&sent.id).join(THUMBNAIL_FILE);
+        let written = deptheos_core::io::write_replacing(&path, |tmp| {
+            std::fs::write(tmp, bytes).map_err(Into::into)
+        });
+        tracing::debug!("render {}: thumbnail rewritten", sent.id.as_str());
+        written.map(|()| Rewrote::Written).map_err(|e| {
+            Error::from(crate::StoreError::Io {
+                path,
+                source: std::io::Error::other(e.to_string()),
+            })
+        })
     }
 }
 
@@ -203,15 +272,26 @@ pub fn draw(
         let shown = engine.present_pixels(Look::shown(stack, &Adjustments::NEUTRAL), pixels)?;
         return Ok(Some(unadjusted(&shown, picture, window, *reframe)));
     }
-    let look = Look::redrawn(stack, adjustments, *reframe, OutputSpace::Srgb);
-    let Draw::Rendered(constants) = look.resolve() else {
-        return Err(Error::InvalidState("a redrawn look draws on the GPU".into()));
-    };
     if !copies_fit(stack, engine.gpu().source_format(), crate::engine::memory::limit()) {
         return Ok(None);
     }
     let mut copies = GpuCopies::make(engine, stack, pixels, generation)?;
-    copies.thumbnail(engine, &constants, *reframe).map(Some)
+    draw_from(engine, stack, &mut copies, value).map(Some)
+}
+
+/// [`draw`] of `value`, with a slider off neutral, from `copies` already
+/// made at the generation now.
+pub(crate) fn draw_from(
+    engine: &Engine,
+    stack: &CompletedStack,
+    copies: &mut GpuCopies,
+    value: &RenderAdjustments,
+) -> Result<RgbImage> {
+    let look = Look::redrawn(stack, &value.adjustments, value.reframe, OutputSpace::Srgb);
+    let Draw::Rendered(constants) = look.resolve() else {
+        return Err(Error::InvalidState("a redrawn look draws on the GPU".into()));
+    };
+    copies.thumbnail(engine, &constants, value.reframe)
 }
 
 /// Whether `stack`'s copies and a draw from them fit in `limit`, as

@@ -179,6 +179,43 @@ fn a_drag_previews_then_its_commit_settles_writes_and_undoes() {
     assert!(session.closed(std::slice::from_ref(&library.key)).is_some());
 }
 
+/// Leaving a render off neutral draws its thumbnail from the copies held,
+/// after a drag and its settle, the same bytes as copies made again from
+/// the stored pixels draw.
+#[test]
+fn leaving_draws_the_thumbnail_from_the_copies_held_as_from_new_ones() {
+    use crate::library::render_file::{THUMBNAIL_FILE, encode_thumbnail};
+    use deptheos_render::reframe::{Rect, Turn};
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([30000, 24000, 18000]);
+    let (session, heard) = start(engine.clone(), &library);
+    session.open(library.key.clone(), library.stack.clone());
+    let at = heard.wait_for(0, "histogram");
+    let crop = Rect { x: 10, y: 4, width: 80, height: 50 };
+    session.set_reframe(Reframe { crop: Some(crop), turn: Turn::Quarter, ..Reframe::NONE });
+    session.set_slider(Slider::Exposure, 0.6);
+    session.set_slider(Slider::Clarity, 40.0);
+    let at = heard.wait_for(at, "preview");
+    session.commit();
+    let at = heard.wait_for(at, "settled");
+    let value = session.status().unwrap().value;
+    let generation = engine.generations().of(&library.key);
+    let stack = &library.stack;
+    let drawn = crate::library::thumbnails::rewrite::draw;
+    let fresh = drawn(&engine, stack, &stack.pixels, &value, generation).unwrap().unwrap();
+    let held = {
+        let mut gpu = crate::lock(&session.inner.copies);
+        draw_from(&engine, stack, &mut gpu.held.as_mut().unwrap().copies, &value).unwrap()
+    };
+    assert!(held == fresh, "drawn from the copies held");
+
+    session.leave();
+    let at = heard.wait_for(at, "closed");
+    heard.wait_for(at, "rewritten");
+    let file = std::fs::read(library.history.render_path(&library.key).join(THUMBNAIL_FILE));
+    assert!(file.unwrap() == encode_thumbnail(&fresh).unwrap(), "the thumbnail written");
+}
+
 /// Past 50% the settle hands over the view on screen first, that window of
 /// the full picture it then settles on (ADR-138).
 #[test]
@@ -345,7 +382,7 @@ fn an_upload_freed_while_made_isnt_held() {
         panic!("no upload")
     };
     let copies = inner.make(&open).unwrap();
-    inner.free(epoch);
+    inner.free(epoch, None);
     wait_until(|| crate::lock(&inner.copies).freed == epoch);
     inner.install(id, Held { epoch, key: open.key, copies });
     assert!(crate::lock(&inner.copies).held.is_none());

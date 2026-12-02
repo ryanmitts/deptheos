@@ -635,6 +635,36 @@ fn recently_deleted_through_the_bindings() {
     assert!(ids(&engine).is_empty());
 }
 
+/// A delete that fails leaves the render's record known; one that works
+/// forgets it.
+#[test]
+fn a_failed_delete_keeps_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path());
+    let listed = frames(dir.path(), &["a.jpg", "b.jpg"]);
+    let stack = new_stack_id();
+    let render = save(&engine, &listed, &listed, &stack);
+    let id = deptheos_app::RenderId::parse(&render.id).unwrap();
+    let known = |engine: &Arc<Engine>| {
+        let records = engine.records();
+        records.get(&id).is_some() && !records.is_missing(&id)
+    };
+    // A file where Recently Deleted's folder goes: nothing can be put away.
+    let deleted = dir.path().join("History").join("Deleted");
+    let _ = std::fs::remove_dir_all(&deleted);
+    std::fs::write(&deleted, b"in the way").unwrap();
+
+    assert!(now(engine.clone().delete_renders(vec![render.id.clone()], None)).is_err());
+    assert!(known(&engine), "still on disk, still known");
+    let whole = now(engine.clone().delete_stack(stack.clone(), vec![render.id.clone()], vec![]));
+    assert!(whole.is_err());
+    assert!(known(&engine), "still on disk, still known");
+
+    std::fs::remove_file(&deleted).unwrap();
+    now(engine.clone().delete_renders(vec![render.id], None)).unwrap();
+    assert!(engine.records().is_missing(&id), "forgotten once gone");
+}
+
 /// The working version round-trips through list.json; Edited counts
 /// against its base; switching stacks and back restores it exactly.
 #[test]

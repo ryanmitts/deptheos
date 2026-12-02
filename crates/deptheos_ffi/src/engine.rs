@@ -374,12 +374,13 @@ impl Engine {
     ) -> Result<RendersDeleted> {
         let ids = self.render_ids(&ids)?;
         let base = base.map(|b| self.render_id(&b)).transpose()?;
-        self.records().forget(&ids);
         let closed = self.close_paint(Some(ids.clone())).await?;
         self.store(move |e| {
             let gone = base.as_ref().filter(|b| ids.contains(b));
             let base_stack = gone.and_then(|b| e.history.render(b).ok()).map(|r| r.stack);
-            let deletion = e.told(e.history.delete_renders(&ids, closed))?;
+            let deletion = e.history.delete_renders(&ids, closed);
+            e.forget_gone(&ids);
+            let deletion = e.told(deletion)?;
             let base = match base_stack {
                 Some(stack) => {
                     let left = e.told(e.history.list())?;
@@ -407,10 +408,11 @@ impl Engine {
     ) -> Result<Vec<DeletedInfo>> {
         let (stack, renders, failures) =
             (self.stack_id(&stack)?, self.render_ids(&renders)?, self.render_ids(&failures)?);
-        self.records().forget(&renders);
         let closed = self.close_paint(Some(renders.clone())).await?;
         self.store(move |e| {
-            let deleted = e.told(e.history.delete_stack(&stack, &renders, &failures, closed))?;
+            let deleted = e.history.delete_stack(&stack, &renders, &failures, closed);
+            e.forget_gone(&renders);
+            let deleted = e.told(deleted)?;
             Ok(deleted.iter().map(DeletedInfo::from).collect())
         })
         .await
@@ -699,6 +701,14 @@ impl Engine {
 
     pub(crate) fn records(&self) -> std::sync::MutexGuard<'_, Records> {
         self.records.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// After a delete, failed or not: those of `ids` no longer on disk are
+    /// forgotten, the rest stay known.
+    fn forget_gone(&self, ids: &[RenderId]) {
+        let gone: Vec<RenderId> =
+            ids.iter().filter(|id| !self.history.render_path(id).exists()).cloned().collect();
+        self.records().forget(&gone);
     }
 
     /// The one kept, else read and kept.

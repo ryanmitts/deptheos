@@ -1,0 +1,298 @@
+//! The process's memory through what a person does after opening the app,
+//! each step through the bridge as the phones call it: stack a folder's
+//! frames, show the result, save it, adjust it, retouch it. Each step
+//! prints the footprint before it, at its peak (sampled every
+//! millisecond) and after, and what the system says the app has left.
+//!
+//! `cargo run --release -p deptheos_ffi --features examples --example footprint -- FOLDER`
+//!
+//! `FOOTPRINT_FRAMES` takes that many frames (3), `FOOTPRINT_STEPS` the
+//! steps after the stack, comma-separated (`adjust,retouch`), and
+//! `FOOTPRINT_SIDE` the display's long side (2752). The `image` crate
+//! stands in for the app's decoder; camera RAW goes through LibRaw.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use deptheos_app::adjust::Slider;
+use deptheos_app::engine::memory;
+use deptheos_app::paint::{Brush, SourceKind};
+use deptheos_app::{AlignMode, FrameOrder, RawBackend};
+use deptheos_ffi::*;
+use futures::executor::block_on;
+
+struct ImageCrateDecoder;
+
+impl FrameDecoder for ImageCrateDecoder {
+    fn open_frame(&self, path: PathBuf) -> Result<Arc<dyn OpenedFrame>, EngineError> {
+        let image = image::open(&path)
+            .map_err(|e| EngineError::Failed { message: e.to_string() })?
+            .into_rgba8();
+        Ok(Arc::new(Rgba8(image)))
+    }
+}
+
+/// A frame the `image` crate read, as RGBA at 8 bits.
+struct Rgba8(image::RgbaImage);
+
+impl OpenedFrame for Rgba8 {
+    fn header(&self) -> FrameHeader {
+        FrameHeader {
+            width: self.0.width(),
+            height: self.0.height(),
+            depth: SampleDepth::Eight,
+            layout: FrameLayout::Rgbx,
+            color: FrameColor::Untagged,
+            orientation: 1,
+        }
+    }
+
+    fn decode_into(&self, destination: u64, length: u64) -> Result<(), EngineError> {
+        let bytes = self.0.as_raw();
+        assert_eq!(bytes.len() as u64, length);
+        // SAFETY: the engine passes a live buffer of `length` bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), destination as *mut u8, bytes.len())
+        };
+        Ok(())
+    }
+}
+
+struct Quiet;
+
+impl StackObserver for Quiet {
+    fn progress(&self, _: StackProgress) {}
+    fn live_map(&self, _: DisplayImage) {}
+}
+
+/// What the app holds of what the sessions sent: the last settled picture,
+/// as a screen keeps it, and a count of what came.
+#[derive(Default)]
+struct Held {
+    settled: AtomicUsize,
+    opened: AtomicUsize,
+    tiles: AtomicUsize,
+    failed: Mutex<Option<String>>,
+    pictures: Mutex<Vec<Arc<Picture>>>,
+    images: Mutex<Vec<DisplayImage>>,
+}
+
+impl AdjustObserver for Held {
+    fn state_changed(&self) {}
+    fn previewed(&self, _: Arc<AdjustPreview>, _: AdjustHistogram) {}
+    fn on_screen(&self, _: Arc<AdjustPreview>, _: AdjustHistogram) {}
+    fn settled(
+        &self,
+        _: String,
+        image: DisplayImage,
+        picture: Arc<Picture>,
+        _: AdjustHistogram,
+        _: Option<Arc<AdjustPreview>>,
+    ) {
+        *self.images.lock().unwrap() = vec![image];
+        *self.pictures.lock().unwrap() = vec![picture];
+        self.settled.fetch_add(1, Ordering::SeqCst);
+    }
+    fn marked(&self, _: Option<Arc<AdjustPreview>>) {}
+    fn drop_marked(&self) {}
+    fn counted(&self, _: String, _: AdjustHistogram) {}
+    fn closed(&self, _: String, _: bool) {}
+    fn rewritten(&self, _: String) {}
+    fn notice(&self, _: String) {}
+}
+
+impl PaintObserver for Held {
+    fn opened(&self, _: String, _: Vec<PaintLevel>) {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+    }
+    fn tiles_changed(&self, _: String, tiles: Vec<PaintTile>) {
+        self.tiles.fetch_add(tiles.len(), Ordering::SeqCst);
+    }
+    fn state_changed(&self) {}
+    fn closed(&self, _: String) {}
+    fn presented(&self, _: String, _: Option<PaintedDisplay>) {}
+    fn source_shown(&self, _: String, _: SourceKind, image: DisplayImage, picture: Arc<Picture>) {
+        *self.images.lock().unwrap() = vec![image];
+        *self.pictures.lock().unwrap() = vec![picture];
+    }
+    fn failed(&self, _: Option<String>, message: String) {
+        *self.failed.lock().unwrap() = Some(message);
+    }
+    fn notice(&self, _: String, _: String) {}
+}
+
+fn mb(bytes: u64) -> u64 {
+    bytes / 1_000_000
+}
+
+/// Run `step`, printing the footprint before it, at its peak and after.
+fn step<T>(what: &str, step: impl FnOnce() -> T) -> T {
+    let before = memory::footprint().unwrap_or(0);
+    let (stop, peak) = (AtomicBool::new(false), AtomicU64::new(before));
+    let started = Instant::now();
+    let out = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                peak.fetch_max(memory::footprint().unwrap_or(0), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let out = step();
+        stop.store(true, Ordering::Relaxed);
+        out
+    });
+    let after = memory::footprint().unwrap_or(0);
+    println!(
+        "STEP {what:<22} {:>6.1} s  footprint {:>5} -> peak {:>5} -> {:>5} MB  left {:?} MB",
+        started.elapsed().as_secs_f64(),
+        mb(before),
+        mb(peak.into_inner()),
+        mb(after),
+        memory::left().map(mb)
+    );
+    out
+}
+
+/// Wait until `done`, or fail after `seconds`.
+fn wait(what: &str, seconds: u64, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(seconds);
+    while !done() {
+        assert!(Instant::now() < end, "{what}: not done in {seconds} s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn frames(folder: &Path, count: usize) -> Vec<PathBuf> {
+    let mut frames: Vec<PathBuf> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| {
+                ["cr3", "orf", "dng", "jpg", "jpeg", "png", "tif"]
+                    .contains(&e.to_ascii_lowercase().to_str().unwrap())
+            })
+        })
+        .collect();
+    frames.sort();
+    frames.truncate(count);
+    frames
+}
+
+fn main() {
+    let folder = std::env::args().nth(1).expect("FOLDER");
+    let env = |key: &str| std::env::var(key).ok();
+    let count = env("FOOTPRINT_FRAMES").and_then(|s| s.parse().ok()).unwrap_or(3);
+    let steps = env("FOOTPRINT_STEPS").unwrap_or_else(|| "adjust,retouch".into());
+    let side = env("FOOTPRINT_SIDE").and_then(|s| s.parse().ok()).unwrap_or(2752);
+    // A relative folder is beside the executable, as in an app's bundle.
+    let exe = std::env::current_exe().unwrap();
+    let folder = exe.parent().unwrap().join(&folder);
+    let frames = frames(&folder, count);
+    println!("{} frames from {}; then {steps}", frames.len(), folder.display());
+
+    let store = tempfile::tempdir().unwrap();
+    let engine = step("engine", || {
+        block_on(Engine::start(Arc::new(ImageCrateDecoder), store.path().into(), None, "en".into()))
+            .unwrap()
+    });
+    let preferences = default_preferences();
+    let settings = StackSettings {
+        algorithm: Algorithm::Pyramid { smoothness: 4.0 },
+        align: true,
+        align_method: AlignMode::Ecc,
+        crop: true,
+        raw_decoder: RawBackend::LibRaw,
+    };
+    let result = step("stack", || {
+        let stacking = engine.stack(
+            frames.clone(),
+            FrameOrder::Name,
+            settings,
+            preferences.alignment,
+            1024,
+            Request::new(),
+            Arc::new(Quiet),
+        );
+        block_on(stacking).unwrap()
+    });
+    println!("  {}x{}", result.width(), result.height());
+    // Held as the viewer holds it.
+    let _display = step("show", || {
+        block_on(result.clone().picture(Request::new(), PictureOf::Display, side)).unwrap()
+    });
+    let render = step("save", || {
+        let saving = engine.clone().save_render(
+            frames.clone(),
+            result.clone(),
+            new_stack_id(),
+            RenderMade::Stacked { base: None },
+        );
+        block_on(saving).unwrap()
+    });
+
+    for (round, which) in steps.split(',').filter(|s| !s.is_empty()).enumerate() {
+        match which {
+            "adjust" => {
+                let held = Arc::new(Held::default());
+                let adjust = engine.adjust_session(held.clone(), side);
+                step("adjust open", || {
+                    adjust.open(result.clone(), render.id.clone()).unwrap();
+                    wait("Adjust opening", 60, || {
+                        matches!(adjust.status().map(|s| s.phase), Some(AdjustPhase::Ready))
+                    });
+                });
+                // Values of their own each round, so each one changes the picture.
+                let nth = round as f64 + 1.0;
+                for (slider, value) in
+                    [(Slider::Exposure, 0.1 * nth), (Slider::Clarity, 10.0 * nth)]
+                {
+                    step(&format!("adjust {slider:?}"), || {
+                        let settled = held.settled.load(Ordering::SeqCst);
+                        adjust.set_slider(slider, value);
+                        adjust.commit();
+                        wait("a settle", 60, || held.settled.load(Ordering::SeqCst) > settled);
+                    });
+                }
+                step("adjust leave", || {
+                    adjust.leave();
+                    wait("Adjust leaving", 60, || adjust.adjusting().is_none());
+                });
+            }
+            "retouch" => {
+                let held = Arc::new(Held::default());
+                let paint = engine.paint_session(held.clone(), side);
+                step("retouch open", || {
+                    paint.open(result.clone(), render.id.clone(), None).unwrap();
+                    wait("Retouch opening", 60, || {
+                        let failed = held.failed.lock().unwrap().clone();
+                        assert!(failed.is_none(), "Retouch failed: {failed:?}");
+                        paint.status().is_some_and(|s| s.canvas == PaintCanvas::Ready && s.ready)
+                    });
+                });
+                step("retouch stroke", || {
+                    let (w, h) = (result.width() as f32, result.height() as f32);
+                    let brush = Brush {
+                        radius: 300.0,
+                        hardness: 0.5,
+                        opacity: 1.0,
+                        flow: 1.0,
+                        tolerance: None,
+                    };
+                    let at =
+                        |t: f32| PaintSample { x: w * t, y: h * (0.3 + 0.4 * t), pressure: 1.0 };
+                    let tiles = held.tiles.load(Ordering::SeqCst);
+                    paint.begin_stroke(brush, at(0.1));
+                    paint.add_samples((1..=80).map(|i| at(0.1 + 0.8 * i as f32 / 80.0)).collect());
+                    paint.end_stroke();
+                    wait("the stroke's tiles", 60, || held.tiles.load(Ordering::SeqCst) > tiles);
+                    std::thread::sleep(Duration::from_millis(500));
+                });
+                step("retouch close", || paint.close());
+            }
+            other => panic!("no step {other}"),
+        }
+    }
+    println!("ok");
+}

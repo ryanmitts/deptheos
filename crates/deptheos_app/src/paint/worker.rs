@@ -1009,12 +1009,13 @@ impl Worker {
         self.mode.close().map(|active| active.key)
     }
 
-    /// Drop `left`'s canvas and the sources; its painted tiles go once
-    /// committed ([`Self::flush`]).
+    /// Drop `left`'s canvas, the sources and the strokes' scratch; its
+    /// painted tiles go once committed ([`Self::flush`]).
     fn close_doc(&mut self, left: Option<RenderId>) {
         if let Some(doc) = left.and_then(|key| self.docs.get_mut(&key)) {
             doc.close();
         }
+        self.pool = CoveragePool::default();
         self.sources.clear();
         self.loaders.clear();
         self.dirty.clear();
@@ -1361,6 +1362,8 @@ impl Worker {
 
     /// [`Command::Shed`].
     fn shed(&mut self, level: crate::engine::memory::Shed) {
+        // A stroke in progress holds its own.
+        self.pool = CoveragePool::default();
         let sources = self.sources.shed();
         let before = self.docs.charged();
         let mut left = self.docs.enforce_budget(0);

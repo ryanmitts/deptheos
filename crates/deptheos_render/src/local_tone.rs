@@ -11,7 +11,8 @@
 //! `guided_fast`), made on the GPU (`dng_render/values.rs`).
 //!
 //! Here are the laws' numbers and the small whole-frame planes' CPU steps:
-//! the coarse median and the guided filters' coefficients.
+//! the guided filters' coefficients, and the median the GPU's is tested
+//! against.
 
 use rayon::prelude::*;
 

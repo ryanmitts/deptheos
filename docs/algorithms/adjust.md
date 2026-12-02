@@ -254,10 +254,11 @@ cubic Hermite smoothstep `t²·(3 − 2t)` with `t = clamp((x − e0) / (e1 − 
   creation so CPU and GPU definitions cannot drift.
 - **Local tone on the GPU.** `LocalPlanes` (`dng_render/values.rs`) holds the
   whole frame's small planes, made once for a planes key: the coarse median
-  and the guided filters' coefficients. Their cell means are made on the GPU
-  and read back; the coarse median (`local_tone::median`) and the
-  coefficients (`local_tone::guided_coeffs`) are made of them on the CPU and
-  uploaded. A rectangle's values are made from those planes and the log
+  and the guided filters' coefficients. Their cell means are made on the GPU.
+  The coarse median is made of its cells there too, by the base's median
+  passes, value for value what `local_tone::median` gives; the filters'
+  cells are read back and the coefficients (`local_tone::guided_coeffs`)
+  made of them on the CPU and uploaded. A rectangle's values are made from those planes and the log
   brightness around it, which stays on the GPU, by compute passes
   (`values.wgsl`, `median.wgsl`): Texture's blur, Sharpening's separable taps, the
   base's separable median (a sorting network of min and max written for its

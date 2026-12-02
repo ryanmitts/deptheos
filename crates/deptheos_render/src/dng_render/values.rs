@@ -109,6 +109,21 @@ impl Values {
     }
 }
 
+impl Values {
+    /// The separable median of the whole of `plane` at `radius`, as
+    /// [`local_tone::median`] gives it.
+    fn median_of(&self, ctx: &GpuContext, plane: &wgpu::Texture, radius: u32) -> wgpu::Texture {
+        let size = [plane.width(), plane.height()];
+        let whole = Region::whole(size[0], size[1]);
+        let median = plane_texture(ctx, size, "local_coarse_median");
+        let base = DetailFree { detail: radius, coarse: None };
+        let mut passes = Recorder::new(ctx, self);
+        passes.detail_free_into(&base, (plane, [0, 0]), whole, size, &median);
+        passes.submit();
+        median
+    }
+}
+
 /// What every pass's module starts with.
 const COMMON: &str = include_str!("values_common.wgsl");
 
@@ -468,11 +483,24 @@ impl<'a> Recorder<'a> {
         region: Region,
         frame: [u32; 2],
     ) -> PooledTexture {
+        let free = pooled_plane(self.ctx, region.width, region.height, "local_free");
+        self.detail_free_into(base, (light, origin), region, frame, &free);
+        free
+    }
+
+    /// [`Self::detail_free`] into `free`'s top-left.
+    fn detail_free_into(
+        &mut self,
+        base: &DetailFree,
+        (light, origin): (&wgpu::Texture, [u32; 2]),
+        region: Region,
+        frame: [u32; 2],
+        free: &wgpu::Texture,
+    ) {
         let (ctx, values) = (self.ctx, self.values);
-        let free = pooled_plane(ctx, region.width, region.height, "local_free");
         if base.detail == 0 {
-            self.shrink((light, origin), (&free, [0, 0]), region, 1, frame);
-            return free;
+            self.shrink((light, origin), (free, [0, 0]), region, 1, frame);
+            return;
         }
         let median = values.median(ctx, base.detail);
         let whole = Region::whole(frame[0], frame[1]);
@@ -495,8 +523,7 @@ impl<'a> Recorder<'a> {
         ];
         let more = [(4, tex(&views[0])), (5, tex(&views[1]))];
         let pass = place([rows.x, rows.y], region, n);
-        self.pass(&median.detail_free, "local_detail_free", pass, &across, &free, &more);
-        free
+        self.pass(&median.detail_free, "local_detail_free", pass, &across, free, &more);
     }
 
     fn submit(self) {
@@ -573,10 +600,7 @@ impl DngRenderPipeline {
                 passes.submit();
             }
         }
-        let coarse = coarse.map(|small| {
-            let median = local_tone::median(&read_plane(ctx, &small), detail as usize);
-            upload(ctx, [median.width, median.height], 1, &median.data, "local_coarse_median")
-        });
+        let coarse = coarse.map(|small| self.values.median_of(ctx, &small, detail));
         let clarity = clarity.map(|small| {
             let small = read_plane(ctx, &small);
             coefficients(ctx, &small, clarity_step, clarity_sigma, local_tone::CLARITY_EPS)
@@ -846,14 +870,17 @@ mod tests {
         let Some(ctx) = GpuContext::new_or_skip() else { return };
         let values = Values::new(&ctx);
         let (w, h) = (150usize, 110usize);
-        let data: Vec<f32> = (0..w * h)
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                let hash = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1000;
-                (if (x / 17 + y / 13) % 3 == 0 { -3.0 } else { 0.5 }) + hash as f32 / 500.0
-            })
-            .collect();
-        let plane = Plane { width: w, height: h, data };
+        let pattern = |w: usize, h: usize| {
+            let data = (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let hash = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1000;
+                    (if (x / 17 + y / 13) % 3 == 0 { -3.0 } else { 0.5 }) + hash as f32 / 500.0
+                })
+                .collect();
+            Plane { width: w, height: h, data }
+        };
+        let plane = pattern(w, h);
         let light = upload(&ctx, [w, h], 1, &plane.data, "median_test");
         let frame = [w as u32, h as u32];
         for detail in [1, 12, local_tone::BASE_DETAIL_MAX as u32] {
@@ -866,6 +893,14 @@ mod tests {
             let made = read_plane(&ctx, &free);
             assert!(made == local_tone::median(&plane, detail as usize), "radius {detail}");
         }
+        // A 45 MP picture's coarse plane, as `build_planes` takes its median.
+        let step = COARSE_STEP as usize;
+        let plane = pattern(8256usize.div_ceil(step), 5504usize.div_ceil(step));
+        let coarse = upload(&ctx, [plane.width, plane.height], 1, &plane.data, "median_test");
+        let detail = local_tone::base_sizes(8256).1;
+        let _drawing = ctx.drawing();
+        let made = read_plane(&ctx, &values.median_of(&ctx, &coarse, detail as u32));
+        assert!(made == local_tone::median(&plane, detail), "the coarse plane");
         ctx.check().unwrap();
     }
 

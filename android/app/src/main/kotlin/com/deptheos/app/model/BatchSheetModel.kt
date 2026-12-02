@@ -11,7 +11,6 @@ import com.deptheos.app.R
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import com.deptheos.app.engine.ask
-import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -371,35 +370,15 @@ class BatchSheetModel internal constructor(private val model: AppModel, folder: 
         }
         val total = folders.sumOf { it.second.size }
         setBringing(Bringing.Copying(FetchProgress(0, total), cancel))
-        var done = 0
-        var failed = 0
-        copying@ for ((inside, images) in folders) {
-            val folder = if (inside.isEmpty()) into.part else File(into.part, inside)
-            for (image in images) {
-                if (cancel.isCanceled) break@copying
-                val copied = Blocking.run(urgent = false) {
-                    folder.mkdirs()
-                    copyDocument(model.context, image.uri, unused(folder, image.name), cancel)
-                }
-                when (copied) {
-                    Copied.DONE -> Unit
-                    Copied.FAILED -> failed += 1
-                    Copied.CANCELED -> break@copying
-                }
-                done += 1
-                (bringing as? Bringing.Copying)?.takeIf { it.cancel === cancel }?.let {
-                    setBringing(it.copy(progress = it.progress.copy(done = done)))
-                }
+        val jobs = folders.flatMap { (inside, images) -> images.map { image -> CopyJob(image.uri, into, inside) { image.name } } }
+        val tally = copyAll(model.context, jobs, cancel) { done ->
+            (bringing as? Bringing.Copying)?.takeIf { it.cancel === cancel }?.let {
+                setBringing(it.copy(progress = it.progress.copy(done = done)))
             }
         }
-        log.info { "a batch's folder: ${done - failed} of $total files copied" }
-        val committed = Blocking.run {
-            when {
-                cancel.isCanceled || done == failed -> false.also { into.discard() }
-                into.commit() -> true
-                else -> false.also { into.discard() }
-            }
-        }
+        val failed = tally.failed
+        log.info { "a batch's folder: ${tally.copied} of $total files copied" }
+        val committed = Blocking.run { into.commitOrDiscard(!cancel.isCanceled && tally.copied > 0) }
         if (cancel.isCanceled) return null
         if (!committed) return say(model.context.resources.getQuantityString(R.plurals.add_copy_failed, total, total))
         if (failed > 0) say(model.context.resources.getQuantityString(R.plurals.add_copy_failed, failed, failed))
@@ -415,20 +394,6 @@ class BatchSheetModel internal constructor(private val model: AppModel, folder: 
     private companion object {
         /** Folders inside a parent deeper than this aren't looked into. */
         const val DEPTH = 8
-
-        /** `name` in `folder`, numbered when taken. Blocking. */
-        fun unused(folder: File, name: String): File {
-            val safe = name.replace('/', '_')
-            val dot = safe.lastIndexOf('.')
-            val (stem, ext) = if (dot > 0) safe.substring(0, dot) to safe.substring(dot) else safe to ""
-            var file = File(folder, safe)
-            var n = 2
-            while (file.exists()) {
-                file = File(folder, "$stem $n$ext")
-                n += 1
-            }
-            return file
-        }
 
         /** The folder's name and the frames directly in it. Blocking. */
         fun listFolder(context: Context, tree: Uri): Pair<String, List<PickedImage>> {

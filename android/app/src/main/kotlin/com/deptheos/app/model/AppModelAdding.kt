@@ -444,8 +444,35 @@ private fun AppModel.fetched(done: Int, cancel: FetchCancel) {
     setAdding(fetching.copy(progress = fetching.progress.copy(done = maxOf(fetching.progress.done, done))))
 }
 
-/** One file to copy into an import. */
-private data class CopyJob(val from: Uri, val name: String, val into: AppFiles.Import)
+/** One file to copy into `into`'s folder `inside` ("" for its top), named by `name` (blocking; `null` for none). */
+internal class CopyJob(val from: Uri, val into: AppFiles.Import, val inside: String = "", val name: () -> String?)
+
+/** What a copy came to: files copied, and those that couldn't be. */
+internal data class CopyTally(val copied: Int, val failed: Int)
+
+/**
+ * Copies `jobs` in order, one that fails not stopping the rest, until
+ * `cancel`; `progress` after each with how many are done.
+ */
+internal suspend fun copyAll(context: Context, jobs: List<CopyJob>, cancel: FetchCancel, progress: (Int) -> Unit): CopyTally {
+    var copied = 0
+    var failed = 0
+    for ((index, job) in jobs.withIndex()) {
+        if (cancel.isCanceled) break
+        val result = Blocking.run(urgent = false) {
+            val to = job.name()?.let { job.into.unusedName(it, job.inside) }
+            to?.parentFile?.mkdirs()
+            if (to == null) Copied.FAILED else copyDocument(context, job.from, to, cancel)
+        }
+        when (result) {
+            Copied.DONE -> copied += 1
+            Copied.FAILED -> failed += 1
+            Copied.CANCELED -> break
+        }
+        progress(index + 1)
+    }
+    return CopyTally(copied, failed)
+}
 
 /** Where Add keeps the Copy into Deptheos choice for each kind of place. */
 internal const val CHOICES = "adding"
@@ -500,12 +527,12 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
             loose = it
             made += it
         }
-        jobs += images.map { CopyJob(it.uri, it.name, into) }
+        jobs += images.map { image -> CopyJob(image.uri, into) { image.name } }
     }
     suspend fun copyFolder(item: PlanItem) {
         val into = Blocking.run { files.newImport(item.name) }
         made += into
-        jobs += item.images.map { CopyJob(it.uri, it.name, into) }
+        jobs += item.images.map { image -> CopyJob(image.uri, into) { image.name } }
     }
     var notKept: String? = null
     val taken = mutableListOf<Uri>()
@@ -545,34 +572,12 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
     var failed = 0
     if (jobs.isNotEmpty()) {
         setAdding(Adding.Fetching(FetchProgress(0, jobs.size), cancel))
-        for ((index, job) in jobs.withIndex()) {
-            if (cancel.isCanceled) break
-            val copied = Blocking.run(urgent = false) {
-                job.into.unusedName(job.name)?.let { copyDocument(context, job.from, it, cancel) } ?: Copied.FAILED
-            }
-            when (copied) {
-                Copied.DONE -> Unit
-                Copied.FAILED -> failed += 1
-                Copied.CANCELED -> break
-            }
-            fetched(index + 1, cancel)
-        }
+        failed = copyAll(context, jobs, cancel) { fetched(it, cancel) }.failed
         log.info { "added: ${jobs.size - failed} of ${jobs.size} files copied" }
     }
     // Whole, or not at all; a copy that took nothing is not a folder to add.
     val committed = Blocking.run {
-        if (cancel.isCanceled) {
-            made.forEach { it.discard() }
-            emptyList()
-        } else {
-            made.mapNotNull { import ->
-                when {
-                    import.isEmpty -> null.also { import.discard() }
-                    import.commit() -> import.folder.path
-                    else -> null.also { import.discard() }
-                }
-            }
-        }
+        made.filter { it.commitOrDiscard(!cancel.isCanceled && !it.isEmpty) }.map { it.folder.path }
     }
     // A grant this add took for a folder it copied instead; one another stack uses stays.
     for (tree in taken) releaseGrant(tree)
@@ -664,28 +669,13 @@ private suspend fun AppModel.copyPhotos(images: List<Uri>, someUnread: Int, none
     } catch (e: IOException) {
         return failAdding(message(e))
     }
-    var copied = 0
-    for ((index, image) in images.withIndex()) {
-        if (cancel.isCanceled) break
-        // One photo that can't be read doesn't stop the others.
-        val result = Blocking.run(urgent = false) {
-            val name = Documents.describe(context, image)?.first ?: "Photo"
-            val frame = frameName(name, Documents.mime(context, image))
-            val to = frame?.let { into.unusedName(it) }
-            if (to == null) Copied.FAILED else copyDocument(context, image, to, cancel)
-        }
-        if (result == Copied.CANCELED) break
-        if (result == Copied.DONE) copied += 1
-        fetched(index + 1, cancel)
+    val jobs = images.map { image ->
+        CopyJob(image, into) { frameName(Documents.describe(context, image)?.first ?: "Photo", Documents.mime(context, image)) }
     }
+    val copied = copyAll(context, jobs, cancel) { fetched(it, cancel) }.copied
     log.info { "added from the Photo Picker or a share: $copied of ${images.size} copied" }
-    if (cancel.isCanceled || copied == 0) {
-        Blocking.run { into.discard() }
+    if (!Blocking.run { into.commitOrDiscard(!cancel.isCanceled && copied > 0) }) {
         return if (cancel.isCanceled) setAdding(Adding.None) else failAdding(string(noneRead))
-    }
-    if (!Blocking.run { into.commit() }) {
-        Blocking.run { into.discard() }
-        return failAdding(string(noneRead))
     }
     val path = into.folder.path
     if (copied < images.size) {

@@ -67,19 +67,22 @@ class AppFiles(private val context: Context) {
         /**
          * `name` in the copy, numbered when taken (two cameras' DSC_0001.JPG).
          * Another app gives the name, so only its last component is used;
-         * `null` when none is left or it would land outside the copy.
+         * `null` when none is left or it would land outside the copy. In
+         * the copy's folder `inside` ("" for its top), likewise kept in it.
          */
-        fun unusedName(name: String): File? {
+        fun unusedName(name: String, inside: String = ""): File? {
             val leaf = name.substringAfterLast('/').takeUnless { it.isBlank() || it == "." || it == ".." } ?: return null
+            val folder = if (inside.isEmpty()) part else File(part, inside)
+            if (!folder.canonicalFile.startsWith(part.canonicalFile)) return null
             val dot = leaf.lastIndexOf('.')
             val (stem, ext) = if (dot > 0) leaf.substring(0, dot) to leaf.substring(dot) else leaf to ""
-            var file = File(part, leaf)
+            var file = File(folder, leaf)
             var n = 2
             while (file.exists()) {
-                file = File(part, "$stem $n$ext")
+                file = File(folder, "$stem $n$ext")
                 n += 1
             }
-            return file.takeIf { it.canonicalFile.parentFile == part.canonicalFile }
+            return file.takeIf { it.canonicalFile.parentFile == folder.canonicalFile }
         }
 
         /**
@@ -97,6 +100,13 @@ class AppFiles(private val context: Context) {
         /** Stopped or empty: what was copied goes. */
         fun discard() {
             part.deleteRecursively()
+        }
+
+        /** Committed if `keep` and it can be, else discarded; whether it was committed. Blocking. */
+        fun commitOrDiscard(keep: Boolean): Boolean {
+            if (keep && commit()) return true
+            discard()
+            return false
         }
 
         val isEmpty: Boolean get() = part.listFiles().isNullOrEmpty()

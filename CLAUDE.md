@@ -100,7 +100,7 @@ names its states and what changes it, followed by its transitions.
   driven by `PaintSession` (`paint/session.rs`).
 - Adjust, every app: `Machine` in `crates/deptheos_app/src/adjust/machine.rs`,
   events in, actions out, no I/O, driven by `AdjustSession`
-  (`adjust/session.rs`) (ADR-153).
+  (`adjust/session/`) (ADR-153).
 - The viewer's view, every app: `View` in `crates/deptheos_app/src/view.rs`,
   a pure reducer whose table tests are the behavior (ADR-149).
 - Desktop: `Screen` and `Running` in `crates/deptheos_gpui/src/app.rs`,

@@ -21,7 +21,7 @@ fn uploads(actions: &[Action]) -> Vec<RequestId> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::UploadReduced(id) => Some(*id),
+            Action::UploadReduced { id, .. } => Some(*id),
             _ => None,
         })
         .collect()
@@ -480,7 +480,7 @@ fn a_failed_upload_or_draw_fails_and_retry_opens_again() {
     assert_eq!(phase(&m), Some(Phase::Failed("device lost".into())));
     // Failed keeps the value; a commit still writes it.
     assert_eq!(writes(&m.on(Event::Commit)).len(), 1);
-    assert!(m.on(Event::Retry).iter().any(|a| matches!(a, Action::UploadReduced(_))));
+    assert!(m.on(Event::Retry).iter().any(|a| matches!(a, Action::UploadReduced { .. })));
 }
 
 #[test]

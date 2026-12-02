@@ -13,6 +13,7 @@ use deptheos_render::WhiteBalance;
 use super::*;
 use crate::library::history::Made;
 use crate::library::ids::StackId;
+use crate::library::thumbnails::rewrite::draw_from;
 
 const W: u32 = 96;
 const H: u32 = 64;
@@ -205,7 +206,7 @@ fn leaving_draws_the_thumbnail_from_the_copies_held_as_from_new_ones() {
     let fresh = drawn(&engine, stack, &stack.pixels, &value, generation).unwrap().unwrap();
     let held = {
         let mut gpu = crate::lock(&session.inner.copies);
-        draw_from(&engine, stack, &mut gpu.held.as_mut().unwrap().copies, &value).unwrap()
+        draw_from(&engine, stack, &mut gpu.as_mut().unwrap().copies, &value).unwrap()
     };
     assert!(held == fresh, "drawn from the copies held");
 
@@ -418,26 +419,32 @@ fn an_export_reads_the_written_value_and_fails_on_a_damaged_file() {
 }
 
 /// An upload that lands after its copies were freed (a critical shed while
-/// it was being made) isn't held.
+/// it was being made) isn't held, and a free that lands after a newer
+/// upload's copies are held leaves them.
 #[test]
 fn an_upload_freed_while_made_isnt_held() {
     let Some(engine) = crate::test_support::engine() else { return };
     let library = made([24000; 3]);
     let (session, heard) = start(engine, &library);
     session.open(library.key.clone(), library.stack.clone());
-    heard.wait_for(0, "status Ready");
+    let at = heard.wait_for(0, "status Ready");
     let inner = &session.inner;
-    let (Some((id, epoch)), Some(open)) = ({
+    let (Some(upload), Some(open)) = ({
         let core = crate::lock(&inner.core);
-        (core.upload, core.current.clone())
+        (core.upload.clone(), core.opened.get(&library.key).cloned())
     }) else {
         panic!("no upload")
     };
     let copies = inner.make(&open).unwrap();
-    inner.free(epoch, None);
-    wait_until(|| crate::lock(&inner.copies).freed == epoch);
-    inner.install(id, Held { epoch, key: open.key, copies });
-    assert!(crate::lock(&inner.copies).held.is_none());
+    session.away();
+    wait_until(|| crate::lock(&inner.copies).is_none());
+    inner.install(Held { upload, key: open.key, copies });
+    assert!(crate::lock(&inner.copies).is_none());
+
+    session.back();
+    heard.wait_for(at, "status Ready");
+    inner.release(None);
+    assert!(crate::lock(&inner.copies).is_some(), "a stale free");
 }
 
 /// An open still being read when the app leaves, or when its render is
@@ -562,7 +569,7 @@ fn a_clip_only_preview_is_dropped_once_adjust_isnt_ready() {
     let Some(engine) = crate::test_support::engine() else { return };
     type End = fn(&AdjustSession);
     let fail: End = |session| {
-        crate::lock(&session.inner.copies).held = None;
+        *crate::lock(&session.inner.copies) = None;
         session.set_slider(Slider::Whites, 40.0);
     };
     let ends: [(&str, End); 5] = [
@@ -730,10 +737,11 @@ fn a_view_on_screen_that_fails_drops_the_clip_only_preview() {
     wait_until(|| saved(&library).adjustments.whites == 20.0);
     // Put back as the drop is heard, on the thread that then draws the
     // full picture.
-    let held = gpu.held.take();
+    let held = gpu.take();
     assert!(held.is_some());
     let inner = session.inner.clone();
-    *crate::lock(&heard.on_drop) = Some(Box::new(move || crate::lock(&inner.copies).held = held));
+    *crate::lock(&heard.on_drop) = Some(Box::new(move || *crate::lock(&inner.copies) = held));
+
     drop(gpu);
     let dropped = heard.wait_for(at, "drop marked");
     heard.wait_for(dropped, "settled 96x64");

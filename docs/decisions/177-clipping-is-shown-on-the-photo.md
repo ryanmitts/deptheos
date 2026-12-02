@@ -78,7 +78,7 @@ It would need no new layer as the view moves. At 45 megapixels it is 182 MB, and
 
 - `crates/deptheos_render/src/dng_render/clip.rs`, `crates/deptheos_render/src/dng_render/clip.wgsl`
 - `crates/deptheos_app/src/adjust/marks.rs`, `crates/deptheos_app/src/adjust/copies.rs`
-- `crates/deptheos_app/src/adjust/machine.rs`, `crates/deptheos_app/src/adjust/session.rs`
+- `crates/deptheos_app/src/adjust/machine.rs`, `crates/deptheos_app/src/adjust/session/`
 - `crates/deptheos_app/src/adjust/sliders.rs`
 - `crates/deptheos_ffi/src/adjust.rs`
 - `crates/deptheos_gpui/src/adjust.rs`, `crates/deptheos_gpui/src/viewer/adjusted.rs`

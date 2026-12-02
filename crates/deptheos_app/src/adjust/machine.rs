@@ -133,8 +133,11 @@ pub enum Event {
 /// What the session is to do, in the order given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// Make the open render's reduced copy on the GPU.
-    UploadReduced(RequestId),
+    /// Make render `key`'s reduced copy on the GPU.
+    UploadReduced {
+        id: RequestId,
+        key: RenderId,
+    },
     /// Free the open render's GPU copies. `left`: the render left and the
     /// value it was left with, when [`Report::Closed`] follows, for its
     /// thumbnail drawn from them first.
@@ -144,24 +147,27 @@ pub enum Action {
     /// Free the preview's copies at the size shown, keeping the source and
     /// the reduced copy.
     TrimPreview,
-    /// Draw `value` from the reduced copy, at the view shown, its clipping
-    /// shown as `clips` says.
+    /// Draw `value` of render `key` from the reduced copy, at the view
+    /// shown, its clipping shown as `clips` says.
     DrawPreview {
         id: RequestId,
+        key: RenderId,
         value: RenderAdjustments,
         clips: ClipView,
     },
-    /// Draw `value` in full, from the stored pixels, and with `marks` find
-    /// the overlay's marks over it.
+    /// Draw `value` of render `key` in full, from the stored pixels, and
+    /// with `marks` find the overlay's marks over it.
     DrawFull {
         id: RequestId,
+        key: RenderId,
         value: RenderAdjustments,
         marks: bool,
     },
     /// Find the overlay's marks over the full picture on screen, of
-    /// `value`.
+    /// `value` of render `key`.
     DrawMarks {
         id: RequestId,
+        key: RenderId,
         value: RenderAdjustments,
     },
     /// Take the overlay's marks off the full picture.
@@ -170,10 +176,11 @@ pub enum Action {
     /// longer counts. The full picture under them shows, whatever its
     /// value.
     DropMarked,
-    /// Count `value`'s histogram from the reduced copy, the full picture
-    /// on screen already showing it.
+    /// Count the histogram of `value` of render `key` from the reduced
+    /// copy, the full picture on screen already showing it.
     CountHistogram {
         id: RequestId,
+        key: RenderId,
         value: RenderAdjustments,
     },
     /// Show the picture, view on screen, histogram or marks drawn for
@@ -571,6 +578,11 @@ impl Machine {
         }
     }
 
+    /// Whether render `key` is open, being left, or waits to open.
+    pub fn holds(&self, key: &RenderId) -> bool {
+        self.state.key() == Some(key) || self.is_on(key)
+    }
+
     /// Whether full picture `id` is the one the render settles on now:
     /// the session shows its view on screen first while it is.
     pub fn is_settling(&self, id: RequestId) -> bool {
@@ -594,9 +606,7 @@ impl Machine {
     /// Proof for deleting `ids`: none of them is adjusted, being left, or
     /// has a write pending.
     pub fn closed(&self, ids: &[RenderId]) -> Option<AdjustClosed> {
-        let busy = |id: &RenderId| {
-            self.state.key() == Some(id) || self.is_on(id) || self.writes.contains_key(id)
-        };
+        let busy = |id: &RenderId| self.holds(id) || self.writes.contains_key(id);
         (!ids.iter().any(busy)).then_some(AdjustClosed(()))
     }
 
@@ -726,9 +736,9 @@ impl Machine {
         if self.clips != ClipView::Overlay {
             return self.set_pace(Pace::Idle);
         }
-        let value = open.value.clone();
+        let (key, value) = (open.key.clone(), open.value.clone());
         let id = self.request();
-        out.push(Action::DrawMarks { id, value });
+        out.push(Action::DrawMarks { id, key, value });
         self.set_pace(Pace::Marking(id));
         // The view's own marks show before the rest are found.
         self.set_marked(ClipView::Overlay);
@@ -886,7 +896,7 @@ impl Machine {
     /// Ask for `open`'s reduced copy.
     fn upload(&mut self, open: Box<Open>, out: &mut Out) {
         let upload = self.request();
-        out.push(Action::UploadReduced(upload));
+        out.push(Action::UploadReduced { id: upload, key: open.key.clone() });
         self.set_state(State::Opening { open, upload });
     }
 
@@ -912,9 +922,9 @@ impl Machine {
     /// Count the histogram of the value, the full picture on screen.
     fn count(&mut self, out: &mut Out) {
         let Some(open) = self.state.open() else { return };
-        let value = open.value.clone();
+        let (key, value) = (open.key.clone(), open.value.clone());
         let id = self.request();
-        out.push(Action::CountHistogram { id, value });
+        out.push(Action::CountHistogram { id, key, value });
         self.set_pace(Pace::Counting(id));
     }
 
@@ -931,9 +941,9 @@ impl Machine {
     /// Send a preview tick of the value.
     fn tick(&mut self, out: &mut Out) {
         let Some(open) = self.state.open() else { return };
-        let value = open.value.clone();
+        let (key, value) = (open.key.clone(), open.value.clone());
         let (tick, clips) = (self.request(), self.clips);
-        out.push(Action::DrawPreview { id: tick, value, clips });
+        out.push(Action::DrawPreview { id: tick, key, value, clips });
         self.set_pace(Pace::Scrubbing { tick, clips, next: Next::Nothing });
     }
 
@@ -990,10 +1000,10 @@ impl Machine {
     /// Send the full picture of the value.
     fn full(&mut self, out: &mut Out) {
         let Some(open) = self.state.open() else { return };
-        let value = open.value.clone();
+        let (key, value) = (open.key.clone(), open.value.clone());
         let full = self.request();
         let marks = self.clips == ClipView::Overlay;
-        out.push(Action::DrawFull { id: full, value: value.clone(), marks });
+        out.push(Action::DrawFull { id: full, key, value: value.clone(), marks });
         self.set_pace(Pace::Settling { full, value, marks });
     }
 
@@ -1140,7 +1150,8 @@ impl Machine {
         // Drawn only where the GPU copies still are; else the viewer draws it.
         let full = (!shown && ready && draw).then(|| {
             let id = self.request();
-            out.push(Action::DrawFull { id, value: committed.clone(), marks: false });
+            let (key, value) = (key.clone(), committed.clone());
+            out.push(Action::DrawFull { id, key, value, marks: false });
             id
         });
         self.reported = None;

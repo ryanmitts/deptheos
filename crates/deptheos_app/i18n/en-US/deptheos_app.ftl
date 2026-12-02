@@ -1228,7 +1228,7 @@ adjust-eyedrop-clipped = That spot is too bright to set the white balance from. 
 adjust-eyedrop-dark = That spot is too dark to set the white balance from. Click a brighter gray area.
 adjust-eyedrop-no-white = The white balance can't be set from that spot. Click a gray area.
 
-## An Adjust session (adjust/session.rs): why it didn't open or draw, and
+## An Adjust session (adjust/session/): why it didn't open or draw, and
 ## a write that failed, as notices.
 
 adjust-unread-damaged = This render's adjustments were damaged, so they start again from none.

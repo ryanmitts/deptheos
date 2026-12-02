@@ -43,4 +43,4 @@ Having the engine deliver cropped pixels would force a full redraw on every crop
 - `ios/DeptheosMobile/Model/AppModel+Mode.swift`, `ios/DeptheosMobile/Model/AppModel.swift`.
 - `ios/DeptheosMobile/Model/AdjustModel.swift`, `ios/DeptheosMobile/Model/AppModel+Adjust.swift`.
 - `ios/DeptheosMobile/Views/AdjustSessionView.swift`, `ios/DeptheosMobile/Views/AdjustCropDeck.swift`, `ios/DeptheosMobile/Views/CropOverlay.swift`, `ios/DeptheosMobile/Views/TiledZoomView.swift`.
-- `crates/deptheos_ffi/src/crop.rs`, `crates/deptheos_ffi/src/adjust.rs`, `crates/deptheos_app/src/adjust/session.rs`.
+- `crates/deptheos_ffi/src/crop.rs`, `crates/deptheos_ffi/src/adjust.rs`, `crates/deptheos_app/src/adjust/session/`.

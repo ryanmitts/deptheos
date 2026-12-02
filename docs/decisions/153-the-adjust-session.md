@@ -63,8 +63,8 @@ Rapid commits (such as a held arrow key) would repeatedly cancel full-size rende
 
 - `crates/deptheos_app/src/adjust/machine.rs`
 - `crates/deptheos_app/src/adjust/machine_tests.rs`
-- `crates/deptheos_app/src/adjust/session.rs`
-- `crates/deptheos_app/src/adjust/session_tests.rs`
+- `crates/deptheos_app/src/adjust/session/`
+- `crates/deptheos_app/src/adjust/session/tests.rs`
 - `crates/deptheos_app/src/adjust/eyedropper.rs`
 - `crates/deptheos_app/src/library/adjustments.rs`
 - `crates/deptheos_ffi/src/adjust.rs`

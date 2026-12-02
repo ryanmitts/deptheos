@@ -115,8 +115,8 @@ fn decoder_for(path: &Path, raw: CameraRaw) -> Decoder {
 /// The most memory one decode of `path` under `raw` holds, its output
 /// included, for a frame of `pixels` at `depth`. Peaks measured at 45 MP,
 /// in frames of RGB at its depth: LibRaw 2.75 and the DNG SDK 2.7 (a Mac
-/// and an Android phone), the host's RAW render 4.2 (CR3) and 6.1 (ORF) on
-/// an iPhone, the host's standard images 4.0 (8-bit JPEG, iOS's on a Mac),
+/// and an Android phone), the host's RAW render up to 5.1 (CR3) and 6.3
+/// (ORF) on an iPhone and an M5 iPad, the host's standard images 4.0 (8-bit JPEG, iOS's on a Mac),
 /// 3.7 (16-bit TIFF, the same) and 4.3 (16-bit PNG, Android's), the
 /// desktop's decoders 1.1.
 pub fn decode_bytes(path: &Path, raw: CameraRaw, depth: FrameDepth, pixels: u64) -> u64 {

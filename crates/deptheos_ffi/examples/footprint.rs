@@ -164,6 +164,27 @@ fn wait(what: &str, seconds: u64, done: impl Fn() -> bool) {
     }
 }
 
+/// After leaving a session and waiting for its workers, let go of one
+/// thing at a time, a moment after each: what `held` keeps for the screen, the `session`,
+/// then what the engine sheds when memory is short.
+fn release<S>(held: &Held, session: S) {
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    step("  wait 2 s", || std::thread::sleep(Duration::from_secs(2)));
+    step("  drop its pictures", || {
+        held.pictures.lock().unwrap().clear();
+        held.images.lock().unwrap().clear();
+        settle();
+    });
+    step("  drop the session", || {
+        drop(session);
+        settle();
+    });
+    step("  shed", || {
+        shed_memory(MemoryShed::Critical);
+        settle();
+    });
+}
+
 fn frames(folder: &Path, count: usize) -> Vec<PathBuf> {
     let mut frames: Vec<PathBuf> = std::fs::read_dir(folder)
         .unwrap()
@@ -259,6 +280,7 @@ fn main() {
                     adjust.leave();
                     wait("Adjust leaving", 60, || adjust.adjusting().is_none());
                 });
+                release(&held, adjust);
             }
             "retouch" => {
                 let held = Arc::new(Held::default());
@@ -290,6 +312,7 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(500));
                 });
                 step("retouch close", || paint.close());
+                release(&held, paint);
             }
             other => panic!("no step {other}"),
         }

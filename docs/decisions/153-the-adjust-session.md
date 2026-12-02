@@ -28,7 +28,7 @@ Adjust modifies a render's sliders and reframe (ADR-136, ADR-137) without alteri
 
 - **Undo and redo store whole adjustment values**, up to 500 committed steps per render for the app launch across leaves and reopens, like Retouch undo (ADR-148). Stepping writes and draws the restored value; undoing mid-drag commits first so undo reverses that change.
 - **Leaving commits any in-progress change** and waits for the final write (and a full-size render if a preview is on screen and GPU copies remain; otherwise it asks the viewer to redraw). Opening another render while leaving skips the old settle and opens once its write lands. Leaving a modified render regenerates its thumbnail (ADR-140).
-- **Writes outlive the session.** Pending writes are tracked per render so exports wait for them and deletion requires both paint and Adjust sessions to close and drain writes.
+- **Writes outlive the session.** Exports read a render's adjustments on the store thread, after every write sent before them; pending writes are tracked per render so a deletion requires both paint and Adjust sessions to close and drain writes, and is refused if they do not within the wait.
 - **Backgrounding and memory pressure**: going `away` frees GPU copies while keeping values editable and writable; returning rebuilds copies and redraws if needed. Moderate memory shedding trims preview-sized copies; critical shedding goes `away`. When Retouch changes a render's pixel generation, Adjust rebuilds its copies and full picture.
 
 ### Shared session and phone bridge

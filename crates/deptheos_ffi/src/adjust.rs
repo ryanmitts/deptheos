@@ -1,4 +1,4 @@
-//! Adjust for the iOS app, over the shared session
+//! Adjust for the phone apps, over the shared session
 //! (`deptheos_app::adjust::AdjustSession`) as the desktop drives it
 //! (ADR-153): the sliders and the reframe of one render at a time, its drag
 //! preview, histogram and settled picture, undo, paste and the

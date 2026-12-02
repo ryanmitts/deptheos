@@ -21,7 +21,7 @@ Every drag tick draws through Adjust's dedicated look (always taking the adjuste
 
 When a mobile device runs hot—iOS's serious or critical thermal state or Android's `PowerManager.THERMAL_STATUS_SEVERE` and above (`setHot`)—the fit tier caps its long side at 1024 px (a quarter of the pixels) and stretches on screen; past 50% zoom and settled redraws stay unchanged.
 
-Each tick reads back into a flat 8-bit picture in display channel order carrying its covered rectangle and color space. Buffers recycle through a two-slot pool returned once replaced on screen (read in place on iOS and copied once into a reused bitmap on Android, ADR-139), eliminating per-tick allocations in steady state.
+Each tick reads back into a flat 8-bit picture in display channel order carrying its covered rectangle and color space. Buffers recycle through a pool of up to three (the one on screen, the one being drawn and the one it is turned into), returned once replaced on screen (read in place on iOS and copied once into a reused bitmap on Android, ADR-139), eliminating per-tick allocations in steady state.
 
 ### Matching settled brightness at fit
 

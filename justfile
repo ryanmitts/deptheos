@@ -52,31 +52,36 @@ web-lan:
 
 # ---------------------------------------------------------------- test
 
-# The fast tests: the batch machine, stackers, native codecs, phones' bridge, desktop, command line, end-to-end checker, website
+# The fast tests: the batch machine, stackers, small crates, native codecs, phones' bridge, desktop, command line, end-to-end checker, website
 [group('test')]
-check: test-batch test-core test-native test-ffi test-desktop test-tools web-check
+check: test-batch test-core test-small test-native test-ffi test-desktop test-tools web-check
 
 # The batch machine's table tests (milliseconds)
 [group('test')]
 test-batch:
     cargo test -p deptheos_app --lib batch
 
-# The shared app layer, all of it
+# The shared app layer, all of it, with its integration tests
 [group('test')]
 test-app:
-    cargo test -p deptheos_app --lib
+    cargo test -p deptheos_app --lib --tests
 
 # The stackers, image loading and saving, and the color render
 [group('test')]
 test-core:
     cargo test -p deptheos_core -p deptheos_render
 
+# Adjust's values, the aligner, the GPU device and opening a frame
+[group('test')]
+test-small:
+    cargo test -p deptheos_adjust -p deptheos_aligner -p deptheos_gpu -p deptheos_open
+
 # The native codecs: the DNG SDK and LibRaw
 [group('test')]
 test-native:
     cargo test -p deptheos_dng -p deptheos_raw
 
-# The iOS engine's API
+# The phones' bridge
 [group('test')]
 test-ffi:
     cargo test -p deptheos_ffi

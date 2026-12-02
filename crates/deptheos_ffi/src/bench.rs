@@ -8,7 +8,7 @@ use deptheos_app::runs::bench::{self, BenchConfig, BenchProgress, MachineInfo};
 use crate::request::on_thread;
 use crate::{Engine, EngineError, Request, Result};
 
-/// Device metadata supplied by the iOS / iPadOS host.
+/// Device metadata supplied by the phone app.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct BenchMachine {
     pub label: String,

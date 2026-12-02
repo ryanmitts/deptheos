@@ -383,12 +383,6 @@ impl Constants {
         self
     }
 
-    /// Whether Texture or Sharpening is set, which only a draw at full
-    /// size shows (ADR-138).
-    pub fn has_fine_detail(&self) -> bool {
-        self.local.is_some_and(|n| n.texture || n.sharpen.is_some())
-    }
-
     /// These constants without Texture and Sharpening: a reduced draw's
     /// (ADR-138).
     pub fn without_fine_detail(mut self) -> Self {

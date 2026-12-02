@@ -247,17 +247,20 @@ impl Plane {
 }
 
 /// `v`'s bits as an `i32` that orders as [`f32::total_cmp`] does.
+#[cfg(test)]
 fn total_key(v: f32) -> i32 {
     let b = v.to_bits() as i32;
     b ^ (((b >> 31) as u32) >> 1) as i32
 }
 
+#[cfg(test)]
 fn total_key_inv(k: i32) -> f32 {
     f32::from_bits((k ^ (((k >> 31) as u32) >> 1) as i32) as u32)
 }
 
 /// `out[j]` the median of `src[j..=j + 2r]`: a sorted window that drops the
 /// leaving value and inserts the entering one.
+#[cfg(test)]
 fn running_median(src: &[f32], r: usize, out: &mut [f32]) {
     let n = 2 * r + 1;
     debug_assert_eq!(src.len(), out.len() + 2 * r);
@@ -286,7 +289,8 @@ fn running_median(src: &[f32], r: usize, out: &mut [f32]) {
 }
 
 /// The separable median of `p` (`2r + 1` along each row, then each
-/// column, edges clamped).
+/// column, edges clamped): what the GPU's median is tested against.
+#[cfg(test)]
 pub fn median(p: &Plane, r: usize) -> Plane {
     let (w, h) = (p.width, p.height);
     if r == 0 || w == 0 || h == 0 {

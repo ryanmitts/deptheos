@@ -164,11 +164,6 @@ impl PooledTexture {
         Self { texture: Some(texture), kind, pool: Weak::new() }
     }
 
-    /// The texture, no longer the pool's.
-    pub fn into_texture(mut self) -> wgpu::Texture {
-        self.texture.take().expect("a live pooled texture")
-    }
-
     /// Bytes it holds.
     pub fn bytes(&self) -> u64 {
         self.kind.bytes()

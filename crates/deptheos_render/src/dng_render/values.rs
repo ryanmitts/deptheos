@@ -112,7 +112,7 @@ impl Values {
 
 impl Values {
     /// The separable median of the whole of `plane` at `radius`, as
-    /// [`local_tone::median`] gives it.
+    /// `local_tone::median` gives it.
     fn median_of(&self, ctx: &GpuContext, plane: &wgpu::Texture, radius: u32) -> wgpu::Texture {
         let size = [plane.width(), plane.height()];
         let whole = Region::whole(size[0], size[1]);

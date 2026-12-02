@@ -22,12 +22,13 @@ const APP_NAME: &str =
     if cfg!(target_os = "android") { "Deptheos (Android)" } else { "Deptheos (iOS)" };
 
 /// Set up the log on the pool: stderr (Xcode's console; nowhere in an
-/// Android app) and a file per launch in `directory`, headed with `version`
-/// and `build`. Call at launch, before the engine; only the first install
-/// counts (this or the engine's file-less fallback).
+/// Android app) and a file per launch in `directory`, headed with `version`,
+/// `build` and the engine's commit. Call at launch, before the engine; only
+/// the first install counts (this or the engine's file-less fallback).
 #[uniffi::export]
 pub async fn install_logging(directory: PathBuf, version: String, build: String) {
     let install = move || {
+        let build = with_engine(&build);
         let app = App { name: APP_NAME, version: &version, build: &build };
         logs::install(&app, Some(&directory));
         Ok(())
@@ -68,8 +69,19 @@ pub fn crash_on_purpose(kind: CrashKind) {
 /// The fallback when the app never installed the log: stderr only, so the
 /// engine's lines reach Xcode's console.
 pub(crate) fn install_fallback() {
-    let app = App { name: APP_NAME, version: env!("CARGO_PKG_VERSION"), build: "" };
+    let build = with_engine("");
+    let app = App { name: APP_NAME, version: env!("CARGO_PKG_VERSION"), build: &build };
     logs::install(&app, None);
+}
+
+/// The app's `build` and the commit the engine was built from, which can
+/// lag the app's: "0, engine 0cddeee".
+fn with_engine(build: &str) -> String {
+    let engine = option_env!("DEPTHEOS_GIT_COMMIT").unwrap_or("unknown");
+    match build {
+        "" => format!("engine {engine}"),
+        build => format!("{build}, engine {engine}"),
+    }
 }
 
 /// Debug detail for Deptheos's own code on or off, until the app quits.

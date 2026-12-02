@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use deptheos_core::{Affine2, FrameAlignment, PlaneRamp, io};
 use deptheos_render::Draw;
-use deptheos_render::dng_render::Constants;
+use deptheos_render::dng_render::{Constants, Region};
 use image::math::Rect;
 use image::{ImageBuffer, Luma};
 
@@ -541,30 +541,37 @@ pub(crate) fn export(
     if look.resolve().output() == deptheos_render::OutputSpace::ProPhoto && (jpeg || !sixteen) {
         return Err(Error::InvalidState("ProPhoto exports at 16 bits".into()));
     }
-    let reframe = look.reframe();
-    let outside = |e: deptheos_render::reframe::OutsidePicture| {
-        Error::InvalidState(format!("{:?} is outside the {width} × {height} picture", e.crop))
-    };
-    let picture = deptheos_render::reframe::Size { width, height };
-    if reframe.is_none() {
-        let drawn = export_pixels(engine, look, pixels, (width, height))?;
-        io::save_rgb16(path, &drawn, width, height, sixteen, encoding, tags)?;
-    } else {
-        let (framed, size) = if let Some(cut) = reframe.cut(picture).map_err(outside)? {
-            let drawn = export_pixels(engine, look, pixels, (width, height))?;
-            (cut.of(&drawn, 3), cut.size())
-        } else {
-            let window = reframe.window(picture).map_err(outside)?;
-            let drawn = straightened_pixels(engine, look, pixels, picture, window)?;
-            let size =
-                deptheos_render::reframe::Size { width: window.width, height: window.height };
-            let turning = reframe.turning(size);
-            let framed = if turning.is_whole() { drawn } else { turning.of(&drawn, 3) };
-            (framed, turning.size())
-        };
-        io::save_rgb16(path, &framed, size.width, size.height, sixteen, encoding, tags)?;
-    }
+    let (framed, size) = framed_pixels(engine, look, pixels)?;
+    io::save_rgb16(path, &framed, size.width, size.height, sixteen, encoding, tags)?;
     Ok(())
+}
+
+/// `pixels` (`look`'s stack's) as an export of `look` holds them, with its
+/// reframe: only the window is drawn, then flipped and turned.
+fn framed_pixels<'p>(
+    engine: &Engine,
+    look: Look<'_>,
+    pixels: &'p [u16],
+) -> Result<(Cow<'p, [u16]>, deptheos_render::reframe::Size)> {
+    let (width, height) = (look.stack().width, look.stack().height);
+    let picture = deptheos_render::reframe::Size { width, height };
+    let reframe = look.reframe();
+    if reframe.is_none() {
+        return Ok((export_pixels(engine, look, pixels, (width, height))?, picture));
+    }
+    let window = reframe.window(picture).map_err(|e| {
+        Error::InvalidState(format!("{:?} is outside the {width} × {height} picture", e.crop))
+    })?;
+    let drawn = if reframe.angle == 0.0 {
+        let rect = Rect { x: window.x, y: window.y, width: window.width, height: window.height };
+        export_window(engine, look, pixels, (width, height), rect)?
+    } else {
+        Cow::Owned(straightened_pixels(engine, look, pixels, picture, window)?)
+    };
+    let size = deptheos_render::reframe::Size { width: window.width, height: window.height };
+    let turning = reframe.turning(size);
+    let framed = if turning.is_whole() { drawn } else { Cow::Owned(turning.of(&drawn, 3)) };
+    Ok((framed, turning.size()))
 }
 
 /// `window` of the canvas `look`'s angle turns `pixels` on: what
@@ -624,48 +631,82 @@ pub(crate) fn export_pixels<'p>(
     pixels: &'p [u16],
     (width, height): (u32, u32),
 ) -> Result<Cow<'p, [u16]>> {
+    let whole = Rect { x: 0, y: 0, width, height };
+    export_window(engine, look, pixels, (width, height), whole)
+}
+
+/// `window` of what [`export_pixels`] makes of `pixels`, the same values,
+/// drawn or converted alone.
+fn export_window<'p>(
+    engine: &Engine,
+    look: Look<'_>,
+    pixels: &'p [u16],
+    (width, height): (u32, u32),
+    window: Rect,
+) -> Result<Cow<'p, [u16]>> {
+    let whole = window == Rect { x: 0, y: 0, width, height };
+    // The window's rows: all of them when it is as wide as the picture.
+    let rows = || {
+        let row = width as usize * 3;
+        let rows = &pixels[window.y as usize * row..(window.y + window.height) as usize * row];
+        match window.width == width {
+            true => Cow::Borrowed(rows),
+            false => {
+                let (x, w) = (window.x as usize * 3, window.width as usize * 3);
+                Cow::Owned(rows.chunks_exact(row).flat_map(|r| &r[x..x + w]).copied().collect())
+            }
+        }
+    };
     Ok(match look.resolve() {
         Draw::Rendered(constants) => {
-            Cow::Owned(render_pixels(engine, pixels, width, height, &constants)?)
+            Cow::Owned(render_pixels(engine, pixels, width, height, window, &constants)?)
         }
         Draw::Stored { profile, output } => match conversion(profile, output).convert {
             Some(to_srgb) => {
-                let mut out = vec![0; pixels.len()];
-                to_srgb.convert(pixels, &mut out);
+                let from = rows();
+                let mut out = vec![0; from.len()];
+                to_srgb.convert(&from, &mut out);
                 Cow::Owned(out)
             }
-            None => Cow::Borrowed(pixels),
+            None if whole => Cow::Borrowed(pixels),
+            None => rows(),
         },
     })
 }
 
-/// `pixels` rendered through `constants` on the GPU and read back.
+/// `window` of `pixels` rendered through `constants` on the GPU and read
+/// back.
 fn render_pixels(
     engine: &Engine,
     pixels: &[u16],
     width: u32,
     height: u32,
+    window: Rect,
     constants: &Constants,
 ) -> Result<Vec<u16>> {
     let ctx = engine.gpu();
     let input = engine.upload_for(constants, pixels, width, height)?;
+    let region = Region { x: window.x, y: window.y, width: window.width, height: window.height };
+    let size = Rect { x: 0, y: 0, width: window.width, height: window.height };
     if !constants.has_local_tone() {
-        let rendered = engine.color().render(ctx, &input, constants);
-        return download_rgb(ctx, &rendered, Rect { x: 0, y: 0, width, height });
+        let rendered = engine.color().render_window(ctx, &input, constants, region);
+        return download_rgb(ctx, &rendered, size);
     }
     // The sliders that read neighbors hold their planes beside the draw:
     // a band at a time, an iPhone draws them inside the memory an
     // unadjusted whole draw takes (ADR-135).
-    let mut out = vec![0u16; pixels.len()];
+    let row = window.width as usize * 3;
+    let mut out = vec![0u16; row * window.height as usize];
     let mut failed = None;
-    engine.color().render_bands(ctx, &input, constants, EXPORT_BAND, |region, texture| {
+    let color = engine.color();
+    color.render_window_bands(ctx, &input, constants, region, EXPORT_BAND, |band, texture| {
         if failed.is_some() {
             return;
         }
-        let rect = Rect { x: 0, y: 0, width: region.width, height: region.height };
+        let rect = Rect { x: 0, y: 0, width: band.width, height: band.height };
         match download_rgb(ctx, texture, rect) {
             Ok(rows) => {
-                let at = region.y as usize * width as usize * 3;
+                let at = (band.y - window.y) as usize * row;
                 out[at..at + rows.len()].copy_from_slice(&rows);
             }
             Err(e) => failed = Some(e),
@@ -788,7 +829,8 @@ mod render_pixels_tests {
         let toned = Adjustments { highlights: -50.0, shadows: 60.0, ..Adjustments::NEUTRAL };
         let constants = resolve_adjusted(Color::Standard(None), &toned, OutputSpace::Srgb);
         assert!(constants.has_local_tone());
-        let banded = render_pixels(&engine, &pixels, width, height, &constants).unwrap();
+        let whole = Rect { x: 0, y: 0, width, height };
+        let banded = render_pixels(&engine, &pixels, width, height, whole, &constants).unwrap();
         let ctx = engine.gpu();
         let input = constants.linearizer().map_or_else(
             || {
@@ -807,5 +849,119 @@ mod render_pixels_tests {
         let whole = engine.color().render(ctx, &input, &constants);
         let whole = download_rgb(ctx, &whole, Rect { x: 0, y: 0, width, height }).unwrap();
         assert!(banded == whole);
+    }
+
+    /// A cropped export, drawn or converted over its window alone, is the
+    /// window of the whole picture's export bit for bit, flipped and
+    /// turned: both kinds of stack, with local tone, without, and as
+    /// stored, crops on every edge.
+    #[test]
+    fn a_crop_is_drawn_as_the_window_of_the_whole() {
+        use deptheos_render::reframe::{Flip, Reframe, Size, Turn};
+        use deptheos_render::{Sharpening, Vignette};
+        let Some(engine) = crate::test_support::engine() else { return };
+        let (w, h) = (301u32, EXPORT_BAND * 2 + 37);
+        let pixels: Vec<u16> = (0..w * h * 3)
+            .map(|i| {
+                let (x, y) = (i / 3 % w, i / 3 / w);
+                let block = if (x / 70 + y / 90) % 2 == 0 { 3000 } else { 50_000 };
+                (block + (i.wrapping_mul(2_654_435_761) >> 21) % 3000) as u16
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let linear = {
+            use deptheos_dng::test_dng::{Layout, TestDng};
+            let dng = TestDng {
+                width: w,
+                height: h,
+                cfa: false,
+                big_endian: false,
+                layout: Layout::Strips { rows: 16 },
+                black: [0; 3],
+                white: [65535; 3],
+                active: [0, 0, h, w],
+                crop: [0, 0, w, h],
+            };
+            let path = dir.path().join("scene.dng");
+            dng.write(&path, &pixels);
+            let (image, metadata) =
+                crate::decode_linear_with_metadata(&path, Default::default()).unwrap();
+            let render_params = metadata.render_params().unwrap();
+            CompletedStack {
+                color: StackColor::Linear { metadata, render_params },
+                ..CompletedStack::srgb(w, h, image.to_rgb16().into_raw(), vec![path])
+            }
+        };
+        let standard = CompletedStack::srgb(w, h, pixels.clone(), Vec::new());
+        let adobe = CompletedStack {
+            color: StackColor::Srgb {
+                sixteen_bit: true,
+                profile: Some(io::IccProfile::adobe_rgb_compatible()),
+            },
+            ..CompletedStack::srgb(w, h, pixels, Vec::new())
+        };
+        let local = Adjustments {
+            highlights: -40.0,
+            clarity: 30.0,
+            sharpening: Sharpening { amount: 60.0, ..Sharpening::NONE },
+            vignette: Vignette { amount: -60.0, midpoint: 40.0 },
+            ..Adjustments::NEUTRAL
+        };
+        let global = Adjustments { exposure: 0.3, contrast: 20.0, ..Adjustments::NEUTRAL };
+        let neutral = Adjustments::NEUTRAL;
+        // How each is drawn: on the GPU, or as stored (converted to the
+        // screen's space when shown, as Color Management is by default).
+        enum Way {
+            Redrawn(OutputSpace),
+            Saved,
+            Shown,
+        }
+        let looks = [
+            ("linear local", &linear, &local, Way::Redrawn(OutputSpace::Srgb)),
+            ("linear global", &linear, &global, Way::Redrawn(OutputSpace::Srgb)),
+            ("linear neutral", &linear, &neutral, Way::Redrawn(OutputSpace::DisplayP3)),
+            ("standard local", &standard, &local, Way::Redrawn(OutputSpace::Srgb)),
+            ("standard global", &standard, &global, Way::Redrawn(OutputSpace::DisplayP3)),
+            ("standard stored", &standard, &neutral, Way::Saved),
+            ("adobe stored", &adobe, &neutral, Way::Saved),
+            ("adobe converted", &adobe, &neutral, Way::Shown),
+        ];
+        let crops = [
+            Rect { x: 0, y: 0, width: 120, height: 700 },
+            Rect { x: w - 41, y: h - 600, width: 41, height: 600 },
+            Rect { x: 13, y: 7, width: 205, height: 29 },
+            Rect { x: 0, y: 300, width: w, height: 555 },
+            Rect { x: 1, y: 1, width: w - 2, height: h - 2 },
+        ];
+        let picture = Size { width: w, height: h };
+        for (kind, stack, adjustments, way) in looks {
+            for crop in crops {
+                let crop = deptheos_render::reframe::Rect {
+                    x: crop.x,
+                    y: crop.y,
+                    width: crop.width,
+                    height: crop.height,
+                };
+                for (flip, turn) in [(Flip::None, Turn::None), (Flip::Horizontal, Turn::Quarter)] {
+                    let reframe = Reframe { angle: 0.0, crop: Some(crop), flip, turn };
+                    let saved = crate::library::adjustments::RenderAdjustments {
+                        adjustments: adjustments.clone(),
+                        reframe,
+                    };
+                    let look = match way {
+                        Way::Redrawn(output) => Look::redrawn(stack, adjustments, reframe, output),
+                        Way::Saved => Look::saved(stack, &saved),
+                        Way::Shown => Look::shown_saved(stack, &saved),
+                    };
+                    let stored = matches!(look.resolve(), Draw::Stored { .. });
+                    assert_eq!(stored, !matches!(way, Way::Redrawn(_)), "{kind}");
+                    let whole = export_pixels(&engine, look, &stack.pixels, (w, h)).unwrap();
+                    let cut = reframe.cut(picture).unwrap().expect("no angle");
+                    let (framed, size) = framed_pixels(&engine, look, &stack.pixels).unwrap();
+                    assert_eq!(size, cut.size(), "{kind} {crop:?}");
+                    assert!(*framed == *cut.of(&whole, 3), "{kind} {crop:?} {flip:?} {turn:?}");
+                }
+            }
+        }
     }
 }

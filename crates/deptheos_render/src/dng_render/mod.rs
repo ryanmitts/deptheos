@@ -172,11 +172,23 @@ impl DngRenderPipeline {
         input: &wgpu::Texture,
         constants: &Constants,
     ) -> PooledTexture {
-        let (width, height) = (input.width(), input.height());
-        let output = Self::pooled_output(ctx, width, height);
+        self.render_window(ctx, input, constants, Region::whole(input.width(), input.height()))
+    }
+
+    /// [`Self::render`] of `window` of the picture alone, the same pixels
+    /// as that window of the whole: its local tone's planes are still the
+    /// whole picture's.
+    pub fn render_window(
+        &self,
+        ctx: &GpuContext,
+        input: &wgpu::Texture,
+        constants: &Constants,
+        window: Region,
+    ) -> PooledTexture {
+        let output = Self::pooled_output(ctx, window.width, window.height);
         let source = Source::whole(input);
         let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source);
-        self.draw(ctx, &prepared, source, Region::whole(width, height), &output);
+        self.draw(ctx, &prepared, source, window, &output);
         output
     }
 
@@ -189,15 +201,28 @@ impl DngRenderPipeline {
         input: &wgpu::Texture,
         constants: &Constants,
         band: u32,
+        sink: impl FnMut(Region, &wgpu::Texture),
+    ) {
+        let whole = Region::whole(input.width(), input.height());
+        self.render_window_bands(ctx, input, constants, whole, band, sink);
+    }
+
+    /// [`Self::render_bands`] of `window` of the picture alone, as
+    /// [`Self::render_window`] draws it.
+    pub fn render_window_bands(
+        &self,
+        ctx: &GpuContext,
+        input: &wgpu::Texture,
+        constants: &Constants,
+        window: Region,
+        band: u32,
         mut sink: impl FnMut(Region, &wgpu::Texture),
     ) {
-        let (width, height) = (input.width(), input.height());
-        let band = band.clamp(1, height);
+        let band = band.clamp(1, window.height);
         let source = Source::whole(input);
         let prepared = self.with_planes(ctx, PreparedRender::new(ctx, constants), source);
-        let output = Self::pooled_output(ctx, width, band);
-        for y in (0..height).step_by(band as usize) {
-            let region = Region { x: 0, y, width, height: band.min(height - y) };
+        let output = Self::pooled_output(ctx, window.width, band);
+        for region in window.strips(band) {
             self.draw(ctx, &prepared, source, region, &output);
             sink(region, &output);
         }

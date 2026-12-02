@@ -324,41 +324,45 @@ pub(super) struct Reading {
 }
 
 /// What the app has left before the system ends it, read before each frame
-/// with [`MemoryPool::Shared`] (a phone): the estimate's safety net. The stack
-/// stops with [`GpuError::LowMemory`] on a second low reading in a row (one
-/// may be memory not yet returned).
+/// with [`MemoryPool::Shared`] (a phone): the estimate's safety net
+/// (ADR-116). A reading under the floor plus the largest fall from one
+/// reading to the next so far waits for the GPU and reads again; still
+/// under, the stack stops with [`GpuError::LowMemory`].
 ///
-/// `Off` → nothing. `Clear` → `LowOnce` on a reading under
-/// [`crate::engine::memory::FLOOR`]; `LowOnce` → `Clear` on one over it, or
-/// the stack stops on a second under it. Transitions and readings are
-/// logged at debug.
+/// Lifecycle: `Off` with no limit to watch; otherwise `Watching` from the
+/// first reading, each reading updating its last and its largest fall
+/// (logged at debug), until a stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Headroom {
     /// No limit to watch: a budget of the GPU's alone, or none.
     Off,
-    Clear,
-    LowOnce,
+    /// The last reading, and the most one reading has fallen from the last.
+    Watching { last: Option<u64>, fall: u64 },
 }
 
 impl Headroom {
     fn for_budget(budget: Option<MemoryBudget>) -> Self {
         match budget.map(|b| b.pool) {
-            Some(MemoryPool::Shared) => Self::Clear,
+            Some(MemoryPool::Shared) => Self::Watching { last: None, fall: 0 },
             Some(MemoryPool::Gpu) | None => Self::Off,
         }
     }
 
-    /// The state after reading `left` bytes; `None` stops the stack.
-    fn after(self, left: u64) -> Option<Self> {
-        match (self, left < crate::engine::memory::FLOOR) {
-            (Self::Off, _) => Some(Self::Off),
-            (_, false) => Some(Self::Clear),
-            (Self::Clear, true) => Some(Self::LowOnce),
-            (Self::LowOnce, true) => None,
+    /// Take a reading of `left` bytes; whether it leaves less than the
+    /// floor plus the largest fall.
+    fn low(&mut self, left: u64) -> bool {
+        let Self::Watching { last, fall } = self else { return false };
+        let drop = last.map_or(0, |last| last.saturating_sub(left));
+        if drop > *fall {
+            tracing::debug!("headroom: largest fall {} MB", drop >> 20);
+            *fall = drop;
         }
+        *last = Some(left);
+        left < crate::engine::memory::FLOOR + *fall
     }
 
-    /// Read what is left, once wgpu has freed what finished work let go.
+    /// Read what is left; when low, again once the GPU's work is done and
+    /// what it let go is freed.
     pub(super) fn check(&mut self, ctx: &GpuContext) -> Result<()> {
         if *self == Self::Off {
             return Ok(());
@@ -366,13 +370,23 @@ impl Headroom {
         let _ = ctx.device.poll(wgpu::PollType::Poll);
         let Some(left) = crate::engine::memory::left() else { return Ok(()) };
         tracing::debug!("memory left: {} MB", left >> 20);
-        let Some(next) = self.after(left) else {
-            tracing::warn!("stopping the stack: {} MB of memory left", left >> 20);
+        if !self.low(left) {
+            return Ok(());
+        }
+        ctx.wait_all().map_err(CoreError::from)?;
+        let Some(left) = crate::engine::memory::left() else { return Ok(()) };
+        tracing::debug!("memory left once the GPU is done: {} MB", left >> 20);
+        if self.low(left) {
+            let fall = match *self {
+                Self::Watching { fall, .. } => fall,
+                Self::Off => 0,
+            };
+            tracing::warn!(
+                "stopping the stack: {} MB of memory left, under the floor and a fall of {} MB",
+                left >> 20,
+                fall >> 20
+            );
             return Err(CoreError::from(GpuError::LowMemory { left }).into());
-        };
-        if next != *self {
-            tracing::debug!("headroom: {self:?} → {next:?}");
-            *self = next;
         }
         Ok(())
     }
@@ -429,17 +443,23 @@ impl MemoryNeed {
 mod tests {
     use super::*;
 
-    /// A second low reading in a row stops the stack; one over the floor
-    /// resets the count.
+    /// A reading is low under the floor plus the largest fall so far, which
+    /// only grows; with no limit nothing is.
     #[test]
-    fn headroom_stops_on_a_second_low_reading() {
-        use super::Headroom::*;
-        let (low, fine) = (crate::engine::memory::FLOOR - 1, crate::engine::memory::FLOOR);
-        assert_eq!(Clear.after(fine), Some(Clear));
-        assert_eq!(Clear.after(low), Some(LowOnce));
-        assert_eq!(LowOnce.after(fine), Some(Clear));
-        assert_eq!(LowOnce.after(low), None);
-        assert_eq!(Off.after(0), Some(Off));
+    fn headroom_keeps_the_largest_fall_above_the_floor() {
+        use crate::engine::memory::FLOOR;
+        const MB: u64 = 1 << 20;
+        let mut headroom =
+            Headroom::for_budget(Some(MemoryBudget { usable: 0, pool: MemoryPool::Shared }));
+        assert!(!headroom.low(3000 * MB));
+        assert!(!headroom.low(2000 * MB), "a fall of 1000 MB leaves 2000");
+        assert!(!headroom.low(2900 * MB));
+        assert!(headroom.low(1000 * MB + FLOOR - 1), "under the fall plus the floor");
+        assert_eq!(
+            headroom,
+            Headroom::Watching { last: Some(1000 * MB + FLOOR - 1), fall: 1900 * MB - FLOOR + 1 }
+        );
+        assert!(!Headroom::Off.low(0));
     }
 
     /// One decode at once takes a staging buffer fewer than two, and

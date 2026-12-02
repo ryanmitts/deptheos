@@ -18,8 +18,8 @@ use deptheos_gpu::{GpuContext, MemoryBudget, MemoryPool};
 /// devices' logs ([`log`]).
 pub const RESERVE: u64 = 512 << 20;
 
-/// What the app may have left before a stack stops: half the reserve, so a
-/// stack within its estimate never reaches it (ADR-111).
+/// What a stack keeps left beside its largest fall between frames, or
+/// stops: half the reserve (ADR-116).
 pub const FLOOR: u64 = RESERVE / 2;
 
 /// Bytes of display tiles in GPUI's atlas above which those not painted

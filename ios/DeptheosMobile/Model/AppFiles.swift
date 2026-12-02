@@ -54,24 +54,10 @@ enum AppFiles {
         try ownedDirectory("Imports")
     }
 
-    /// The copies from Photos and Files.
-    nonisolated static func importFolders() -> [URL] {
+    /// Where the copies from Photos and Files go, made or not.
+    nonisolated static func importsPath() -> String {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let imports = documents.appending(path: "Imports", directoryHint: .isDirectory)
-        let found = (try? FileManager.default.contentsOfDirectory(
-            at: imports, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
-        return found.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-    }
-
-    nonisolated static func size(of folder: URL) -> Int64 {
-        guard let files = FileManager.default.enumerator(
-            at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
-        else { return 0 }
-        var total: Int64 = 0
-        for case let file as URL in files {
-            total += Int64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0)
-        }
-        return total
+        return documents.appending(path: "Imports", directoryHint: .isDirectory).path
     }
 
     /// Left out of backups: a copy of frames in Photos or Files too. A

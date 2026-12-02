@@ -9,6 +9,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use deptheos_app::FrameOrder;
 use deptheos_app::frames::list::List;
 use deptheos_app::library;
+use deptheos_app::library::copies::UnusedCopies;
 use deptheos_app::library::history::{self, Batch, BatchLabel, Failure, Render, RenderId, StackId};
 use deptheos_app::library::stacks;
 use deptheos_app::runs::batch::Split;
@@ -565,6 +566,15 @@ impl ThumbnailPolicy {
     pub fn cleared(&self) -> Vec<ThumbnailAction> {
         self.on(library::thumbnails::Event::Cleared)
     }
+}
+
+/// Settings ▸ Storage's unused copies
+/// (`deptheos_app::library::copies::UnusedCopies`): the folders and their
+/// size on disk.
+#[uniffi::remote(Record)]
+pub struct UnusedCopies {
+    pub folders: Vec<PathBuf>,
+    pub bytes: u64,
 }
 
 /// A Recently Deleted record (`deptheos_app::library::history::DeletedItem`):

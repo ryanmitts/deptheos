@@ -23,12 +23,12 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
+import com.deptheos.app.model.Adding
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.HistoryModel
 import com.deptheos.app.model.deleteLibrary
 import com.deptheos.app.model.enabled
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.LibraryDeletable
@@ -103,45 +103,36 @@ class StorageModel(private val context: Context, private val model: AppModel, pr
     }
 
     /**
-     * The Imports and Captures folders the Library uses nothing of, with their size: in
-     * use is the engine's `foldersInUse` and the working version's frames.
-     * None when the engine can't say: a wrong delete makes frames
-     * unreadable. Copies under ten minutes old are left: one may be on its
-     * way into the list.
+     * The Imports and Captures folders the Library uses nothing of, with their size, by the
+     * engine's rule (`unusedCopies`): the working version's frames and those being read in
+     * count as in use. None while the history is unread or the engine can't say: a wrong
+     * delete makes frames unreadable.
      */
     private suspend fun unusedImports(): Pair<List<File>, Long> {
-        val inUse = model.ask { engine, request -> engine.foldersInUse(request) }
-        if (inUse == null) {
+        val reading = (model.adding as? Adding.Reading)?.request?.paths.orEmpty()
+        val frames = model.rows.flatMap { it.files } + reading
+        val roots = listOf(model.files.imports.path, model.files.captures.path)
+        val found = if (model.history.read == HistoryModel.Read.UNREAD) null else
+            model.ask { engine, request -> engine.unusedCopies(request, roots, frames) }
+        if (found == null) {
             log.info { "unused copies: not counted, the Library's use of them isn't known" }
             return emptyList<File>() to 0L
         }
-        val onScreen = model.rows.flatMap { it.files }.mapNotNull { File(it).parent }
-        val roots = listOf(model.files.imports, model.files.captures)
-        return Blocking.run(urgent = false) {
-            val used = (inUse + onScreen).map { File(it).canonicalPath }.toSet()
-            val recent = System.currentTimeMillis() - 10 * 60 * 1000
-            val folders = roots.flatMap { it.listFiles().orEmpty().asList() }.filter { folder ->
-                if (!folder.isDirectory || folder.name.startsWith(".")) return@filter false
-                val path = folder.canonicalPath
-                val made = try {
-                    Files.readAttributes(folder.toPath(), BasicFileAttributes::class.java).creationTime().toMillis()
-                } catch (e: java.io.IOException) {
-                    System.currentTimeMillis()
-                }
-                val isUsed = used.any { it == path || it.startsWith("$path/") || path.startsWith("$it/") }
-                made < recent && !isUsed
-            }
-            folders to folders.sumOf { folderSize(it) }
-        }
+        return found.folders.map { File(it) } to found.bytes.toLong()
     }
+
+    /** Some are counted, and nothing runs or reads frames in that could take one. */
+    val canDeleteUnused: Boolean
+        get() = (unused as? Unused.Counted)?.folders?.isNotEmpty() == true && !model.busy && !model.adding.isActive
 
     /** Counted again first; through the background lane, since a large copy takes a while. */
     fun deleteUnused(scope: CoroutineScope) {
-        if (unused !is Unused.Counted || model.busy) return
+        if (!canDeleteUnused) return
         setUnused(Unused.Deleting)
         scope.launch {
             val folders = unusedImports().first
-            val deleted = if (model.busy) 0 else Blocking.run(urgent = false) { folders.count { it.deleteRecursively() } }
+            val deleted = if (model.busy || model.adding.isActive) 0 else
+                Blocking.run(urgent = false) { folders.count { it.deleteRecursively() } }
             log.info { "deleted $deleted unused import folders" }
             setUnused(Unused.Counting)
             count()
@@ -289,8 +280,7 @@ private fun DeleteLibraryRow(storage: StorageModel, scope: CoroutineScope) {
 @Composable
 private fun DeleteUnusedRow(storage: StorageModel, scope: CoroutineScope) {
     val confirming = remember { mutableStateOf(false) }
-    val unused = storage.unused
-    val enabled = unused is Unused.Counted && unused.folders.isNotEmpty()
+    val enabled = storage.canDeleteUnused
     ListItem(
         headlineContent = {
             Text(

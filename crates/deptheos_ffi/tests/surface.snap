@@ -486,7 +486,6 @@ method Engine.deleted(request: Arc<Request>) async -> Vec<DeletedInfo> throws En
 method Engine.deleted_thumbnail(request: Arc<Request>, id: String) async -> DisplayImage throws EngineError
 method Engine.empty_deleted() async throws EngineError
 method Engine.find_again(resolutions: Vec<BookmarkResolution>) async -> Vec<FolderMove> throws EngineError
-method Engine.folders_in_use(request: Arc<Request>) async -> Option<Vec<PathBuf>> throws EngineError
 method Engine.frame_picture(request: Arc<Request>, path: PathBuf, raw_decoder: RawBackend, base_side: u32) async -> Pictured throws EngineError
 method Engine.frames_to_copy(request: Arc<Request>, folder: PathBuf) async -> Vec<String> throws EngineError
 method Engine.keep_folder(folder: PathBuf, bookmark: Vec<u8>) async -> Vec<FolderMove> throws EngineError
@@ -527,6 +526,7 @@ method Engine.stack(paths: Vec<PathBuf>, order: FrameOrder, settings: StackSetti
 method Engine.switch_stack(outgoing: WorkingInfo, to: String, fallback: Option<WorkingInfo>) async -> Option<WorkingInfo> throws EngineError
 method Engine.take_copy(folder: PathBuf, copy: PathBuf) async -> Vec<FolderMove> throws EngineError
 method Engine.unreadable(request: Arc<Request>) async -> UnreadableInfo throws EngineError
+method Engine.unused_copies(request: Arc<Request>, roots: Vec<PathBuf>, frames: Vec<PathBuf>) async -> Option<UnusedCopies> throws EngineError
 method Engine.words() -> Arc<Words>
 method Engine.working_of_render(request: Arc<Request>, id: String) async -> WorkingInfo throws EngineError
 method Engine.written(timeout_ms: u32) async -> bool throws EngineError
@@ -1135,6 +1135,9 @@ record UnstackedInfo
 record UnstackedInfo.frames: u32
 record UnstackedInfo.name: Option<String>
 record UnstackedInfo.stack: String
+record UnusedCopies
+record UnusedCopies.bytes: u64
+record UnusedCopies.folders: Vec<PathBuf>
 record ViewAnswer
 record ViewAnswer.actions: Vec<ViewAction>
 record ViewAnswer.adjust: Option<AdjustView>

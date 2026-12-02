@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use deptheos_app::Adjustments;
 use deptheos_app::engine::work::Lane;
+use deptheos_app::library::copies::UnusedCopies;
 use deptheos_app::library::history::{
     Batch, History, Made, PaintClosed, Render, RenderId, StackId, StoreError, Unsaved,
 };
@@ -578,16 +579,21 @@ impl Engine {
         .await
     }
 
-    /// The frame folders the Library still uses: every folder a Library
-    /// file names, Recently Deleted's included, and every one named this
-    /// session (`History::folders_in_use`). `None` when a file couldn't be
-    /// read: then no copy may be called unused.
-    pub async fn folders_in_use(
+    /// The folders in `roots` (the app's Imports, Captures) that nothing
+    /// uses, with their size (`History::unused_copies`): in use is every
+    /// folder the Library names and the folders of `frames`, those the app
+    /// holds that it may not name yet. Copies under ten minutes old are
+    /// kept. `None` when a Library file couldn't be read: then no copy may
+    /// be called unused. The app deletes them, after checking nothing began
+    /// reading frames in meanwhile.
+    pub async fn unused_copies(
         self: Arc<Self>,
         request: Arc<Request>,
-    ) -> Result<Option<Vec<PathBuf>>> {
-        self.pool(&request, Lane::Background, Ask::Own("folders-in-use"), |e| {
-            Ok(e.history.folders_in_use())
+        roots: Vec<PathBuf>,
+        frames: Vec<PathBuf>,
+    ) -> Result<Option<UnusedCopies>> {
+        self.pool(&request, Lane::Background, Ask::Own("unused-copies"), move |e| {
+            Ok(e.history.unused_copies(&roots, &frames, std::time::SystemTime::now()))
         })
         .await
     }

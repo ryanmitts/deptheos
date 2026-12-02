@@ -5,47 +5,20 @@ private let log = AppLog(category: "files")
 
 /// Unused copies in Imports, and frames used in place copied in.
 extension AppModel {
-    /// The Imports folders the Library uses nothing of, with their size.
-    /// In use is the engine's `foldersInUse` plus the frames being read in.
-    /// None while the history is unread or the engine can't say: a wrong
-    /// delete makes frames unreadable. Copies under ten minutes old are
-    /// left: one may be on its way into the list.
+    /// The Imports folders the Library uses nothing of, with their size, by
+    /// the engine's rule (`unusedCopies`): the frames being read in count as
+    /// in use. None while the history is unread or the engine can't say: a
+    /// wrong delete makes frames unreadable.
     func unusedImports() async -> (folders: [URL], bytes: Int64) {
+        var reading: [String] = []
+        if case .reading(let request) = adding { reading = request.paths }
         guard history.read == .read,
-              let inUse = await ask({ try await $0.foldersInUse(request: $1) }) ?? nil
+              let found = await ask({ try await $0.unusedCopies(request: $1, roots: [AppFiles.importsPath()], frames: reading) }) ?? nil
         else {
             log.info("unused copies: not counted, the Library's use of them isn't known")
             return ([], 0)
         }
-        var reading: [String] = []
-        if case .reading(let request) = adding {
-            reading = request.paths.map { ($0 as NSString).deletingLastPathComponent }
-        }
-        return await Self.imports(unusedBy: inUse + reading)
-    }
-
-    /// Imports folders that no `used` folder is, is in or holds, measured
-    /// through `Blocking`.
-    private static func imports(unusedBy used: [String]) async -> (folders: [URL], bytes: Int64) {
-        (try? await Blocking.run(.background) {
-            // The engine names the container `/var/…`, a listing
-            // `/private/var/…`.
-            let used = Set(used.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path })
-            let recent = Date.now.addingTimeInterval(-600)
-            var folders: [URL] = []
-            var bytes: Int64 = 0
-            for folder in AppFiles.importFolders() {
-                let path = folder.resolvingSymlinksInPath().path
-                let made = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .now
-                let isUsed = used.contains {
-                    $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/")
-                }
-                guard made < recent, !isUsed else { continue }
-                folders.append(folder)
-                bytes += AppFiles.size(of: folder)
-            }
-            return (folders, bytes)
-        }) ?? ([], 0)
+        return (found.folders.map { URL(fileURLWithPath: $0) }, Int64(found.bytes))
     }
 
     /// Counted again now, off the main actor. How many went.

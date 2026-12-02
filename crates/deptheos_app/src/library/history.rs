@@ -484,9 +484,25 @@ impl History {
         Ok(renders)
     }
 
+    /// The copies in `roots` nothing uses ([`copies::unused`]): in use are
+    /// [`Self::folders_in_use`] and the folders of `frames`, the ones an
+    /// app holds that the Library may not name yet (being read in, on
+    /// screen), with copies aged against `now`. `None` when a Library file
+    /// couldn't be read: a wrong delete makes frames unreadable.
+    pub fn unused_copies(
+        &self,
+        roots: &[PathBuf],
+        frames: &[PathBuf],
+        now: SystemTime,
+    ) -> Option<crate::library::copies::UnusedCopies> {
+        let mut in_use = self.folders_in_use()?;
+        in_use.extend(frames.iter().filter_map(|f| f.parent()).map(Path::to_path_buf));
+        Some(crate::library::copies::unused(roots, &in_use, now))
+    }
+
     /// The folders of the roots in use: those [`Self::roots_named`] gives
-    /// and those named this session. What iOS's Delete Unused Copies keeps.
-    /// `None` when a Library file couldn't be read.
+    /// and those named this session. `None` when a Library file couldn't be
+    /// read.
     pub fn folders_in_use(&self) -> Option<Vec<PathBuf>> {
         let mut roots = self.roots_named()?;
         roots.extend(self.frames.roots_named_this_session());
@@ -1577,6 +1593,30 @@ pub(crate) mod tests {
         std::fs::write(history.stacks_dir().join(format!("{}.json", id(9))), b"{ not json")
             .unwrap();
         assert_eq!(history.folders_in_use(), None);
+    }
+
+    /// An unused copy is one neither the Library nor the frames an app holds
+    /// use; with a Library file unread, none is.
+    #[test]
+    fn unused_copies_leave_the_library_and_the_frames_being_read_in() {
+        let (root, history) = store();
+        let imports = root.path().join("Imports");
+        for name in ["kept", "reading", "free"] {
+            std::fs::create_dir_all(imports.join(name)).unwrap();
+        }
+        let kept = imports.join("kept/1.jpg");
+        put_render(&history, &id(1), &[kept.to_str().unwrap()], None);
+        let reading = [imports.join("reading/2.jpg")];
+        let roots = [imports.clone()];
+        let later = SystemTime::now() + crate::library::copies::SETTLING * 2;
+        let found = history.unused_copies(&roots, &reading, later).unwrap();
+        assert_eq!(found.folders, [imports.join("free")]);
+        let now = history.unused_copies(&roots, &reading, SystemTime::now()).unwrap();
+        assert!(now.folders.is_empty());
+
+        std::fs::write(history.stacks_dir().join(format!("{}.json", id(9))), b"{ not json")
+            .unwrap();
+        assert_eq!(history.unused_copies(&roots, &reading, later), None);
     }
 
     /// A damaged `sources.json` with no copy refuses the Library, untouched;

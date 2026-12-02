@@ -153,7 +153,9 @@ final class AdjustModel {
     /// ready, away or failed) and picture are the engine's, read as it
     /// tells; Before is a `Latest`:
     ///
-    ///     before: none ──opened, or a turn or flip──▶ loading ──drawn──▶ loaded
+    ///     before: none ──Before first held──▶ loading ──drawn──▶ loaded
+    ///             loaded ──a turn or flip──▶ loading
+    ///             any ──away, or a critical shed──▶ none
     ///     overlay: none or marks ──a tick, or the view on screen──▶ preview ──settled──▶ marks, or none
     ///              none ◀──the clipping overlay off or on──▶ marks
     ///              any ──the engine drops what is marked, away or a critical shed──▶ none
@@ -270,7 +272,8 @@ final class AdjustModel {
         }
     }
 
-    /// The session's status, Before drawn again on a turn or flip.
+    /// The session's status, a Before that is held drawn again on a turn or
+    /// flip.
     private func refresh() {
         guard let session, let open = adjusting else { return }
         let status = session.status()
@@ -379,9 +382,14 @@ final class AdjustModel {
         session.view(zoom: told.zoom, visible: region, angle: angle)
     }
 
-    /// Before held up: drawn as Adjust opens and on each turn or flip.
+    /// Before is held up (`AppModel.setView`): drawn if it isn't.
+    func beforeHeld() { askBefore() }
+
+    /// Before drawn once it is first held, then on each turn or flip; let
+    /// go of (`dropBefore`), not until held again.
     private func askBefore() {
         guard let open = adjusting, let value = open.status?.value else { return }
+        if case .none = open.before, app?.adjustView?.before != true { return }
         let reframe = value.reframe()
         let current = open.before.asked ?? open.before.shown.map {
             BeforeAsked(ticket: $0.request, turn: $0.turn, flip: $0.flip)
@@ -417,10 +425,11 @@ final class AdjustModel {
     // MARK: Leaving and coming back
 
     /// To the background: a drag ends and keeps its write; the GPU copies
-    /// and what is over the photo go until `back`.
+    /// and what is over the photo go until `back`, Before until held.
     func away() {
         session?.away()
         dropOverlay()
+        dropBefore()
     }
 
     /// In front again: the copies are made again, and thumbnails the
@@ -437,10 +446,21 @@ final class AdjustModel {
         }
     }
 
-    /// A critical shed drops what is over the photo too.
+    /// A critical shed drops what is over the photo and Before too.
     func shed(_ level: MemoryShed) {
         session?.shed(level: level)
-        if level == .critical { dropOverlay() }
+        if level == .critical {
+            dropOverlay()
+            dropBefore()
+        }
+    }
+
+    /// Before's full-size picture freed; the next hold draws it again.
+    private func dropBefore() {
+        guard let open = adjusting else { return }
+        if case .none = open.before { return }
+        stateLog.debug("adjust: Before \(open.before.logName, privacy: .public) -> none")
+        whileOpen { $0.before = .none }
     }
 
     /// The overlay's pixels freed; the settled picture shows under it. The

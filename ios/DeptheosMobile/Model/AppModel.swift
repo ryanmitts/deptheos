@@ -826,6 +826,7 @@ extension AppModel {
     /// The one place `viewState` changes, logged.
     func setView(_ view: ViewState, contribution: ContributionToggle?, adjust: AdjustView?, pane: Pane) {
         adjustView = adjust
+        if adjust?.before == true { self.adjust.beforeHeld() }
         resultPane = pane
         // What the view lined up goes with it, the lit picture with the map.
         if view.linesUp != viewState.linesUp { alignedLoad = .none }

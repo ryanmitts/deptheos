@@ -85,85 +85,16 @@ class DecoderTest {
     }
 
     private val red = floatArrayOf(1f, 0f, 0f)
-    private val green = floatArrayOf(0f, 1f, 0f)
-    private val blue = floatArrayOf(0f, 0f, 1f)
     private val gray = floatArrayOf(0.5f, 0.5f, 0.5f)
 
     @Test
-    fun anUntaggedJpegIsEightBitSrgbAsStored() {
-        val frame = decode("srgb.jpg")
-        with(frame.header) {
-            assertEquals(64u, width)
-            assertEquals(48u, height)
-            assertEquals(SampleDepth.EIGHT, depth)
-            assertEquals(FrameLayout.RGBX, layout)
-            assertEquals(FrameColor.Untagged, color)
-            assertEquals(1.toUByte(), orientation)
-        }
-        assertNear(red, frame.at(8, 8).copyOf(3), 0.02f)
-        assertNear(green, frame.at(56, 8).copyOf(3), 0.02f)
-        assertNear(blue, frame.at(8, 40).copyOf(3), 0.02f)
-        assertNear(gray, frame.at(56, 40).copyOf(3), 0.02f)
-    }
-
-    @Test
-    fun aTurnedJpegIsHandedOverAsStoredWithItsOrientation() {
-        val frame = decode("turned.jpg")
-        assertEquals(64u, frame.header.width)
-        assertEquals(48u, frame.header.height)
-        assertEquals(6.toUByte(), frame.header.orientation)
-        assertNear(red, frame.at(8, 8).copyOf(3), 0.02f)
-    }
-
-    @Test
-    fun aJpegWithATrailerIsWhole() {
-        assertEquals(FrameLayout.RGBX, decode("trailer.jpg").header.layout)
-    }
-
-    @Test
-    fun aTruncatedJpegIsNotRead() {
+    fun aJpegNamedAsAHeicIsNotRead() {
         try {
-            decode("truncated.jpg")
-            fail("a truncated JPEG opened")
+            decode("jpeg.heic")
+            fail("a JPEG opened as a HEIC")
         } catch (e: EngineException.Failed) {
-            assertTrue(e.reason, e.reason.startsWith("truncated.jpg: "))
+            assertTrue(e.reason, e.reason.startsWith("jpeg.heic: "))
         }
-    }
-
-    @Test
-    fun aDisplayP3JpegHandsOverItsOwnProfile() {
-        val frame = decode("p3.jpg")
-        val color = frame.header.color
-        assertTrue("$color", color is FrameColor.Icc)
-        val profile = IccProfile.of((color as FrameColor.Icc).profile)!!
-        assertTrue(profile.describes(ColorSpace.get(ColorSpace.Named.DISPLAY_P3) as ColorSpace.Rgb))
-        assertEquals(SampleDepth.EIGHT, frame.header.depth)
-        // P3's red, which sRGB can't hold, stays as stored.
-        assertNear(red, frame.at(8, 8).copyOf(3), 0.02f)
-        assertNear(gray, frame.at(56, 40).copyOf(3), 0.02f)
-    }
-
-    @Test
-    fun aSixteenBitPngIsHalfFloatsInATaggedSpace() {
-        val frame = decode("sixteen.png")
-        assertEquals(SampleDepth.HALF, frame.header.depth)
-        assertEquals(FrameLayout.RGBX, frame.header.layout)
-        // Half floats are always tagged: untagged floats would be taken as linear.
-        assertTrue(frame.header.color is FrameColor.Icc)
-        assertNear(floatArrayOf(0.25f, 0.5f, 0.75f), frame.inSpace(8, 8, ColorSpace.Named.SRGB), 2e-3f)
-        assertNear(floatArrayOf(0.1f, 0.2f, 0.3f), frame.inSpace(56, 8, ColorSpace.Named.SRGB), 2e-3f)
-        assertNear(floatArrayOf(0.9f, 0.8f, 0.7f), frame.inSpace(8, 40, ColorSpace.Named.SRGB), 2e-3f)
-    }
-
-    @Test
-    fun alphaIsPremultiplied() {
-        val frame = decode("alpha.png")
-        assertEquals(FrameLayout.RGBA, frame.header.layout)
-        assertEquals(SampleDepth.EIGHT, frame.header.depth)
-        val step = 1.5f / 255
-        assertNear(floatArrayOf(1f, 0f, 0f, 1f), frame.at(8, 8), step)
-        assertNear(floatArrayOf(0f, 0.5f, 0f, 0.5f), frame.at(56, 8), step)
-        assertNear(floatArrayOf(0f, 0f, 0f, 0f), frame.at(8, 40), step)
     }
 
     @Test

@@ -17,8 +17,6 @@ pub enum SampleDepth {
     /// IEEE 16-bit float, native-endian (an Android `RGBA_F16` bitmap),
     /// widened to 32-bit float as it arrives.
     Half,
-    /// 32-bit float, native-endian.
-    Float,
 }
 
 /// How a pixel's samples are laid out. Alpha is premultiplied, as a bitmap
@@ -46,15 +44,11 @@ impl FrameLayout {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FrameColor {
     /// In the space this ICC profile describes.
-    Icc {
-        profile: Vec<u8>,
-    },
+    Icc { profile: Vec<u8> },
     /// No profile: taken as sRGB.
     Untagged,
-    /// Refused by name before anything is drawn.
-    Cmyk,
-    Lab,
-    /// A space with an ITU-R BT.2100 transfer.
+    /// A space with an ITU-R BT.2100 transfer: refused by name before
+    /// anything is drawn.
     Hdr,
 }
 
@@ -149,8 +143,6 @@ impl HostDecoder for HostAdapter {
         let color = match &header.color {
             FrameColor::Icc { profile } => io::ColorTag::Icc(profile.clone()),
             FrameColor::Untagged => io::ColorTag::Untagged,
-            FrameColor::Cmyk => return Err(refused(io::Refused::Cmyk)),
-            FrameColor::Lab => return Err(refused(io::Refused::Lab)),
             FrameColor::Hdr => return Err(refused(io::Refused::Hdr)),
         };
         let premultiplied = io::Alpha::Premultiplied;
@@ -160,7 +152,7 @@ impl HostDecoder for HostAdapter {
             depth: match header.depth {
                 SampleDepth::Eight => io::StoredDepth::U8,
                 SampleDepth::Sixteen => io::StoredDepth::U16,
-                SampleDepth::Half | SampleDepth::Float => io::StoredDepth::F32,
+                SampleDepth::Half => io::StoredDepth::F32,
             },
             layout: match header.layout {
                 FrameLayout::Gray => io::Layout::Gray,
@@ -237,11 +229,6 @@ impl OpenFrame for HostFrame {
                     *f = half::f16::from_bits(h).to_f32();
                 }
                 io::Samples::F32(pixels)
-            }
-            SampleDepth::Float => {
-                let pixels =
-                    fill::<f32>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
-                io::Samples::F32(if skip { skip_fourth(pixels) } else { pixels })
             }
         };
         Ok(io::Decoded { header: decoded, samples })

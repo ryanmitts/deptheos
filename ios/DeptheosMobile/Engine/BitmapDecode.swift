@@ -2,10 +2,10 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// A standard image opened once by ImageIO and drawn by Core Graphics as
+/// A HEIC or HEIF opened once by ImageIO and drawn by Core Graphics as
 /// stored, in its own color space, into a buffer allocated elsewhere, for
-/// the engine's input stage to convert (ADR-132). The engine sends it HEIC
-/// only; it reads whatever ImageIO does.
+/// the engine's input stage to convert (ADR-132). Another kind of image
+/// under that name is not read: the engine's own decoders have the rest.
 ///
 /// `open` reads what the engine plans by from the same source `draw` then
 /// fills from, so the buffer is sized from the state that fills it.
@@ -19,12 +19,14 @@ import ImageIO
 nonisolated enum BitmapDecode {
     enum Failure: Error, CustomStringConvertible {
         case unreadable
+        case kind
         case length(Int, Int)
         case context
 
         var description: String {
             switch self {
             case .unreadable: "could not be read"
+            case .kind: "neither HEIC nor HEIF by its content"
             case let .length(given, needed): "a buffer of \(given) bytes for \(needed)"
             case .context: "no bitmap context for the destination"
             }
@@ -32,7 +34,7 @@ nonisolated enum BitmapDecode {
     }
 
     /// What the samples are stored as.
-    enum Depth { case eight, sixteen, float }
+    enum Depth { case eight, sixteen }
 
     /// How the samples of a pixel are laid out in the buffer.
     enum Layout {
@@ -58,8 +60,8 @@ nonisolated enum BitmapDecode {
     enum Color {
         /// Drawn in `space`.
         case space(CGColorSpace)
-        /// The engine refuses these by name, before drawing.
-        case cmyk, lab, hdr
+        /// The engine refuses it by name, before drawing.
+        case hdr
     }
 
     struct Opened: @unchecked Sendable {
@@ -77,7 +79,6 @@ nonisolated enum BitmapDecode {
             switch depth {
             case .eight: 1
             case .sixteen: 2
-            case .float: 4
             }
         }
 
@@ -127,8 +128,6 @@ nonisolated enum BitmapDecode {
                 interleave(gray, alpha, into: pixels, samples) { UInt8($0) }
             case .sixteen:
                 interleave(gray, alpha, into: pixels, samples) { UInt16($0) * 257 }
-            case .float:
-                interleave(gray, alpha, into: pixels, samples) { Float($0) / 255 }
             }
         }
 
@@ -152,7 +151,6 @@ nonisolated enum BitmapDecode {
             let order: CGBitmapInfo = switch depth {
             case .eight: []
             case .sixteen: .byteOrder16Little
-            case .float: [.byteOrder32Little, .floatComponents]
             }
             let alpha: CGImageAlphaInfo = switch layout {
             case .gray, .grayAlpha: .none
@@ -163,7 +161,6 @@ nonisolated enum BitmapDecode {
             let bytes = switch depth {
             case .eight: 1
             case .sixteen: 2
-            case .float: 4
             }
             guard let context = CGContext(
                 data: pixels, width: width, height: height, bitsPerComponent: bytes * 8,
@@ -182,31 +179,26 @@ nonisolated enum BitmapDecode {
             kCGImageSourceShouldCache: false,
             kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR,
         ] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, options),
-              let stored = image.colorSpace
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else { throw Failure.unreadable }
+        guard let type = CGImageSourceGetType(source) as String?, ["public.heic", "public.heif"].contains(type)
+        else { throw Failure.kind }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, options),
+              let space = image.colorSpace
         else { throw Failure.unreadable }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let orientation = (properties?[kCGImagePropertyOrientation] as? UInt32)
             .flatMap { (1...8).contains($0) ? $0 : nil } ?? 1
-        let depth: Depth = image.bitmapInfo.contains(.floatComponents)
-            ? .float : image.bitsPerComponent > 8 ? .sixteen : .eight
+        let depth: Depth = image.bitsPerComponent > 8 ? .sixteen : .eight
         let alpha = switch image.alphaInfo {
         case .first, .last, .premultipliedFirst, .premultipliedLast: true
         default: false
         }
-        let space = stored.model == .indexed ? stored.baseColorSpace ?? stored : stored
         let opened = { (layout: Layout, color: Color) in
             Opened(
                 image: image, width: image.width, height: image.height, depth: depth,
                 layout: layout, color: color, orientation: orientation)
         }
         let rgb: Layout = alpha ? .rgba : .rgbx
-        switch space.model {
-        case .cmyk: return opened(rgb, .cmyk)
-        case .lab: return opened(rgb, .lab)
-        default: break
-        }
         if CGColorSpaceUsesITUR_2100TF(space) { return opened(rgb, .hdr) }
         let layout: Layout? = switch space.model {
         case .monochrome: alpha ? .grayAlpha : .gray

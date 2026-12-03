@@ -1,42 +1,34 @@
 package com.deptheos.app.engine
 
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.zip.Inflater
 
-/** A coding-independent code point's color (ITU-T H.273): a PNG's `cICP`, a HEIF's `nclx`. */
+/** A coding-independent code point's color (ITU-T H.273): a HEIF's `nclx`. */
 data class Cicp(val primaries: Int, val transfer: Int)
 
 /**
- * What the platform's decoder doesn't say of a standard image, read from
- * its container: the color it declares, its orientation, whether it may
- * have alpha, and whether it is whole (ADR-132). Bounded reads of the
- * headers only; the pixels are the platform's.
+ * What the platform's decoder doesn't say of a HEIF or WebP, read from its
+ * container: the color it declares, its orientation, whether it may have
+ * alpha, and whether it is whole (ADR-132). Bounded reads of the headers
+ * only; the pixels are the platform's.
  */
 class FileFacts(
     val format: Format,
-    /** The embedded ICC profile's bytes, chunks joined. */
+    /** The embedded ICC profile's bytes. */
     val icc: ByteArray? = null,
     val cicp: Cicp? = null,
     /** EXIF's, or for HEIF the container's, 1 to 8. */
     val orientation: Int = 1,
-    /** EXIF's interoperability index `R03`: in-camera Adobe RGB. */
-    val adobeRgb: Boolean = false,
     /** `false` only where the container shows the image is opaque. */
     val alpha: Boolean = true,
-    /** CMYK or YCCK JPEG. */
-    val cmyk: Boolean = false,
     /** The file ends before its image does. */
     val truncated: Boolean = false,
     /** A HEIF's major brand, `heix` for 10-bit HEVC. */
     val brand: String? = null,
 ) {
-    enum class Format { JPEG, PNG, WEBP, HEIF, TIFF, OTHER }
+    enum class Format { WEBP, HEIF, OTHER }
 
     companion object {
         /** Read `file`'s container. Throws on I/O errors. */
@@ -45,17 +37,11 @@ class FileFacts(
             val got = input.read(magic)
             input.seek(0)
             when {
-                got >= 3 && magic[0] == 0xFF.toByte() && magic[1] == 0xD8.toByte() -> jpeg(input)
-                got >= 8 && magic.copyOf(8).contentEquals(PNG) -> png(input)
                 got >= 12 && ascii(magic, 0) == "RIFF" && ascii(magic, 8) == "WEBP" -> webp(input)
                 got >= 12 && ascii(magic, 4) == "ftyp" -> heif(input, ascii(magic, 8))
-                got >= 4 && (ascii(magic, 0) == "II*\u0000" || ascii(magic, 0) == "MM\u0000*") ->
-                    FileFacts(Format.TIFF)
                 else -> FileFacts(Format.OTHER)
             }
         }
-
-        private val PNG = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
 
         /** Most a header block may hold: a profile, EXIF, a HEIF's `meta`. */
         private const val MAX_BLOCK = 16 shl 20
@@ -68,114 +54,8 @@ class FileFacts(
             return ByteArray(length.toInt()).also { readFully(it) }
         }
 
-        // ------------------------------------------------------------ JPEG
-
-        private fun jpeg(input: FrameInput): FileFacts {
-            input.seek(2)
-            var exif: ByteArray? = null
-            val icc = sortedMapOf<Int, ByteArray>()
-            // Four is CMYK, or YCCK.
-            var components = 0
-            while (true) {
-                var marker = input.readUnsignedByte()
-                if (marker != 0xFF) break
-                while (marker == 0xFF) marker = input.readUnsignedByte()
-                if (marker == 0xD8 || marker in 0xD0..0xD7 || marker == 0x01) continue
-                if (marker == 0xD9 || marker == 0xDA) break
-                val length = input.readUnsignedShort() - 2
-                if (length < 0) break
-                val start = input.filePointer
-                when {
-                    marker == 0xE1 && exif == null && length > 6 -> {
-                        val block = input.bytes(length.toLong())
-                        if (ascii(block, 0, 6) == "Exif\u0000\u0000") exif = block.copyOfRange(6, block.size)
-                    }
-                    marker == 0xE2 && length > 14 -> {
-                        val block = input.bytes(length.toLong())
-                        if (ascii(block, 0, 12) == "ICC_PROFILE\u0000") {
-                            icc[block[12].toInt() and 0xFF] = block.copyOfRange(14, block.size)
-                        }
-                    }
-                    marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC && length >= 6 -> {
-                        val block = input.bytes(length.toLong())
-                        components = block[5].toInt() and 0xFF
-                    }
-                }
-                input.seek(start + length)
-            }
-            val tags = exif?.let(::exifTags)
-            return FileFacts(
-                Format.JPEG,
-                icc = icc.takeIf { it.isNotEmpty() }?.values?.reduce { a, b -> a + b },
-                orientation = tags?.orientation ?: 1,
-                adobeRgb = tags?.adobeRgb ?: false,
-                alpha = false,
-                cmyk = components == 4,
-                truncated = !jpegWhole(input),
-            )
-        }
-
-        /**
-         * Whether the JPEG reaches its EOI: at its end, or, for one with a
-         * trailer (a phone's own data after the image), at the end of its
-         * scans, found by walking them.
-         */
-        private fun jpegWhole(input: FrameInput): Boolean {
-            if (input.length() < 4) return false
-            input.seek(input.length() - 2)
-            if (input.readUnsignedShort() == 0xFFD9) return true
-            BufferedInputStream(input.stream(0), 1 shl 16).let { stream ->
-                return walkToEoi(stream)
-            }
-        }
-
-        private fun walkToEoi(stream: InputStream): Boolean {
-            fun next(): Int = stream.read().also { if (it < 0) throw EOFException() }
-
-            /** The next marker: a 0xFF not stuffed and not a restart. */
-            fun marker(): Int {
-                while (true) {
-                    if (next() != 0xFF) continue
-                    var marker = next()
-                    while (marker == 0xFF) marker = next()
-                    if (marker != 0x00 && marker !in 0xD0..0xD7) return marker
-                }
-            }
-
-            fun skip(count: Int) {
-                var left = count.toLong()
-                while (left > 0) {
-                    val skipped = stream.skip(left)
-                    if (skipped > 0) {
-                        left -= skipped
-                    } else {
-                        next()
-                        left--
-                    }
-                }
-            }
-            try {
-                if (next() != 0xFF || next() != 0xD8) return false
-                var marker = marker()
-                while (marker != 0xD9) {
-                    if (marker != 0x01) {
-                        // A segment: skipped; after an SOS its scan follows.
-                        val length = (next() shl 8 or next()) - 2
-                        if (length < 0) return false
-                        skip(length)
-                    }
-                    marker = marker()
-                }
-                return true
-            } catch (_: EOFException) {
-                return false
-            }
-        }
-
-        private class ExifTags(val orientation: Int, val adobeRgb: Boolean)
-
-        /** A TIFF-structured EXIF block's orientation and `R03`. */
-        private fun exifTags(block: ByteArray): ExifTags? {
+        /** A TIFF-structured EXIF block's orientation. */
+        private fun exifOrientation(block: ByteArray): Int? {
             if (block.size < 8) return null
             val order = when (ascii(block, 0, 2)) {
                 "II" -> ByteOrder.LITTLE_ENDIAN
@@ -196,81 +76,8 @@ class FileFacts(
                 return tags
             }
             fun short(entry: Int) = data.getShort(entry + 8).toInt() and 0xFFFF
-            fun long(entry: Int) = data.getInt(entry + 8)
             val ifd0 = entries(data.getInt(4)) ?: return null
-            val orientation = ifd0[0x0112]?.let(::short)?.takeIf { it in 1..8 } ?: 1
-            val exifIfd = ifd0[0x8769]?.let { entries(long(it)) }
-            val interop = exifIfd?.get(0xA005)?.let { entries(long(it)) }
-            val index = interop?.get(0x0001)
-            val adobe = index != null && index + 11 <= block.size && ascii(block, index + 8, 3) == "R03"
-            return ExifTags(orientation, adobe)
-        }
-
-        // ------------------------------------------------------------- PNG
-
-        private fun png(input: FrameInput): FileFacts {
-            input.seek(8)
-            var alpha = false
-            var icc: ByteArray? = null
-            var cicp: Cicp? = null
-            var exif: ByteArray? = null
-            var ended = false
-            // Every chunk that names color or alpha comes before IDAT.
-            while (input.filePointer + 8 <= input.length()) {
-                val length = input.readInt().toLong() and 0xFFFFFFFFL
-                val type = ByteArray(4).also { input.readFully(it) }.let { ascii(it, 0) }
-                val start = input.filePointer
-                when (type) {
-                    "IHDR" -> {
-                        val ihdr = input.bytes(length)
-                        val colorType = if (ihdr.size >= 10) ihdr[9].toInt() else 0
-                        alpha = colorType == 4 || colorType == 6
-                    }
-                    "tRNS" -> alpha = true
-                    "iCCP" -> {
-                        val chunk = input.bytes(length)
-                        val name = chunk.indexOf(0)
-                        if (name >= 0 && name + 2 <= chunk.size) icc = inflate(chunk.copyOfRange(name + 2, chunk.size))
-                    }
-                    "cICP" -> {
-                        val chunk = input.bytes(length)
-                        if (chunk.size >= 2) cicp = Cicp(chunk[0].toInt() and 0xFF, chunk[1].toInt() and 0xFF)
-                    }
-                    "eXIf" -> exif = input.bytes(length)
-                    "IDAT" -> break
-                    "IEND" -> ended = true
-                }
-                if (ended) break
-                input.seek(start + length + 4)
-            }
-            input.seek(maxOf(0, input.length() - 12))
-            val tail = ByteArray(12).also { input.readFully(it) }
-            return FileFacts(
-                Format.PNG, icc = icc, cicp = cicp,
-                orientation = exif?.let(::exifTags)?.orientation ?: 1,
-                alpha = alpha,
-                truncated = ascii(tail, 4) != "IEND",
-            )
-        }
-
-        private fun inflate(compressed: ByteArray): ByteArray? {
-            val inflater = Inflater()
-            return try {
-                inflater.setInput(compressed)
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(1 shl 14)
-                while (!inflater.finished()) {
-                    val n = inflater.inflate(buffer)
-                    if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
-                    out.write(buffer, 0, n)
-                    if (out.size() > MAX_BLOCK) return null
-                }
-                out.toByteArray()
-            } catch (_: java.util.zip.DataFormatException) {
-                null
-            } finally {
-                inflater.end()
-            }
+            return ifd0[0x0112]?.let(::short)?.takeIf { it in 1..8 } ?: 1
         }
 
         // ------------------------------------------------------------ WebP
@@ -305,7 +112,7 @@ class FileFacts(
                 orientation = exif?.let { block ->
                     // Some writers keep JPEG's "Exif\0\0" before the TIFF header.
                     val tiff = if (block.size > 6 && ascii(block, 0, 4) == "Exif") block.copyOfRange(6, block.size) else block
-                    exifTags(tiff)?.orientation
+                    exifOrientation(tiff)
                 } ?: 1,
                 alpha = alpha,
                 truncated = size + 8 > input.length(),

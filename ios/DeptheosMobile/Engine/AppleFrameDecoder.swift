@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// are the engine's own to decode (ADR-132).
 ///
 /// Each frame is opened once: the engine reads its header, then has it
-/// draw into the buffer it allocated. A standard image is drawn as stored
+/// draw into the buffer it allocated. A HEIC is drawn as stored
 /// with its profile, and the engine's input stage converts it (ADR-132).
 /// Camera RAW is rendered upright into Display P3 at 16 bits.
 ///
@@ -63,7 +63,7 @@ nonisolated final class AppleFrameDecoder: FrameDecoder, @unchecked Sendable {
     }
 }
 
-/// A standard image opened by `BitmapDecode`.
+/// A HEIC opened by `BitmapDecode`.
 nonisolated private final class BitmapFrame: OpenedFrame, @unchecked Sendable {
     private let opened: BitmapDecode.Opened
     private let name: String
@@ -76,14 +76,11 @@ nonisolated private final class BitmapFrame: OpenedFrame, @unchecked Sendable {
     func header() -> FrameHeader {
         let color: FrameColor = switch opened.color {
         case .space: opened.icc.map { .icc(profile: $0) } ?? .untagged
-        case .cmyk: .cmyk
-        case .lab: .lab
         case .hdr: .hdr
         }
         let depth: SampleDepth = switch opened.depth {
         case .eight: .eight
         case .sixteen: .sixteen
-        case .float: .float
         }
         let layout: FrameLayout = switch opened.layout {
         case .gray: .gray

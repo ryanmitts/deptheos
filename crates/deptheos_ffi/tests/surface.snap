@@ -99,10 +99,8 @@ enum FrameChoice::Before
 enum FrameChoice::EveryNth { n: u32 }
 enum FrameChoice::Only
 enum FrameColor
-enum FrameColor::Cmyk
 enum FrameColor::Hdr
 enum FrameColor::Icc { profile: Vec<u8> }
-enum FrameColor::Lab
 enum FrameColor::Untagged
 enum FrameLayout
 enum FrameLayout::Gray
@@ -229,7 +227,6 @@ enum RunState::Idle
 enum RunState::Stacking
 enum SampleDepth
 enum SampleDepth::Eight
-enum SampleDepth::Float
 enum SampleDepth::Half
 enum SampleDepth::Sixteen
 enum ScreenSpace

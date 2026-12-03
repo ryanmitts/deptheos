@@ -30,9 +30,9 @@ Two shared entry points turn a decoded image into a `Frame` (8- or 16-bit RGB, o
 
 - **`moxcms`** handles all conversions: extended-range parametric matrix-shaper transforms, gray-to-RGB profiles, `cICP` profile synthesis and 16-bit display sRGB conversion.
 - **The engine's own decoders, on every platform,** decode JPEG (`image` with segment parsing for ICC/EXIF and truncation), PNG (`png` respecting chunk precedence) and TIFF (`tiff`, including planar RGB, 32-bit float/int gray and YCbCr), capped at 4 GiB per decode. What one holds at its peak is counted from the file's header (`io::decode_bytes`): the decoder's working memory, the samples as stored and the frame made from them, which `crates/deptheos_core/tests/decode_memory.rs` checks against what a decode allocates. The same pixels reach the stackers on the desktop and both phones.
-- **The host's decoder takes only what the engine has none for**, by file extension: HEIC on iOS, HEIC and WebP on Android. The desktop decodes neither.
-- **iOS** opens each such frame once via `CGImageSource`, draws unrotated into its own color space (or Display P3) with premultiplied alpha, decodes iPhone HEICs to SDR without gain maps, and refuses HDR, CMYK and Lab before drawing.
-- **Android** decodes them via `BitmapFactory`, reads container headers for ICC, `cICP`/`nclx` and orientation, outputs unrotated 8-bit or half-float premultiplied pixels with the authoritative profile, and refuses CMYK, Lab and HDR.
+- **The host's decoder takes only what the engine has none for**, by file extension: HEIC on iOS, HEIC and WebP on Android. It reads no other kind of image under those names. The desktop decodes neither.
+- **iOS** opens each such frame once via `CGImageSource`, draws unrotated into its own color space (or Display P3) with premultiplied alpha, decodes iPhone HEICs to SDR without gain maps, and refuses HDR before drawing.
+- **Android** decodes them via `BitmapFactory`, reads container headers for ICC, `nclx` and orientation, outputs unrotated 8-bit or half-float premultiplied pixels with the authoritative profile, and refuses HDR.
 - **RAW bypasses this stage.** Apple's RAW decoder outputs upright 16-bit Display P3 directly; LibRaw and the DNG SDK keep their linear camera RGB path (ADR-130, ADR-131).
 
 ### Metadata and thumbnails
@@ -56,7 +56,7 @@ Two shared entry points turn a decoded image into a `Frame` (8- or 16-bit RGB, o
 - Binary alpha borders are not masked out of stacker footprints for uncropped renders, as changing that alters stacking output (ADR-120).
 - An 8-bit frame requiring color conversion stacks at 16 bits, so depth comes from the header rather than the file extension.
 - Color-space mismatches convert rather than aborting; dimension mismatches still stop the stack (ADR-121).
-- A decoder is chosen by a file's extension, so a HEIC named `.jpg` is not read on a phone, as on the desktop.
+- A decoder is chosen by a file's extension, so a HEIC named `.jpg` is not read on a phone, as on the desktop, nor a JPEG named `.heic`.
 
 ## Code
 

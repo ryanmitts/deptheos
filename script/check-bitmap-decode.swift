@@ -1,8 +1,8 @@
 // Checks BitmapDecode (ios/DeptheosMobile/Engine/BitmapDecode.swift), the
-// iOS app's decoder for standard images, against Core Image's render, on a
-// Mac: the same pixels, as stored and in the image's own space (the engine
-// turns them), for JPEG in all eight EXIF orientations, HEIC, and 16-bit
-// PNG and TIFF; and each one's peak memory.
+// iOS app's decoder for HEIC, against Core Image's render, on a Mac: the
+// same pixels, as stored and in the image's own space (the engine turns
+// them), in all eight orientations and from a 16-bit picture; and its
+// peak memory.
 // Run through script/check-bitmap-decode.sh.
 //
 //   check-bitmap-decode compare <frame.jpg> <scratch dir>
@@ -24,7 +24,7 @@ func header(_ url: URL) -> Header { try! BitmapDecode.open(url) }
 
 /// A buffer of the header's size, RGBX at its depth.
 func buffer(_ h: Header) -> (UnsafeMutableRawPointer, Int, Int) {
-    precondition(h.layout == .rgbx && h.depth != .float, "the cases are RGB at 8 or 16 bits")
+    precondition(h.layout == .rgbx, "the cases are RGB")
     let rowBytes = h.width * 4 * h.bytesPerSample
     let length = h.length
     let pixels = UnsafeMutableRawPointer.allocate(byteCount: length, alignment: 16)
@@ -77,19 +77,13 @@ func write(_ image: CGImage, _ url: URL, _ type: UTType, orientation: UInt32 = 1
     precondition(CGImageDestinationFinalize(dest))
 }
 
-/// `image` redrawn at 16 bits a channel, with a gradient in the low bits
-/// so a 16-bit decode that kept only 8 would show.
+/// `image` redrawn at 16 bits a channel, which a HEIC keeps 10 of.
 func sixteen(_ image: CGImage) -> CGImage {
     let ctx = CGContext(
         data: nil, width: image.width, height: image.height, bitsPerComponent: 16,
         bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    let p = ctx.data!.assumingMemoryBound(to: UInt16.self)
-    let stride = ctx.bytesPerRow / 2
-    for y in 0..<image.height {
-        for x in 0..<image.width { p[y * stride + x * 4] ^= UInt16(x & 0xff) }
-    }
     return ctx.makeImage()!
 }
 
@@ -117,9 +111,9 @@ func footprint() -> UInt64 {
     return info.phys_footprint
 }
 
-/// What BitmapDecode opens each kind of image as: a Display P3 HEIC in
-/// P3 with its profile, gray as gray, alpha premultiplied (gray with alpha
-/// interleaved), CMYK refused, and the orientation as stored.
+/// What BitmapDecode opens each kind of HEIC as: a Display P3 one in P3
+/// with its profile, alpha kept, the orientation as stored; and that a
+/// JPEG named as a HEIC is not read.
 func checkKinds(_ image: CGImage, _ dir: URL) -> Bool {
     func redrawn(_ space: CGColorSpace, _ alpha: CGImageAlphaInfo, _ bits: Int = 8) -> CGImage {
         let ctx = CGContext(
@@ -134,17 +128,13 @@ func checkKinds(_ image: CGImage, _ dir: URL) -> Bool {
         return ctx.makeImage()!
     }
     let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
-    let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!
-    let cmyk = CGColorSpace(name: CGColorSpace.genericCMYK)!
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
     let cases: [(String, CGImage, UTType, UInt32, (BitmapDecode.Opened) -> Bool)] = [
         ("Display P3 HEIC", redrawn(p3, .noneSkipLast), .heic, 1, {
             if case let .space(s) = $0.color { s.name == CGColorSpace.displayP3 && $0.icc != nil } else { false }
         }),
-        ("gray PNG", redrawn(gray, .none), .png, 1, { $0.layout == .gray }),
-        ("RGBA PNG", redrawn(srgb, .premultipliedLast), .png, 1, { $0.layout == .rgba }),
-        ("CMYK JPEG", redrawn(cmyk, .none), .jpeg, 1, { if case .cmyk = $0.color { true } else { false } }),
-        ("JPEG, orientation 6", redrawn(srgb, .noneSkipLast), .jpeg, 6, {
+        ("HEIC with alpha", redrawn(srgb, .premultipliedLast), .heic, 1, { $0.layout == .rgba }),
+        ("HEIC, orientation 6", redrawn(srgb, .noneSkipLast), .heic, 6, {
             $0.orientation == 6 && $0.width == 64 && $0.height == 48
         }),
     ]
@@ -163,7 +153,11 @@ func checkKinds(_ image: CGImage, _ dir: URL) -> Bool {
         ok = ok && pass
         print("\(pass ? "ok  " : "FAIL") \(name): \(opened.layout), \(opened.depth), \(opened.color), orientation \(opened.orientation)")
     }
-    return ok
+    let misnamed = dir.appendingPathComponent("kind-jpeg.heic")
+    write(redrawn(srgb, .noneSkipLast), misnamed, .jpeg)
+    let refused = (try? BitmapDecode.open(misnamed)) == nil
+    print("\(refused ? "ok  " : "FAIL") a JPEG named as a HEIC is not read")
+    return ok && refused
 }
 
 let args = CommandLine.arguments
@@ -173,29 +167,19 @@ case "compare":
     let dir = URL(fileURLWithPath: args[3])
     let source = CGImageSourceCreateWithURL(frame as CFURL, nil)!
     let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
-    // (name, file, largest difference allowed, mean allowed). Lossless
-    // files decode exactly alike. JPEG and HEIC differ a little where
-    // color changes sharply, as Core Image and ImageIO upsample their
-    // chroma differently: a mean of a fraction of a step, a few pixels
-    // more.
+    // (name, file, largest difference allowed, mean allowed). The two
+    // differ a little where color changes sharply, as Core Image and
+    // ImageIO upsample chroma differently: a mean of a fraction of a
+    // step, a few pixels more.
     var cases: [(String, URL, Double, Double)] = []
     for o in UInt32(1)...8 {
-        let url = dir.appendingPathComponent("orientation-\(o).jpg")
-        write(image, url, .jpeg, orientation: o)
-        cases.append(("JPEG, orientation \(o)", url, 16, 0.5))
+        let url = dir.appendingPathComponent("orientation-\(o).heic")
+        write(image, url, .heic, orientation: o)
+        cases.append(("HEIC, orientation \(o)", url, 16, 0.5))
     }
-    let heic = dir.appendingPathComponent("frame.heic")
-    write(image, heic, .heic)
-    cases.append(("HEIC", heic, 16, 0.5))
-    let deep = sixteen(image)
-    for (name, type, ext) in [("16-bit PNG", UTType.png, "png"), ("16-bit TIFF", .tiff, "tif")] {
-        let url = dir.appendingPathComponent("sixteen.\(ext)")
-        write(deep, url, type)
-        cases.append((name, url, 0, 0))
-    }
-    let tiff6 = dir.appendingPathComponent("sixteen-6.tif")
-    write(deep, tiff6, .tiff, orientation: 6)
-    cases.append(("16-bit TIFF, orientation 6", tiff6, 0, 0))
+    let deep = dir.appendingPathComponent("sixteen.heic")
+    write(sixteen(image), deep, .heic)
+    cases.append(("HEIC from 16 bits", deep, 16, 0.5))
     var failed = !checkKinds(image, dir)
     for (name, url, allowed, allowedMean) in cases {
         let h = header(url)

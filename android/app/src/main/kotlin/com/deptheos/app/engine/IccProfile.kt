@@ -18,7 +18,7 @@ class IccProfile private constructor(val bytes: ByteArray) {
     private val tags: Map<String, Pair<Int, Int>> = readTags()
 
     /** The data color space's signature: `RGB `, `GRAY`, `CMYK`, `Lab `. */
-    val colorClass: String = signature(16)
+    private val colorClass: String = signature(16)
 
     /** The `cicp` tag's transfer, if it has one. */
     val cicpTransfer: Int?

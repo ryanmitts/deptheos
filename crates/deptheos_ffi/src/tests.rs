@@ -76,20 +76,13 @@ fn a_huge_or_empty_header_is_refused() {
     assert_eq!(frame_samples(1 << 14, 1 << 15, 4), Ok(1 << 31));
 }
 
-/// CMYK, Lab and HDR frames are refused by name when opened, before any
-/// buffer is made.
+/// An HDR frame is refused by name when opened, before any buffer is made.
 #[test]
-fn colors_the_engine_cannot_stack_are_refused_at_open() {
+fn an_hdr_frame_is_refused_at_open() {
     use deptheos_core::io::Refused;
-    for (color, refused) in [
-        (FrameColor::Cmyk, Refused::Cmyk),
-        (FrameColor::Lab, Refused::Lab),
-        (FrameColor::Hdr, Refused::Hdr),
-    ] {
-        let adapter = HostAdapter(Arc::new(Claims(header(4, 4, color))));
-        let e = adapter.open(Path::new("/x.heic")).err().unwrap();
-        assert!(matches!(&e, CoreError::Refused { what, .. } if *what == refused), "{e}");
-    }
+    let adapter = HostAdapter(Arc::new(Claims(header(4, 4, FrameColor::Hdr))));
+    let e = adapter.open(Path::new("/x.heic")).err().unwrap();
+    assert!(matches!(&e, CoreError::Refused { what: Refused::Hdr, .. }), "{e}");
 }
 
 /// A frame drawn as stored reaches the input stage with its layout,

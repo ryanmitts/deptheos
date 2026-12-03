@@ -21,12 +21,12 @@ private val log = AppLog("decode")
 
 /**
  * The engine's decoder for the standard images it has none for (HEIC and
- * WebP; JPEG, PNG and TIFF are its own), on `BitmapFactory`, which reads a
- * file by its content, handing over what every decoder does (ADR-132): the
- * size and pixels as stored, not turned, with the orientation for the
- * engine to apply; 8 bits, or half floats where the platform decodes high
- * precision (16-bit PNG, 10-bit HEIC); alpha premultiplied; and the
- * space the pixels are in as an ICC profile.
+ * WebP; JPEG, PNG and TIFF are its own), on `BitmapFactory`, handing over
+ * what every decoder does (ADR-132): the size and pixels as stored, not
+ * turned, with the orientation for the engine to apply; 8 bits, or half
+ * floats where the platform decodes high precision (10-bit HEIC); alpha
+ * premultiplied; and the space the pixels are in as an ICC profile.
+ * Another kind of image under one of those names is not read.
  *
  * `BitmapFactory` rather than `ImageDecoder`: it doesn't turn, so a turned
  * frame isn't drawn twice, and it reads a header without the pixels.
@@ -108,7 +108,7 @@ private sealed interface Source {
     }
 }
 
-/** A standard image opened by its header; its pixels decode on demand. */
+/** A HEIF or WebP opened by its header; its pixels decode on demand. */
 private class StandardFrame(
     private val file: File,
     private val source: Source,
@@ -161,8 +161,8 @@ private class StandardFrame(
             val name = file.name
             val facts = FileFacts.read(file)
             when {
-                facts.format == FileFacts.Format.TIFF ->
-                    throw EngineException.Failed("$name: a TIFF named as another kind of image")
+                facts.format == FileFacts.Format.OTHER ->
+                    throw EngineException.Failed("$name: neither HEIF nor WebP by its content")
                 facts.truncated -> throw EngineException.Failed("$name: ends before its picture does")
             }
             // High precision decodes to half floats; everything else to 8 bits.
@@ -213,8 +213,6 @@ private class StandardFrame(
 
         /** What the engine refuses by name, from the header. */
         private fun refusal(facts: FileFacts, icc: IccProfile?, space: ColorSpace): FrameColor? = when {
-            facts.cmyk || icc?.colorClass == "CMYK" -> FrameColor.Cmyk
-            icc?.colorClass == "Lab " -> FrameColor.Lab
             hdrTransfer(facts.cicp?.transfer) || hdrTransfer(icc?.cicpTransfer) || isHdr(space) -> FrameColor.Hdr
             else -> null
         }
@@ -240,26 +238,19 @@ private class StandardFrame(
          *
          * - the file's profile when it describes the decoded space: the
          *   values as stored, in the file's own profile;
-         * - a space the file declares otherwise (a PNG's `cICP`, which
-         *   outranks its profile; a HEIF's `nclx` or EXIF's `R03` with no
+         * - a space the file declares otherwise (a HEIF's `nclx` with no
          *   profile) when the platform didn't read it: the values are as
          *   stored, tagged sRGB or with the profile;
          * - else the decoded space itself, written as a profile, which is
          *   exactly what the values are in (the platform converted a
-         *   profile of tables, or took its space from a PNG's other chunks).
+         *   profile of tables).
          *
          * 8-bit sRGB is untagged, as the engine takes it; half floats are
          * always tagged, since untagged floats are taken as linear.
          * `null` when the space has no parametric curve.
          */
         private fun color(facts: FileFacts, icc: IccProfile?, space: ColorSpace.Rgb, depth: SampleDepth): FrameColor? {
-            val cicp = facts.cicp?.let(::cicpSpace)
-            val declared = when {
-                facts.format == FileFacts.Format.PNG && cicp != null -> cicp
-                icc == null && cicp != null -> cicp
-                icc == null && facts.adobeRgb -> ColorSpace.get(ColorSpace.Named.ADOBE_RGB) as ColorSpace.Rgb
-                else -> null
-            }
+            val declared = if (icc == null) facts.cicp?.let(::cicpSpace) else null
             val fileProfile = icc?.takeIf { it.describes(space) }
             val asStored = space.isSrgb || fileProfile != null
             if (declared != null && asStored) return described(declared, depth)
@@ -278,7 +269,7 @@ private class StandardFrame(
             else -> color.toString()
         }
 
-        /** A `cICP` or `nclx` space the platform names or can be made. */
+        /** An `nclx` space the platform names or can be made. */
         private fun cicpSpace(cicp: Cicp): ColorSpace.Rgb? {
             fun named(name: ColorSpace.Named) = ColorSpace.get(name) as ColorSpace.Rgb
             val bt709 = cicp.transfer in listOf(1, 6, 14, 15)

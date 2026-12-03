@@ -71,8 +71,9 @@ pub struct FrameHeader {
     pub orientation: u8,
 }
 
-/// The app's decoder for every standard image, and camera RAW and mosaic
-/// DNGs when a stack asks (`CameraRaw::Host`, ADR-131). Called from the
+/// The app's decoder for the standard images the engine has no decoder
+/// for (HEIF; WebP on Android), and camera RAW and mosaic DNGs when a
+/// stack asks (`CameraRaw::Host`, ADR-131). Called from the
 /// prefetch threads, several frames at once: it must be thread-safe.
 #[uniffi::export(foreign)]
 pub trait FrameDecoder: Send + Sync {
@@ -134,14 +135,9 @@ fn zeroed<T: Clone + Default>(n: usize) -> Option<Vec<T>> {
 }
 
 impl HostDecoder for HostAdapter {
-    /// Android's bitmap decoder reads WebP and no TIFF, which the engine's
-    /// own decoder takes.
+    /// Android's bitmap decoder reads WebP too.
     fn extensions(&self) -> &'static [&'static str] {
-        if cfg!(target_os = "android") {
-            &["jpg", "jpeg", "png", "heic", "heif", "webp"]
-        } else {
-            io::HOST_EXTENSIONS
-        }
+        if cfg!(target_os = "android") { &["heic", "heif", "webp"] } else { io::HOST_EXTENSIONS }
     }
 
     fn open(&self, path: &Path) -> deptheos_core::Result<Box<dyn OpenFrame>> {

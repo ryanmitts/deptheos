@@ -130,9 +130,9 @@ fn a_drawn_frame_goes_through_the_input_stage() {
             Ok(())
         }
     }
-    let open = HostAdapter(Arc::new(Drawn)).open(Path::new("/x.png")).unwrap();
+    let open = HostAdapter(Arc::new(Drawn)).open(Path::new("/x.heic")).unwrap();
     let frame =
-        io::input_frame(Path::new("/x.png"), open.decode().unwrap(), io::Target::Own).unwrap();
+        io::input_frame(Path::new("/x.heic"), open.decode().unwrap(), io::Target::Own).unwrap();
     assert_eq!((frame.image.width(), frame.image.height()), (1, 2));
     let rgb = frame.image.into_rgb8();
     assert_eq!(rgb.get_pixel(0, 0).0, [0, 0, 0]);

@@ -12,11 +12,12 @@
 //! | A small picture for a list | `thumbnail` in deptheos_app's `frames/source_thumbnail.rs` | a `Thumbnail`: the file's embedded preview where it has one, else a render or decode, upright, BGRA8 |
 //!
 //! DNG goes through the Adobe DNG SDK (`deptheos_dng`), other camera RAW
-//! through LibRaw (`deptheos_raw`), both to linear camera RGB. Standard
-//! images go through the desktop's decoders, or the host's where one is
-//! installed ([`set_host_decoder`], iOS; camera RAW too under
-//! [`CameraRaw::Host`]), then the one input stage ([`input_frame`],
-//! ADR-132). A stack is one kind or the other, never both.
+//! through LibRaw (`deptheos_raw`), both to linear camera RGB. JPEG, PNG
+//! and TIFF go through the engine's own decoders on every platform, and
+//! the formats a phone adds through the host's ([`set_host_decoder`]: HEIF,
+//! WebP on Android; camera RAW too under [`CameraRaw::Host`]), then the one
+//! input stage ([`input_frame`], ADR-132). A stack is one kind or the
+//! other, never both.
 //!
 //! Every decoder opens a frame through `deptheos_open`, the one route a
 //! host can take over with descriptors of its own (Android, ADR-174).

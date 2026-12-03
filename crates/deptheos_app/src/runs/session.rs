@@ -930,6 +930,8 @@ impl StackingSession {
         let cache = Arc::new(std::sync::OnceLock::new());
         let raw = self.options.raw_backend.camera_raw();
         let space = reading.space.clone();
+        // A phone's decodes are watched against their plan.
+        let (watched, depth) = (reading.shared(), reading.depth);
         // Each decode gets its share of the cores the aligner leaves
         // (ADR-143) and watches the window's token.
         let codec_threads = (crate::engine::work::cores()
@@ -940,16 +942,20 @@ impl StackingSession {
             crate::engine::work::within(stop, codec_threads, || {
                 let cache_for = |file: &Path| *cache.get_or_init(|| file_cache_for(frames, file));
                 let into = io::Target::Stack(&space);
+                let load = |file: &Path| {
+                    let load = || io::load_frame(file, cache_for(file), raw, into);
+                    if watched { reading::load_watched(file, raw, depth, load) } else { load() }
+                };
                 let io::Frame { image, profile, data_area, notes } = match &files {
                     Some(files) => {
                         let file = files.file(path)?;
-                        let frame = io::load_frame(&file, cache_for(&file), raw, into);
+                        let frame = load(&file);
                         if last_read {
                             files.release(path);
                         }
                         frame?
                     }
-                    None => io::load_frame(path, cache_for(path), raw, into)?,
+                    None => load(path)?,
                 };
                 // The decode can't be stopped; what follows is skipped once
                 // the frame isn't wanted.

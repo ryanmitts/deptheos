@@ -34,7 +34,7 @@ Keeping the largest fall between frames stopped good stacks: the stacker's memor
 
 ## Consequences
 
-- A phone's stack is paced by its decoder: a 45 MP JPEG takes about 220 ms a frame on an iPhone, about twice as long as two at once.
+- A phone's stack is paced by its decoder, a frame taking about twice as long as with two at once.
 - On iOS, a stack stops only once it is within 256 MB of the limit. A decode far over its figure could still pass that between two readings, so the decoders' figures are what keep a stack safe.
 - On Android, a stack that the plan let through and that outgrows the phone is ended by the system rather than stopped.
 - The phones' `prefetch_bytes` share of what is left is gone; the desktop's read-ahead budget is its setting alone.

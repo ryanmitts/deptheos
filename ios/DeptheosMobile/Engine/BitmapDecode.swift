@@ -2,9 +2,10 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// A standard image (JPEG, HEIC, PNG, TIFF) opened once by ImageIO and
-/// drawn by Core Graphics as stored, in its own color space, into a buffer
-/// allocated elsewhere, for the engine's input stage to convert (ADR-132).
+/// A standard image opened once by ImageIO and drawn by Core Graphics as
+/// stored, in its own color space, into a buffer allocated elsewhere, for
+/// the engine's input stage to convert (ADR-132). The engine sends it HEIC
+/// only; it reads whatever ImageIO does.
 ///
 /// `open` reads what the engine plans by from the same source `draw` then
 /// fills from, so the buffer is sized from the state that fills it.

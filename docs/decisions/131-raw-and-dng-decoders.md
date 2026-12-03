@@ -18,7 +18,7 @@ Each render records which `RawBackend` (`LibRaw`, `AdobeDng`, or `Apple`) decode
 
 - **LibRaw**, compiled into the engine on every platform (ADR-134), decodes to 16-bit linear camera RGB (raw color, unit multipliers, gamma 1.0, no auto-brightening) with PPG demosaic.
 - **Adobe DNG Converter**, run externally on macOS and Windows, converts camera RAW to linear DNGs (`-l`) in parallel into a temp cache for the DNG SDK. Uncompressed output is opt-in (faster decode, twice the disk).
-- **Apple's decoder (iOS only, `CIRAWFilter`)** renders camera RAW and mosaic DNGs into 16-bit Display P3 (ADR-132), yielding a standard-image stack exporting as TIFF, JPEG or PNG. Standard formats always use Apple's decoder on iOS.
+- **Apple's decoder (iOS only, `CIRAWFilter`)** renders camera RAW and mosaic DNGs into 16-bit Display P3 (ADR-132), yielding a standard-image stack exporting as TIFF, JPEG or PNG. HEIF always uses Apple's decoder on iOS; JPEG, PNG and TIFF use the engine's own on every platform (ADR-132).
 - **Adobe DCP profiles for LibRaw:** LibRaw stacks apply an installed Adobe DCP profile (Adobe Standard by default, Camera Standard, or None) from user and Adobe folders rather than LibRaw's weaker built-in matrices. DNG and converter files carry embedded profiles.
 
 **Defaults:** Desktop defaults to Automatic (Adobe DNG Converter when installed, else LibRaw, with a one-time notice on macOS/Windows). The CLI defaults to LibRaw to avoid external dependencies and temp disk. iOS defaults to Apple's decoder for both imported RAWs and Bayer bursts, with LibRaw selectable in Stack Settings for linear stacking and DNG export. Android uses LibRaw only.

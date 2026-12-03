@@ -292,8 +292,12 @@ fn an_unsized_stack_that_barely_fits_is_checked_at_its_reference() {
     std::fs::copy(&paths[0], &unread).unwrap();
     let unsized16: Vec<PathBuf> = std::iter::once(unread).chain(sixteen.iter().cloned()).collect();
     let least = refused(run_session(budgeted(1), paths.clone(), config, None).1);
-    assert_eq!(least, refused(run_session(budgeted(1), unsized16, config, None).1));
-    assert_eq!(least, refused(run_session(budgeted(1), sixteen, config, None).1));
+    let deep_need = refused(run_session(budgeted(1), sixteen, config, None).1);
+    assert_eq!(deep_need, refused(run_session(budgeted(1), unsized16, config, None).1));
+    // The 8-bit frames need as much, less what a decode's samples take as
+    // stored at 16 bits over 8.
+    let (w, h) = image::image_dimensions(&paths[1]).unwrap();
+    assert_eq!(deep_need - least, u64::from(w) * u64::from(h) * 3);
     let (events, tight) = run_session(budgeted(least), paths.clone(), config, None);
     let tight = tight.unwrap().stack;
     assert_eq!(tight.pixels, roomy.pixels);

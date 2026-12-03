@@ -13,10 +13,11 @@ use crate::error::{CoreError, Result};
 use crate::upload::FrameDepth;
 
 /// A decoder the host application supplies (iOS: Apple's frameworks;
-/// Android: its bitmap decoder), for the standard images it names, and for
-/// camera RAW and mosaic DNGs under
-/// [`CameraRaw::Host`], rendered to Display P3. A linear DNG always goes
-/// through the DNG SDK. Called from several prefetch threads at once.
+/// Android: its bitmap decoder), for the standard images the engine has no
+/// decoder for, and for camera RAW and mosaic DNGs under
+/// [`CameraRaw::Host`], rendered to Display P3. JPEG, PNG and TIFF are the
+/// engine's own on every platform, and a linear DNG always goes through
+/// the DNG SDK. Called from several prefetch threads at once.
 pub trait HostDecoder: Send + Sync {
     /// The frame at `path` opened, as stored, for the input stage
     /// ([`input::input_frame`]).
@@ -29,9 +30,8 @@ pub trait HostDecoder: Send + Sync {
     }
 }
 
-/// A host decoder's formats unless it names its own: the standard images
-/// and HEIF.
-pub const HOST_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif"];
+/// A host decoder's formats unless it names its own: HEIF.
+pub const HOST_EXTENSIONS: &[&str] = &["heic", "heif"];
 
 static HOST_DECODER: RwLock<Option<Arc<dyn HostDecoder>>> = RwLock::new(None);
 
@@ -63,7 +63,7 @@ impl CameraRaw {
     }
 }
 
-/// Extensions of the standard formats the desktop's decoders read
+/// Extensions of the standard formats the engine's own decoders read
 /// (lower-case).
 const STANDARD_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 
@@ -82,11 +82,12 @@ pub fn supported_extensions() -> Vec<&'static str> {
 enum Decoder {
     /// Linear camera RGB, with the file's own color science.
     DngSdk,
-    /// Standard images, and camera RAW under [`CameraRaw::Host`], rendered.
+    /// The standard images it names, and camera RAW under
+    /// [`CameraRaw::Host`], rendered.
     Host(Arc<dyn HostDecoder>),
     /// Linear camera RGB.
     LibRaw,
-    /// The desktop's decoders ([`decoders::open`]).
+    /// The engine's own decoders of JPEG, PNG and TIFF ([`decoders::open`]).
     Image,
 }
 
@@ -113,13 +114,14 @@ fn decoder_for(path: &Path, raw: CameraRaw) -> Decoder {
 }
 
 /// The most memory one decode of `path` under `raw` holds, its output
-/// included, for a frame of `pixels` at `depth`. Peaks measured at 45 MP,
-/// in frames of RGB at its depth: LibRaw 2.75 and the DNG SDK 2.7 (a Mac
-/// and an Android phone), the host's RAW render up to 5.1 (CR3) and 6.3
-/// (ORF) on an iPhone and an M5 iPad, the host's standard images 6 (8-bit
-/// JPEG: an iPhone held about 6 per decode in a 45 MP stack's second pass,
-/// four at once), 3.7 (16-bit TIFF, iOS's on a Mac) and 4.3 (16-bit PNG,
-/// Android's), the desktop's decoders 1.1.
+/// included, for a frame of `pixels` in a stack of `depth`. The engine's
+/// own decoders are counted from the file's header ([`standard_bytes`],
+/// which `tests/decode_memory.rs` checks against what they allocate). The
+/// rest are peaks measured at 45 MP, in frames of RGB at `depth`: LibRaw
+/// 2.75 and the DNG SDK 2.7 (a Mac and an Android phone), the host's RAW
+/// render up to 5.1 (CR3) and 6.3 (ORF) on an iPhone and an M5 iPad, and
+/// the host's bitmap draw, which its HEIF and WebP go through, 6 at 8 bits
+/// (a JPEG on an iPhone) and up to 4.3 at 16 (a PNG on Android).
 pub fn decode_bytes(path: &Path, raw: CameraRaw, depth: FrameDepth, pixels: u64) -> u64 {
     let frames = match decoder_for(path, raw) {
         Decoder::DngSdk | Decoder::LibRaw => 3,
@@ -128,9 +130,24 @@ pub fn decode_bytes(path: &Path, raw: CameraRaw, depth: FrameDepth, pixels: u64)
             FrameDepth::Eight => 6,
             FrameDepth::Sixteen => 5,
         },
-        Decoder::Image => 2,
+        Decoder::Image => match standard_bytes(path, depth) {
+            Some(bytes) => return bytes,
+            // A file with no header to count from.
+            None => 2,
+        },
     };
     depth.rgb_bytes(pixels) * frames
+}
+
+/// What the engine's decoder and the input stage hold of the standard
+/// image at `path` at their peak, from its header: the decoder's working
+/// memory, the samples as stored and the frame made from them
+/// ([`input::held_bytes`]). `None` for a file that can't be opened.
+fn standard_bytes(path: &Path, depth: FrameDepth) -> Option<u64> {
+    /// Buffered rows, inflate's window and the like.
+    const SMALL: u64 = 1 << 20;
+    let open = decoders::open(path).ok()?;
+    Some(open.working_bytes() + input::held_bytes(open.header(), depth) + SMALL)
 }
 
 /// `path`'s extension, lower-case; empty without one.
@@ -197,8 +214,8 @@ pub fn load_frame(
     Ok(frame)
 }
 
-/// A standard image opened by its decoder (the host's, else the desktop's
-/// own); `None` for a frame that decodes to linear camera RGB.
+/// A standard image opened by its decoder (the engine's own, or the
+/// host's); `None` for a frame that decodes to linear camera RGB.
 fn open_frame(path: &Path, raw: CameraRaw) -> Result<Option<Box<dyn OpenFrame>>> {
     match decoder_for(path, raw) {
         Decoder::Host(host) => host.open(path).map(Some),

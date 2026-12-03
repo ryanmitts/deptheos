@@ -4,10 +4,11 @@ import ImageIO
 import UniformTypeIdentifiers
 @preconcurrency import DeptheosEngine
 
-/// The engine's decoder for JPEG, HEIC, PNG and TIFF through ImageIO and
-/// Core Graphics (`BitmapDecode`), and, for a stack whose RAW Decoder is
-/// Apple, camera RAW and mosaic DNGs through Core Image's RAW filter
-/// (ADR-131; linear DNGs, and any DNG under LibRaw, go to the DNG SDK).
+/// The engine's decoder for HEIC through ImageIO and Core Graphics
+/// (`BitmapDecode`), and, for a stack whose RAW Decoder is Apple, camera
+/// RAW and mosaic DNGs through Core Image's RAW filter (ADR-131; linear
+/// DNGs, and any DNG under LibRaw, go to the DNG SDK). JPEG, PNG and TIFF
+/// are the engine's own to decode (ADR-132).
 ///
 /// Each frame is opened once: the engine reads its header, then has it
 /// draw into the buffer it allocated. A standard image is drawn as stored

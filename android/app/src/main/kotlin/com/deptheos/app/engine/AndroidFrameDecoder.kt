@@ -20,8 +20,9 @@ import uniffi.deptheos_ffi.SampleDepth
 private val log = AppLog("decode")
 
 /**
- * The engine's decoder for standard images (JPEG, PNG, HEIC, AVIF, WebP),
- * on `BitmapFactory`, handing over what every decoder does (ADR-132): the
+ * The engine's decoder for the standard images it has none for (HEIC and
+ * WebP; JPEG, PNG and TIFF are its own), on `BitmapFactory`, which reads a
+ * file by its content, handing over what every decoder does (ADR-132): the
  * size and pixels as stored, not turned, with the orientation for the
  * engine to apply; 8 bits, or half floats where the platform decodes high
  * precision (16-bit PNG, 10-bit HEIC); alpha premultiplied; and the

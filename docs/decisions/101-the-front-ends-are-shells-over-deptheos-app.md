@@ -8,7 +8,7 @@ Accepted.
 
 Deptheos has four front ends: the desktop app, the iOS app, the Android app and the command line (ADR-103). When session setup, alignment orchestration, crop, the color model, history grouping, option names and batch state lived in each front end, the copies diverged and caused bugs particular to one platform.
 
-The desktop app needs a native-feeling component set on macOS, Windows and Linux. The mobile apps need native UIs (SwiftUI on iOS and iPadOS, Jetpack Compose on Android) and platform decoders for standard images.
+The desktop app needs a native-feeling component set on macOS, Windows and Linux. The mobile apps need native UIs (SwiftUI on iOS and iPadOS, Jetpack Compose on Android) and platform decoders for the formats the engine has no decoder for.
 
 The desktop app rewrites its Library, working list, preferences and window state on disk as they change; two copies running for one user would overwrite each other. macOS enforces one instance per bundle and delivers later opens to it; on Windows and Linux every launch from a shortcut or Open With starts a new process.
 
@@ -34,7 +34,7 @@ The desktop app rewrites its Library, working list, preferences and window state
 - **iOS (`ios/DeptheosMobile`):** a universal SwiftUI app (floor in ADR-102). `crates/deptheos_ffi` generates Swift bindings via UniFFI proc-macros, packaged as an XCFramework for `ios/DeptheosEngine`.
 - **Android (`android/`):** a Kotlin and Jetpack Compose app over the same `deptheos_ffi`, built as a `cdylib` with UniFFI's Kotlin generator (ADR-173).
 - **Coarse and `async`:** long calls are `async` (suspend functions in Kotlin), offloading immediately to the engine's threads and awaiting a one-shot channel with no async runtime (ADR-143); quick drawing calls stay synchronous. Cancellable calls take a `Request` handle because UniFFI does not propagate host task cancellation; Library writes take none.
-- **Callbacks, decoding and pixel order:** progress and live maps stream through a foreign observer trait; standard images decode via `FrameDecoder` (ImageIO on iOS, `ImageDecoder` on Android; ADR-132), while DNG and RAW stay in the engine unless an iOS stack chooses Apple's decoder (ADR-131). Engine types cross via `#[uniffi::remote]`; display buffers return as 8-bit CPU pixels—BGRA for iOS, RGBA for Android (ADR-100).
+- **Callbacks, decoding and pixel order:** progress and live maps stream through a foreign observer trait; HEIF, and WebP on Android, decode via `FrameDecoder` (ImageIO on iOS, `BitmapFactory` on Android; ADR-132), while JPEG, PNG, TIFF, DNG and RAW stay in the engine unless an iOS stack chooses Apple's decoder (ADR-131). Engine types cross via `#[uniffi::remote]`; display buffers return as 8-bit CPU pixels—BGRA for iOS, RGBA for Android (ADR-100).
 
 ### One running desktop app per user
 

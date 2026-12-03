@@ -1,6 +1,6 @@
-//! The desktop's decoders of JPEG, PNG and TIFF, each opening a file once
-//! for header and pixels, handed over as a [`Decoded`] (ADR-132). What
-//! they can't read is refused by name.
+//! The engine's decoders of JPEG, PNG and TIFF, on every platform, each
+//! opening a file once for header and pixels, handed over as a [`Decoded`]
+//! (ADR-132). What they can't read is refused by name.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -13,12 +13,17 @@ use super::input::{
 };
 use crate::error::{CoreError, Result};
 
-/// A frame opened by its decoder (the desktop's or `HostDecoder`): header
+/// A frame opened by its decoder (the engine's or `HostDecoder`): header
 /// read, pixels not yet.
 pub trait OpenFrame: Send {
     fn header(&self) -> &DecodedHeader;
     /// The pixels, exactly as the header said.
     fn decode(self: Box<Self>) -> Result<Decoded>;
+    /// The most its decoder holds while it decodes, beside the samples it
+    /// hands over ([`super::decode_bytes`]). The host's is counted by kind.
+    fn working_bytes(&self) -> u64 {
+        0
+    }
 }
 
 /// The most bytes one decode may allocate. 4 GiB holds a 16-bit RGB frame
@@ -78,6 +83,7 @@ struct JpegFrame {
     /// Whether the file ends with EOI; one that doesn't is walked whole
     /// before it decodes.
     ends_with_eoi: bool,
+    working: u64,
 }
 
 impl JpegFrame {
@@ -114,7 +120,11 @@ impl JpegFrame {
             color,
             orientation,
         };
-        Ok(Self { path: path.to_path_buf(), header, file, ends_with_eoi })
+        // The decoder reads the file whole, then holds its planes, and a
+        // progressive one its 16-bit coefficients too.
+        let working = file.metadata().map_or(0, |m| m.len())
+            + frame.plane_samples() * if frame.progressive { 3 } else { 1 };
+        Ok(Self { path: path.to_path_buf(), header, file, ends_with_eoi, working })
     }
 }
 
@@ -123,9 +133,13 @@ impl OpenFrame for JpegFrame {
         &self.header
     }
 
+    fn working_bytes(&self) -> u64 {
+        self.working
+    }
+
     fn decode(self: Box<Self>) -> Result<Decoded> {
         use image::ImageDecoder;
-        let Self { path, header, mut file, ends_with_eoi } = *self;
+        let Self { path, header, mut file, ends_with_eoi, .. } = *self;
         // The decoder silently fills a truncated file with gray. One not
         // ending in EOI may still be whole with a trailer, so walk it.
         if !ends_with_eoi {
@@ -147,12 +161,25 @@ impl OpenFrame for JpegFrame {
     }
 }
 
-/// A JPEG's frame header: its size and component count.
+/// A JPEG's frame header: its size, its components and how it is coded.
 #[derive(Clone, Copy)]
 struct JpegFrameHeader {
     width: u16,
     height: u16,
     components: u8,
+    progressive: bool,
+    /// Each component's samples across and down a block of
+    /// `most_sampled`; all of it for a header that doesn't say.
+    sampled: u32,
+    most_sampled: u32,
+}
+
+impl JpegFrameHeader {
+    /// The samples in its planes, the subsampled ones smaller.
+    fn plane_samples(&self) -> u64 {
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        (pixels * u64::from(self.sampled)).div_ceil(u64::from(self.most_sampled))
+    }
 }
 
 /// What a walk of a JPEG's segments finds before its scan.
@@ -277,10 +304,24 @@ impl Segments {
             }
             // A frame header: precision, height, width, then components.
             0xC0..=0xCF if self.frame.is_none() => {
+                let components = body[5];
+                // Each component: its id, its sampling (across, down), its table.
+                let factors: Vec<u32> = body[6..]
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .take(usize::from(components))
+                    .map(|c| u32::from(c[1] >> 4) * u32::from(c[1] & 0xF))
+                    .collect();
+                let most = factors.iter().copied().max().unwrap_or(0);
+                let said = factors.len() == usize::from(components) && most > 0;
                 self.frame = Some(JpegFrameHeader {
                     height: u16::from_be_bytes([body[1], body[2]]),
                     width: u16::from_be_bytes([body[3], body[4]]),
-                    components: body[5],
+                    components,
+                    progressive: matches!(code, 0xC2 | 0xC6 | 0xCA | 0xCE),
+                    sampled: if said { factors.iter().sum() } else { u32::from(components) },
+                    most_sampled: if said { most } else { 1 },
                 });
             }
             _ => {}
@@ -549,6 +590,19 @@ impl TiffFrame {
 impl OpenFrame for TiffFrame {
     fn header(&self) -> &DecodedHeader {
         &self.header
+    }
+
+    /// What is read before it is made the samples handed over.
+    fn working_bytes(&self) -> u64 {
+        let DecodedHeader { width, height, depth, layout, .. } = self.header;
+        let pixels = u64::from(width) * u64::from(height);
+        match self.kind {
+            TiffKind::Plain => 0,
+            TiffKind::Planar | TiffKind::YCbCr { .. } => {
+                pixels * layout.channels() as u64 * depth.bytes()
+            }
+            TiffKind::Gray32 => pixels * 4,
+        }
     }
 
     fn decode(self: Box<Self>) -> Result<Decoded> {

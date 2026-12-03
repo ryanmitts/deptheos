@@ -30,6 +30,17 @@ pub enum StoredDepth {
     F32,
 }
 
+impl StoredDepth {
+    /// A sample's bytes.
+    pub(super) fn bytes(self) -> u64 {
+        match self {
+            Self::U8 => 1,
+            Self::U16 => 2,
+            Self::F32 => 4,
+        }
+    }
+}
+
 /// Whether a frame's color samples are multiplied by its alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alpha {
@@ -173,6 +184,24 @@ pub fn input_header(path: &Path, header: &DecodedHeader, into: Target<'_>) -> Re
     let plan = plan(path, header, into)?;
     let (width, height) = upright(header.width, header.height, header.orientation);
     Ok(Header { width, height, depth: plan.depth })
+}
+
+/// The most [`input_frame`] holds of a frame with `header` in a stack of
+/// `depth`, the samples handed to it included: those, the frame made from
+/// them with each thread's two chunks of floats ([`convert`]), and its
+/// turned copy for a quarter turn. In an 8-bit stack every frame is kept as
+/// stored, so RGB samples are the frame itself; in a 16-bit one a frame may
+/// be converted, so the frame made is always counted.
+pub(super) fn held_bytes(header: &DecodedHeader, depth: FrameDepth) -> u64 {
+    use Orientation::*;
+    let pixels = u64::from(header.width) * u64::from(header.height);
+    let stored = pixels * header.layout.channels() as u64 * header.depth.bytes();
+    let frame = depth.rgb_bytes(pixels);
+    let moved = depth == FrameDepth::Eight && header.layout == Layout::Rgb;
+    let chunks = (rayon::current_num_threads() * CHUNK * 3 * size_of::<f32>() * 2) as u64;
+    let turned =
+        matches!(header.orientation, Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH);
+    stored + if moved { 0 } else { frame + chunks } + if turned { frame } else { 0 }
 }
 
 /// The decoded frame for `into`, at exactly the size and depth

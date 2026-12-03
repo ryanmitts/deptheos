@@ -3,6 +3,8 @@
 
 use std::ops::RangeInclusive;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 use deptheos_core::pyramid::PyramidStacker;
 use deptheos_core::{CoreError, FrameDepth, StagingPool, io};
@@ -209,7 +211,8 @@ impl StackingSession {
     /// the frame-size staging and upload buffers. With
     /// [`MemoryPool::Shared`], also the CPU's frames: each decode what its
     /// decoder holds at its peak ([`io::decode_bytes`], the most of any
-    /// frame's), and, when aligning, their preparations and the reference.
+    /// frame's, read from each header for the engine's own decoders), and,
+    /// when aligning, their preparations and the reference.
     /// Pass 1 bounds pass 2.
     ///
     /// Completing the stack holds less (`deptheos_core/tests/gpu_memory.rs`).
@@ -387,6 +390,65 @@ impl Headroom {
         }
         Ok(())
     }
+}
+
+/// How often a decode's footprint is read.
+const FOOTPRINT_SAMPLE: Duration = Duration::from_millis(5);
+
+/// `decode` run with the app's footprint sampled from a thread of its own,
+/// and how far it rose above where it started: what a phone's decode held,
+/// with whatever else the app took meanwhile. `None` where the footprint
+/// can't be read.
+fn footprint_rise<T>(decode: impl FnOnce() -> T) -> (T, Option<u64>) {
+    let Some(start) = memory::footprint() else { return (decode(), None) };
+    let (done, peak) = (AtomicBool::new(false), AtomicU64::new(start));
+    let out = std::thread::scope(|scope| {
+        let sampler = crate::engine::work::thread("decode-memory").spawn_scoped(scope, || {
+            while !done.load(Ordering::Relaxed) {
+                if let Some(now) = memory::footprint() {
+                    peak.fetch_max(now, Ordering::Relaxed);
+                }
+                std::thread::park_timeout(FOOTPRINT_SAMPLE);
+            }
+        });
+        let out = decode();
+        done.store(true, Ordering::Relaxed);
+        if let Ok(sampler) = &sampler {
+            sampler.thread().unpark();
+        }
+        out
+    });
+    (out, Some(peak.into_inner().saturating_sub(start)))
+}
+
+/// `path` loaded by `load` for a stack of `depth` that shares its memory
+/// (a phone's), its footprint's rise logged beside what the plan counted
+/// for the decode ([`io::decode_bytes`]): at debug, and at info when it
+/// rose further, so a figure a system has outgrown shows in a user's log.
+pub(super) fn load_watched(
+    path: &Path,
+    raw: io::CameraRaw,
+    depth: FrameDepth,
+    load: impl FnOnce() -> deptheos_core::Result<io::Frame>,
+) -> deptheos_core::Result<io::Frame> {
+    let (frame, rose) = footprint_rise(load);
+    if let (Ok(frame), Some(rose)) = (&frame, rose) {
+        let pixels = u64::from(frame.image.width()) * u64::from(frame.image.height());
+        let planned = io::decode_bytes(path, raw, depth, pixels);
+        let (rose_mb, planned_mb) = (rose >> 20, planned >> 20);
+        if rose > planned {
+            tracing::info!(
+                "decode memory: the footprint rose {rose_mb} MB as {} decoded, over the {planned_mb} MB planned",
+                path.display()
+            );
+        } else {
+            tracing::debug!(
+                "decode memory: the footprint rose {rose_mb} MB as {} decoded, {planned_mb} MB planned",
+                path.display()
+            );
+        }
+    }
+    frame
 }
 
 /// The frames' size, depth and bytes as staged.

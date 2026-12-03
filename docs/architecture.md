@@ -115,7 +115,9 @@ sequenceDiagram
   `LinearColor` (ADR-130). With Adobe DNG Converter chosen,
   `StackConversions` converts each frame to DNG first. Shown and exported
   in a look through `DngRenderPipeline::draw` (ADR-130, ADR-135).
-- Phone decode: `io::load_frame` → `HostAdapter` (`crates/deptheos_ffi/src/decode.rs`,
+- Phone decode: JPEG, PNG and TIFF through the engine's own decoders, as
+  on the desktop. HEIF (and WebP on Android): `io::load_frame` →
+  `HostAdapter` (`crates/deptheos_ffi/src/decode.rs`,
   installed by `set_host_decoder` in `Engine::start`) → Swift's
   `AppleFrameDecoder.openFrame` and `decodeInto`, or Kotlin's
   `AndroidFrameDecoder` (`android/app/src/main/kotlin/com/deptheos/app/engine/AndroidFrameDecoder.kt`) → `input_frame` (ADR-132).

@@ -1,6 +1,5 @@
 //! Which decoder a frame goes to once the host installed one (the iOS app,
-//! ADR-131): its own test binary, since the host decoder is the process's
-//! and would take the other tests' standard images.
+//! ADR-131): its own test binary, since the host decoder is the process's.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -49,7 +48,7 @@ fn camera_raw_goes_where_the_stack_says() {
     io::set_host_decoder(Arc::new(Host));
     assert_eq!(CameraRaw::here(), CameraRaw::Host);
     let raw = Path::new("/nowhere/frame.CR3");
-    let jpeg = Path::new("/nowhere/frame.jpg");
+    let heic = Path::new("/nowhere/frame.heic");
     let dng = Path::new("/nowhere/frame.dng");
     let dir = tempfile::tempdir().unwrap();
     let write = |cfa: bool| {
@@ -78,12 +77,18 @@ fn camera_raw_goes_where_the_stack_says() {
     assert!(io::is_raw_source(raw, CameraRaw::LibRaw));
     assert_ne!(io::header_info(raw, CameraRaw::LibRaw), Some(HOST));
 
-    // Standard images go to the host whichever decodes camera RAW.
+    // HEIF goes to the host whichever decodes camera RAW; JPEG, PNG and
+    // TIFF never do (none here, the files being absent).
     for decoder in [CameraRaw::Host, CameraRaw::LibRaw] {
-        assert!(!io::is_raw_source(jpeg, decoder));
-        assert_eq!(io::header_info(jpeg, decoder), Some(HOST));
-        let image = io::load_image(jpeg, decoder).unwrap();
+        assert!(!io::is_raw_source(heic, decoder));
+        assert_eq!(io::header_info(heic, decoder), Some(HOST));
+        let image = io::load_image(heic, decoder).unwrap();
         assert_eq!((image.width(), image.height()), (HOST.width, HOST.height));
+        for own in ["frame.jpg", "frame.PNG", "frame.tiff"] {
+            let own = Path::new("/nowhere").join(own);
+            assert!(!io::is_raw_source(&own, decoder));
+            assert_eq!(io::header_info(&own, decoder), None);
+        }
         // A linear DNG never goes to the host: nothing reads it better
         // than the SDK. Nor does a DNG that can't be read.
         for dng in [&linear, dng] {
@@ -103,8 +108,9 @@ fn camera_raw_goes_where_the_stack_says() {
     let frames = |path: &Path, raw| io::decode_bytes(path, raw, FrameDepth::Eight, 1) / 3;
     assert_eq!([frames(raw, CameraRaw::Host), frames(&mosaic, CameraRaw::Host)], [7, 7]);
     assert_eq!([frames(raw, CameraRaw::LibRaw), frames(&mosaic, CameraRaw::LibRaw)], [3, 3]);
-    assert_eq!([frames(&linear, CameraRaw::Host), frames(jpeg, CameraRaw::LibRaw)], [3, 6]);
-    assert_eq!(frames(Path::new("/nowhere/frame.webp"), CameraRaw::Host), 2);
-    let sixteen = io::decode_bytes(jpeg, CameraRaw::Host, FrameDepth::Sixteen, 1);
-    assert_eq!(sixteen, 6 * 5, "a 16-bit standard image");
+    assert_eq!([frames(&linear, CameraRaw::Host), frames(heic, CameraRaw::LibRaw)], [3, 6]);
+    // A standard image of the engine's with no header to count from.
+    assert_eq!(frames(Path::new("/nowhere/frame.jpg"), CameraRaw::Host), 2);
+    let sixteen = io::decode_bytes(heic, CameraRaw::Host, FrameDepth::Sixteen, 1);
+    assert_eq!(sixteen, 6 * 5, "a 16-bit HEIF");
 }

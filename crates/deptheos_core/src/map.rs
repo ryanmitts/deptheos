@@ -2,6 +2,8 @@
 //! winner record, the depth map, the wavelet's winners and frame map), one
 //! kernel for all of them.
 
+use std::sync::Arc;
+
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::{create_bind_group, create_compute_pipeline, dispatch_compute, tex};
 use wgpu::Texture;
@@ -32,40 +34,51 @@ mod params {
     }
 }
 
-/// The map kernel: Rgba8Unorm output always, R8Unorm where the adapter
-/// stores it (`GpuContext::map_format`).
-pub(crate) struct MapPipelines {
+/// The map kernel, compiled once a device for every stacker
+/// (`GpuContext::programs`): Rgba8Unorm output always, R8Unorm where the
+/// adapter stores it (`GpuContext::map_format`).
+struct MapKernel {
     rgba8: wgpu::ComputePipeline,
     r8: Option<wgpu::ComputePipeline>,
-    /// `MapParams::reduce`.
-    reduce: u32,
 }
 
-impl MapPipelines {
-    pub fn new(ctx: &GpuContext, reduce: MapReduce) -> Self {
+impl MapKernel {
+    fn new(ctx: &GpuContext) -> Self {
         let module = ctx.create_shader_module_composed(
             include_str!("map.wgsl"),
             "map",
             &[crate::pipelines::WARP_MODULE],
         );
-        let reduce = match reduce {
-            MapReduce::Average => 0,
-            MapReduce::Pick => 1,
-        };
         Self {
             rgba8: create_compute_pipeline(&ctx.device, &module, "map_to_rgba8"),
             r8: ctx
                 .format_support
                 .r8_storage
                 .then(|| create_compute_pipeline(&ctx.device, &module, "map_to_r8")),
-            reduce,
         }
+    }
+}
+
+/// The map kernel reducing one way.
+pub(crate) struct MapPipelines {
+    kernel: Arc<MapKernel>,
+    /// `MapParams::reduce`.
+    reduce: u32,
+}
+
+impl MapPipelines {
+    pub fn new(ctx: &GpuContext, reduce: MapReduce) -> Self {
+        let reduce = match reduce {
+            MapReduce::Average => 0,
+            MapReduce::Pick => 1,
+        };
+        Self { kernel: ctx.programs(MapKernel::new), reduce }
     }
 
     fn for_format(&self, format: wgpu::TextureFormat) -> Result<&wgpu::ComputePipeline> {
         match format {
-            wgpu::TextureFormat::Rgba8Unorm => Ok(&self.rgba8),
-            wgpu::TextureFormat::R8Unorm => self.r8.as_ref().ok_or_else(|| {
+            wgpu::TextureFormat::Rgba8Unorm => Ok(&self.kernel.rgba8),
+            wgpu::TextureFormat::R8Unorm => self.kernel.r8.as_ref().ok_or_else(|| {
                 CoreError::InvalidState("this GPU cannot store R8Unorm; use map_format()".into())
             }),
             other => Err(CoreError::InvalidState(format!("{other:?} is not a map format"))),

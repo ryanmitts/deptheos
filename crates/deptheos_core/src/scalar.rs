@@ -2,6 +2,8 @@
 //! row-major storage buffer, not a read-write storage texture, which the
 //! iOS Simulator's Metal device lacks.
 
+use std::sync::Arc;
+
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::{create_bind_group, create_compute_pipeline, dispatch_compute};
 
@@ -38,15 +40,21 @@ mod params {
     }
 }
 
-/// Sets every value of a [`ScalarMap`] to one not zero (`scalar.wgsl`).
+/// Sets every value of a [`ScalarMap`] to one not zero (`scalar.wgsl`),
+/// compiled once a device for every stacker (`GpuContext::programs`).
 pub(crate) struct FillPipeline {
-    pipeline: wgpu::ComputePipeline,
+    kernel: Arc<FillKernel>,
 }
+
+struct FillKernel(wgpu::ComputePipeline);
 
 impl FillPipeline {
     pub fn new(ctx: &GpuContext) -> Self {
-        let module = ctx.create_shader_module(include_str!("scalar.wgsl"), "scalar");
-        Self { pipeline: create_compute_pipeline(&ctx.device, &module, "fill") }
+        let kernel = ctx.programs(|ctx| {
+            let module = ctx.create_shader_module(include_str!("scalar.wgsl"), "scalar");
+            FillKernel(create_compute_pipeline(&ctx.device, &module, "fill"))
+        });
+        Self { kernel }
     }
 
     /// Encode setting every value of `map` to `value`.
@@ -61,11 +69,11 @@ impl FillPipeline {
             ctx.create_uniform_buffer(&params::FillParams { value, width: map.width }, "fill");
         let bg = create_bind_group(
             &ctx.device,
-            &self.pipeline,
+            &self.kernel.0,
             0,
             "fill",
             &[map.binding(), params.as_entire_binding()],
         );
-        dispatch_compute(encoder, &self.pipeline, &bg, "fill", map.width, map.height);
+        dispatch_compute(encoder, &self.kernel.0, &bg, "fill", map.width, map.height);
     }
 }

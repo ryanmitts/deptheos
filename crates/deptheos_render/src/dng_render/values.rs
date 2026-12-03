@@ -99,14 +99,20 @@ impl Values {
 impl Values {
     /// The median's passes at `radius`.
     fn median(&self, ctx: &GpuContext, radius: u32) -> Arc<Median> {
-        let mut medians = self.medians.lock().unwrap_or_else(|e| e.into_inner());
-        let made = medians.entry(radius).or_insert_with(|| {
-            let source = [COMMON, &median_along(radius), include_str!("median.wgsl")].concat();
-            let module = ctx.create_shader_module_composed(&source, "local_median", &[]);
-            let pipeline = |entry| create_compute_pipeline(&ctx.device, &module, entry);
-            Arc::new(Median { rows: pipeline("median_rows"), detail_free: pipeline("detail_free") })
+        let medians = || self.medians.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(made) = medians().get(&radius) {
+            return made.clone();
+        }
+        // Compiled outside the lock, so another radius's draw doesn't wait;
+        // of two threads compiling one radius, the first stored is kept.
+        let source = [COMMON, &median_along(radius), include_str!("median.wgsl")].concat();
+        let module = ctx.create_shader_module_composed(&source, "local_median", &[]);
+        let pipeline = |entry| create_compute_pipeline(&ctx.device, &module, entry);
+        let made = Arc::new(Median {
+            rows: pipeline("median_rows"),
+            detail_free: pipeline("detail_free"),
         });
-        made.clone()
+        medians().entry(radius).or_insert(made).clone()
     }
 }
 

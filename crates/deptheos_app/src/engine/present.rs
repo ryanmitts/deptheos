@@ -672,14 +672,15 @@ pub(crate) fn present_texture_until(
         cancel.flag(),
         |_, mapped, stride, bytes| {
             levels.fill(mapped.len() / stride, |dst| {
-                dst.par_chunks_mut(w * 4).zip(mapped.par_chunks(stride)).for_each(|(d, s)| {
-                    if cancel.is_canceled() {
-                        return;
-                    }
-                    let rgb: Vec<u16> =
-                        s[..bytes].chunks_exact(texel).flat_map(source_rgb).collect();
-                    display_rgb16(&rgb, d, to_srgb);
-                });
+                dst.par_chunks_mut(w * 4).zip(mapped.par_chunks(stride)).for_each_init(
+                    RowScratch::default,
+                    |scratch, (d, s)| {
+                        if cancel.is_canceled() {
+                            return;
+                        }
+                        display_texels(&s[..bytes], texel, d, to_srgb, scratch);
+                    },
+                );
             });
         },
     )
@@ -708,13 +709,46 @@ pub(crate) fn read_display(
     download_texture_rows(ctx, texture, [0, 0], whole, |_, mapped, stride, bytes| {
         let rows = &mut out[at..][..mapped.len() / stride * row];
         at += rows.len();
-        rows.par_chunks_mut(row).zip(mapped.par_chunks(stride)).for_each(|(d, s)| {
-            let rgb: Vec<u16> = s[..bytes].chunks_exact(texel).flat_map(source_rgb).collect();
-            display_rgb16(&rgb, d, to.convert.as_ref());
-        });
+        rows.par_chunks_mut(row)
+            .zip(mapped.par_chunks(stride))
+            .for_each_init(RowScratch::default, |scratch, (d, s)| {
+                display_texels(&s[..bytes], texel, d, to.convert.as_ref(), scratch)
+            });
     })
     .map_err(|e| Error::Core(e.into()))?;
     Ok(out)
+}
+
+/// A converted row's u16 codes, kept by a thread from row to row.
+#[derive(Default)]
+struct RowScratch {
+    rgb: Vec<u16>,
+    converted: Vec<u16>,
+}
+
+/// Display pixels for a row of `texel`-byte texels ([`source_rgb`]),
+/// through `to_srgb` if any: [`display_rgb16`] of their codes.
+fn display_texels(
+    row: &[u8],
+    texel: usize,
+    dst: &mut [u8],
+    to_srgb: Option<&io::RgbConversion>,
+    scratch: &mut RowScratch,
+) {
+    let pixels = dst.as_chunks_mut::<4>().0;
+    let Some(to_srgb) = to_srgb else {
+        for (d, s) in pixels.iter_mut().zip(row.chunks_exact(texel)) {
+            *d = display_pixel(source_rgb(s).map(io::u16_to_u8));
+        }
+        return;
+    };
+    scratch.rgb.clear();
+    scratch.rgb.extend(row.chunks_exact(texel).flat_map(source_rgb));
+    scratch.converted.resize(scratch.rgb.len(), 0);
+    to_srgb.convert(&scratch.rgb, &mut scratch.converted);
+    for (d, s) in pixels.iter_mut().zip(scratch.converted.as_chunks::<3>().0) {
+        *d = display_pixel(s.map(io::u16_to_u8));
+    }
 }
 
 /// The RGB u16 codes of one Rgba16Unorm (8-byte) or Rgba32Float (16-byte)
@@ -1135,6 +1169,31 @@ mod tests {
         assert_eq!(fit_long_edge(10_000, 1, 100), (100, 1), "at least a pixel");
         // 351 × 160 / 2496 is 22.5 exactly, which a float made 22.
         assert_eq!(fit_long_edge(2496, 351, 160), (160, 23));
+    }
+
+    /// A row of texels is displayed as its codes are, in both formats,
+    /// with and without a conversion, the scratch reused between rows.
+    #[test]
+    fn texels_display_as_their_codes_do() {
+        let floats: Vec<f32> = (0..40).map(|i| i as f32 / 39.0).collect();
+        let codes: Vec<u16> = floats.iter().map(|&v| io::quantize_u16(v)).collect();
+        let to_p3 = io::RgbConversion::srgb_to_display_p3();
+        assert!(to_p3.is_some());
+        let mut scratch = RowScratch::default();
+        for to in [None, to_p3.as_ref()] {
+            let rgb: Vec<u16> =
+                codes.as_chunks::<4>().0.iter().flat_map(|t| [t[0], t[1], t[2]]).collect();
+            let mut want = vec![0; 40];
+            display_rgb16(&rgb, &mut want, to);
+            for (bytes, texel) in [
+                (bytemuck::cast_slice::<_, u8>(&codes), 8),
+                (bytemuck::cast_slice::<_, u8>(&floats), 16),
+            ] {
+                let mut got = vec![0; 40];
+                display_texels(bytes, texel, &mut got, to, &mut scratch);
+                assert_eq!(got, want, "{texel}-byte texels, converted: {}", to.is_some());
+            }
+        }
     }
 
     #[test]

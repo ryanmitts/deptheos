@@ -63,7 +63,12 @@ impl StackingSession {
     /// The budget is read once, here, and every later check uses it. With
     /// no header, checked once a frame says its size ([`Self::ensure_fits`]).
     pub(super) fn reading(&self, first: &Path) -> Result<Reading> {
-        // Free what was let go before the stack once the GPU is done with it.
+        // Under a limit, the engine lets go of what is cheap to remake, so
+        // the budget is what the stack can have. Freed once the GPU is done
+        // with it.
+        if memory::left().is_some() {
+            memory::shed(memory::Shed::Moderate);
+        }
         self.ctx.wait_all().map_err(CoreError::from)?;
         let budget = crate::engine::memory::stack_budget(&self.ctx);
         self.ctx.log_memory("before the stack", budget);

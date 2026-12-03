@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use deptheos_aligner::Aligner;
-use deptheos_core::{Cancel, FrameDepth, io};
+use deptheos_core::{Cancel, CoreError, FrameDepth, io};
 use deptheos_render::Color;
 
 use super::reading::FrameShape;
@@ -254,6 +254,9 @@ impl StackingSession {
                             // may have sized it.
                             if allocated.is_some() {
                                 stacker = self.new_stacker(most);
+                                // The dropped stacker's buffers free
+                                // before the next allocates.
+                                self.ctx.wait_all().map_err(CoreError::from)?;
                                 for _ in 0..i {
                                     stacker.skip_frame()?;
                                 }

@@ -746,6 +746,9 @@ impl StackingSession {
                     // A left-out frame of another size may have sized it.
                     if allocated.is_some() {
                         stacker = self.new_stacker(total);
+                        // The dropped stacker's buffers free before the
+                        // next allocates.
+                        self.ctx.wait_all().map_err(CoreError::from)?;
                         for _ in 0..i {
                             stacker.skip_frame()?;
                         }

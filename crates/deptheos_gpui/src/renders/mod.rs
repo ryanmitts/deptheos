@@ -915,13 +915,7 @@ impl Renders {
         let id = id.clone();
         Arc::new(move || {
             let stack = store.load_render(&id).map_err(deptheos_app::Error::from)?;
-            let saved = store.adjustments_to_export(&id).map_or_else(
-                |e| {
-                    tracing::warn!("a compared render shown without its adjustments: {e}");
-                    deptheos_app::Adjustments::NEUTRAL
-                },
-                |saved| saved.adjustments,
-            );
+            let saved = store.adjustments_to_show(&id).adjustments;
             Ok((stack, saved))
         })
     }

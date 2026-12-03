@@ -832,6 +832,16 @@ impl History {
         })
     }
 
+    /// Render `id`'s adjustments to show it under, read as
+    /// [`Self::adjustments_to_export`] reads them; none if they can't be
+    /// read (an export of it fails). Never on the store thread.
+    pub fn adjustments_to_show(self: &Arc<Self>, id: &RenderId) -> RenderAdjustments {
+        self.adjustments_to_export(id).unwrap_or_else(|e| {
+            tracing::warn!("render {} shown without its adjustments: {e}", id.as_str());
+            RenderAdjustments::NONE
+        })
+    }
+
     /// Paste `copied`'s sliders onto render `id`, which no Adjust session
     /// has open (the session pastes onto its own), as Paste Adjustments
     /// does (ADR-153): its reframe and process version kept. Read and

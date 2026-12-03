@@ -757,10 +757,7 @@ impl Engine {
         key: &crate::RenderId,
         stack: &Arc<CompletedStack>,
     ) -> Result<PresentedImage> {
-        let saved = history.adjustments_to_export(key).unwrap_or_else(|e| {
-            tracing::warn!("a compared result shown without its adjustments: {e}");
-            RenderAdjustments::NONE
-        });
+        let saved = history.adjustments_to_show(key);
         let flattened = crate::paint::worker::flatten(history.root(), key.clone(), stack.clone());
         let painted = match flattened.map(|rx| rx.recv()) {
             Some(Ok(Ok(painted))) => painted,

@@ -312,12 +312,7 @@ impl Engine {
         self.pool(&request, Lane::Interactive, open, move |e| {
             let key = e.render_id(&id)?;
             let stack = e.told(e.history.open_render(&key))?;
-            // Shown under what it was saved with, after its pending writes;
-            // as stored if that can't be read (an export of it fails).
-            let saved = e.history.adjustments_to_export(&key).unwrap_or_else(|err| {
-                tracing::warn!("render {id} shown without its adjustments: {err}");
-                deptheos_app::library::adjustments::RenderAdjustments::NONE
-            });
+            let saved = e.history.adjustments_to_show(&key);
             let presented = e.told(e.engine.present_saved(stack, &saved))?;
             Ok(StackResult::new(e.engine.clone(), presented).saved_as(&e.history, key))
         })

@@ -964,10 +964,7 @@ impl Worker {
     /// The result outside Retouch: under the render's saved adjustments
     /// (read after their pending writes), as stored if they can't be read.
     fn saved(&self, key: &RenderId) -> RenderAdjustments {
-        self.history.adjustments_to_export(key).unwrap_or_else(|e| {
-            tracing::warn!("a painted render shown without its adjustments: {e}");
-            RenderAdjustments::NONE
-        })
+        self.history.adjustments_to_show(key)
     }
 
     /// `key`'s doc flattened over `stack`, if painted; `Err` when its paint

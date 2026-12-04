@@ -76,6 +76,12 @@ android {
     }
 
     buildTypes {
+        // The working build has its own id and name (Deptheos Debug,
+        // src/debug/res), so it installs beside the app from Play, which
+        // another key signs, and keeps a Library of its own.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

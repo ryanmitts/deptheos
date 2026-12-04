@@ -38,7 +38,9 @@ done
 
 adb="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
-package=com.deptheos.app
+# The debug build's id, and the package its classes are in.
+package=com.deptheos.app.debug
+classes=com.deptheos.app
 # Pushed to the shell's folder, then copied into the app's cache, which only the app (and run-as) can reach.
 staging=/data/local/tmp/deptheos-e2e
 device="/data/user/0/$package/cache/e2e"
@@ -84,8 +86,8 @@ allowed=$("$adb" shell dumpsys package "$package" | grep -c "$notify: granted=tr
 "$adb" logcat -s Deptheos >"$out/log.txt" &
 logcat=$!
 status=0
-"$adb" shell am instrument -w -r -e e2e "$device" -e class "$package.EndToEndTest" \
-    "$package.test/$package.E2ERunner" >"$out/instrument.txt" || status=$?
+"$adb" shell am instrument -w -r -e e2e "$device" -e class "$classes.EndToEndTest" \
+    "$package.test/$classes.E2ERunner" >"$out/instrument.txt" || status=$?
 kill "$logcat" 2>/dev/null || true
 "$adb" exec-out run-as "$package" tar -cf - -C cache/e2e/exports . | tar -xf - -C "$out/exports"
 # The run's frames and Library go; the phone's own Library stays.

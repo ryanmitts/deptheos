@@ -288,11 +288,11 @@ android-engine:
 android-release:
     script/android-release.sh
 
-# The app, built (the engine first), installed and opened on the connected phone
+# The debug app (Deptheos Debug, com.deptheos.app.debug), built (the engine first), installed and opened on the connected phone
 [group('android')]
 android-app:
     cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:installDebug
-    "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb" shell am start -n com.deptheos.app/.MainActivity
+    "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb" shell am start -n com.deptheos.app.debug/com.deptheos.app.MainActivity
 
 # Android lint over the app's own code (the engine built first)
 [group('android')]

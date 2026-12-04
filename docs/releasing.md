@@ -573,7 +573,8 @@ good.
 
 - macOS: `com.deptheos.Deptheos` (never change it: an update replaces the installed app by it).
 - iOS: `com.deptheos.DeptheosApp` (`PRODUCT_BUNDLE_IDENTIFIER` in the Xcode project).
-- Android: `com.deptheos.app` (`applicationId` in `android/app/build.gradle.kts`), not yet
+- Android: `com.deptheos.app` (`applicationId` in `android/app/build.gradle.kts`; the debug
+  build is `com.deptheos.app.debug` and the `check` build `com.deptheos.app.check`), not yet
   settled: the first upload to Play fixes it for good.
 - Windows installer AppId: `CFDC2FBF-1867-4001-86A4-09C2B657C283` (never
   change it: Windows matches upgrades by it).

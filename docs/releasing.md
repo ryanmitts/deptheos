@@ -50,21 +50,27 @@ ones that ship. Tick each line as it passes.
       `Deptheos-<version>-source.tar.gz` and `SHA256SUMS.txt` naming each.
 - [ ] The `ios` job uploaded the build to TestFlight, numbered with the
       run (Versions and build numbers, below).
-- [ ] Keep the run's `symbols-macos`, `symbols-windows` and `symbols-ios`
-      artifacts with the tag: GitHub deletes them after 90 days.
-- [ ] Android, on the tagged commit with the upload key in place:
-      `BUILD_NUMBER=<the run's number> just android-release`. The workflow
-      has no Android job; the run's number, the iOS build's in
-      TestFlight, is past every earlier upload, which Play requires of a
-      `versionCode`. Upload its `.aab` to Play's internal testing track,
-      and the `native-debug-symbols.zip` it keeps in
-      `~/DeptheosSymbols/android/<version>-<build>/` to that version in
-      the App bundle explorer. Keep the folder with the tag.
+- [ ] Keep the run's `symbols-macos`, `symbols-windows`, `symbols-ios` and
+      `symbols-android` artifacts with the tag: GitHub deletes them after
+      90 days.
+- [ ] Android: upload the `.aab` in the run's `android-bundle` artifact to
+      Play's internal testing track, and the `native-debug-symbols.zip` in
+      its `symbols-android` artifact to that version in the App bundle
+      explorer. Its `versionCode` is the run's number, the iOS build's in
+      TestFlight, past every earlier upload, as Play requires.
+- [ ] The Android APK, which only Play can sign (ADR-175): in the Play
+      Console, Latest releases and bundles ▸ the bundle ▸ Downloads, take
+      the signed, universal APK, name it
+      `Deptheos-<version>-android-arm64.apk`, add its line to the draft's
+      `SHA256SUMS.txt` (`sha256sum` on the APK) and put both in the draft:
+      `gh release upload v<version> Deptheos-<version>-android-arm64.apk
+      SHA256SUMS.txt --clobber`.
 
 ### 3. The device matrix
 
-Each row installs the draft's file (TestFlight for iOS, Play's internal
-testing track for Android), then runs the checks under it. The oldest
+Each row installs the draft's file (TestFlight for iOS; for Android Play's
+internal testing track, and the draft's APK on one phone), then runs the
+checks under it. The oldest
 systems are the floors ADR-102 and ADR-173 set.
 
 | Device | System | Why |
@@ -246,10 +252,11 @@ iOS, on a device (the iPhone 15 Pro row for the memory and timing checks):
 
 Android, on a device:
 
-- [ ] `BUILD_NUMBER=<n> just android-release` builds the signed `.aab`
-      and `.apk`, verifies the unstripped and shipped `libdeptheos_ffi.so`
-      build ids match, and writes `native-debug-symbols.zip` and
-      `mapping.txt` to `~/DeptheosSymbols/android/<version>-<build>/`.
+- [ ] The run's `android` job built the signed `.aab`
+      (`script/android-release.sh`, which verifies the unstripped and
+      shipped `libdeptheos_ffi.so` build ids match), and its
+      `symbols-android` artifact holds `native-debug-symbols.zip` and
+      `mapping.txt`.
 - [ ] The `check` build (`com.deptheos.app.check`, release engine with R8
       minification) installs beside the app without replacing it or its
       Library.
@@ -334,9 +341,10 @@ The build number only goes up: it is the release workflow's run number
 `CFBundleVersion`, the iOS app's `CURRENT_PROJECT_VERSION` and the Android
 app's `versionCode` alike. A
 build made anywhere else is 0, so App Store Connect never takes a local
-archive over a workflow's. The workflow builds no Android app, so
-`just android-release` refuses to run without a `BUILD_NUMBER`: the tag's
-run number, as the checklist says. Elsewhere Android's is 1, as Play takes
+archive over a workflow's. The workflow's `android` job builds the bundle
+for Play (`script/android-release.sh`), which refuses to run without a
+`BUILD_NUMBER`: built by hand, it takes a number past the last upload's and
+under the next run's. Elsewhere Android's is 1, as Play takes
 no 0. The workflow's `ios` job archives the app; on a
 tag, with the `ASC_API_KEY` secrets (below), it uploads it to TestFlight.
 To upload by hand instead, `BUILD_NUMBER=<a number past the last upload>
@@ -352,7 +360,8 @@ address> <addresses>`; a `.ips` crash report symbolizes in Console with
 the dSYM beside it. On Windows, open the dump in WinDbg or Visual Studio
 with the tag's PDBs on the symbol path. Elsewhere, `llvm-symbolizer
 --obj=<binary> <offsets>`. On Android, the engine in the release's
-`native-debug-symbols.zip` (`~/DeptheosSymbols/android/<version>-<build>/`,
+`native-debug-symbols.zip` (the run's `symbols-android` artifact, or
+`~/DeptheosSymbols/android/<version>-<build>/` for a build made by hand,
 matched by its build id) symbolizes with `ndk-stack` or
 `llvm-symbolizer`, and its `mapping.txt` deobfuscates the Kotlin with
 R8's `retrace`. To make a crash to read, `docs/crash-testing.md`.
@@ -379,8 +388,11 @@ Actions → Release → Run workflow builds the same files without a release
   Ubuntu VM in UTM). Needs the build packages in the README and
   [nfpm](https://nfpm.goreleaser.com/install/). Build on Ubuntu 22.04 for
   a release: the binaries need the build machine's glibc or newer.
+- Android: `BUILD_NUMBER=<n> just android-release` makes the bundle for
+  Play, with the upload key in `~/DeptheosKeys` (Google Play, below).
+  Needs what `android/build-engine.sh` names, and `zip`.
 
-Every one ships the command line tool (`deptheos`) with the app: inside
+Every desktop one ships the command line tool (`deptheos`) with the app: inside
 Deptheos.app on macOS (Deptheos ▸ Install Command Line Tool… links it into
 `/usr/local/bin`), beside the exe on Windows (the installer can add it to
 the user's PATH), and in `/usr/bin` from the Linux packages.
@@ -434,6 +446,11 @@ In the public repo, Settings → Secrets and variables → Actions:
 | `APPLE_API_ISSUER` | the issuer id |
 | `ASC_API_KEY` | for TestFlight uploads: a team key with the **Admin** role (or App Manager with access to cloud-managed distribution certificates), the `.p8` file's contents |
 | `ASC_API_KEY_ID` | its key id |
+| `ANDROID_UPLOAD_KEYSTORE` | for the Play bundle: the upload key's keystore, base64 (`base64 < ~/DeptheosKeys/android-upload.jks`) |
+| `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | its password, the key's too |
+
+The workflow runs only on a tag or when started by hand, never for a pull
+request, so no build of someone else's code reads them.
 
 ## Windows signing
 
@@ -483,10 +500,13 @@ the same, and the two change together.
 
 ## Google Play
 
-The Android app goes out as the bundle `just android-release` builds,
-signed with the upload key (ADR-175). Nothing is uploaded yet: the
-application id (Identifiers, below) is settled first, since the first
-upload fixes it for good.
+The Android app goes out as the bundle the workflow's `android` job
+builds (`just android-release`), signed with the upload key (ADR-175), and
+Play signs what phones install. The APK a GitHub release carries is Play's
+too, downloaded from the Console (the checklist's step 2), so it and a Play
+install update each other. Nothing is uploaded yet: the application id
+(Identifiers, below) is settled first, since the first upload fixes it for
+good.
 
 ### One-time setup
 
@@ -495,9 +515,10 @@ upload fixes it for good.
   Keep a copy of both somewhere safe; Play can replace a lost upload key,
   but only after a request.
 - **Play App Signing.** On creating the app in the Play Console, let Google
-  generate and hold the app signing key, then register the upload key's
-  certificate (`keytool -export -rfc -keystore
-  ~/DeptheosKeys/android-upload.jks -alias upload`).
+  generate and hold the app signing key, which is what a new app starts
+  with, then register the upload key's certificate (`keytool -export -rfc
+  -keystore ~/DeptheosKeys/android-upload.jks -alias upload -file
+  upload.pem`).
 
 ### Store listing
 

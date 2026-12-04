@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The Android release (`just android-release`): the bundle Play takes and an
-# APK, signed with the upload key (ADR-175). BUILD_NUMBER is the versionCode
-# (script/build-number.sh), past the last upload to Play, which refuses a
-# code it has had.
+# The Android release (`just android-release`): the bundle Play takes,
+# dist/Deptheos-<version>-android-arm64.aab, signed with the upload key
+# (ADR-175). BUILD_NUMBER is the versionCode (script/build-number.sh), past
+# the last upload to Play, which refuses a code it has had. The release
+# workflow runs it.
 #
 # What reads its crashes is kept in ~/DeptheosSymbols/android/<version>-<build>/:
 # the engine with its line tables, as native-debug-symbols.zip (the shape
@@ -11,13 +12,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 if [[ ! "${BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]]; then
-    echo "error: set BUILD_NUMBER to a number past the last upload to Play: BUILD_NUMBER=<n> just android-release" >&2
+    echo "error: set BUILD_NUMBER to a number past the last upload to Play and under the release workflow's next run: BUILD_NUMBER=<n> just android-release" >&2
     exit 1
 fi
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 
-(cd android && ./gradlew -q :app:bundleRelease :app:assembleRelease)
-ls android/app/build/outputs/bundle/release/*.aab android/app/build/outputs/apk/release/*.apk
+(cd android && ./gradlew -q :app:bundleRelease)
+out="dist/Deptheos-$(script/version.sh)-android-arm64.aab"
+mkdir -p dist
+cp android/app/build/outputs/bundle/release/app-release.aab "$out"
+echo "==> $out"
 
 # The library build-engine.sh stripped, and the one it stripped it from:
 # the same build, by its build id.
@@ -32,11 +36,11 @@ if [[ "$(id "$unstripped")" != "$(id "$shipped")" ]]; then
     exit 1
 fi
 
-out="$HOME/DeptheosSymbols/android/$(script/version.sh)-$BUILD_NUMBER"
-rm -rf "$out"
-mkdir -p "$out/$abi"
-cp "$unstripped" "$out/$abi/"
-(cd "$out" && zip -qr native-debug-symbols.zip "$abi" && rm -r "$abi")
-cp android/app/build/outputs/mapping/release/mapping.txt "$out/"
-echo "==> Symbols: $out"
-ls -la "$out"
+symbols="$HOME/DeptheosSymbols/android/$(script/version.sh)-$BUILD_NUMBER"
+rm -rf "$symbols"
+mkdir -p "$symbols/$abi"
+cp "$unstripped" "$symbols/$abi/"
+(cd "$symbols" && zip -qr native-debug-symbols.zip "$abi" && rm -r "$abi")
+cp android/app/build/outputs/mapping/release/mapping.txt "$symbols/"
+echo "==> Symbols: $symbols"
+ls -la "$symbols"

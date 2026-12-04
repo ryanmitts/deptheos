@@ -248,6 +248,86 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+  # The Android app, numbered as the others are: the workspace version and
+  # this run's number, its versionCode. With the upload key below,
+  # script/android-release.sh builds the bundle Play takes (ADR-175), kept
+  # as a workflow artifact to upload to Play by hand; otherwise the app is
+  # built unsigned, as a check that it builds. The desktop release doesn't
+  # wait for it.
+  #
+  #   ANDROID_UPLOAD_KEYSTORE           the upload key's keystore
+  #                                     (~/DeptheosKeys/android-upload.jks),
+  #                                     alias `upload`, base64
+  #   ANDROID_UPLOAD_KEYSTORE_PASSWORD  its password, the key's too
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/fetch-libraw
+      # The Kotlin bindings' generator builds the engine for the runner too
+      # (android/build-engine.sh): the packages the Linux job installs.
+      - name: Install the build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake clang \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan-dev libasound2-dev \
+            libssl-dev libzstd-dev
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        with:
+          tool: cargo-ndk@4.1.2
+      # The NDK android/gradle.properties pins, which the runner's image
+      # doesn't carry; the runner's own ANDROID_NDK_HOME names another.
+      - name: Install the NDK
+        run: |
+          ndk=$(sed -n 's/^deptheos\.ndk=//p' android/gradle.properties)
+          # `yes` ends on a closed pipe, which pipefail would take for a failure.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Build and sign
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          # The JDK Android Studio builds with.
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          echo "SYMBOLS=$HOME/DeptheosSymbols/android/$(script/version.sh)-$BUILD_NUMBER" >> "$GITHUB_ENV"
+          if [[ -z "$ANDROID_UPLOAD_KEYSTORE" ]]; then
+            echo "::warning::no ANDROID_UPLOAD_KEYSTORE: the Android app is built unsigned, and no bundle for Play"
+            (cd android && ./gradlew -q :app:assembleRelease)
+            exit 0
+          fi
+          # The key where the build looks for it (android/app/build.gradle.kts).
+          keys="$HOME/DeptheosKeys"
+          mkdir -p "$keys"
+          echo "$ANDROID_UPLOAD_KEYSTORE" | base64 --decode > "$keys/android-upload.jks"
+          # A properties file reads a backslash as an escape.
+          password="${ANDROID_UPLOAD_KEYSTORE_PASSWORD//\\/\\\\}"
+          printf 'storeFile=android-upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' \
+            "$password" "$password" > "$keys/android-upload.properties"
+          script/android-release.sh
+          rm -rf "$keys"
+      # The bundle Play takes: kept with the run, not put in the release.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-bundle
+          path: dist/*.aab
+          if-no-files-found: warn
+          retention-days: 90
+      # The engine with its line tables and R8's mapping (docs/releasing.md):
+      # kept with the run, not put in the release.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: symbols-android
+          path: ${{ env.SYMBOLS }}
+          if-no-files-found: warn
+          retention-days: 90
+
   # The full source, LibRaw included, for the GPL and the CDDL: GitHub's own
   # source downloads leave the submodule out (script/source-tarball.sh).
   source:
@@ -280,9 +360,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # The symbols stay workflow artifacts, out of the release.
-      - name: Leave the symbols out
-        run: rm -rf dist/*.dSYM dist/*.pdb
+      # The symbols, and the Android job's bundle for Play when it is
+      # already there, stay workflow artifacts, out of the release.
+      - name: Leave the symbols and the bundle out
+        run: rm -rf dist/*.dSYM dist/*.pdb dist/*.aab dist/native-debug-symbols.zip dist/mapping.txt
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt

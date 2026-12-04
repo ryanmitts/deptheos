@@ -283,7 +283,7 @@ ios-layout device="iPad Pro 13-inch (M5)":
 android-engine:
     PROFILE=dev android/build-engine.sh
 
-# The release: the bundle Play takes and an APK, numbered past the last upload: `BUILD_NUMBER=12 just android-release` (ADR-175)
+# The release, as the release workflow builds it: the bundle Play takes, numbered past the last upload: `BUILD_NUMBER=12 just android-release` (ADR-175)
 [group('android')]
 android-release:
     script/android-release.sh

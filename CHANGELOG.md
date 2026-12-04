@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.2.3
+
+This version's Library is format 4, which saves a render's angle: opening a
+Library moves it to the new format, and an older Deptheos then refuses it.
+
+- The Android app's first build, for Android 13 or later on arm64 phones: it
+  stacks, retouches, adjusts, runs batches, exports and shoots a focus bracket
+  with its own camera, as the iPhone and iPad app does.
+- Live Stack, in the phones' cameras: a burst is stacked as it is shot, with
+  the stack so far shown in a corner, full screen or not at all.
+- The Crop tool straightens: an angle of up to 45 degrees either way, dragged,
+  typed, or set by turning the picture from outside the crop. It also offers
+  5:7, 4:3, 16:10 and a typed ratio, and a choice of guides: thirds, a grid,
+  the golden section or diagonals. `deptheos redraw --straighten` does the
+  same from the command line.
+- Adjust shows clipping on the photo: J, or a click or tap on the histogram's
+  lights, marks clipped highlights red and shadows blue.
+- Adjust's sliders: an untouched slider shows no fill and an edited one fills
+  from its neutral position, a slider that changes nothing while its Amount is
+  0 is dimmed, a tap on a value types one on the phones, and on the desktop a
+  value can be dragged sideways.
+- The frame list excludes the frames before or after one, keeps every Nth and
+  sorts by name or capture time. A folder that Batch's auto sort would split
+  offers Split into N Stacks when it is added.
+- Stacking and Adjust use less memory on large frames, and Adjust's local tone
+  is made on the GPU, so its sliders keep up on a phone.
+- Faster stacking, a switch in the phones' Settings, decodes two frames at
+  once where they fit.
+- Delete Library also removes renders and stacks it can't read.
+- A picture moved to an sRGB screen and back shows every color again.
+- On the phones, the eyedropper samples the pixel tapped on a cropped, turned
+  or flipped render, a compared frame or render comes turned as the result is,
+  and the Export sheet shows the size the export writes.
+- A notice stays while the pointer is over it, so its Undo can be reached.
+- Keyboard Shortcuts lists Adjust's keys.
+
 ## 0.2.2
 
 - The iPhone and iPad app installs on any iPhone or iPad with an A12 Bionic chip

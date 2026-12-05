@@ -513,18 +513,33 @@ impl RenderFile {
 #[derive(PartialEq, Serialize, Deserialize)]
 #[serde(tag = "algorithm", rename_all = "snake_case")]
 pub(crate) enum StackerFile {
-    Pyramid { smoothness: f32 },
-    Depth { radius: f32, smoothing: f32, blend_range: f32 },
-    Wavelet { denoise: f32, consistency: u32 },
+    Pyramid {
+        smoothness: f32,
+    },
+    /// `confidence_edges` reads off when missing: renders made before it.
+    Depth {
+        radius: f32,
+        smoothing: f32,
+        blend_range: f32,
+        #[serde(default)]
+        confidence_edges: bool,
+    },
+    Wavelet {
+        denoise: f32,
+        consistency: u32,
+    },
 }
 
 impl From<&StackerConfig> for StackerFile {
     fn from(config: &StackerConfig) -> Self {
         match config {
             StackerConfig::Pyramid(c) => Self::Pyramid { smoothness: c.smoothness },
-            StackerConfig::Depth(c) => {
-                Self::Depth { radius: c.radius, smoothing: c.smoothing, blend_range: c.blend_range }
-            }
+            StackerConfig::Depth(c) => Self::Depth {
+                radius: c.radius,
+                smoothing: c.smoothing,
+                blend_range: c.blend_range,
+                confidence_edges: c.confidence_edges,
+            },
             StackerConfig::Wavelet(c) => {
                 Self::Wavelet { denoise: c.denoise, consistency: c.consistency }
             }
@@ -536,8 +551,13 @@ impl StackerFile {
     pub(crate) fn config(&self) -> StackerConfig {
         match *self {
             Self::Pyramid { smoothness } => StackerConfig::Pyramid(PyramidConfig { smoothness }),
-            Self::Depth { radius, smoothing, blend_range } => {
-                StackerConfig::Depth(DepthConfig { radius, smoothing, blend_range })
+            Self::Depth { radius, smoothing, blend_range, confidence_edges } => {
+                StackerConfig::Depth(DepthConfig {
+                    radius,
+                    smoothing,
+                    blend_range,
+                    confidence_edges,
+                })
             }
             Self::Wavelet { denoise, consistency } => {
                 StackerConfig::Wavelet(WaveletConfig { denoise, consistency })

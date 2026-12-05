@@ -316,8 +316,9 @@ fn method_changes(a: &StackerConfig, b: &StackerConfig) -> usize {
             differ(&[(smoothness, b.smoothness)])
         }
         (StackerConfig::Depth(a), StackerConfig::Depth(b)) => {
-            let DepthConfig { radius, smoothing, blend_range } = a;
+            let DepthConfig { radius, smoothing, blend_range, confidence_edges } = a;
             differ(&[(radius, b.radius), (smoothing, b.smoothing), (blend_range, b.blend_range)])
+                + usize::from(confidence_edges != b.confidence_edges)
         }
         (StackerConfig::Wavelet(a), StackerConfig::Wavelet(b)) => {
             let WaveletConfig { denoise, consistency } = a;
@@ -1271,8 +1272,10 @@ mod tests {
     fn each_parameter_of_a_method_is_a_change() {
         use StackerConfig::{Depth, Pyramid, Wavelet};
         let pyramid = |smoothness| Pyramid(PyramidConfig { smoothness });
-        let depth =
-            |radius, smoothing, blend_range| Depth(DepthConfig { radius, smoothing, blend_range });
+        let depth = |radius, smoothing, blend_range| {
+            Depth(DepthConfig { radius, smoothing, blend_range, ..DepthConfig::default() })
+        };
+        let plain = Depth(DepthConfig { confidence_edges: false, ..DepthConfig::default() });
         let wavelet = |denoise, consistency| Wavelet(crate::WaveletConfig { denoise, consistency });
         let cases = [
             (pyramid(4.0), pyramid(4.0), 0),
@@ -1281,6 +1284,7 @@ mod tests {
             (depth(8.0, 2.5, 3.0), depth(9.0, 2.5, 3.0), 1),
             (depth(8.0, 2.5, 3.0), depth(9.0, 3.5, 3.0), 2),
             (depth(8.0, 2.5, 3.0), depth(9.0, 3.5, 4.0), 3),
+            (Depth(DepthConfig::default()), plain, 1),
             (wavelet(1.0, 0), wavelet(1.0, 2), 1),
             (wavelet(1.0, 0), wavelet(2.0, 2), 2),
             (pyramid(4.0), wavelet(1.0, 2), 1),

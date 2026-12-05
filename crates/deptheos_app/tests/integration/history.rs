@@ -66,6 +66,7 @@ fn srgb_stack(stacked: Vec<PathBuf>) -> CompletedStack {
             radius: 12.0,
             smoothing: 2.5,
             blend_range: 7.5,
+            confidence_edges: false,
         }),
         options: SessionOptions {
             alignment: Alignment::On(AlignSettings {

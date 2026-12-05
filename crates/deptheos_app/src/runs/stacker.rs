@@ -21,18 +21,20 @@ pub enum SettingHelp {
     Denoise,
     Radius,
     BlendRange,
+    ConfidenceEdges,
     Aligner,
     Crop,
     Decoder,
 }
 
 impl SettingHelp {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Smoothness,
         Self::Smoothing,
         Self::Denoise,
         Self::Radius,
         Self::BlendRange,
+        Self::ConfidenceEdges,
         Self::Aligner,
         Self::Crop,
         Self::Decoder,
@@ -46,6 +48,7 @@ impl SettingHelp {
             Self::Denoise => say!(words, "setting-denoise-help"),
             Self::Radius => say!(words, "setting-radius-help"),
             Self::BlendRange => say!(words, "setting-blend-range-help"),
+            Self::ConfidenceEdges => say!(words, "setting-confidence-edges-help"),
             Self::Aligner => say!(words, "setting-aligner-help"),
             Self::Crop => say!(words, "setting-crop-help"),
             Self::Decoder => say!(words, "setting-decoder-help"),
@@ -152,6 +155,13 @@ impl StackerConfig {
             Self::Pyramid(c) => {
                 say!(words, "method-pyramid-summary", smoothness = short(c.smoothness))
             }
+            Self::Depth(c) if !c.confidence_edges => say!(
+                words,
+                "method-depth-plain-edges-summary",
+                radius = short(c.radius),
+                smoothing = short(c.smoothing),
+                blend = short(c.blend_range)
+            ),
             Self::Depth(c) => say!(
                 words,
                 "method-depth-summary",
@@ -368,8 +378,12 @@ mod summary_tests {
         let w = &Words::english(crate::Platform::Desktop);
         let pyramid = StackerConfig::Pyramid(PyramidConfig::default());
         assert_eq!(pyramid.summary(w), "Pyramid · S4");
-        let depth =
-            StackerConfig::Depth(DepthConfig { radius: 8.0, smoothing: 2.5, blend_range: 3.0 });
+        let depth = StackerConfig::Depth(DepthConfig {
+            radius: 8.0,
+            smoothing: 2.5,
+            blend_range: 3.0,
+            ..DepthConfig::default()
+        });
         assert_eq!(depth.summary(w), "Depth · R8 S2.5 B3");
         let wavelet = StackerConfig::Wavelet(WaveletConfig { denoise: 1.0, consistency: 2 });
         assert_eq!(wavelet.summary(w), "Wavelet · D1 C2");

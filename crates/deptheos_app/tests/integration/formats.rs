@@ -70,8 +70,14 @@ fn options() -> SessionOptions {
     }
 }
 
+/// Plain edges: the fixtures predate the switch, so they read it off.
 fn depth() -> StackerConfig {
-    StackerConfig::Depth(DepthConfig { radius: 12.0, smoothing: 2.5, blend_range: 7.5 })
+    StackerConfig::Depth(DepthConfig {
+        radius: 12.0,
+        smoothing: 2.5,
+        blend_range: 7.5,
+        confidence_edges: false,
+    })
 }
 
 /// Frames a.png and c.png stacked; b.png listed but excluded.

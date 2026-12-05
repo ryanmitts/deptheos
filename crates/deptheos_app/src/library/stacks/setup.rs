@@ -101,6 +101,18 @@ pub fn render_setup(
             .map(|(_, v)| v.clone());
         method.push(SetupRow::new(setting_name(setting, words), value, working, words));
     }
+    if let StackerConfig::Depth(c) = made.config {
+        let theirs = same_method.and_then(|s| match s.config {
+            StackerConfig::Depth(w) => Some(on_off(w.confidence_edges)),
+            _ => None,
+        });
+        method.push(SetupRow::new(
+            say!(words, "setting-confidence-edges"),
+            on_off(c.confidence_edges),
+            theirs,
+            words,
+        ));
+    }
 
     let options = made.options;
     let mut alignment = vec![SetupRow::new(
@@ -414,8 +426,12 @@ pub(super) mod tests {
         let raw = |i: u32| PathBuf::from(format!("/a/Bee/{i}.CR3"));
         let jpeg = |i: u32| PathBuf::from(format!("/a/Bee/{i}.jpg"));
         let mut render = render(3);
-        render.config =
-            StackerConfig::Depth(DepthConfig { radius: 8.0, smoothing: 2.5, blend_range: 3.0 });
+        render.config = StackerConfig::Depth(DepthConfig {
+            radius: 8.0,
+            smoothing: 2.5,
+            blend_range: 3.0,
+            ..DepthConfig::default()
+        });
         render.linear = true;
         render.frames = (1..=4).map(raw).collect();
         render.included = vec![true, true, false, true];
@@ -423,14 +439,19 @@ pub(super) mod tests {
             vec![LeftOutFrame { path: raw(4), reason: "couldn't be read as a RAW file".into() }];
 
         // The working version: #3's, with RAW + JPEG pairs stacking the
-        // JPEG, 1 excluded, 3 included, 2 removed, Radius 6 and no crop.
+        // JPEG, 1 excluded, 3 included, 2 removed, Radius 6, plain edges
+        // and no crop.
         let mut working = Working::of_render(&render);
         working.list.files = vec![raw(1), jpeg(1), raw(3), jpeg(3), raw(4), jpeg(4)];
         working.list.source = crate::frames::folder::Source::Standard;
         working.list.excluded = [raw(1)].into();
         let settings = working.settings.as_mut().unwrap();
-        settings.config =
-            StackerConfig::Depth(DepthConfig { radius: 6.0, smoothing: 2.5, blend_range: 3.0 });
+        settings.config = StackerConfig::Depth(DepthConfig {
+            radius: 6.0,
+            smoothing: 2.5,
+            blend_range: 3.0,
+            confidence_edges: false,
+        });
         settings.options.alignment = settings.options.alignment.crop_turned_over();
 
         let sections = render_setup(&render, &working, Compared::desktop(true), &w);
@@ -447,7 +468,13 @@ pub(super) mod tests {
         );
         assert_eq!(
             said[0].2,
-            ["Method: Depth", "Radius: 8 → Working version: 6", "Smoothing: 2.5", "Blend Range: 3"]
+            [
+                "Method: Depth",
+                "Radius: 8 → Working version: 6",
+                "Smoothing: 2.5",
+                "Blend Range: 3",
+                "Clean edges on plain backgrounds: On → Working version: Off"
+            ]
         );
         // The desktop doesn't offer Align Frames, so it never differs there.
         assert_eq!(
@@ -482,7 +509,8 @@ pub(super) mod tests {
                 "Method: Depth → Working version: Pyramid",
                 "Radius: 8",
                 "Smoothing: 2.5",
-                "Blend Range: 3"
+                "Blend Range: 3",
+                "Clean edges on plain backgrounds: On"
             ]
         );
     }

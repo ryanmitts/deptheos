@@ -160,7 +160,8 @@ are in `wavelet/`.
     Pass 2 holds the merged target and 20 B per pixel (`pick`, `plane`).
     `finalize` refuses until every stacked frame has been through pass 2
     (`ledger.rs:SecondPass`). `gpu_bytes` gives the peak, pass 1's: about
-    36 B per padded pixel besides the source (52 with consistency on),
+    37 B per padded pixel besides the source, Metal's padding included (53
+    with consistency on),
     against `finalize`'s 36 B per frame pixel.
 12. **Settings.** `denoise`: 0–10 in steps of 0.1, default 1.0
     (`DENOISE_RANGE`, `DENOISE_STEP`, `DEFAULT_DENOISE`). `consistency`:

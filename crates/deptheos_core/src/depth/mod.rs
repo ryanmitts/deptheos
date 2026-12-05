@@ -8,10 +8,10 @@
 //!    [`DepthConfig`]), feathering toward the stacked frames' planes.
 //! 3. `blend_frame` per frame, then `finalize`: each frame's Laplacian
 //!    pyramid (σ = 0.666, 2:1) is blended per level by depth proximity
-//!    against a box-averaged pyramid of the depth map, upsampled to full
-//!    size as it is read, then collapsed. At coarse levels a block's depth
-//!    is the average under it, so the frames either side of a depth edge
-//!    blend there, which hides seams.
+//!    against a pyramid of the depth map, upsampled to full size as it is
+//!    read, then collapsed. At coarse levels a block's depth is the mean
+//!    under it, weighted by confidence with `confidence_edges` on, so the
+//!    frames either side of a depth edge blend there, which hides seams.
 
 mod blend;
 mod curves;

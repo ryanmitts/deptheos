@@ -554,7 +554,7 @@ fn conf_down2(@builtin(global_invocation_id) gid: vec3u) {
     cd_store(gid.xy, s, 4.0);
 }
 
-// The full size the map grid is upsampled to.
+// A full-size width and height (`collapse_base`).
 struct BoxDownSize {
     width: u32,
     height: u32,

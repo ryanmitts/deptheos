@@ -240,8 +240,8 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
   refuses until every stacked frame is blended.
 - **Memory.** Pass 1 holds the frame-size source texture, a gray-rows
   texture (map width × frame height), four r32float map-grid textures
-  (`depth_index`, `map_a`, `map_b`, `map_c`) and two map-grid buffers
-  (`best_focus`, `opacity_map`); the smoothing sweeps reuse `map_a` and
+  (`depth_index`, `map_a`, `map_b`, `map_c`) and three map-grid buffers
+  (`best_focus`, `opacity_map`, `coverage`); the smoothing sweeps reuse `map_a` and
   `map_c`. The peak is pass 2, estimated by `gpu_bytes`: the source
   texture, the warped base (`G_0`) held as a ring of 512 rows that each
   frame is warped through in steps (`bands.rs`, ADR-115), and

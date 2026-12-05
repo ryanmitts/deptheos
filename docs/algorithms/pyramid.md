@@ -179,10 +179,12 @@ command submission, in this order), 11 and 12 at the end.
     ```
     G_l = S_l / max(A_l, 1) + EXPAND(G_{l+1})
     ```
-    into the frame's Gaussian scratch textures. The pass that writes level 0
-    applies `finish_rgb` (`accum.wgsl`): clamp to [0, 1], then for linear
-    input the inverse sRGB curve; alpha is 1. `finalize` runs a collapse,
-    keeps level 0 as the result, frees the rest, and then expands the
+    into the frame's Gaussian scratch textures above level 0, and level 0
+    into a new full-size texture, since level 0's scratch is a ring of rows
+    (`encode_finishing`). The pass that writes level 0 applies `finish_rgb`
+    (`accum.wgsl`): clamp to [0, 1], then for linear input the inverse sRGB
+    curve; alpha is 1. `finalize` collapses down to level 1, frees the rest,
+    writes level 0 as the result, and then expands the
     winner record to the W×H `winners` (`frame_map`: pixel p takes record
     pixel p >> R, its plane looked up by frame index, so `finalize_taken`
     gives the planes of the shorter stack).

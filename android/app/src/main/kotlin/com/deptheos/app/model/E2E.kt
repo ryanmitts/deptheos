@@ -61,6 +61,7 @@ object E2E {
                 value("radius", ranges.radius.defaultValue),
                 value("smoothing", ranges.smoothing.defaultValue),
                 value("blend_range", ranges.blendRange.defaultValue),
+                ranges.confidenceEdges,
             )
             "wavelet" -> Algorithm.Wavelet(value("denoise", ranges.denoise.defaultValue), 0u)
             else -> Algorithm.Pyramid(value("smoothness", ranges.smoothness.defaultValue))

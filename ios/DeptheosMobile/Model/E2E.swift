@@ -133,7 +133,8 @@ nonisolated enum E2E {
                 .depth(
                     radius: radius ?? ranges.radius.defaultValue,
                     smoothing: smoothing ?? ranges.smoothing.defaultValue,
-                    blendRange: blendRange ?? ranges.blendRange.defaultValue)
+                    blendRange: blendRange ?? ranges.blendRange.defaultValue,
+                    confidenceEdges: ranges.confidenceEdges)
             case "wavelet":
                 .wavelet(denoise: denoise ?? ranges.denoise.defaultValue, consistency: 0)
             default:

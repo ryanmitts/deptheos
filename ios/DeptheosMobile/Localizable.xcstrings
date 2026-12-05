@@ -1207,6 +1207,9 @@
     "Circuit Board" : {
       "comment" : "Item of the Try a Sample Stack menu: the sample stack of a circuit board. Its stack is named Circuit Board, untranslated, as a folder is."
     },
+    "Clean edges on plain backgrounds" : {
+      "comment" : "Settings switch, Depth's Advanced: keep a subject's blur out of a plain background beside it."
+    },
     "Clipped" : {
       "comment" : "VoiceOver value of a clipping light that is lit."
     },
@@ -2446,7 +2449,7 @@
     "Radius" : {
       "comment" : "Settings, Depth's Advanced: a slider, a name."
     },
-    "Radius, blend range" : {
+    "Radius, blend range, edges" : {
       "comment" : "Settings, for Depth: beside Advanced, what it holds."
     },
     "Range" : {

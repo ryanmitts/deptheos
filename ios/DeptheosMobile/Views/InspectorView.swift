@@ -309,12 +309,13 @@ struct SettingsSection: View {
                     LocalizedStringResource("Even backgrounds", comment: "Settings: under the Smoothing slider's high end.")))
             let advanced = HStack {
                 Text("Advanced", comment: "Settings, for Depth: the row that opens its Radius and Blend Range sliders.")
-                if changed(old.radius, settings.radius) || changed(old.blendRange, settings.blendRange) {
+                if changed(old.radius, settings.radius) || changed(old.blendRange, settings.blendRange)
+                    || old.confidenceEdges.map({ $0 != settings.confidenceEdges }) ?? false {
                     EditedDot()
                 }
                 Spacer()
                 Text(
-                    "Radius, blend range",
+                    "Radius, blend range, edges",
                     comment: "Settings, for Depth: beside Advanced, what it holds."
                 ).foregroundStyle(.secondary)
             }
@@ -324,7 +325,7 @@ struct SettingsSection: View {
                         Section {
                             depthAdvanced(settings, old: old)
                         } footer: {
-                            Help(settings: [.radius, .blendRange])
+                            Help(settings: [.radius, .blendRange, .confidenceEdges])
                         }
                     }
                     .navigationTitle(LocalizedStringResource(
@@ -356,7 +357,7 @@ struct SettingsSection: View {
     private func methodHelp(_ settings: StackSettingsModel) -> some View {
         switch settings.algorithm {
         case .pyramid: Help(settings: [.smoothness])
-        case .depth: Help(settings: !pages && advancedOpen ? [.smoothing, .radius, .blendRange] : [.smoothing])
+        case .depth: Help(settings: !pages && advancedOpen ? [.smoothing, .radius, .blendRange, .confidenceEdges] : [.smoothing])
         case .wavelet: Help(settings: [.denoise])
         }
     }
@@ -378,6 +379,13 @@ struct SettingsSection: View {
             ends: (
                 LocalizedStringResource("One frame per spot", comment: "Settings: under the Blend Range slider's low end."),
                 LocalizedStringResource("Mixed, softer", comment: "Settings: under the Blend Range slider's high end.")))
+        Toggle(isOn: $settings.confidenceEdges) {
+            SettingName(
+                text: LocalizedStringResource(
+                    "Clean edges on plain backgrounds",
+                    comment: "Settings switch, Depth's Advanced: keep a subject's blur out of a plain background beside it."),
+                edited: old.confidenceEdges.map { $0 != settings.confidenceEdges } ?? false)
+        }
     }
 
     @ViewBuilder
@@ -487,6 +495,7 @@ private struct OldValues {
     var radius: Float?
     var smoothing: Float?
     var blendRange: Float?
+    var confidenceEdges: Bool?
     var denoise: Float?
     var shown: Values
 
@@ -503,7 +512,7 @@ private struct OldValues {
         self.shown = Values()
         switch shown?.algorithm {
         case .pyramid(let smoothness): self.shown.smoothness = smoothness
-        case .depth(let radius, let smoothing, let blendRange):
+        case .depth(let radius, let smoothing, let blendRange, _):
             (self.shown.radius, self.shown.smoothing, self.shown.blendRange) = (radius, smoothing, blendRange)
         case .wavelet(let denoise, _): self.shown.denoise = denoise
         case nil: break
@@ -512,9 +521,10 @@ private struct OldValues {
         case .pyramid(let smoothness):
             algorithm = .pyramid
             self.smoothness = smoothness
-        case .depth(let radius, let smoothing, let blendRange):
+        case .depth(let radius, let smoothing, let blendRange, let confidenceEdges):
             algorithm = .depth
             (self.radius, self.smoothing, self.blendRange) = (radius, smoothing, blendRange)
+            self.confidenceEdges = confidenceEdges
         case .wavelet(let denoise, _):
             algorithm = .wavelet
             self.denoise = denoise

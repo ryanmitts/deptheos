@@ -240,7 +240,9 @@ private fun MethodSection(model: AppModel, words: Words) {
             ) { change(algorithm.copy(smoothing = it)) }
             AdvancedRow(
                 open = advanced,
-                edited = changed(was?.radius, algorithm.radius) || changed(was?.blendRange, algorithm.blendRange),
+                edited = changed(was?.radius, algorithm.radius) ||
+                    changed(was?.blendRange, algorithm.blendRange) ||
+                    (was != null && was.confidenceEdges != algorithm.confidenceEdges),
             ) { advanced = !advanced }
             if (advanced) {
                 SettingSlider(
@@ -261,6 +263,12 @@ private fun MethodSection(model: AppModel, words: Words) {
                     ends = R.string.setting_blend_range_low to R.string.setting_blend_range_high,
                     enabled = enabled,
                 ) { change(algorithm.copy(blendRange = it)) }
+                SwitchRow(
+                    stringResource(R.string.setting_confidence_edges),
+                    edited = was != null && was.confidenceEdges != algorithm.confidenceEdges,
+                    checked = algorithm.confidenceEdges,
+                    enabled = enabled,
+                ) { on -> change(algorithm.copy(confidenceEdges = on)) }
             }
         }
         // The consistency filter stays as it is: set from the command line only.
@@ -276,14 +284,14 @@ private fun MethodSection(model: AppModel, words: Words) {
     }
     val helps = when (method) {
         Method.PYRAMID -> listOf(SettingHelp.SMOOTHNESS)
-        Method.DEPTH -> if (advanced) listOf(SettingHelp.SMOOTHING, SettingHelp.RADIUS, SettingHelp.BLEND_RANGE) else listOf(SettingHelp.SMOOTHING)
+        Method.DEPTH -> if (advanced) listOf(SettingHelp.SMOOTHING, SettingHelp.RADIUS, SettingHelp.BLEND_RANGE, SettingHelp.CONFIDENCE_EDGES) else listOf(SettingHelp.SMOOTHING)
         Method.WAVELET -> listOf(SettingHelp.DENOISE)
     }
     // The engine's words: what the method is good for, and what moving the sliders shown does.
     Footer(words.algorithmDescription(algorithm) + "\n" + help(words, helps))
 }
 
-/** Depth's Radius and Blend Range, shown or hidden in place. */
+/** Depth's Radius, Blend Range and edges switch, shown or hidden in place. */
 @Composable
 private fun AdvancedRow(open: Boolean, edited: Boolean, toggle: () -> Unit) {
     Row(

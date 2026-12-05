@@ -37,6 +37,7 @@ final class StackSettingsModel {
     var radius: Float = 0
     var smoothing: Float = 0
     var blendRange: Float = 0
+    var confidenceEdges = true
     var denoise: Float = 0
     /// The wavelet consistency filter: set from the command line only, kept
     /// from a restored render so it stacks the same.
@@ -55,7 +56,8 @@ final class StackSettingsModel {
     var settings: StackSettings {
         let algorithm: Algorithm = switch self.algorithm {
         case .pyramid: .pyramid(smoothness: smoothness)
-        case .depth: .depth(radius: radius, smoothing: smoothing, blendRange: blendRange)
+        case .depth: .depth(
+            radius: radius, smoothing: smoothing, blendRange: blendRange, confidenceEdges: confidenceEdges)
         case .wavelet: .wavelet(denoise: denoise, consistency: consistency)
         }
         return StackSettings(
@@ -67,7 +69,7 @@ final class StackSettingsModel {
     func reset() {
         use(algorithm: .depth(
             radius: ranges.radius.defaultValue, smoothing: ranges.smoothing.defaultValue,
-            blendRange: ranges.blendRange.defaultValue))
+            blendRange: ranges.blendRange.defaultValue, confidenceEdges: ranges.confidenceEdges))
         use(algorithm: .wavelet(denoise: ranges.denoise.defaultValue, consistency: 0))
         // Last, so it is the one chosen.
         use(algorithm: .pyramid(smoothness: ranges.smoothness.defaultValue))
@@ -92,11 +94,12 @@ final class StackSettingsModel {
         case .pyramid(let smoothness):
             algorithm = .pyramid
             self.smoothness = smoothness
-        case .depth(let radius, let smoothing, let blendRange):
+        case .depth(let radius, let smoothing, let blendRange, let confidenceEdges):
             algorithm = .depth
             self.radius = radius
             self.smoothing = smoothing
             self.blendRange = blendRange
+            self.confidenceEdges = confidenceEdges
         case .wavelet(let denoise, let consistency):
             algorithm = .wavelet
             self.denoise = denoise

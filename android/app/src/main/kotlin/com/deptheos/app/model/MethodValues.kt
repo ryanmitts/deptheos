@@ -31,7 +31,7 @@ class MethodValues {
     val ranges = algorithmRanges()
 
     private var pyramid = Algorithm.Pyramid(ranges.smoothness.defaultValue)
-    private var depth = Algorithm.Depth(ranges.radius.defaultValue, ranges.smoothing.defaultValue, ranges.blendRange.defaultValue)
+    private var depth = Algorithm.Depth(ranges.radius.defaultValue, ranges.smoothing.defaultValue, ranges.blendRange.defaultValue, ranges.confidenceEdges)
     private var wavelet = Algorithm.Wavelet(ranges.denoise.defaultValue, 0u)
 
     /** `method` with its kept values. */
@@ -52,7 +52,7 @@ class MethodValues {
     /** Every method's values to its default. */
     fun reset() {
         pyramid = Algorithm.Pyramid(ranges.smoothness.defaultValue)
-        depth = Algorithm.Depth(ranges.radius.defaultValue, ranges.smoothing.defaultValue, ranges.blendRange.defaultValue)
+        depth = Algorithm.Depth(ranges.radius.defaultValue, ranges.smoothing.defaultValue, ranges.blendRange.defaultValue, ranges.confidenceEdges)
         wavelet = Algorithm.Wavelet(ranges.denoise.defaultValue, 0u)
     }
 

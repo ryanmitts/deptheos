@@ -197,7 +197,7 @@ setting-denoise
 setting-consistency
     Consistency
 setting-confidence-edges
-    Clean edges on plain backgrounds
+    Confidence-weighted depth edges
 out-of-range
     <setting> must be from <min> to <max>.
 core-frame-size
@@ -575,7 +575,7 @@ method-pyramid-summary
 method-depth-summary
     Depth · R<radius> S<smoothing> B<blend>
 method-depth-plain-edges-summary
-    Depth · R<radius> S<smoothing> B<blend> · Edges off
+    Depth · R<radius> S<smoothing> B<blend> · Confidence edges off
 method-wavelet-summary
     Wavelet · D<denoise>
 method-wavelet-consistent-summary
@@ -595,7 +595,7 @@ setting-radius-help
 setting-blend-range-help
     Lower takes most spots from a single frame; higher mixes neighboring frames more, which can look softer.
 setting-confidence-edges-help
-    On keeps a subject's blur out of a plain background beside it; off can leave a soft halo along those edges.
+    On, the coarse blend levels at a depth edge take the depth of the side the depth map is surer of, not the average of both, which reduces halos where a subject meets a featureless background.
 setting-aligner-help
     ECC lines up small shifts, turns and changes in size closely; Grid search finds frames that moved further between shots.
 setting-crop-help

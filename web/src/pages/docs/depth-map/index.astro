@@ -60,7 +60,7 @@ import Param from "../../../components/Param.astro";
       <h2>Where the settings are</h2>
       <p>
         Smoothing is Depth's main slider, with Radius under it. Blend Range and the switch
-        <em>Clean edges on plain backgrounds</em> sit under <em>Advanced</em>, below them. In the pipeline, <strong>Radius</strong> first scores sharpness over a patch to pick each
+        <em>Confidence-weighted depth edges</em> sit under <em>Advanced</em>, below them. In the pipeline, <strong>Radius</strong> first scores sharpness over a patch to pick each
         spot's depth, <strong>Smoothing</strong> fills in unsure areas, and <strong>Blend Range</strong> decides
         how tightly to snap each spot to whole frames. Start at the defaults and change one setting at a time,
         comparing the same place. Double-click a slider's name to put it back to its default, or click
@@ -267,13 +267,14 @@ import Param from "../../../components/Param.astro";
 
   <section id="edges">
     <div class="prose">
-      <h2>Clean edges on plain backgrounds</h2>
+      <h2>Confidence-weighted depth edges</h2>
       <p>
         <strong>What it does.</strong> Where a subject meets a plain background, the background has no sharpest
         frame, so its depths are unsure, while the subject's are sure. Depth builds the picture's broad shapes
         from depths averaged over larger and larger areas, and along that edge an even average lands between the
         two, on frames where the subject is a wide blur. That blur shows as a soft halo around the subject. With
-        the switch on, the sure side counts for more, so the broad shapes along the edge come from the subject's
+        the switch on, each depth in that average is weighted by the depth map's confidence in it, so the sure
+        side counts for more and the broad shapes along the edge come from the subject's
         own frames and the halo shrinks. Elsewhere nothing changes. It is on by default.
       </p>
       <p>

@@ -16,7 +16,7 @@ Not every halo is of this kind. Where the background beside a subject holds ligh
 
 The depth pyramid's 2×2 mean is weighted by pass 1's confidence to the 8th power, carried up as a weight pyramid of its own. Across an edge between a sure side and an unsure one, the coarse depth stays near the sure side's. Where confidence is even it is the plain mean, so smooth areas, most of a picture, are unchanged. The pyramid is still built once per stack: pass 2's time and peak memory are unchanged.
 
-It is a Depth setting, `confidence_edges`, shown on every front end as the switch "Clean edges on plain backgrounds" and on the command line as `--no-clean-edges`. It is on by default. Like every stack setting it is saved with each render; a render file written before the setting existed reads it as off, as that render was made, so redoing it gives the same picture.
+It is a Depth setting, `confidence_edges`, shown on every front end as the switch "Confidence-weighted depth edges" and on the command line as `--no-confidence-edges`. It is on by default. Like every stack setting it is saved with each render; a render file written before the setting existed reads it as off, as that render was made, so redoing it gives the same picture.
 
 The power 8 was chosen on the two stacks above: lower powers let a mostly unsure 2×2 still outvote the sure side, and higher ones changed little more.
 

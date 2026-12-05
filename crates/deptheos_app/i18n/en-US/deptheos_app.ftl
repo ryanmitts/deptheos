@@ -188,7 +188,7 @@ setting-blend-range = Blend Range
 setting-denoise = Denoise
 setting-consistency = Consistency
 # Depth's switch, a sentence. No arguments.
-setting-confidence-edges = Clean edges on plain backgrounds
+setting-confidence-edges = Confidence-weighted depth edges
 # $setting: the slider's name (setting-*); $min and $max: its range.
 out-of-range = { $setting } must be from { $min } to { $max }.
 
@@ -523,9 +523,9 @@ method-wavelet-description = Takes each pixel's color whole from one frame. For 
 method-pyramid-summary = Pyramid · S{ $smoothness }
 # $radius, $smoothing, $blend: slider values, formatted.
 method-depth-summary = Depth · R{ $radius } S{ $smoothing } B{ $blend }
-# Depth with "Clean edges on plain backgrounds" off. $radius, $smoothing,
+# Depth with "Confidence-weighted depth edges" off. $radius, $smoothing,
 # $blend: slider values, formatted.
-method-depth-plain-edges-summary = Depth · R{ $radius } S{ $smoothing } B{ $blend } · Edges off
+method-depth-plain-edges-summary = Depth · R{ $radius } S{ $smoothing } B{ $blend } · Confidence edges off
 # $denoise: a slider value, formatted.
 method-wavelet-summary = Wavelet · D{ $denoise }
 # $denoise: a slider value, formatted; $consistency: a whole number.
@@ -544,7 +544,7 @@ setting-smoothing-help = Higher evens out plain areas where no frame is clearly 
 setting-denoise-help = Higher removes more noise, and more of the faintest texture with it.
 setting-radius-help = Higher decides each spot's frame over a larger area, which is steadier but can soften thin hairs.
 setting-blend-range-help = Lower takes most spots from a single frame; higher mixes neighboring frames more, which can look softer.
-setting-confidence-edges-help = On keeps a subject's blur out of a plain background beside it; off can leave a soft halo along those edges.
+setting-confidence-edges-help = On, the coarse blend levels at a depth edge take the depth of the side the depth map is surer of, not the average of both, which reduces halos where a subject meets a featureless background.
 setting-aligner-help = ECC lines up small shifts, turns and changes in size closely; Grid search finds frames that moved further between shots.
 setting-crop-help = On keeps only the area every frame covers; off keeps the whole frame, with softer edges where some frames don't reach.
 setting-decoder-help = Changes which decoder reads this stack's camera RAW frames; the two crop and color them differently.

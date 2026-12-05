@@ -60,7 +60,7 @@ import Param from "../../../components/Param.astro";
           <tbody>
             <tr><th scope="row"><code>--smoothness</code></th><td><Param path="defaults.pyramid.smoothness" /></td><td>Pyramid's Smoothness, <Param path="ranges.pyramid.smoothness.min" /> to <Param path="ranges.pyramid.smoothness.max" />.</td></tr>
             <tr><th scope="row"><code>--radius</code>, <code>--smoothing</code>, <code>--blend-range</code></th><td><Param path="defaults.depth.radius" />, <Param path="defaults.depth.smoothing" />, <Param path="defaults.depth.blend_range" /></td><td>Depth's settings.</td></tr>
-            <tr><th scope="row"><code>--no-clean-edges</code></th><td>off</td><td>Depth: turns Clean edges on plain backgrounds off.</td></tr>
+            <tr><th scope="row"><code>--no-confidence-edges</code></th><td>off</td><td>Depth: turns Confidence-weighted depth edges off.</td></tr>
             <tr><th scope="row"><code>--denoise</code></th><td>1</td><td>Wavelet's Denoise, 0 to 10.</td></tr>
             <tr><th scope="row"><code>--consistency</code></th><td>0</td><td>Wavelet's consistency filter, 0 to 2 (0 off, 1 mild, 2 stronger).</td></tr>
             <tr><th scope="row"><code>-a</code>, <code>--align</code></th><td>ecc</td><td><code>ecc</code> (ECC: lines each frame up with the one before it), <code>grid</code> (Grid search: shift, rotation and magnification only), or <code>none</code> (no alignment, for frames already lined up).</td></tr>

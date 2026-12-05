@@ -33,7 +33,7 @@
     <!-- Stack Settings, for Depth: the row that shows or hides its Radius and Blend Range sliders. -->
     <string name="setting_advanced">Advanced</string>
     <!-- Stack Settings, for Depth: beside Advanced, what it holds. -->
-    <string name="setting_advanced_holds">Radius, blend range, edges</string>
+    <string name="setting_advanced_holds">Radius, blend range, confidence edges</string>
     <!-- Stack Settings, Depth's Advanced: a slider, a name. -->
     <string name="setting_radius">Radius</string>
     <!-- Stack Settings: under the Radius slider's low end. -->
@@ -46,8 +46,8 @@
     <string name="setting_blend_range_low">One frame per spot</string>
     <!-- Stack Settings: under the Blend Range slider's high end. -->
     <string name="setting_blend_range_high">Mixed, softer</string>
-    <!-- Stack Settings switch, Depth's Advanced: keep a subject's blur out of a plain background beside it. -->
-    <string name="setting_confidence_edges">Clean edges on plain backgrounds</string>
+    <!-- Stack Settings switch, Depth's Advanced: the coarse blend levels' depth weighted by confidence at depth edges. -->
+    <string name="setting_confidence_edges">Confidence-weighted depth edges</string>
 
     <!-- Stack Settings: the section header over the alignment settings. -->
     <string name="stack_alignment">Alignment</string>

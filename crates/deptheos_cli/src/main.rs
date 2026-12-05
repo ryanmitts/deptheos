@@ -141,7 +141,7 @@ impl Output {
     /// The Depth command's runs: one, or a sweep of every radius with every
     /// smoothing, written into the folder `stack.output` as
     /// `r{radius}_s{smoothing}` (plus `_b{blend range}` when not default,
-    /// and `_plain` with `--no-clean-edges`).
+    /// and `_plain` with `--no-confidence-edges`).
     fn depth(stack: &StackArgs, method: &args::DepthArgs, sweep: &args::SweepArgs) -> Self {
         if !sweep.is_sweep() {
             return Self::one(stack, method.config());
@@ -155,7 +155,7 @@ impl Output {
         } else {
             format!("_b{blend_range}")
         };
-        if method.no_clean_edges {
+        if method.no_confidence_edges {
             blend.push_str("_plain");
         }
         let mut runs = Vec::new();

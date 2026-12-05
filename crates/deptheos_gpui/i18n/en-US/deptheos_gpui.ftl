@@ -1048,7 +1048,7 @@ settings-one-frame = One frame per spot
 settings-mixed = Mixed, softer
 settings-advanced = Advanced
 # Beside Advanced while it is closed.
-settings-advanced-hidden = · Blend Range, edges
+settings-advanced-hidden = · Blend Range, confidence edges
 # On a slider's name. $value: the default, as the slider shows it.
 settings-slider-reset-tooltip = Double-click to reset to { $value }
 # At the end of the method's sliders: puts every one back to its default.
@@ -1057,7 +1057,7 @@ settings-reset-defaults = Reset to Defaults
 settings-reset-defaults-tooltip = Set { $method }'s settings back to their defaults
 settings-crop = Crop to the area every frame covers
 # Depth's switch under Advanced.
-settings-confidence-edges = Clean edges on plain backgrounds
+settings-confidence-edges = Confidence-weighted depth edges
 # The RAW decoder picker's label.
 settings-decoder = RAW decoder
 # Beside the change line: the working version takes the render shown's

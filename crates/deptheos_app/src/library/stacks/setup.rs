@@ -473,7 +473,7 @@ pub(super) mod tests {
                 "Radius: 8 → Working version: 6",
                 "Smoothing: 2.5",
                 "Blend Range: 3",
-                "Clean edges on plain backgrounds: On → Working version: Off"
+                "Confidence-weighted depth edges: On → Working version: Off"
             ]
         );
         // The desktop doesn't offer Align Frames, so it never differs there.
@@ -510,7 +510,7 @@ pub(super) mod tests {
                 "Radius: 8",
                 "Smoothing: 2.5",
                 "Blend Range: 3",
-                "Clean edges on plain backgrounds: On"
+                "Confidence-weighted depth edges: On"
             ]
         );
     }

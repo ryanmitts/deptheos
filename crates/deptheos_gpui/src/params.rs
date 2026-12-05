@@ -65,7 +65,7 @@ pub struct StackParams {
     /// The wavelet consistency filter: no widget (a command-line
     /// experiment), kept from a restored render so it stacks the same.
     consistency: u32,
-    /// Depth's "Clean edges on plain backgrounds", under Advanced.
+    /// Depth's "Confidence-weighted depth edges", under Advanced.
     confidence_edges: bool,
     auto_crop: bool,
     /// Set while a stack runs: the parameters are fixed for its duration.

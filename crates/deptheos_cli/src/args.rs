@@ -675,11 +675,10 @@ pub(crate) struct DepthArgs {
           value_parser = in_range(BLEND_RANGE), help_heading = "Depth")]
     pub(crate) blend_range: f32,
 
-    /// Blend edges beside plain backgrounds from frames on both sides, as
-    /// the app's "Clean edges on plain backgrounds" off does; can leave a
-    /// soft halo there
+    /// Turn off confidence-weighted depth edges: the coarse blend levels
+    /// average both sides of a depth edge evenly, which can leave halos
     #[arg(long, help_heading = "Depth")]
-    pub(crate) no_clean_edges: bool,
+    pub(crate) no_confidence_edges: bool,
 }
 
 impl DepthArgs {
@@ -693,7 +692,7 @@ impl DepthArgs {
             radius,
             smoothing,
             blend_range: self.blend_range,
-            confidence_edges: !self.no_clean_edges,
+            confidence_edges: !self.no_confidence_edges,
         })
     }
 }

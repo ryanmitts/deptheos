@@ -1197,7 +1197,7 @@ settings-mixed
 settings-advanced
     Advanced
 settings-advanced-hidden
-    · Blend Range, edges
+    · Blend Range, confidence edges
 settings-slider-reset-tooltip
     Double-click to reset to <value>
 settings-reset-defaults
@@ -1207,7 +1207,7 @@ settings-reset-defaults-tooltip
 settings-crop
     Crop to the area every frame covers
 settings-confidence-edges
-    Clean edges on plain backgrounds
+    Confidence-weighted depth edges
 settings-decoder
     RAW decoder
 settings-revert

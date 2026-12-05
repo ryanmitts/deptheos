@@ -315,7 +315,7 @@ struct SettingsSection: View {
                 }
                 Spacer()
                 Text(
-                    "Radius, blend range, edges",
+                    "Radius, blend range, confidence edges",
                     comment: "Settings, for Depth: beside Advanced, what it holds."
                 ).foregroundStyle(.secondary)
             }
@@ -382,8 +382,8 @@ struct SettingsSection: View {
         Toggle(isOn: $settings.confidenceEdges) {
             SettingName(
                 text: LocalizedStringResource(
-                    "Clean edges on plain backgrounds",
-                    comment: "Settings switch, Depth's Advanced: keep a subject's blur out of a plain background beside it."),
+                    "Confidence-weighted depth edges",
+                    comment: "Settings switch, Depth's Advanced: the coarse blend levels' depth weighted by confidence at depth edges."),
                 edited: old.confidenceEdges.map { $0 != settings.confidenceEdges } ?? false)
         }
     }

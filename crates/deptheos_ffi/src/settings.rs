@@ -146,7 +146,7 @@ pub struct AlgorithmRanges {
     pub smoothing: SettingRange,
     pub blend_range: SettingRange,
     pub denoise: SettingRange,
-    /// Depth's "Clean edges on plain backgrounds" switch, by default.
+    /// Depth's "Confidence-weighted depth edges" switch, by default.
     pub confidence_edges: bool,
 }
 

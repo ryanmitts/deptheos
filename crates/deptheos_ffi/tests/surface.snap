@@ -20,7 +20,7 @@ enum AdjustPhase::Failed { message: String }
 enum AdjustPhase::Opening
 enum AdjustPhase::Ready
 enum Algorithm
-enum Algorithm::Depth { radius: f32, smoothing: f32, blend_range: f32 }
+enum Algorithm::Depth { radius: f32, smoothing: f32, blend_range: f32, confidence_edges: bool }
 enum Algorithm::Pyramid { smoothness: f32 }
 enum Algorithm::Wavelet { denoise: f32, consistency: u32 }
 enum AlignMode
@@ -235,6 +235,7 @@ enum ScreenSpace::Srgb
 enum SettingHelp
 enum SettingHelp::Aligner
 enum SettingHelp::BlendRange
+enum SettingHelp::ConfidenceEdges
 enum SettingHelp::Crop
 enum SettingHelp::Decoder
 enum SettingHelp::Denoise
@@ -725,6 +726,7 @@ record AdjustView.preview: bool
 record AdjustView.tool: Tool
 record AlgorithmRanges
 record AlgorithmRanges.blend_range: SettingRange
+record AlgorithmRanges.confidence_edges: bool
 record AlgorithmRanges.denoise: SettingRange
 record AlgorithmRanges.radius: SettingRange
 record AlgorithmRanges.smoothing: SettingRange

@@ -105,7 +105,12 @@ fn main() {
         let wavelet = deptheos_app::WaveletConfig::default();
         for algorithm in [
             Algorithm::Pyramid { smoothness: 4.0 },
-            Algorithm::Depth { radius: 8.0, smoothing: 5.0, blend_range: 3.0 },
+            Algorithm::Depth {
+                radius: 8.0,
+                smoothing: 5.0,
+                blend_range: 3.0,
+                confidence_edges: true,
+            },
             Algorithm::Wavelet { denoise: wavelet.denoise, consistency: wavelet.consistency },
         ] {
             let settings = StackSettings {

@@ -16,6 +16,7 @@ pub enum Algorithm {
         radius: f32,
         smoothing: f32,
         blend_range: f32,
+        confidence_edges: bool,
     },
     /// `consistency` is set from the command line only; kept so a restored
     /// render stacks the same.
@@ -29,8 +30,13 @@ impl Algorithm {
     pub(crate) fn config(self) -> StackerConfig {
         match self {
             Self::Pyramid { smoothness } => StackerConfig::Pyramid(PyramidConfig { smoothness }),
-            Self::Depth { radius, smoothing, blend_range } => {
-                StackerConfig::Depth(DepthConfig { radius, smoothing, blend_range })
+            Self::Depth { radius, smoothing, blend_range, confidence_edges } => {
+                StackerConfig::Depth(DepthConfig {
+                    radius,
+                    smoothing,
+                    blend_range,
+                    confidence_edges,
+                })
             }
             Self::Wavelet { denoise, consistency } => {
                 StackerConfig::Wavelet(WaveletConfig { denoise, consistency })
@@ -41,9 +47,12 @@ impl Algorithm {
     fn of(config: &StackerConfig) -> Self {
         match *config {
             StackerConfig::Pyramid(c) => Self::Pyramid { smoothness: c.smoothness },
-            StackerConfig::Depth(c) => {
-                Self::Depth { radius: c.radius, smoothing: c.smoothing, blend_range: c.blend_range }
-            }
+            StackerConfig::Depth(c) => Self::Depth {
+                radius: c.radius,
+                smoothing: c.smoothing,
+                blend_range: c.blend_range,
+                confidence_edges: c.confidence_edges,
+            },
             StackerConfig::Wavelet(c) => {
                 Self::Wavelet { denoise: c.denoise, consistency: c.consistency }
             }
@@ -137,6 +146,8 @@ pub struct AlgorithmRanges {
     pub smoothing: SettingRange,
     pub blend_range: SettingRange,
     pub denoise: SettingRange,
+    /// Depth's "Clean edges on plain backgrounds" switch, by default.
+    pub confidence_edges: bool,
 }
 
 /// How much to let go of when memory runs short
@@ -207,11 +218,12 @@ pub fn algorithm_ranges() -> AlgorithmRanges {
             deptheos_app::DENOISE_STEP,
             WaveletConfig::default().denoise,
         ),
+        confidence_edges: depth.confidence_edges,
     }
 }
 
 /// A stack setting with a help line (`deptheos_app::SettingHelp`). iOS
-/// shows the method's sliders', the aligner's and the crop's; it has no RAW
+/// shows the method's sliders' and switch's, the aligner's and the crop's; it has no RAW
 /// decoder control, so no `Decoder` line.
 #[uniffi::remote(Enum)]
 pub enum SettingHelp {
@@ -220,6 +232,7 @@ pub enum SettingHelp {
     Denoise,
     Radius,
     BlendRange,
+    ConfidenceEdges,
     Aligner,
     Crop,
     Decoder,

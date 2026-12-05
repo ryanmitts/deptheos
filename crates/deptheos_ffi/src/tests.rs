@@ -891,7 +891,12 @@ fn a_failure_is_tried_again_in_its_stack() {
     let engine = engine(dir.path());
     let listed = frames(dir.path(), &["a.jpg", "b.jpg"]);
     let settings = StackSettings {
-        algorithm: Algorithm::Depth { radius: 8.0, smoothing: 5.0, blend_range: 3.0 },
+        algorithm: Algorithm::Depth {
+            radius: 8.0,
+            smoothing: 5.0,
+            blend_range: 3.0,
+            confidence_edges: true,
+        },
         align: true,
         align_method: AlignMode::Grid,
         crop: false,
@@ -2062,7 +2067,12 @@ fn a_two_pass_stacks_progress_never_goes_back() {
     let paths = textured(dir.path(), 4);
     let heard = Arc::new(Heard::default());
     let settings = StackSettings {
-        algorithm: Algorithm::Depth { radius: 8.0, smoothing: 2.5, blend_range: 3.0 },
+        algorithm: Algorithm::Depth {
+            radius: 8.0,
+            smoothing: 2.5,
+            blend_range: 3.0,
+            confidence_edges: true,
+        },
         ..stack_settings()
     };
     let alignment = default_preferences().alignment;

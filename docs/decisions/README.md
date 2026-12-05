@@ -43,6 +43,7 @@ of a record, cites only records in this folder.
 
 - [120](120-the-stackers-are-tuned-by-eye-and-keep-their-own-kernels.md) The stackers are tuned by eye on real stacks, keep their own kernels, and treat every edge alike
 - [121](121-a-frame-that-fails-is-left-out-and-frames-are-not-scored.md) A frame that fails is left out, a few at most; a stack shows where each frame went, not a score for it
+- [122](122-depth-leans-to-the-surer-side-of-a-depth-edge.md) Depth's coarse blend levels lean to the surer side of a depth edge, behind a switch that is on by default
 
 ## RAW, DNG and color
 

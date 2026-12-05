@@ -56,7 +56,7 @@ export const DOCS: readonly DocMeta[] = [
     group: "Stacking",
     title: "Depth",
     short: "Depth",
-    summary: "What Radius, Smoothing and Blend Range change, and when to move them.",
+    summary: "What Radius, Smoothing, Blend Range and the edges switch change, and when to move them.",
   },
   {
     key: "wavelet",

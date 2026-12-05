@@ -72,7 +72,7 @@ systems are the floors ADR-102 and ADR-173 set.
 | Device | System | Why |
 |---|---|---|
 | Mac with Apple silicon, 16 GB or more | macOS 27 (the oldest supported) | the main platform |
-| Mac with 8 GB | macOS 27 | the memory check refuses, never a kill |
+| Mac with 8 GB | macOS 27 | a stack past the working set runs, paging, never a kill |
 | iPhone of the smallest the App Store tier admits (iPhone 15 Pro, 8 GB) | iOS 26 (the oldest supported) | memory, camera (ADR-164) |
 | iPad with an M-series chip | iPadOS 26 or later | the regular-width layout, Pencil |
 | Android phone, arm64 | Android 13 (the oldest supported) | memory, camera, the Photo Picker |

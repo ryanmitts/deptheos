@@ -198,6 +198,28 @@ fn cancel_stops_between_frames() {
     );
 }
 
+/// A desktop's stack past the GPU's own budget, a paging threshold, runs
+/// anyway, with the same pixels (ADR-111).
+#[test]
+fn a_stack_past_the_gpu_s_own_budget_still_runs() {
+    use deptheos_gpu::{MemoryBudget, MemoryPool};
+
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let tight = match GpuContext::new() {
+        Ok(ctx) => {
+            Arc::new(ctx.with_memory_budget(MemoryBudget { usable: 1, pool: MemoryPool::Gpu }))
+        }
+        Err(e) => panic!("GPU init failed: {e}"),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_frames(dir.path());
+    let config = StackerConfig::Pyramid(PyramidConfig::default());
+    let roomy = run_session(ctx, paths.clone(), config, None).1.unwrap().stack;
+    let (events, past) = run_session(tight, paths, config, None);
+    assert_eq!(past.unwrap().stack.pixels, roomy.pixels);
+    assert_eq!(events.last(), Some(&SessionEvent::Completed));
+}
+
 /// A phone's stack (a shared budget) decodes one frame at a time with the
 /// same pixels, or is refused with what it needs; the budget counts CPU
 /// decodes too.

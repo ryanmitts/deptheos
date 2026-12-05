@@ -59,7 +59,7 @@ impl GpuContext {
     /// renderer ([`DeviceChoice::Software`]). Takes tenths of a second: keep
     /// it off the UI thread.
     pub fn devices() -> Vec<DeviceInfo> {
-        let instance = Self::instance(false);
+        let instance = Self::instance();
         let mut found: Vec<DeviceInfo> = Vec::new();
         for adapter in pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY)) {
             let info = adapter.get_info();
@@ -81,77 +81,49 @@ impl GpuContext {
     /// CPU renderer, to test what a PC without a GPU gets.
     pub(super) fn adapter(choice: &DeviceChoice) -> Result<wgpu::Adapter> {
         let software = std::env::var_os("DEPTHEOS_SOFTWARE_GPU").is_some_and(|v| v != "0");
-        let adapter = match choice {
-            _ if software => return Self::request_adapter(false, true),
-            DeviceChoice::Software => return Self::request_adapter(false, true),
-            DeviceChoice::Automatic => Self::request_adapter(true, false)?,
+        match choice {
+            _ if software => Self::request_adapter(true),
+            DeviceChoice::Software => Self::request_adapter(true),
+            DeviceChoice::Automatic => Self::request_adapter(false),
             DeviceChoice::Named(name) => {
                 let named = |info: &wgpu::AdapterInfo| {
                     &info.name == name && info.device_type != wgpu::DeviceType::Cpu
                 };
-                match Self::find_adapter(true, named) {
-                    Some(adapter) => adapter,
+                match Self::find_adapter(named) {
+                    Some(adapter) => Ok(adapter),
                     None => {
                         tracing::warn!("no GPU named {name:?}; using the fastest");
-                        Self::request_adapter(true, false)?
+                        Self::request_adapter(false)
                     }
                 }
             }
-        };
-        // The budget guard is for a GPU with its own memory. On system RAM
-        // (the CPU renderer, an integrated GPU) the reported budget can be
-        // far below what is free (a 179 MB texture refused on a GPU that
-        // took 7 GB unguarded), and running out fails the allocation
-        // anyway, with no driver reset.
-        let info = adapter.get_info();
-        if matches!(info.device_type, wgpu::DeviceType::Cpu | wgpu::DeviceType::IntegratedGpu) {
-            let same = |i: &wgpu::AdapterInfo| i.name == info.name && i.backend == info.backend;
-            if let Some(unguarded) = Self::find_adapter(false, same) {
-                return Ok(unguarded);
-            }
-            tracing::warn!("{} is not listed without the memory guard; keeping it", info.name);
         }
-        Ok(adapter)
     }
 
     /// The first adapter `pick` accepts, in the order the backends list
-    /// them (Vulkan before D3D12, as for the fastest), with `budget_guard`
-    /// ([`Self::instance`]).
-    fn find_adapter(
-        budget_guard: bool,
-        pick: impl Fn(&wgpu::AdapterInfo) -> bool,
-    ) -> Option<wgpu::Adapter> {
-        let instance = Self::instance(budget_guard);
-        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
+    /// them (Vulkan before D3D12, as for the fastest).
+    fn find_adapter(pick: impl Fn(&wgpu::AdapterInfo) -> bool) -> Option<wgpu::Adapter> {
+        pollster::block_on(Self::instance().enumerate_adapters(wgpu::Backends::PRIMARY))
             .into_iter()
             .find(|adapter| pick(&adapter.get_info()))
     }
 
     /// The CPU renderer when `software`, else the fastest GPU (the CPU
-    /// renderer when there is none), with `budget_guard` ([`Self::instance`]).
-    fn request_adapter(budget_guard: bool, software: bool) -> Result<wgpu::Adapter> {
-        pollster::block_on(Self::instance(budget_guard).request_adapter(
-            &wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: None,
-                force_fallback_adapter: software,
-            },
-        ))
+    /// renderer when there is none).
+    fn request_adapter(software: bool) -> Result<wgpu::Adapter> {
+        pollster::block_on(Self::instance().request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: software,
+        }))
         .map_err(|_| GpuError::NoAdapter)
     }
 
-    /// A wgpu instance. `budget_guard` makes D3D12 and Vulkan refuse an
-    /// allocation past 95% of the driver's budget (an error for
-    /// [`GpuContext::check`]) rather than overcommit, which can stall until
-    /// the driver resets. Metal ignores it; [`MemoryBudget::check`] guards
-    /// there.
-    fn instance(budget_guard: bool) -> wgpu::Instance {
+    /// A wgpu instance. No allocation is refused against the driver's
+    /// budget: running out is an error for [`GpuContext::check`] (ADR-111).
+    fn instance() -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
-            memory_budget_thresholds: wgpu::MemoryBudgetThresholds {
-                for_resource_creation: budget_guard.then_some(95),
-                for_device_loss: None,
-            },
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         })
     }

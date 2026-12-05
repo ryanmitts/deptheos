@@ -18,7 +18,7 @@ mod pool;
 mod shaders;
 
 pub use adapter::{DeviceChoice, DeviceInfo, DeviceKind};
-use memory::{BudgetSource, d3d12_memory, gigabytes};
+use memory::{BudgetSource, d3d12_memory, gigabytes, vulkan_heaps};
 pub use memory::{MemoryBudget, MemoryPool};
 pub use pool::{Drawing, POOL_LIMIT, PooledTexture, trim_pools};
 
@@ -164,6 +164,9 @@ impl GpuContext {
         let staged_frames = StagedFrames::for_adapter(&adapter);
         if let Some((budget, used)) = d3d12_memory(&adapter) {
             info!("D3D12 memory budget {} ({} in use)", gigabytes(budget), gigabytes(used));
+        }
+        if let Some(heaps) = vulkan_heaps(&adapter) {
+            info!("Vulkan memory heaps: {heaps}");
         }
 
         let (device, queue) =

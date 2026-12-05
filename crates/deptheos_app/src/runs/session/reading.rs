@@ -187,8 +187,10 @@ impl StackingSession {
     }
 
     /// The most decodes at once in `windows` that fit `budget`
-    /// ([`window_that_fits`], [`Self::memory_need`]), logged; refused when
-    /// none fits.
+    /// ([`window_that_fits`], [`Self::memory_need`]), logged. When none
+    /// fits, a shared budget refuses, as the system would end the app; the
+    /// GPU's own is a paging threshold, so the stack runs with the fewest
+    /// (ADR-111).
     fn fit(
         &self,
         budget: Option<MemoryBudget>,
@@ -204,7 +206,13 @@ impl StackingSession {
         });
         let (window, need) = tried;
         need.log(frame, window, budget);
-        fitted.map_err(|e| CoreError::from(e).into())
+        match fitted {
+            Err(e) if budget.is_some_and(|b| b.pool == MemoryPool::Gpu) => {
+                tracing::warn!("the stack is past the GPU's working set and may page: {e}");
+                Ok(window)
+            }
+            fitted => fitted.map_err(|e| CoreError::from(e).into()),
+        }
     }
 
     /// A stack's peak need with `decodes` at once: the stacker's peak and
@@ -277,7 +285,7 @@ fn window_that_fits<E>(
 ///
 /// `Unsized` → `Sized` once a frame says its size, as many at once.
 /// `Sized` → `Sized` for another shape, as many at once. A stack that doesn't
-/// fit is refused. Transitions are logged at debug.
+/// fit a shared budget is refused. Transitions are logged at debug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadAhead {
     /// No header to size by yet: `decodes` at once, a phone's one.

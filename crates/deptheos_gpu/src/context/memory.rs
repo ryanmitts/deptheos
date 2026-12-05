@@ -109,7 +109,7 @@ impl GpuContext {
 }
 
 /// The memory budget D3D12 reports for the adapter and its use now, in
-/// bytes: what the allocation guard compares against ([`GpuContext::instance`]).
+/// bytes, for the log.
 #[cfg(windows)]
 pub(super) fn d3d12_memory(adapter: &wgpu::Adapter) -> Option<(u64, u64)> {
     use windows::Win32::Graphics::Dxgi::DXGI_MEMORY_SEGMENT_GROUP_LOCAL;
@@ -121,6 +121,41 @@ pub(super) fn d3d12_memory(adapter: &wgpu::Adapter) -> Option<(u64, u64)> {
 
 #[cfg(not(windows))]
 pub(super) fn d3d12_memory(_adapter: &wgpu::Adapter) -> Option<(u64, u64)> {
+    None
+}
+
+/// Vulkan's memory heaps for the adapter, for the log: each one's size and
+/// whether its memory is the GPU's own, mappable, or both.
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+pub(super) fn vulkan_heaps(adapter: &wgpu::Adapter) -> Option<String> {
+    // `VkMemoryPropertyFlagBits`.
+    const DEVICE_LOCAL: u32 = 1;
+    const HOST_VISIBLE: u32 = 2;
+    // SAFETY: only the adapter's memory layout is read.
+    let hal = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+    let memory = unsafe {
+        hal.shared_instance()
+            .raw_instance()
+            .get_physical_device_memory_properties(hal.raw_physical_device())
+    };
+    let heaps = (0..memory.memory_heap_count).map(|heap| {
+        let flags = memory.memory_types[..memory.memory_type_count as usize]
+            .iter()
+            .filter(|t| t.heap_index == heap)
+            .fold(0, |all, t| all | t.property_flags.as_raw());
+        let kind = match (flags & DEVICE_LOCAL != 0, flags & HOST_VISIBLE != 0) {
+            (true, true) => "GPU and mappable",
+            (true, false) => "GPU",
+            (false, true) => "mappable",
+            (false, false) => "unused",
+        };
+        format!("{} MB {kind}", memory.memory_heaps[heap as usize].size >> 20)
+    });
+    Some(heaps.collect::<Vec<_>>().join(", "))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+pub(super) fn vulkan_heaps(_adapter: &wgpu::Adapter) -> Option<String> {
     None
 }
 

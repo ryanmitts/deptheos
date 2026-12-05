@@ -99,16 +99,18 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
    so a frame cannot win where it has no data. No brightness correction.
 
 5. **Pick** (`depth_wta_accumulate`). Before the first frame, `best_focus`
-   is −1 and `depth_index` and `opacity_map` are 0 (`allocate_and_init`).
-   Per frame and pixel:
+   is −1 and `depth_index`, `opacity_map` and `coverage` are 0
+   (`allocate_and_init`). Per frame and pixel:
    ```
    sum += F
+   n += 1 where the frame has data (`covers`)
    if F > best:  best = F;  depth = p_i
    ```
    The strict `>` keeps the earlier frame on an exact tie, which happens in
    flat regions where every frame scores 0.
 
-6. **Confidence** (`encode_confidence`). With `n` the frames stacked:
+6. **Confidence** (`encode_confidence`). With `n` the frames with data at
+   the pixel:
    ```
    c0 = clamp(|sum / max(n, 1) − best|, 0, 1)                (opacity_diff)
    ```

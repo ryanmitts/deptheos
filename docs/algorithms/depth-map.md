@@ -100,21 +100,22 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
    so a frame cannot win where it has no data. No brightness correction.
 
 5. **Pick** (`depth_wta_accumulate`). Before the first frame, `best_focus`
-   is −1 and `depth_index`, `opacity_map` and `coverage` are 0
-   (`allocate_and_init`). Per frame and pixel:
+   is −1 and `depth_index` and `opacity_map` are 0 (`allocate_and_init`).
+   Per frame and pixel:
    ```
    sum += F
-   n += 1 where the frame has data (`covers`)
    if F > best:  best = F;  depth = p_i
    ```
    The strict `>` keeps the earlier frame on an exact tie, which happens in
    flat regions where every frame scores 0.
 
-6. **Confidence** (`encode_confidence`). With `n` the frames with data at
-   the pixel:
+6. **Confidence** (`encode_confidence`). With `n` the frames stacked:
    ```
    c0 = clamp(|sum / max(n, 1) − best|, 0, 1)                (opacity_diff)
    ```
+   A frame with no data at a pixel adds 0 to `sum`, so near the borders
+   some frames don't reach, `c0` reads surer than the covering frames
+   alone would make it.
    `histogram_accumulate` counts `c0` into `HISTOGRAM_BINS = 1024` bins,
    `bin = min(floor(1024·c0), 1023)`. `histogram_percentile` (one thread)
    takes `t = max(1, floor(0.01 · w·h))` and finds `lo`, the first bin from
@@ -240,8 +241,8 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
   refuses until every stacked frame is blended.
 - **Memory.** Pass 1 holds the frame-size source texture, a gray-rows
   texture (map width × frame height), four r32float map-grid textures
-  (`depth_index`, `map_a`, `map_b`, `map_c`) and three map-grid buffers
-  (`best_focus`, `opacity_map`, `coverage`); the smoothing sweeps reuse `map_a` and
+  (`depth_index`, `map_a`, `map_b`, `map_c`) and two map-grid buffers
+  (`best_focus`, `opacity_map`); the smoothing sweeps reuse `map_a` and
   `map_c`. The peak is pass 2, estimated by `gpu_bytes`: the source
   texture, the warped base (`G_0`) held as a ring of 512 rows that each
   frame is warped through in steps (`bands.rs`, ADR-115), and

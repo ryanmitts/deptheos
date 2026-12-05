@@ -111,6 +111,7 @@ mod params {
     #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct ConfidenceParams {
         pub(super) width: u32,
+        pub(super) stacked_frames: u32,
         pub(super) total_pixels: u32,
         pub(super) gamma: f32,
     }
@@ -169,8 +170,6 @@ struct AccumResources {
     best_focus: ScalarMap,
     depth_index: Texture, // r32f — full precision avoids blend banding
     opacity_map: ScalarMap,
-    /// How many frames have data at each pixel.
-    coverage: ScalarMap,
     // Per frame, the metric's working maps (gray rows lives on in the bind
     // groups); after the last frame, the finalization's scratch.
     /// The metric's gray; the smoothing's forward result.
@@ -416,7 +415,12 @@ impl DepthStacker {
         // `clamp(inv_range·(x − offset), 0, 1)^gamma`: the square root lifts
         // mid confidences so more of the subject counts as confident.
         let params = self.ctx.create_uniform_buffer(
-            &ConfidenceParams { width: w, total_pixels: w * h, gamma: CONFIDENCE_GAMMA },
+            &ConfidenceParams {
+                width: w,
+                stacked_frames: self.intake.frames.stacked_count(),
+                total_pixels: w * h,
+                gamma: CONFIDENCE_GAMMA,
+            },
             "confidence_params",
         );
         // Both written on the GPU; the stretch is `NormOpacityParams`.
@@ -435,12 +439,7 @@ impl DepthStacker {
         let opacity_diff = bind(
             &p.opacity_diff,
             "opacity_diff",
-            &[
-                r.opacity_map.binding(),
-                r.best_focus.binding(),
-                params.as_entire_binding(),
-                r.coverage.binding(),
-            ],
+            &[r.opacity_map.binding(), r.best_focus.binding(), params.as_entire_binding()],
         );
         let histogram_bg = bind(
             &p.histogram_accumulate,
@@ -685,7 +684,6 @@ impl DepthStacker {
         let depth_index =
             self.ctx.create_texture(map_width, map_height, r_format, clear_usage, "depth_index");
         let opacity_map = ScalarMap::new(&self.ctx, map_width, map_height, "opacity_map");
-        let coverage = ScalarMap::new(&self.ctx, map_width, map_height, "coverage");
         let source = Source::new(&self.ctx, width, height, depth, "depth_source");
         let gray_rows = self.ctx.create_texture(map_width, height, r_format, usage, "gray_rows");
         let [map_a, map_b, map_c] = ["depth_map_a", "depth_map_b", "depth_map_c"]
@@ -733,7 +731,6 @@ impl DepthStacker {
                 opacity_map.binding(),                  // wta_opacity_map
                 wta_params_buffer.as_entire_binding(),  // wta_params
                 warp_params_buffer.as_entire_binding(), // wta_warp
-                coverage.binding(),                     // wta_coverage
             ],
         );
 
@@ -743,7 +740,6 @@ impl DepthStacker {
         p.fill.encode(&self.ctx, &mut encoder, &best_focus, -1.0);
         encode_clear(&mut encoder, &depth_index, wgpu::Color::TRANSPARENT);
         encoder.clear_buffer(&opacity_map.buffer, 0, None);
-        encoder.clear_buffer(&coverage.buffer, 0, None);
         self.ctx.submit(encoder);
 
         AccumResources {
@@ -754,7 +750,6 @@ impl DepthStacker {
             best_focus,
             depth_index,
             opacity_map,
-            coverage,
             map_a,
             map_b,
             map_c,

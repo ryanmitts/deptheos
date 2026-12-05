@@ -90,8 +90,6 @@ struct DepthWtaParams {
 // Reference map grid → the frame's map grid; the identity for a frame
 // without an alignment.
 @group(0) @binding(5) var<uniform> wta_warp: WarpParams;
-// How many frames have data at each pixel, the confidence's divisor.
-@group(0) @binding(6) var<storage, read_write> wta_coverage: array<f32>;
 
 // The frame's focus at reference map pixel `p`.
 //
@@ -109,16 +107,11 @@ struct DepthWtaParams {
 // frame's outer pixels alike, the reference's included.
 fn warped_focus(p: vec2u) -> f32 {
     let src_pos = warp_src_pos(wta_warp, p);
-    if (!covers(src_pos)) {
+    let src_dims = vec2f(textureDimensions(wta_focus));
+    if (any(src_pos < vec2f(0.0)) || any(src_pos > src_dims - 1.0)) {
         return 0.0;
     }
     return bilinear_sample(wta_focus, src_pos).r;
-}
-
-// Whether the frame has data at `src_pos` on its map grid.
-fn covers(src_pos: vec2f) -> bool {
-    let src_dims = vec2f(textureDimensions(wta_focus));
-    return all(src_pos >= vec2f(0.0)) && all(src_pos <= src_dims - 1.0);
 }
 
 @compute @workgroup_size(16, 16)
@@ -132,11 +125,8 @@ fn depth_wta_accumulate(@builtin(global_invocation_id) gid: vec3u) {
     let new_focus = warped_focus(gid.xy);
     let max_focus = wta_best_focus[i];
 
-    // A sum, made a mean over the covering frames at finalize.
+    // A sum, made a mean at finalize once the stacked count is known.
     wta_opacity_map[i] = wta_opacity_map[i] + new_focus;
-    if (covers(warp_src_pos(wta_warp, gid.xy))) {
-        wta_coverage[i] = wta_coverage[i] + 1.0;
-    }
 
     // Strict `>`: a tie (flat regions, all 0) keeps the earlier frame.
     if (new_focus > max_focus) {
@@ -153,6 +143,7 @@ fn depth_wta_accumulate(@builtin(global_invocation_id) gid: vec3u) {
 struct ConfidenceParams {
     // The map grid's row length, for passes with no texture to measure.
     width: u32,
+    stacked_frames: u32,
     total_pixels: u32,
     // `clamp(inv_range·(x − offset), 0, 1)^gamma` after the stretch.
     gamma: f32,
@@ -168,7 +159,6 @@ struct ConfidenceParams {
 // In place on the WTA's opacity sum, against its best focus.
 @group(0) @binding(0) var<storage, read_write> od_opacity: array<f32>;
 @group(0) @binding(1) var<storage, read> od_best_focus: array<f32>;
-@group(0) @binding(3) var<storage, read> od_coverage: array<f32>;
 
 @compute @workgroup_size(16, 16)
 fn opacity_diff(@builtin(global_invocation_id) gid: vec3u) {
@@ -176,7 +166,7 @@ fn opacity_diff(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= confidence.width || i >= arrayLength(&od_opacity)) {
         return;
     }
-    let avg = od_opacity[i] / max(od_coverage[i], 1.0);
+    let avg = od_opacity[i] / f32(max(confidence.stacked_frames, 1u));
     let best = od_best_focus[i];
     od_opacity[i] = clamp(abs(avg - best), 0.0, 1.0);
 }

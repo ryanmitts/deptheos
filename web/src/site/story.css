@@ -353,6 +353,9 @@ table.choose td.weak { color: var(--warn); }
   .site-nav a { padding: 6px 6px; font-size: 14px; }
   .site-nav a[aria-current]::after, .site-nav a.is-section::after { left: 6px; right: 6px; bottom: -11px; }
   .footer-inner { padding-bottom: var(--s7); }
+  /* Two even columns whose links wrap: a phone is narrower than the two longest titles. */
+  .footer-docs { grid-template-columns: 1fr 1fr; column-gap: var(--s4); }
+  .footer-docs a { white-space: normal; }
   .next-page { grid-template-columns: 1fr; }
   .next-page .back { padding-bottom: 0; }
 }

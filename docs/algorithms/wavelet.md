@@ -83,7 +83,8 @@ are in `wavelet/`.
    weights 4 (center), 2 (edges), 1 (corners), neighbors clamped to the
    level's grid (`energy3x3`). The weight `m` is the footprint test: 1 when
    the coefficient's center `k·scale + (scale − 1)/2` (`coeff_center`,
-   `scale = 2^(l+1)`) maps through the warp to within half a pixel of the
+   `scale = 2^(l+1)`), reflected into the frame as the padding is
+   (`reflect_pos`), maps through the warp to within half a pixel of the
    frame's outermost pixel centers (`on_frame`), else `OFF_FRAME` (1e-3).
    The level's `best` buffer holds `(re, im, E, frame)` per subband and
    coefficient, the frame being its accumulation index; buffers start at 0.
@@ -96,7 +97,7 @@ are in `wavelet/`.
    it once more before the merge and pass 2 shows that.
 6. **Coarsest band** (`wavelet.wgsl:ll_accumulate`, after the coarsest
    level). Per coefficient it sums `c` and counts the frames in one of two
-   classes, by the footprint test (`on_frame`) at `scale = 2^levels`: the
+   classes, by the same footprint test at `scale = 2^levels`: the
    frames with data there, or, while none has come, the frames without
    (the count kept negative). The first frame with data replaces the
    frames without, and later frames without data add nothing, as the

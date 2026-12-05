@@ -89,6 +89,13 @@ fn coeff_center(k: vec2u, scale: f32) -> vec2f {
     return vec2f(k) * scale + 0.5 * (scale - 1.0);
 }
 
+// `reflect_idx` for a position: a center in the padding is tested where
+// ingest sampled it from.
+fn reflect_pos(p: vec2f, size: vec2f) -> vec2f {
+    let last = size - 1.0;
+    return select(select(p, 2.0 * last - p, p > last), -p, p < vec2f(0.0));
+}
+
 // A frame's energy weight off its footprint: data always wins, but where no
 // frame has data the smear still ranks.
 const OFF_FRAME: f32 = 1e-3;
@@ -250,8 +257,9 @@ fn wta(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let p = vec2i(gid.xy);
-    let center = coeff_center(gid.xy, wta_params.scale);
-    let mask = frame_weight(wta_warp, center, vec2f(wta_params.src_w, wta_params.src_h));
+    let src_dims = vec2f(wta_params.src_w, wta_params.src_h);
+    let center = reflect_pos(coeff_center(gid.xy, wta_params.scale), src_dims);
+    let mask = frame_weight(wta_warp, center, src_dims);
     let lh = energy3x3(wta_lh, p, w, h, mask);
     let hl = energy3x3(wta_hl, p, w, h, mask);
     let hh = energy3x3(wta_hh, p, w, h, mask);
@@ -315,8 +323,9 @@ fn ll_accumulate(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= ll_params.width || gid.y >= ll_params.height) {
         return;
     }
-    let center = coeff_center(gid.xy, ll_params.scale);
-    let inside = on_frame(ll_warp, center, vec2f(ll_params.src_w, ll_params.src_h));
+    let src_dims = vec2f(ll_params.src_w, ll_params.src_h);
+    let center = reflect_pos(coeff_center(gid.xy, ll_params.scale), src_dims);
+    let inside = on_frame(ll_warp, center, src_dims);
     let c = textureLoad(ll_curr, gid.xy, 0).rg;
     let i = gid.y * ll_params.width + gid.x;
     let sum = ll_state[i];

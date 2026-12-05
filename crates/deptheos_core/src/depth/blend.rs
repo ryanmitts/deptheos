@@ -9,7 +9,7 @@ use tracing::{debug, info};
 use wgpu::Texture;
 
 use super::curves::blend_pyramid_levels;
-use super::params::{BlendParams, BoxDownSize};
+use super::params::{BlendParams, BoxDownSize, DepthDownParams};
 use super::{AccumResources, DepthStacker, State};
 use crate::accum::{FinishBuffers, create_accum, level_sizes};
 use crate::bands::{BandPass, RING_ROWS, Rows, reach};
@@ -125,7 +125,7 @@ impl DepthStacker {
     ) -> Result<()> {
         // Pass 1's scratch drops before the pyramids allocate; wgpu frees it
         // only once the finalization using it is done, so wait for that.
-        let (width, height, source) = accum.into_blend_inputs();
+        let (width, height, source, guide) = accum.into_blend_inputs();
         self.ctx.wait_for(finished)?;
         let levels = blend_pyramid_levels(width, height);
         info!("depth blend: {levels}-level pyramid");
@@ -133,8 +133,10 @@ impl DepthStacker {
         let sizes: Vec<_> = level_sizes(width, height, levels).collect();
         // A one-level pyramid is of a tiny frame.
         let base = Rows::base(height, levels < 2);
-        let (gauss, acc, depth_pyramid) = self.blend_targets(&sizes, base);
-        self.build_depth_pyramid(&depth_map, [width, height], &depth_pyramid, &acc);
+        // Before the blend's targets, so the guide and the pyramid's
+        // weights are freed by the time those allocate.
+        let depth_pyramid = self.build_depth_pyramid(&depth_map, guide, [width, height], &sizes)?;
+        let (gauss, acc) = self.blend_targets(&sizes, base);
 
         let device = &self.ctx.device;
         let p = &self.pipelines;
@@ -249,74 +251,86 @@ impl DepthStacker {
             .collect()
     }
 
-    /// The blend's Gaussian pyramid of `sizes`, its accumulators, and
-    /// levels 1.. of the depth pyramid (level 0 is never stored).
-    fn blend_targets(
-        &self,
-        sizes: &[(u32, u32)],
-        base: Rows,
-    ) -> (Vec<Texture>, Vec<wgpu::Buffer>, Vec<Texture>) {
-        let levels = sizes.len();
+    /// The blend's Gaussian pyramid of `sizes` and its accumulators,
+    /// cleared.
+    fn blend_targets(&self, sizes: &[(u32, u32)], base: Rows) -> (Vec<Texture>, Vec<wgpu::Buffer>) {
         let rgba_usage =
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
-        let mut gauss = Vec::with_capacity(levels);
-        let mut acc = Vec::with_capacity(levels);
-        let mut depth_pyramid = Vec::with_capacity(levels - 1);
-        for (level, &(w, h)) in sizes.iter().enumerate() {
-            gauss.push(self.ctx.create_texture(
-                w,
-                if level == 0 { base.held() } else { h },
-                wgpu::TextureFormat::Rgba32Float,
-                rgba_usage,
-                &format!("blend_gauss_{level}"),
-            ));
-            acc.push(create_accum(&self.ctx, w, h, &format!("blend_acc_{level}")));
-            if level > 0 {
-                depth_pyramid.push(self.ctx.create_texture(
+        let mut encoder = self.ctx.encoder("depth_begin_blend");
+        let (gauss, acc): (Vec<_>, Vec<_>) = sizes
+            .iter()
+            .enumerate()
+            .map(|(level, &(w, h))| {
+                let gauss = self.ctx.create_texture(
                     w,
-                    h,
-                    wgpu::TextureFormat::R32Float,
+                    if level == 0 { base.held() } else { h },
+                    wgpu::TextureFormat::Rgba32Float,
                     rgba_usage,
-                    &format!("blend_depth_{level}"),
-                ));
-            }
-        }
-        (gauss, acc, depth_pyramid)
+                    &format!("blend_gauss_{level}"),
+                );
+                let acc = create_accum(&self.ctx, w, h, &format!("blend_acc_{level}"));
+                encoder.clear_buffer(&acc, 0, None);
+                (gauss, acc)
+            })
+            .unzip();
+        self.ctx.submit(encoder);
+        (gauss, acc)
     }
 
-    /// Build the depth pyramid once, down from `depth_map` upsampled to
-    /// `width`×`height`, and clear the accumulators.
+    /// Levels 1.. of the depth pyramid of `sizes` (level 0 is never
+    /// stored), down from `depth_map` upsampled to `width`×`height` and
+    /// weighted by the confidence `guide` if `confidence_edges` is on. Returns once the guide and the
+    /// weights are freed.
     fn build_depth_pyramid(
         &self,
         depth_map: &Texture,
+        guide: Texture,
         [width, height]: [u32; 2],
-        depth_pyramid: &[Texture],
-        acc: &[wgpu::Buffer],
-    ) {
-        let full = self.ctx.create_uniform_buffer(&BoxDownSize { width, height }, "box_down_size");
-        let mut encoder = self.ctx.encoder("depth_begin_blend");
-        for level in 1..=depth_pyramid.len() {
-            let dst = &depth_pyramid[level - 1];
+        sizes: &[(u32, u32)],
+    ) -> Result<Vec<Texture>> {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+        let level = |name: &str, l: usize| {
+            let (w, h) = sizes[l];
+            self.ctx.create_texture(
+                w,
+                h,
+                wgpu::TextureFormat::R32Float,
+                usage,
+                &format!("{name}_{l}"),
+            )
+        };
+        let depths: Vec<_> = (1..sizes.len()).map(|l| level("blend_depth", l)).collect();
+        let weights: Vec<_> = (1..sizes.len()).map(|l| level("depth_weight", l)).collect();
+        let weighted = u32::from(self.config.confidence_edges);
+        let params = DepthDownParams { width, height, weighted };
+        let full = self.ctx.create_uniform_buffer(&params, "depth_down_params");
+        let mut encoder = self.ctx.encoder("depth_pyramid");
+        for (i, (dst, dst_weight)) in depths.iter().zip(&weights).enumerate() {
             let size = dst.size();
-            let (pipeline, src, uniforms) = match level {
-                1 => (&self.pipelines.box_down2_r_map, depth_map, vec![full.as_entire_binding()]),
-                _ => (&self.pipelines.box_down2_r, &depth_pyramid[level - 2], vec![]),
+            let (pipeline, src, weight, uniforms) = match i {
+                0 => (
+                    &self.pipelines.conf_down2_map,
+                    depth_map,
+                    &guide,
+                    vec![full.as_entire_binding()],
+                ),
+                _ => (&self.pipelines.conf_down2, &depths[i - 1], &weights[i - 1], vec![]),
             };
             dispatch_compute_textures(
                 &mut encoder,
                 &self.ctx.device,
                 pipeline,
-                "box_down2_r",
-                &[src, dst],
+                "conf_down2",
+                &[src, weight, dst, dst_weight],
                 &uniforms,
                 size.width,
                 size.height,
             );
         }
-        for a in acc {
-            encoder.clear_buffer(a, 0, None);
-        }
-        self.ctx.submit(encoder);
+        let built = self.ctx.submit(encoder);
+        drop((guide, weights));
+        self.ctx.wait_for(built)?;
+        Ok(depths)
     }
 
     /// Blend one frame, `frame_index` being its place in pass 1. The blend

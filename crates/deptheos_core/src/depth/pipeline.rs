@@ -23,9 +23,9 @@ pub struct DepthPipelines {
     // Blend
     pub blend_warp: ComputePipeline,
     pub gauss_down2: ComputePipeline,
-    pub box_down2_r: ComputePipeline,
-    /// The depth pyramid's level 1, from the map grid.
-    pub box_down2_r_map: ComputePipeline,
+    /// The depth pyramid's levels above 1, and level 1 from the map grid.
+    pub conf_down2: ComputePipeline,
+    pub conf_down2_map: ComputePipeline,
     pub blend_level: ComputePipeline,
     /// `blend_level` at level 0, reading the map grid.
     pub blend_level_map: ComputePipeline,
@@ -78,8 +78,8 @@ impl DepthPipelines {
             blend_warp: make("blend_warp"),
             // Tiled kernel: every tile entry is written before it is read.
             gauss_down2: create_tiled_compute_pipeline(device, &module, "gauss_down2"),
-            box_down2_r: make("box_down2_r"),
-            box_down2_r_map: make("box_down2_r_map"),
+            conf_down2: make("conf_down2"),
+            conf_down2_map: make("conf_down2_map"),
             blend_level: make("blend_level"),
             blend_level_map: make("blend_level_map"),
             blend_top: make("blend_top"),

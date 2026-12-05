@@ -534,6 +534,7 @@ fn depth_output_is_pinned() {
     let runs = [
         ("default", run(DepthConfig::default())),
         ("hard", run(DepthConfig { blend_range: 1.0, smoothing: 0.0, ..DepthConfig::default() })),
+        ("plain-edges", run(DepthConfig { confidence_edges: false, ..DepthConfig::default() })),
     ];
     golden::check(&golden::outputs("depth", 289, 257, &runs));
 }

@@ -63,21 +63,3 @@ fn gauss2_up(src: texture_2d<f32>, dst: vec2i) -> vec4f {
     }
     return acc / (sx * sy);
 }
-
-/// 2×2 box average of the red channel. On an odd size the right edge drops
-/// the missing column (divisor 2); the bottom edge re-reads the last row.
-fn box2_down_r(src: texture_2d<f32>, dst: vec2i) -> f32 {
-    let n = vec2i(textureDimensions(src));
-    let x0 = 2 * dst.x;
-    let x1 = x0 + 1;
-    let y0 = 2 * dst.y;
-    let y1 = min(y0 + 1, n.y - 1);
-    let left = textureLoad(src, vec2u(u32(x0), u32(y0)), 0).r
-        + textureLoad(src, vec2u(u32(x0), u32(y1)), 0).r;
-    if (x1 >= n.x) {
-        return left * 0.5;
-    }
-    let right = textureLoad(src, vec2u(u32(x1), u32(y0)), 0).r
-        + textureLoad(src, vec2u(u32(x1), u32(y1)), 0).r;
-    return (left + right) * 0.25;
-}

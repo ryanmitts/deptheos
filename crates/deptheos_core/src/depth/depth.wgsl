@@ -9,7 +9,7 @@
 // some Metal devices (the iOS Simulator's) lack.
 
 #import deptheos::warp::{WarpParams, warp_src_pos, bilinear_sample, upsampled_sample, keys_sample, apply_exposure}
-#import deptheos::resample::{GAUSS_HALF, DOWN_K, gauss2_up, box2_down_r}
+#import deptheos::resample::{GAUSS_HALF, DOWN_K, gauss2_up}
 #import deptheos::focus
 #import deptheos::accum::{FinishParams, finish_rgb}
 #import deptheos::plane::plane_weight
@@ -401,7 +401,8 @@ fn feather_depth(z: f32) -> f32 {
 //
 // Per pixel the depth picks the two bracketing frames and their mix
 // (`1 − |z − frame|/step`), applied at every Laplacian level against a
-// box-averaged depth pyramid, so coarse content blends across depth edges.
+// confidence-weighted depth pyramid, so coarse content blends across depth
+// edges, leaning to the surer side.
 //
 // The Gaussian σ = 0.666 2:1 resampler drops taps outside the image and
 // renormalizes, unlike pyramid.wgsl, which clamps: on purpose (ADR-120).
@@ -507,18 +508,50 @@ fn gauss_down2(
     textureStore(g2_dst, pixel, acc / (sx * sy));
 }
 
-// Depth pyramid: D[L+1] = box average of D[L] (built once in begin_blend);
-// level 0 is the map grid upsampled, never stored at full size.
-@group(0) @binding(0) var bd_src: texture_2d<f32>;
-@group(0) @binding(1) var bd_dst: texture_storage_2d<r32float, write>;
+// Depth pyramid, built once in begin_blend: D[L+1] is the mean of D[L] over
+// 2×2, weighted by confidence^8 when `confidence_edges` is on, so an unsure
+// side of a depth edge does not pull a coarse level's depth off the sure side. W[L+1] is the 2×2 mean of
+// the weights. Level 0 is the map grid upsampled, never stored at full size.
+// On an odd width the last column takes 2 values, on an odd height the last
+// row is read twice.
+@group(0) @binding(0) var cd_depth: texture_2d<f32>;
+// The confidence guide (`conf_down2_map`) or W[L] (`conf_down2`).
+@group(0) @binding(1) var cd_weight: texture_2d<f32>;
+@group(0) @binding(2) var cd_dst: texture_storage_2d<r32float, write>;
+@group(0) @binding(3) var cd_dst_weight: texture_storage_2d<r32float, write>;
+
+// Keeps the weight above 0, so equal confidences, or none, give the mean.
+const CONFIDENCE_WEIGHT_FLOOR: f32 = 1e-12;
+
+// Write D and W at `p` from a sum of (w·z, w) over `count` values.
+fn cd_store(p: vec2u, s: vec2f, count: f32) {
+    textureStore(cd_dst, p, vec4f(s.x / s.y, 0.0, 0.0, 0.0));
+    textureStore(cd_dst_weight, p, vec4f(s.y / count, 0.0, 0.0, 0.0));
+}
+
+// (w·z, w) of D[L] at `p`.
+fn cd_level(p: vec2i) -> vec2f {
+    let w = textureLoad(cd_weight, vec2u(p), 0).r;
+    return vec2f(w * textureLoad(cd_depth, vec2u(p), 0).r, w);
+}
 
 @compute @workgroup_size(16, 16)
-fn box_down2_r(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(bd_dst);
+fn conf_down2(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(cd_dst);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    textureStore(bd_dst, gid.xy, vec4f(box2_down_r(bd_src, vec2i(gid.xy)), 0.0, 0.0, 0.0));
+    let n = vec2i(textureDimensions(cd_depth));
+    let x0 = 2 * i32(gid.x);
+    let y0 = 2 * i32(gid.y);
+    let y1 = min(y0 + 1, n.y - 1);
+    var s = cd_level(vec2i(x0, y0)) + cd_level(vec2i(x0, y1));
+    if (x0 + 1 >= n.x) {
+        cd_store(gid.xy, s, 2.0);
+        return;
+    }
+    s += cd_level(vec2i(x0 + 1, y0)) + cd_level(vec2i(x0 + 1, y1));
+    cd_store(gid.xy, s, 4.0);
 }
 
 // The full size the map grid is upsampled to.
@@ -527,33 +560,48 @@ struct BoxDownSize {
     height: u32,
 }
 
-@group(0) @binding(2) var<uniform> bd_size: BoxDownSize;
-
-// Pixel `p` of the map grid `bd_src` upsampled to `bd_size`.
-fn bd_upsampled(p: vec2i) -> f32 {
-    return upsampled_sample(bd_src, vec2u(bd_size.width, bd_size.height), vec2u(p)).r;
+// `weighted` 0 gives every weight 1: the plain 2×2 mean.
+struct DepthDownParams {
+    width: u32,
+    height: u32,
+    weighted: u32,
 }
 
-// Level 1 from the map grid: `box2_down_r` over the map upsampled to full
-// size, each value made as it is read.
+@group(0) @binding(4) var<uniform> cd_params: DepthDownParams;
+
+// (w·z, w) at full-size pixel `p`, depth and confidence upsampled from the
+// map grid.
+fn cd_upsampled(p: vec2i) -> vec2f {
+    let size = vec2u(cd_params.width, cd_params.height);
+    let z = upsampled_sample(cd_depth, size, vec2u(p)).r;
+    if (cd_params.weighted == 0u) {
+        return vec2f(z, 1.0);
+    }
+    let c = clamp(upsampled_sample(cd_weight, size, vec2u(p)).r, 0.0, 1.0);
+    let c2 = c * c;
+    let c4 = c2 * c2;
+    let w = c4 * c4 + CONFIDENCE_WEIGHT_FLOOR;
+    return vec2f(w * z, w);
+}
+
+// Level 1 from the map grid, each full-size value made as it is read.
 @compute @workgroup_size(16, 16)
-fn box_down2_r_map(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(bd_dst);
+fn conf_down2_map(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(cd_dst);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let n = vec2i(i32(bd_size.width), i32(bd_size.height));
+    let n = vec2i(i32(cd_params.width), i32(cd_params.height));
     let x0 = 2 * i32(gid.x);
-    let x1 = x0 + 1;
     let y0 = 2 * i32(gid.y);
     let y1 = min(y0 + 1, n.y - 1);
-    let left = bd_upsampled(vec2i(x0, y0)) + bd_upsampled(vec2i(x0, y1));
-    var v = left * 0.5;
-    if (x1 < n.x) {
-        let right = bd_upsampled(vec2i(x1, y0)) + bd_upsampled(vec2i(x1, y1));
-        v = (left + right) * 0.25;
+    var s = cd_upsampled(vec2i(x0, y0)) + cd_upsampled(vec2i(x0, y1));
+    if (x0 + 1 >= n.x) {
+        cd_store(gid.xy, s, 2.0);
+        return;
     }
-    textureStore(bd_dst, gid.xy, vec4f(v, 0.0, 0.0, 0.0));
+    s += cd_upsampled(vec2i(x0 + 1, y0)) + cd_upsampled(vec2i(x0 + 1, y1));
+    cd_store(gid.xy, s, 4.0);
 }
 
 struct BlendParams {

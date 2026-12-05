@@ -19,11 +19,12 @@ curves in `curves.rs`):
   `brightness` factor). `skip_frame` leaves a frame out but keeps its index.
 - Pass 2: each stacked frame once more, in any order, through
   `blend_frame` with its pass-1 index.
-- `DepthConfig`, the three user settings, used as given (validated
+- `DepthConfig`, the four user settings, used as given (validated
   against these ranges by `DepthConfig::validate`): `radius`, 1 to 50,
   default 8, sets the focus-metric blurs (step 3); `smoothing`, 0 to 20,
   default 4, 0 off, sets the depth-map smoothing (step 7); `blend_range`,
-  0 to 10, default 3, sets the feather power (step 8).
+  0 to 10, default 3, sets the feather power (step 8); `confidence_edges`,
+  default on, weights the depth pyramid by confidence (step 10).
 
 Outputs, after `finalize`:
 
@@ -176,11 +177,22 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
 10. **Blend pyramid** (`begin_blend`). Level count `L` starts at 1 and
     grows while the smaller side exceeds `BLEND_LEVEL_FLOOR_PX = 128` and
     `L < BLEND_MAX_LEVELS = 32`, halving and rounding up
-    (`blend_pyramid_levels`, `level_sizes`). The depth pyramid is built once:
-    `D_0` is the upsampled map, never stored, `D_{l+1}` a 2×2 box average
-    of `D_l` (`box_down2_r_map` for `D_1`, then `box_down2_r`; on an odd
-    width the last column averages 2 values, on an odd height the last row
-    is read twice).
+    (`blend_pyramid_levels`, `level_sizes`). The depth pyramid is built once,
+    before the blend's targets are allocated: `D_0` is the upsampled map,
+    never stored, and each level above is a 2×2 mean of the one below
+    weighted by confidence (`conf_down2_map` for `D_1`, then `conf_down2`):
+    ```
+    w_0 = c_0^8 + 1e-12      (c_0: the guide of step 6, upsampled)
+    w_0 = 1                  (confidence_edges off)
+    D_{l+1} = Σ w_l·D_l / Σ w_l,   w_{l+1} = Σ w_l / count
+    ```
+    over the 2×2 below (`CONFIDENCE_WEIGHT_FLOOR = 1e-12`; on an odd width
+    the last column takes 2 values, on an odd height the last row is read
+    twice). With `confidence_edges` off, or where confidence is even, or 0,
+    this is the box average; across a depth edge with a sure side and an
+    unsure one, the coarse depth stays near the sure side's instead of
+    falling between the two, so the coarse levels there are not taken from
+    frames in between.
 
 11. **Per frame** (`blend_frame`):
     - `G_0` (`blend_warp`): Keys bicubic, `KEYS_C = 0.6121`, 4×4 taps at
@@ -221,9 +233,10 @@ N = 2, so its frame is at 0). Left-out frames keep their planes.
 - **Two passes.** Pass 1 reads every frame once and builds the depth map;
   pass 2 reads every stacked frame once more. Between them the stacker
   keeps the finished depth map on the map grid (r32float), the upload
-  texture and the `FrameLedger` of stacked and left-out frames; the other
-  map-grid textures are freed before the pyramids are allocated
-  (`begin_blend`). `finalize`
+  texture, the confidence guide and the `FrameLedger` of stacked and
+  left-out frames; the other map-grid textures are freed before the
+  pyramids are allocated (`begin_blend`), and the guide and the depth
+  pyramid's weights once the depth pyramid is built. `finalize`
   refuses until every stacked frame is blended.
 - **Memory.** Pass 1 holds the frame-size source texture, a gray-rows
   texture (map width × frame height), four r32float map-grid textures

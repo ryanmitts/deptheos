@@ -64,6 +64,9 @@ pub struct DepthConfig {
     /// Blend range ([`BLEND_RANGE`]). 10 leaves depths as they are; lower
     /// pulls them harder toward the nearest frame (power 4.33 at 0).
     pub blend_range: f32,
+    /// The coarse blend levels' depth leans to the surer side of a depth
+    /// edge (confidence-weighted); off, it is the plain mean.
+    pub confidence_edges: bool,
 }
 
 /// Inclusive `blend_range` range.
@@ -81,6 +84,7 @@ impl DepthConfig {
     pub const DEFAULT_RADIUS: f32 = 8.0;
     pub const DEFAULT_SMOOTHING: f32 = 4.0;
     pub const DEFAULT_BLEND_RANGE: f32 = 3.0;
+    pub const DEFAULT_CONFIDENCE_EDGES: bool = true;
 
     /// Reject values outside the slider ranges, which bound the blur widths.
     pub fn validate(&self) -> Result<()> {
@@ -96,6 +100,7 @@ impl Default for DepthConfig {
             radius: Self::DEFAULT_RADIUS,
             smoothing: Self::DEFAULT_SMOOTHING,
             blend_range: Self::DEFAULT_BLEND_RANGE,
+            confidence_edges: Self::DEFAULT_CONFIDENCE_EDGES,
         }
     }
 }
@@ -142,6 +147,13 @@ mod params {
         pub(super) width: u32,
         pub(super) height: u32,
     }
+
+    #[derive(Clone, Copy, encase::ShaderType)]
+    pub(super) struct DepthDownParams {
+        pub(super) width: u32,
+        pub(super) height: u32,
+        pub(super) weighted: u32,
+    }
 }
 use params::*;
 
@@ -178,9 +190,10 @@ struct AccumResources {
 }
 
 impl AccumResources {
-    /// What the blend phase keeps: the frame size and the uploader target.
-    fn into_blend_inputs(self) -> (u32, u32, Source) {
-        (self.width, self.height, self.source)
+    /// What the blend phase keeps: the frame size, the uploader target and
+    /// the confidence guide, which weights the depth pyramid.
+    fn into_blend_inputs(self) -> (u32, u32, Source, Texture) {
+        (self.width, self.height, self.source, self.map_b)
     }
 }
 

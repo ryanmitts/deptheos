@@ -80,6 +80,7 @@ fn defaults() -> Value {
             "radius": depth.radius,
             "smoothing": depth.smoothing,
             "blend_range": depth.blend_range,
+            "confidence_edges": depth.confidence_edges,
         },
         "grid": {
             "horizontal_pct": grid.horizontal_pct,

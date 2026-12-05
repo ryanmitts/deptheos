@@ -118,6 +118,7 @@ mod tests {
                 radius: 8.0,
                 smoothing: 4.0,
                 blend_range: 0.0,
+                ..DepthConfig::default()
             }),
             output: output.to_path_buf(),
         }

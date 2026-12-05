@@ -163,6 +163,7 @@
     "defaults": {
       "depth": {
         "blend_range": 3.0,
+        "confidence_edges": true,
         "radius": 8.0,
         "smoothing": 4.0
       },

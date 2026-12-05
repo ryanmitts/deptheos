@@ -140,7 +140,8 @@ impl Output {
 
     /// The Depth command's runs: one, or a sweep of every radius with every
     /// smoothing, written into the folder `stack.output` as
-    /// `r{radius}_s{smoothing}` (plus `_b{blend range}` when not default).
+    /// `r{radius}_s{smoothing}` (plus `_b{blend range}` when not default,
+    /// and `_plain` with `--no-clean-edges`).
     fn depth(stack: &StackArgs, method: &args::DepthArgs, sweep: &args::SweepArgs) -> Self {
         if !sweep.is_sweep() {
             return Self::one(stack, method.config());
@@ -149,17 +150,20 @@ impl Output {
         let (radii, smoothings) =
             (or(&sweep.sweep_radius, method.radius), or(&sweep.sweep_smoothing, method.smoothing));
         let (format, blend_range) = (sweep.format(), method.blend_range);
-        let blend = if blend_range == deptheos_app::DepthConfig::DEFAULT_BLEND_RANGE {
+        let mut blend = if blend_range == deptheos_app::DepthConfig::DEFAULT_BLEND_RANGE {
             String::new()
         } else {
             format!("_b{blend_range}")
         };
+        if method.no_clean_edges {
+            blend.push_str("_plain");
+        }
         let mut runs = Vec::new();
         for &radius in &radii {
             for &smoothing in &smoothings {
                 let stem = format!("r{radius}_s{smoothing}{blend}");
                 runs.push(Run {
-                    config: args::depth(radius, smoothing, blend_range),
+                    config: method.at(radius, smoothing),
                     output: stack.output.join(format!("{stem}.{}", format.extension())),
                 });
             }

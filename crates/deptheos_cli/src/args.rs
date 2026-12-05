@@ -674,16 +674,28 @@ pub(crate) struct DepthArgs {
     #[arg(long, default_value_t = DepthConfig::DEFAULT_BLEND_RANGE,
           value_parser = in_range(BLEND_RANGE), help_heading = "Depth")]
     pub(crate) blend_range: f32,
+
+    /// Blend edges beside plain backgrounds from frames on both sides, as
+    /// the app's "Clean edges on plain backgrounds" off does; can leave a
+    /// soft halo there
+    #[arg(long, help_heading = "Depth")]
+    pub(crate) no_clean_edges: bool,
 }
 
 impl DepthArgs {
     pub(crate) fn config(&self) -> StackerConfig {
-        depth(self.radius, self.smoothing, self.blend_range)
+        self.at(self.radius, self.smoothing)
     }
-}
 
-pub(crate) fn depth(radius: f32, smoothing: f32, blend_range: f32) -> StackerConfig {
-    StackerConfig::Depth(DepthConfig { radius, smoothing, blend_range })
+    /// These settings with `radius` and `smoothing` in place of theirs.
+    pub(crate) fn at(&self, radius: f32, smoothing: f32) -> StackerConfig {
+        StackerConfig::Depth(DepthConfig {
+            radius,
+            smoothing,
+            blend_range: self.blend_range,
+            confidence_edges: !self.no_clean_edges,
+        })
+    }
 }
 
 #[derive(Args, Clone)]

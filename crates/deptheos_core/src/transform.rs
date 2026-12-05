@@ -193,6 +193,8 @@ mod tests {
                     "IirParams",
                     "DepthFeatherParams",
                     "BlendParams",
+                    "BoxDownSize",
+                    "DepthDownParams",
                 ],
             ),
             (

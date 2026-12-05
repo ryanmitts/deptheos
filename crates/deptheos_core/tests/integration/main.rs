@@ -12,6 +12,7 @@ mod golden;
 mod hard;
 mod known;
 mod pyramid;
+mod ring;
 mod staging;
 mod upload;
 mod warp;

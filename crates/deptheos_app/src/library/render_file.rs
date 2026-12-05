@@ -901,6 +901,27 @@ mod options_tests {
     }
 
     /// The enums are spelled as the preferences and command line spell them.
+    /// Depth's switch survives JSON either way, and a file written before
+    /// it reads off.
+    #[test]
+    fn depth_confidence_edges_round_trip_and_read_off_when_missing() {
+        for confidence_edges in [true, false] {
+            let config =
+                StackerConfig::Depth(DepthConfig { confidence_edges, ..Default::default() });
+            let json = serde_json::to_value(StackerFile::from(&config)).unwrap();
+            let read: StackerFile = serde_json::from_value(json).unwrap();
+            assert!(read == StackerFile::from(&config));
+            let StackerConfig::Depth(c) = read.config() else { panic!("depth") };
+            assert_eq!(c.confidence_edges, confidence_edges);
+        }
+        let before = serde_json::json!({
+            "algorithm": "depth", "radius": 8.0, "smoothing": 4.0, "blend_range": 3.0
+        });
+        let read: StackerFile = serde_json::from_value(before).unwrap();
+        let StackerConfig::Depth(c) = read.config() else { panic!("depth") };
+        assert!(!c.confidence_edges);
+    }
+
     #[test]
     fn leaf_enums_are_written_as_their_keys() {
         let written = |value: serde_json::Value| value.as_str().unwrap().to_owned();

@@ -65,6 +65,8 @@ pub struct StackParams {
     /// The wavelet consistency filter: no widget (a command-line
     /// experiment), kept from a restored render so it stacks the same.
     consistency: u32,
+    /// Depth's "Clean edges on plain backgrounds", under Advanced.
+    confidence_edges: bool,
     auto_crop: bool,
     /// Set while a stack runs: the parameters are fixed for its duration.
     disabled: bool,
@@ -172,6 +174,7 @@ impl StackParams {
             denoise,
             _widgets: widgets,
             consistency: wavelet.consistency,
+            confidence_edges: DepthConfig::default().confidence_edges,
             auto_crop: SessionOptions::default().alignment.crops(),
             disabled: false,
             change: None,
@@ -277,9 +280,11 @@ impl StackParams {
         (state.value().start() - knob.default_value()).abs() < state.step_value() / 2.0
     }
 
-    /// Every slider of the method shown is at its default.
+    /// Every setting of the method shown is at its default.
     pub(crate) fn at_defaults(&self, cx: &App) -> bool {
-        Knob::of(self.algorithm(cx)).iter().all(|&k| self.is_default(k, cx))
+        let edges = self.algorithm(cx) != Algorithm::Depth
+            || self.confidence_edges == DepthConfig::default().confidence_edges;
+        edges && Knob::of(self.algorithm(cx)).iter().all(|&k| self.is_default(k, cx))
     }
 
     /// Set `knob` to its default, as a drag would (not while locked).
@@ -292,11 +297,21 @@ impl StackParams {
         cx.notify();
     }
 
-    /// Reset to Defaults: every slider of the method, Advanced's too; the
-    /// method, aligner, crop and decoder stay.
+    /// Reset to Defaults: every slider of the method and Depth's switch,
+    /// Advanced's too; the method, aligner, crop and decoder stay.
     pub(crate) fn reset_method(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for &knob in Knob::of(self.algorithm(cx)) {
             self.reset(knob, window, cx);
+        }
+        let edges = DepthConfig::default().confidence_edges;
+        if !self.locked()
+            && self.algorithm(cx) == Algorithm::Depth
+            && self.confidence_edges != edges
+        {
+            tracing::debug!("settings: confidence edges reset to its default");
+            self.confidence_edges = edges;
+            cx.emit(ParamsEvent::Changed);
+            cx.notify();
         }
     }
 
@@ -310,6 +325,7 @@ impl StackParams {
                 radius: value(&self.radius, cx),
                 smoothing: value(&self.smoothing, cx),
                 blend_range: value(&self.blend_range, cx),
+                confidence_edges: self.confidence_edges,
             }),
             Algorithm::Wavelet => StackerConfig::Wavelet(WaveletConfig {
                 denoise: value(&self.denoise, cx),
@@ -346,6 +362,7 @@ impl StackParams {
                 set_slider(&self.radius, c.radius, window, cx);
                 set_slider(&self.smoothing, c.smoothing, window, cx);
                 set_slider(&self.blend_range, c.blend_range, window, cx);
+                self.confidence_edges = c.confidence_edges;
                 Algorithm::Depth
             }
             StackerConfig::Wavelet(c) => {
@@ -451,7 +468,12 @@ impl StackParams {
                 Some(StackerConfig::Depth(d)) => Some(d),
                 _ => None,
             };
-            Marks { main, radius: depth.map(|d| d.radius), blend: depth.map(|d| d.blend_range) }
+            Marks {
+                main,
+                radius: depth.map(|d| d.radius),
+                blend: depth.map(|d| d.blend_range),
+                edges: depth.map(|d| d.confidence_edges),
+            }
         };
         let (was, tick) = (values(self.base), values(self.shown));
         let main = match algorithm {
@@ -504,6 +526,7 @@ impl StackParams {
                 help: SettingHelp::BlendRange,
             };
             let blend = self.setting_slider(spec, cx);
+            let edges = self.edges_row(was.edges, cx);
             let open = self.advanced_open;
             let row = disclosure(
                 "advanced",
@@ -517,7 +540,7 @@ impl StackParams {
                 }),
                 cx,
             );
-            v_flex().gap_2().child(row).when(open, |el| el.child(blend))
+            v_flex().gap_2().child(row).when(open, |el| el.child(blend).child(edges))
         });
         let method_label = algorithm.label(crate::words::of(cx));
         let reset = h_flex().justify_end().child(
@@ -703,6 +726,39 @@ impl StackParams {
     }
 }
 
+impl StackParams {
+    /// Depth's switch under Advanced, dotted when it differs from the
+    /// base's `was`, its help as the tooltip, as the crop switch.
+    fn edges_row(&self, was: Option<bool>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let tip = SettingHelp::ConfidenceEdges.help(crate::words::of(cx));
+        let changed = was.is_some_and(|w| w != self.confidence_edges);
+        h_flex()
+            .id("edges-row")
+            .tooltip(move |window, cx| sentence_tip(tip.clone(), window, cx))
+            .gap_2()
+            .justify_between()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .text_xs()
+                    .child(say!(cx, "settings-confidence-edges"))
+                    .when(changed, |el| el.child(dot(edited_color(cx)))),
+            )
+            .child(
+                Switch::new("confidence-edges")
+                    .checked(self.confidence_edges)
+                    .small()
+                    .disabled(self.locked())
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.confidence_edges = *checked;
+                        cx.emit(ParamsEvent::Changed);
+                        cx.notify();
+                    })),
+            )
+    }
+}
+
 /// One of the inspector's sections, ruled off from the next.
 fn section(cx: &App) -> gpui::Div {
     v_flex().gap_2().py_3().border_b_1().border_color(cx.theme().border)
@@ -767,6 +823,7 @@ struct Marks {
     main: Option<f32>,
     radius: Option<f32>,
     blend: Option<f32>,
+    edges: Option<bool>,
 }
 
 /// The edited dot's color in the current mode.
@@ -909,8 +966,12 @@ mod tests {
     #[gpui::test]
     fn restore_sets_every_widget(cx: &mut TestAppContext) {
         let (window, params) = open(cx, new_params);
-        let depth =
-            StackerConfig::Depth(DepthConfig { radius: 14.0, smoothing: 2.5, blend_range: 7.5 });
+        let depth = StackerConfig::Depth(DepthConfig {
+            radius: 14.0,
+            smoothing: 2.5,
+            blend_range: 7.5,
+            confidence_edges: false,
+        });
         let options = grid_uncropped();
         cx.update_window(window, |_, window, cx| {
             params.update(cx, |p, cx| p.restore(&depth, &options, window, cx))
@@ -919,6 +980,7 @@ mod tests {
         params.read_with(cx, |p, cx| {
             let StackerConfig::Depth(c) = p.stacker_config(cx) else { panic!("depth restored") };
             assert_eq!((c.radius, c.smoothing, c.blend_range), (14.0, 2.5, 7.5));
+            assert!(!c.confidence_edges);
             let restored = p.session_options(cx).alignment;
             assert_eq!((restored.mode(), restored.crops()), (Some(AlignMode::Grid), false));
         });
@@ -989,10 +1051,14 @@ mod tests {
         });
     }
 
-    /// Depth with every slider and frame setting off its default.
+    /// Depth with every slider, its switch and frame setting off its default.
     fn moved(cx: &mut TestAppContext, window: gpui::AnyWindowHandle, params: &Entity<StackParams>) {
-        let depth =
-            StackerConfig::Depth(DepthConfig { radius: 14.0, smoothing: 2.5, blend_range: 7.5 });
+        let depth = StackerConfig::Depth(DepthConfig {
+            radius: 14.0,
+            smoothing: 2.5,
+            blend_range: 7.5,
+            confidence_edges: false,
+        });
         let options = grid_uncropped();
         cx.update_window(window, |_, window, cx| {
             params.update(cx, |p, cx| p.restore(&depth, &options, window, cx))
@@ -1000,17 +1066,18 @@ mod tests {
         .unwrap();
     }
 
-    /// Depth's radius, smoothing and blend range as the widgets hold them.
-    fn depth(params: &Entity<StackParams>, cx: &mut TestAppContext) -> (f32, f32, f32) {
+    /// Depth's radius, smoothing, blend range and switch as the widgets
+    /// hold them.
+    fn depth(params: &Entity<StackParams>, cx: &mut TestAppContext) -> (f32, f32, f32, bool) {
         params.read_with(cx, |p, cx| match p.stacker_config(cx) {
-            StackerConfig::Depth(c) => (c.radius, c.smoothing, c.blend_range),
+            StackerConfig::Depth(c) => (c.radius, c.smoothing, c.blend_range, c.confidence_edges),
             other => panic!("depth stays chosen, not {other:?}"),
         })
     }
 
-    fn depth_defaults() -> (f32, f32, f32) {
+    fn depth_defaults() -> (f32, f32, f32, bool) {
         let d = DepthConfig::default();
-        (d.radius, d.smoothing, d.blend_range)
+        (d.radius, d.smoothing, d.blend_range, d.confidence_edges)
     }
 
     fn reset(
@@ -1045,12 +1112,13 @@ mod tests {
         });
         reset(cx, window, &params, Some(Knob::Radius));
         cx.run_until_parked();
-        assert_eq!(depth(&params, cx), (DepthConfig::default().radius, 2.5, 7.5));
+        assert_eq!(depth(&params, cx), (DepthConfig::default().radius, 2.5, 7.5, false));
         assert!(changes.get() > 0, "the reset says Changed");
         params.read_with(cx, |p, cx| assert!(!p.at_defaults(cx), "the others are still moved"));
     }
 
-    /// Reset to Defaults: every slider of the method, Advanced's too, nothing else.
+    /// Reset to Defaults: every slider of the method and Depth's switch,
+    /// Advanced's too, nothing else.
     #[gpui::test]
     fn reset_to_defaults_puts_the_method_back(cx: &mut TestAppContext) {
         let (window, params) = open(cx, new_params);
@@ -1104,7 +1172,7 @@ mod tests {
         click(&mut vcx, 2);
         assert_eq!(
             depth(&params, &mut vcx),
-            (DepthConfig::default().radius, 2.5, 7.5),
+            (DepthConfig::default().radius, 2.5, 7.5, false),
             "only Radius"
         );
     }

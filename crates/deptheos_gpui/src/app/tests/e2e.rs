@@ -105,6 +105,7 @@ fn stacker_config(case: &Case) -> StackerConfig {
                 radius: case.radius.unwrap_or(d.radius),
                 smoothing: case.smoothing.unwrap_or(d.smoothing),
                 blend_range: case.blend_range.unwrap_or(d.blend_range),
+                ..d
             })
         }
         Method::Wavelet => {

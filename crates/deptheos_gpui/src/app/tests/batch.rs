@@ -49,7 +49,12 @@ fn a_batch_runs_with_the_working_versions_settings(cx: &mut TestAppContext) {
     // #1 with Pyramid, then #2 with Depth: the working version's.
     stack(cx, window, &app);
     let first = active(cx, &app).unwrap();
-    let depth = StackerConfig::Depth(DepthConfig { radius: 6.0, smoothing: 2.0, blend_range: 3.0 });
+    let depth = StackerConfig::Depth(DepthConfig {
+        radius: 6.0,
+        smoothing: 2.0,
+        blend_range: 3.0,
+        ..DepthConfig::default()
+    });
     act(cx, window, &app, |app, window, cx| {
         app.params.update(cx, |p, cx| p.restore(&depth, &SessionOptions::default(), window, cx))
     });

@@ -414,7 +414,12 @@ fn showing_a_render_leaves_the_working_version_alone(cx: &mut TestAppContext) {
     let first = active(cx, &app).expect("the stack is kept and shown as its render");
     exclude_first(cx, &app);
     app.read_with(cx, |app, cx| assert_eq!(app.files.read(cx).stack_frames(), paths[1..]));
-    let depth = StackerConfig::Depth(DepthConfig { radius: 6.0, smoothing: 2.0, blend_range: 3.0 });
+    let depth = StackerConfig::Depth(DepthConfig {
+        radius: 6.0,
+        smoothing: 2.0,
+        blend_range: 3.0,
+        ..DepthConfig::default()
+    });
     act(cx, window, &app, |app, window, cx| {
         app.params.update(cx, |p, cx| p.restore(&depth, &SessionOptions::default(), window, cx))
     });

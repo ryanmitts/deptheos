@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use deptheos_core::CoreError;
 use deptheos_core::io::{self, HostDecoder, OpenFrame};
+use deptheos_open::MAX_FRAME_PIXELS;
 
 use crate::EngineError;
 
@@ -93,28 +94,23 @@ pub trait OpenedFrame: Send + Sync {
 /// [`FrameDecoder`] as the engine's [`HostDecoder`].
 pub(crate) struct HostAdapter(pub(crate) Arc<dyn FrameDecoder>);
 
-/// Most pixels a decoded frame may have, as the JXL loader allows
-/// (`deptheos_dng::jxl`): the size comes from the header, so a broken or
-/// hostile one must not ask for any amount of memory.
-pub(crate) const MAX_DECODE_PIXELS: u64 = 1 << 29;
-
 /// Why a frame's header size can't be decoded.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Unfit {
     /// No pixels.
     Empty,
-    /// More than [`MAX_DECODE_PIXELS`], or more than memory can address.
+    /// More than [`MAX_FRAME_PIXELS`], or more than memory can address.
     TooLarge,
 }
 
 /// The samples of a `w × h` frame of `channels` a pixel, if within
-/// [`MAX_DECODE_PIXELS`] and not empty.
+/// [`MAX_FRAME_PIXELS`] and not empty.
 pub(crate) fn frame_samples(w: u32, h: u32, channels: usize) -> std::result::Result<usize, Unfit> {
     let pixels = u64::from(w) * u64::from(h);
     if pixels == 0 {
         return Err(Unfit::Empty);
     }
-    if pixels > MAX_DECODE_PIXELS {
+    if pixels > MAX_FRAME_PIXELS {
         return Err(Unfit::TooLarge);
     }
     usize::try_from(pixels).ok().and_then(|p| p.checked_mul(channels)).ok_or(Unfit::TooLarge)
@@ -192,7 +188,7 @@ impl OpenFrame for HostFrame {
                     path: path.clone(),
                     width: w,
                     height: h,
-                    max_pixels: MAX_DECODE_PIXELS,
+                    max_pixels: MAX_FRAME_PIXELS,
                 },
             })?;
         let no_memory = || CoreError::NoMemory { path: path.clone(), width: w, height: h };

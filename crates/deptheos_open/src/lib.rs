@@ -9,6 +9,11 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+/// The most pixels a frame may have, for every decoder: 2^29, past any
+/// camera's or stack's, so a damaged or hostile header is refused before
+/// gigabytes are allocated for it.
+pub const MAX_FRAME_PIXELS: u64 = 1 << 29;
+
 /// The host's way to open frames it knows better than the file system.
 /// Called from any engine thread, several at once.
 pub trait Opener: Send + Sync {

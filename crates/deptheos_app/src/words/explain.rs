@@ -745,7 +745,7 @@ fn dng_unread(path: &str, cause: &DngCause, w: &Words) -> Unread {
             say!(
                 w,
                 "clause-dng-too-large",
-                max = (deptheos_dng::MAX_READ_PIXELS / 1_000_000).to_string()
+                max = (deptheos_open::MAX_FRAME_PIXELS / 1_000_000).to_string()
             ),
             String::new(),
         ),

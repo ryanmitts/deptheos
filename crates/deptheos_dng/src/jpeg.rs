@@ -9,7 +9,12 @@ struct DtJpegImage {
 }
 
 unsafe extern "C" {
-    fn dt_jpeg_decode_scaled(data: *const u8, size: usize, min_side: u32) -> *mut DtJpegImage;
+    fn dt_jpeg_decode_scaled(
+        data: *const u8,
+        size: usize,
+        min_side: u32,
+        max_pixels: u64,
+    ) -> *mut DtJpegImage;
     fn dt_jpeg_image_rgb(image: *const DtJpegImage) -> *const u8;
     fn dt_jpeg_image_width(image: *const DtJpegImage) -> u32;
     fn dt_jpeg_image_height(image: *const DtJpegImage) -> u32;
@@ -19,23 +24,31 @@ unsafe extern "C" {
 /// The JPEG in `data` as RGB8, `(pixels, width, height)`, at the smallest
 /// n/8 of its stored size (n from 1 to 8) whose long side is at least
 /// `min_side`: rows as stored, not yet turned upright. `None` for one
-/// libjpeg can't read, or a CMYK one.
+/// libjpeg can't read, a CMYK one, or one of more than
+/// [`deptheos_open::MAX_FRAME_PIXELS`].
 pub fn decode_scaled(data: &[u8], min_side: u32) -> Option<(Vec<u8>, u32, u32)> {
+    decode_capped(data, min_side, deptheos_open::MAX_FRAME_PIXELS)
+}
+
+/// [`decode_scaled`], refusing a JPEG stored with more than `max_pixels`.
+fn decode_capped(data: &[u8], min_side: u32, max_pixels: u64) -> Option<(Vec<u8>, u32, u32)> {
     // SAFETY: `data` is read for `data.len()` bytes during the call.
-    let image = unsafe { dt_jpeg_decode_scaled(data.as_ptr(), data.len(), min_side) };
+    let image = unsafe { dt_jpeg_decode_scaled(data.as_ptr(), data.len(), min_side, max_pixels) };
     if image.is_null() {
         return None;
     }
     // SAFETY: `image` is live until freed below, and its pixels are
-    // width * height * 3 bytes.
-    let decoded = unsafe {
+    // width * height * 3 bytes, at a pointer that may be null when that
+    // is none.
+    unsafe {
         let (width, height) = (dt_jpeg_image_width(image), dt_jpeg_image_height(image));
         let len = width as usize * height as usize * 3;
-        let rgb = std::slice::from_raw_parts(dt_jpeg_image_rgb(image), len).to_vec();
+        let rgb = dt_jpeg_image_rgb(image);
+        let pixels =
+            (len > 0 && !rgb.is_null()).then(|| std::slice::from_raw_parts(rgb, len).to_vec());
         dt_jpeg_image_free(image);
-        (rgb, width, height)
-    };
-    Some(decoded)
+        pixels.map(|rgb| (rgb, width, height))
+    }
 }
 
 #[cfg(test)]
@@ -73,6 +86,9 @@ mod tests {
         for (name, bad) in corrupt::kinds(&jpeg) {
             assert!(decode_scaled(&bad, 64).is_none(), "{name}");
         }
+        // One over the cap is refused from its header.
+        assert!(decode_capped(&jpeg, 64, 64 * 48 - 1).is_none(), "over the cap");
+        assert!(decode_capped(&jpeg, 64, 64 * 48).is_some(), "at the cap");
         // A scan cut short decodes, its missing rows filled in.
         assert!(decode_scaled(&jpeg[..jpeg.len() * 2 / 3], 64).is_some());
     }

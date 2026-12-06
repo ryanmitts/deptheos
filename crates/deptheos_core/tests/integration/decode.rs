@@ -257,6 +257,22 @@ fn a_canceled_decode_stops_in_its_codec() {
     kept.lock().unwrap().take().expect("an interrupt was handed out").interrupt();
 }
 
+/// LibRaw refuses a frame over its pixel cap before unpacking it, and
+/// reads one at the cap.
+#[test]
+fn a_raw_over_the_pixel_cap_is_refused() {
+    use deptheos_raw::{Budget, Cause, RawError, read_capped};
+    let (_dir, path) = write(true, WHOLE);
+    let pixels = u64::from(WIDTH) * u64::from(HEIGHT);
+    let read = read_capped(&path, Budget::unlimited(), pixels - 1);
+    assert!(
+        matches!(read, Err(RawError::DecodeFailed { cause: Cause::TooLarge, .. })),
+        "{:?}",
+        read.err()
+    );
+    read_capped(&path, Budget::unlimited(), pixels).unwrap();
+}
+
 /// Alpha is flattened on decode: a PNG or TIFF with partial alpha, 8 or
 /// 16 bits, loads as RGB composited over white and noted; an opaque one
 /// loads as its color alone.

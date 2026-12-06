@@ -4,7 +4,8 @@
 use std::ffi::c_void;
 use std::io::{Seek, SeekFrom, Write};
 
-use crate::{Budget, Cause, DngError, DtStatus, MAX_READ_PIXELS, Result, check, check_pixel_count};
+use crate::{Budget, Cause, DngError, DtStatus, Result, check, check_pixel_count};
+use deptheos_open::MAX_FRAME_PIXELS;
 
 /// libjxl's fast-lossless path. Higher efforts (the DNG writer uses 7) are
 /// one to two orders of magnitude slower for only a few percent smaller
@@ -190,7 +191,7 @@ fn decode<L: Layout>(data: &[u8], budget: Budget) -> Result<(Vec<L::Sample>, u32
         return Err(damaged("decode: unexpected channel count"));
     }
     let pixels = u64::from(width) * u64::from(height);
-    if pixels == 0 || pixels > MAX_READ_PIXELS {
+    if pixels == 0 || pixels > MAX_FRAME_PIXELS {
         return Err(damaged("decode: image size out of range"));
     }
     let sample_count = usize::try_from(pixels * u64::from(channels))

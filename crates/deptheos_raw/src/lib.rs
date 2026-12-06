@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use deptheos_open::MAX_FRAME_PIXELS;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -36,7 +37,8 @@ pub enum Cause {
     Unsupported,
     /// Memory ran out.
     OutOfMemory,
-    /// More pixels than a read takes.
+    /// More pixels than a read takes ([`MAX_FRAME_PIXELS`], or LibRaw's
+    /// own limits).
     TooLarge,
     /// The file couldn't be opened or read.
     Unreadable,
@@ -285,6 +287,7 @@ unsafe extern "C" {
         channels: *mut i32,
         cancel: *const u8,
         threads: i32,
+        max_pixels: u64,
     ) -> c_int;
     fn dt_raw_copy_pixels(decode: *mut DtRawDecode, dest: *mut u16, count: usize) -> c_int;
     fn dt_raw_decode_free(decode: *mut DtRawDecode);
@@ -309,6 +312,7 @@ unsafe extern "C" {
         height: *mut i32,
         cancel: *const u8,
         threads: i32,
+        max_pixels: u64,
     ) -> c_int;
     fn dt_raw_copy_pixels8(decode: *mut DtRawDecode, dest: *mut u8, count: usize) -> c_int;
     fn dt_raw_strerror(code: c_int) -> *const c_char;
@@ -478,8 +482,19 @@ pub fn read_size(path: &Path) -> Result<(u32, u32)> {
 
 /// Decode a RAW file into 16-bit interleaved linear camera RGB (no white
 /// balance, gamma 1.0), upright, for the DNG color-science path, within
-/// `budget`.
+/// `budget`. More than [`MAX_FRAME_PIXELS`] is refused with
+/// [`Cause::TooLarge`] before it is unpacked.
 pub fn read(path: &Path, budget: Budget) -> Result<RawImage> {
+    read_within(path, budget, MAX_FRAME_PIXELS)
+}
+
+/// [`read`], refusing more than `max_pixels`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_capped(path: &Path, budget: Budget, max_pixels: u64) -> Result<RawImage> {
+    read_within(path, budget, max_pixels)
+}
+
+fn read_within(path: &Path, budget: Budget, max_pixels: u64) -> Result<RawImage> {
     let source = Source::open(path)?;
     let mut meta = RawMetadata::zeroed();
     let decode = Decode::new(path, &budget)?;
@@ -496,6 +511,7 @@ pub fn read(path: &Path, budget: Budget) -> Result<RawImage> {
             &mut channels,
             budget.flag(),
             budget.threads(),
+            max_pixels,
         )
     })?;
 
@@ -505,7 +521,7 @@ pub fn read(path: &Path, budget: Budget) -> Result<RawImage> {
         return Err(failed(path, Cause::Other(reason)));
     }
     let (width, height) = (width as u32, height as u32);
-    let mut pixels = vec![0u16; width as usize * height as usize * 3];
+    let mut pixels = frame_buffer::<u16>(path, width, height, max_pixels)?;
     // SAFETY: `pixels` holds exactly the `count` u16 the C side writes.
     check(path, unsafe { dt_raw_copy_pixels(decode.ptr, pixels.as_mut_ptr(), pixels.len()) })?;
 
@@ -602,16 +618,38 @@ pub fn read_half_size(path: &Path, budget: Budget) -> Result<(Vec<u8>, u32, u32)
             &mut height,
             budget.flag(),
             budget.threads(),
+            MAX_FRAME_PIXELS,
         )
     })?;
     if width <= 0 || height <= 0 {
         return Err(failed(path, Cause::Other(format!("decoder returned {width}x{height}"))));
     }
     let (width, height) = (width as u32, height as u32);
-    let mut pixels = vec![0u8; width as usize * height as usize * 3];
+    let mut pixels = frame_buffer::<u8>(path, width, height, MAX_FRAME_PIXELS)?;
     // SAFETY: `pixels` holds exactly the `count` bytes the C side writes.
     check(path, unsafe { dt_raw_copy_pixels8(decode.ptr, pixels.as_mut_ptr(), pixels.len()) })?;
     Ok((pixels, width, height))
+}
+
+/// Zeroed room for a decoded RGB frame, or why there is none: more than
+/// `max_pixels`, or memory that can't be had.
+fn frame_buffer<T: Copy + Default>(
+    path: &Path,
+    width: u32,
+    height: u32,
+    max_pixels: u64,
+) -> Result<Vec<T>> {
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(failed(path, Cause::TooLarge));
+    }
+    let len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(|| failed(path, Cause::TooLarge))?;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(len).map_err(|_| failed(path, Cause::OutOfMemory))?;
+    pixels.resize(len, T::default());
+    Ok(pixels)
 }
 
 /// Owns a `DtRawDecode`, freeing it on every exit path, and the watch its
@@ -838,6 +876,20 @@ mod tests {
             "{:?}",
             read.err()
         );
+    }
+
+    /// A frame over the cap is refused, and its room is reserved, not
+    /// assumed.
+    #[test]
+    fn a_frame_over_the_cap_is_refused() {
+        let too_large = |e: Result<Vec<u16>>| {
+            matches!(e, Err(RawError::DecodeFailed { cause: Cause::TooLarge, .. }))
+        };
+        let path = Path::new("a.cr2");
+        assert!(too_large(frame_buffer(path, 1 << 15, 1 << 15, MAX_FRAME_PIXELS)));
+        assert!(too_large(frame_buffer(path, u32::MAX, u32::MAX, u64::MAX)));
+        assert_eq!(frame_buffer::<u16>(path, 4, 3, 12).unwrap(), vec![0; 36]);
+        assert!(too_large(frame_buffer(path, 4, 3, 11)));
     }
 
     /// The codes the causes come from are LibRaw's, by its own words.

@@ -426,13 +426,26 @@ struct TeamSize {
 };
 #endif
 
+// Whether the sensor, or the image the decode's params make of it, has
+// more than `max_pixels`: known from the header, before unpack allocates.
+bool too_large(LibRaw &processor, uint64_t max_pixels) {
+    const auto &sizes = processor.imgdata.sizes;
+    int width = 0, height = 0, channels = 0, bps = 0;
+    processor.get_mem_image_format(&width, &height, &channels, &bps);
+    const uint64_t sensor = uint64_t(sizes.raw_width) * sizes.raw_height;
+    const uint64_t image = uint64_t(std::max(width, 0)) * uint64_t(std::max(height, 0));
+    return std::max(sensor, image) > max_pixels;
+}
+
 // Open, unpack and process `path` in `decode` with the params `configure`
 // sets, then let `finish` read what came out. `cancel` (may be NULL) stops
 // it between stages; dt_raw_interrupt stops it inside one. `threads` (0:
 // LibRaw's own) sizes OpenMP's team for the regions this thread starts.
+// More than `max_pixels` is refused before unpacking (LIBRAW_TOO_BIG).
 template <typename Configure, typename Finish>
 int32_t decode_with(DtRawDecode *decode, const DtRawPathChar *path, int32_t fd,
-                    const uint8_t *cancel, int32_t threads, Configure configure, Finish finish) {
+                    const uint8_t *cancel, int32_t threads, uint64_t max_pixels,
+                    Configure configure, Finish finish) {
     return guarded([&]() -> int32_t {
         Processor &processor = decode->processor;
         processor.set_progress_handler(stop_when_canceled, const_cast<uint8_t *>(cancel));
@@ -446,6 +459,9 @@ int32_t decode_with(DtRawDecode *decode, const DtRawPathChar *path, int32_t fd,
             return err;
         }
         configure(processor);
+        if (too_large(processor, max_pixels)) {
+            return LIBRAW_TOO_BIG;
+        }
         if ((err = processor.unpack()) != LIBRAW_SUCCESS
             || (err = processor.dcraw_process()) != LIBRAW_SUCCESS) {
             return err;
@@ -527,12 +543,13 @@ int32_t dt_raw_decode_half(
     int32_t *width,
     int32_t *height,
     const uint8_t *cancel,
-    int32_t threads) {
+    int32_t threads,
+    uint64_t max_pixels) {
     if (!path || !decode || !width || !height) {
         return LIBRAW_UNSPECIFIED_ERROR;
     }
     return decode_with(
-        decode, path, fd, cancel, threads,
+        decode, path, fd, cancel, threads, max_pixels,
         [](LibRaw &processor) {
             libraw_output_params_t &params = processor.imgdata.params;
             params.half_size = 1;
@@ -611,11 +628,12 @@ int32_t dt_raw_decode(
     int32_t *height,
     int32_t *channels,
     const uint8_t *cancel,
-    int32_t threads) {
+    int32_t threads,
+    uint64_t max_pixels) {
     if (!path || !meta || !decode || !width || !height || !channels) {
         return LIBRAW_UNSPECIFIED_ERROR;
     }
-    return decode_with(decode, path, fd, cancel, threads, configure_linear,
+    return decode_with(decode, path, fd, cancel, threads, max_pixels, configure_linear,
                        [&](LibRaw &processor) -> int32_t {
         fill_metadata(meta, processor.imgdata);
         int bps = 0;

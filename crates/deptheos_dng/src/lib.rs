@@ -11,6 +11,7 @@ use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
+use deptheos_open::MAX_FRAME_PIXELS;
 pub use deptheos_raw::Budget;
 use deptheos_raw::ffi::DtRawMetadata;
 use thiserror::Error;
@@ -94,7 +95,7 @@ pub enum Cause {
     Unsupported,
     /// Memory ran out.
     OutOfMemory,
-    /// The file claims more pixels than a read takes ([`MAX_READ_PIXELS`]):
+    /// The file claims more pixels than a read takes ([`MAX_FRAME_PIXELS`]):
     /// an image that large, or a damaged header.
     TooLarge,
     /// Anything else: the SDK's error code (0 when the call failed without
@@ -125,7 +126,7 @@ impl std::fmt::Display for Cause {
             Self::Damaged => f.write_str("damaged, or not a file of its kind"),
             Self::Unsupported => f.write_str("a kind the SDK doesn't read"),
             Self::OutOfMemory => f.write_str("out of memory"),
-            Self::TooLarge => write!(f, "more than {MAX_READ_PIXELS} pixels"),
+            Self::TooLarge => write!(f, "more than {MAX_FRAME_PIXELS} pixels"),
             Self::Other { code: 0, message } if message.is_empty() => {
                 f.write_str("no reason given")
             }
@@ -372,12 +373,6 @@ pub enum FileCache {
     Bypass,
 }
 
-/// The most pixels a DNG read takes, in the file's image or its default
-/// crop, and a JPEG XL decode ([`jxl`]): 2^29, past any camera's or
-/// stack's, so a damaged or hostile header is refused before gigabytes are
-/// allocated for it.
-pub const MAX_READ_PIXELS: u64 = 1 << 29;
-
 /// `DtDngPixelAlloc`: hands the C side the buffer a read decodes into.
 type PixelAlloc = unsafe extern "C" fn(ctx: *mut c_void, count: usize) -> *mut u16;
 
@@ -526,10 +521,10 @@ pub enum DngRead {
 impl DngImage {
     /// Decode a DNG to linear camera RGB, or a CFA (mosaic) one to its
     /// metadata alone, within `budget`'s threads and stopped by its flag.
-    /// More than [`MAX_READ_PIXELS`] is refused with [`Cause::TooLarge`]
+    /// More than [`MAX_FRAME_PIXELS`] is refused with [`Cause::TooLarge`]
     /// before anything is allocated.
     pub fn read_with_pixels(path: &Path, cache: FileCache, budget: Budget) -> Result<DngRead> {
-        Self::read_capped(path, cache, budget, MAX_READ_PIXELS)
+        Self::read_capped(path, cache, budget, MAX_FRAME_PIXELS)
     }
 
     /// [`Self::read_with_pixels`], refusing more than `max_pixels`.

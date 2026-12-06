@@ -66,7 +66,7 @@ fn a_huge_or_empty_header_is_refused() {
             matches!(
                 e,
                 deptheos_core::CoreError::TooLarge { width: w, height: h, max_pixels, .. }
-                    if (w, h) == (width, height) && max_pixels == MAX_DECODE_PIXELS
+                    if (w, h) == (width, height) && max_pixels == deptheos_open::MAX_FRAME_PIXELS
             ),
             "{e}"
         );

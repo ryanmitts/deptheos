@@ -35,10 +35,11 @@ struct ErrorJump {
 
 void no_message(j_common_ptr) {}
 
-// False for an error, a CMYK JPEG, or no memory. Between the setjmp and a
+// False for an error, a CMYK JPEG, one over `max_pixels`, or no memory. Between the setjmp and a
 // longjmp only libjpeg's frames lie, and this frame holds nothing with a
 // destructor (`image` is the caller's), so the jump skips no cleanup.
-bool decode(const uint8_t *data, unsigned long size, uint32_t min_side, DtJpegImage &image) {
+bool decode(const uint8_t *data, unsigned long size, uint32_t min_side, uint64_t max_pixels,
+            DtJpegImage &image) {
     // Zeroed, so a jump out of jpeg_create_decompress frees nothing.
     jpeg_decompress_struct cinfo{};
     ErrorJump err;
@@ -52,7 +53,8 @@ bool decode(const uint8_t *data, unsigned long size, uint32_t min_side, DtJpegIm
     jpeg_create_decompress(&cinfo);
     jpeg_mem_src(&cinfo, const_cast<unsigned char *>(data), size);
     jpeg_read_header(&cinfo, TRUE);
-    if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK) {
+    if (cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK
+        || uint64_t(cinfo.image_width) * cinfo.image_height > max_pixels) {
         jpeg_destroy_decompress(&cinfo);
         return false;
     }
@@ -91,13 +93,14 @@ bool decode(const uint8_t *data, unsigned long size, uint32_t min_side, DtJpegIm
 }  // namespace
 
 extern "C" DtJpegImage *dt_jpeg_decode_scaled(const uint8_t *data, size_t size,
-                                              uint32_t min_side) {
+                                              uint32_t min_side, uint64_t max_pixels) {
     // jpeg_mem_src takes an unsigned long, 32 bits on 64-bit Windows.
     if (!data || size == 0 || size > std::numeric_limits<unsigned long>::max()) {
         return nullptr;
     }
     std::unique_ptr<DtJpegImage> image(new (std::nothrow) DtJpegImage);
-    if (!image || !decode(data, static_cast<unsigned long>(size), min_side, *image)) {
+    if (!image
+        || !decode(data, static_cast<unsigned long>(size), min_side, max_pixels, *image)) {
         return nullptr;
     }
     return image.release();

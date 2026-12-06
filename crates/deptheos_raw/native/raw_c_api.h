@@ -101,7 +101,9 @@ void dt_raw_interrupt(DtRawDecode *decode);
 // PPG demosaic), upright: LibRaw applies the camera's orientation. On success
 // `decode` holds the pixels and *width / *height / *channels their geometry.
 // `cancel` (may be NULL) is a flag that stops the decode between its stages
-// once nonzero; `threads` (0 for LibRaw's own) sizes OpenMP's team.
+// once nonzero; `threads` (0 for LibRaw's own) sizes OpenMP's team. A file
+// whose sensor or output has more than `max_pixels` is refused before it is
+// unpacked, with LIBRAW_TOO_BIG.
 int32_t dt_raw_decode(
     const DtRawPathChar *path,
     int32_t fd,
@@ -111,7 +113,8 @@ int32_t dt_raw_decode(
     int32_t *height,
     int32_t *channels,
     const uint8_t *cancel,
-    int32_t threads);
+    int32_t threads,
+    uint64_t max_pixels);
 
 // Copy the interleaved pixels into `dest`, which holds `count` u16 — exactly
 // width * height * channels.
@@ -153,8 +156,8 @@ void dt_raw_preview_free(DtRawPreview *preview);
 // Render the raw data small, for files with no usable preview: half size
 // (no demosaic), camera white balance, sRGB, 8-bit, upright. Much faster than
 // dt_raw_decode but it still reads every raw pixel. Copy the pixels out with
-// dt_raw_copy_pixels8; release with dt_raw_decode_free. `cancel` and
-// `threads` as for dt_raw_decode.
+// dt_raw_copy_pixels8; release with dt_raw_decode_free. `cancel`, `threads`
+// and `max_pixels` as for dt_raw_decode.
 int32_t dt_raw_decode_half(
     const DtRawPathChar *path,
     int32_t fd,
@@ -162,7 +165,8 @@ int32_t dt_raw_decode_half(
     int32_t *width,
     int32_t *height,
     const uint8_t *cancel,
-    int32_t threads);
+    int32_t threads,
+    uint64_t max_pixels);
 
 // Copy a dt_raw_decode_half result into `dest`, which holds `count` bytes:
 // exactly width * height * 3.

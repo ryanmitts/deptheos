@@ -526,9 +526,10 @@ fn read_within(path: &Path, budget: Budget, max_pixels: u64) -> Result<RawImage>
         return Err(failed(path, Cause::Other(reason)));
     }
     let (width, height) = (width as u32, height as u32);
-    let mut pixels = frame_buffer::<u16>(path, width, height, max_pixels)?;
-    // SAFETY: `pixels` holds exactly the `count` u16 the C side writes.
-    check(path, unsafe { dt_raw_copy_pixels(decode.ptr, pixels.as_mut_ptr(), pixels.len()) })?;
+    let pixels = frame_buffer::<u16>(path, width, height, max_pixels, |dest, len| {
+        // SAFETY: `dest` has room for the `len` u16 the C side writes.
+        check(path, unsafe { dt_raw_copy_pixels(decode.ptr, dest, len) })
+    })?;
 
     Ok(RawImage { pixels, width, height, metadata: meta })
 }
@@ -630,19 +631,22 @@ pub fn read_half_size(path: &Path, budget: Budget) -> Result<(Vec<u8>, u32, u32)
         return Err(failed(path, Cause::Other(format!("decoder returned {width}x{height}"))));
     }
     let (width, height) = (width as u32, height as u32);
-    let mut pixels = frame_buffer::<u8>(path, width, height, MAX_FRAME_PIXELS)?;
-    // SAFETY: `pixels` holds exactly the `count` bytes the C side writes.
-    check(path, unsafe { dt_raw_copy_pixels8(decode.ptr, pixels.as_mut_ptr(), pixels.len()) })?;
+    let pixels = frame_buffer::<u8>(path, width, height, MAX_FRAME_PIXELS, |dest, len| {
+        // SAFETY: `dest` has room for the `len` bytes the C side writes.
+        check(path, unsafe { dt_raw_copy_pixels8(decode.ptr, dest, len) })
+    })?;
     Ok((pixels, width, height))
 }
 
-/// Zeroed room for a decoded RGB frame, or why there is none: more than
-/// `max_pixels`, or memory that can't be had.
-fn frame_buffer<T: Copy + Default>(
+/// A decoded RGB frame, `fill` writing all its samples into room made for
+/// them, not zeroed first; or why there is none: more than `max_pixels`,
+/// memory that can't be had, or `fill`'s error.
+fn frame_buffer<T: Copy>(
     path: &Path,
     width: u32,
     height: u32,
     max_pixels: u64,
+    fill: impl FnOnce(*mut T, usize) -> Result<()>,
 ) -> Result<Vec<T>> {
     if u64::from(width) * u64::from(height) > max_pixels {
         return Err(failed(path, Cause::TooLarge));
@@ -653,7 +657,9 @@ fn frame_buffer<T: Copy + Default>(
         .ok_or_else(|| failed(path, Cause::TooLarge))?;
     let mut pixels = Vec::new();
     pixels.try_reserve_exact(len).map_err(|_| failed(path, Cause::OutOfMemory))?;
-    pixels.resize(len, T::default());
+    fill(pixels.as_mut_ptr(), len)?;
+    // SAFETY: the room holds `len`, and `fill` succeeded, so wrote them all.
+    unsafe { pixels.set_len(len) };
     Ok(pixels)
 }
 
@@ -881,18 +887,23 @@ mod tests {
         );
     }
 
-    /// A frame over the cap is refused, and its room is reserved, not
-    /// assumed.
+    /// A frame over the cap is refused, its room is reserved, not
+    /// assumed, and it is what the fill wrote.
     #[test]
     fn a_frame_over_the_cap_is_refused() {
         let too_large = |e: Result<Vec<u16>>| {
             matches!(e, Err(RawError::DecodeFailed { cause: Cause::TooLarge, .. }))
         };
         let path = Path::new("a.cr2");
-        assert!(too_large(frame_buffer(path, 1 << 15, 1 << 15, MAX_FRAME_PIXELS)));
-        assert!(too_large(frame_buffer(path, u32::MAX, u32::MAX, u64::MAX)));
-        assert_eq!(frame_buffer::<u16>(path, 4, 3, 12).unwrap(), vec![0; 36]);
-        assert!(too_large(frame_buffer(path, 4, 3, 11)));
+        let ones = |dest: *mut u16, len: usize| {
+            // SAFETY: `frame_buffer` gives room for `len`.
+            unsafe { std::slice::from_raw_parts_mut(dest, len) }.fill(1);
+            Ok(())
+        };
+        assert!(too_large(frame_buffer(path, 1 << 15, 1 << 15, MAX_FRAME_PIXELS, ones)));
+        assert!(too_large(frame_buffer(path, u32::MAX, u32::MAX, u64::MAX, ones)));
+        assert_eq!(frame_buffer(path, 4, 3, 12, ones).unwrap(), vec![1; 36]);
+        assert!(too_large(frame_buffer(path, 4, 3, 11, ones)));
     }
 
     /// The codes the causes come from are LibRaw's, by its own words.

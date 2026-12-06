@@ -369,8 +369,20 @@ impl Colorimetry {
         Self::of(&moxcms::ColorProfile::new_from_slice(bytes).ok()?)
     }
 
-    /// `None` for a profile that is not a plain matrix and tone curves.
+    /// `None` for a profile that is not a plain matrix and tone curves,
+    /// such as one that also carries tables, which readers use instead.
     fn of(profile: &moxcms::ColorProfile) -> Option<Self> {
+        let tables = [
+            &profile.lut_a_to_b_perceptual,
+            &profile.lut_a_to_b_colorimetric,
+            &profile.lut_a_to_b_saturation,
+            &profile.lut_b_to_a_perceptual,
+            &profile.lut_b_to_a_colorimetric,
+            &profile.lut_b_to_a_saturation,
+        ];
+        if tables.iter().any(|t| t.is_some()) {
+            return None;
+        }
         let trcs = [&profile.red_trc, &profile.green_trc, &profile.blue_trc];
         let mut curves = [[0.0; Self::SAMPLES]; 3];
         for (curve, trc) in curves.iter_mut().zip(trcs) {
@@ -576,6 +588,34 @@ mod tests {
         let moxcms_adobe = IccProfile::from_bytes(encoded(moxcms::ColorProfile::new_adobe_rgb()));
         assert!(ours.same_space(&moxcms_adobe.unwrap()), "same primaries and gamma");
         assert_eq!(ours.bytes(), IccProfile::adobe_rgb_compatible().bytes(), "deterministic");
+    }
+
+    /// sRGB's matrix and curves beside a table is not sRGB: readers use
+    /// the table.
+    #[test]
+    fn a_profile_with_tables_is_no_plain_space() {
+        use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
+        let ramp = |n: usize| LutStore::Store16((0..n).map(|i| (i % 2) as u16 * 65535).collect());
+        let table = LutWarehouse::Lut(LutDataType {
+            num_input_channels: 3,
+            num_output_channels: 3,
+            num_clut_grid_points: 2,
+            matrix: Matrix3d::IDENTITY,
+            num_input_table_entries: 2,
+            num_output_table_entries: 2,
+            input_table: ramp(6),
+            clut_table: ramp(24),
+            output_table: ramp(6),
+            lut_type: LutType::Lut16,
+        });
+        let srgb = moxcms::ColorProfile::new_srgb();
+        assert!(Colorimetry::of(&srgb).is_some());
+        let mut hybrid = srgb.clone();
+        hybrid.lut_a_to_b_perceptual = Some(table.clone());
+        assert!(Colorimetry::of(&hybrid).is_none());
+        let mut hybrid = srgb;
+        hybrid.lut_b_to_a_colorimetric = Some(table);
+        assert!(Colorimetry::of(&hybrid).is_none());
     }
 
     /// Every export profile is version 2 with no `cicp` tag, and reads

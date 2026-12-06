@@ -44,9 +44,11 @@ fun AppModel.deleteStacks(stacks: List<String>) {
 fun AppModel.deleteRenders(ids: List<String>) {
     if (ids.isEmpty() || busy) return
     launch {
-        val (deletion, baseNow) = history.delete(ids, working.base) ?: return@launch
-        // The base was deleted: the newest left in its stack is.
-        if (baseNow != working.base) {
+        val asked = working
+        val (deletion, baseNow) = history.delete(ids, asked.base) ?: return@launch
+        // The base was deleted: the newest left in its stack is, while that
+        // stack and base are still the ones on screen.
+        if (baseNow != asked.base && working.stack == asked.stack && working.base == asked.base) {
             setWorking(working.copy(base = baseNow))
             keepWorking()
         }

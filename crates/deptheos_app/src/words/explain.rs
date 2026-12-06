@@ -670,6 +670,9 @@ fn said_store(error: &StoreError, w: &Words) -> Said {
         StoreError::StillAdjusting { .. } => {
             user(say!(w, "store-still-adjusting"), say!(w, "store-still-adjusting-advice"))
         }
+        StoreError::StillPainting => {
+            user(say!(w, "store-still-painting"), say!(w, "store-still-painting-advice"))
+        }
         StoreError::Invalid(_) => Said::Fault,
         StoreError::Core(e) => said_core(e, w),
         StoreError::Dng(e) => said_dng(e, w),
@@ -1449,6 +1452,7 @@ mod tests {
                 }),
             ),
             ("still adjusting", store(StoreError::StillAdjusting { count: 1 })),
+            ("still painting", store(StoreError::StillPainting)),
             ("sources not a folder", store(SourcesError::NotFolder(path("/x/Bee")).into())),
             ("sources not a file", store(SourcesError::NotFile(path("/x/Bee/a.tif")).into())),
             ("sources not unicode", store(SourcesError::NotUnicode(path("/x/Bee")).into())),

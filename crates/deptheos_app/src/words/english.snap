@@ -310,6 +310,10 @@ store-still-adjusting
     An adjustment is still being saved, so nothing was deleted.
 store-still-adjusting-advice
     Try again in a moment.
+store-still-painting
+    Retouching is still being saved, so nothing was deleted.
+store-still-painting-advice
+    Try again in a moment.
 sources-not-folder
     <folder> isn't a folder.
 sources-not-file

@@ -14,7 +14,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -412,26 +412,29 @@ pub(crate) fn shed(level: crate::engine::memory::Shed) {
     });
 }
 
+/// How long [`close`] waits for each worker to answer.
+const CLOSE_WAIT: Duration = Duration::from_secs(10);
+
 /// Renders are about to be deleted from `library`: sends each of its
-/// workers [`Command::Remove`] and waits for their answers. Never on the
-/// store thread, which the worker waits for: there it is logged and
-/// skipped ([`History::close_paint`]).
-pub(crate) fn close(library: &Path, ids: &[RenderId]) {
+/// workers [`Command::Remove`] and waits up to [`CLOSE_WAIT`] for their
+/// answers ([`History::close_paint`]). Refused when a worker doesn't answer
+/// in time ([`crate::StoreError::StillPainting`]), and on the store thread,
+/// which the worker waits for.
+pub(crate) fn close(library: &Path, ids: &[RenderId]) -> Result<(), crate::StoreError> {
     let workers: Vec<Weak<Sender<Command>>> = {
         let mut started = crate::lock(&WORKERS);
         started.retain(|w| w.commands.strong_count() > 0);
         started.iter().filter(|w| w.library == library).map(|w| w.commands.clone()).collect()
     };
     if workers.is_empty() {
-        return;
+        return Ok(());
     }
     if crate::engine::store::store().is_current() {
         tracing::error!(
-            "paint asked to close {} renders from the store thread: skipped, it would never return",
+            "paint asked to close {} renders from the store thread: refused",
             ids.len()
         );
-        debug_assert!(false, "close_paint called on the store thread");
-        return;
+        return Err(crate::StoreError::Invalid("paint closed on the store thread".into()));
     }
     for worker in workers {
         let Some(commands) = worker.upgrade() else { continue };
@@ -439,10 +442,12 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) {
         let sent = commands.send(Command::Remove { keys: ids.to_vec(), closed });
         // Not held while waiting: a worker let go of meanwhile stops.
         drop(commands);
-        if sent.is_ok() {
-            let _ = done.recv();
+        if sent.is_ok() && done.recv_timeout(CLOSE_WAIT) == Err(RecvTimeoutError::Timeout) {
+            tracing::error!("paint: {} renders not closed after {CLOSE_WAIT:?}", ids.len());
+            return Err(crate::StoreError::StillPainting);
         }
     }
+    Ok(())
 }
 
 /// The commands of `library`'s paint worker, while one runs.
@@ -1553,6 +1558,22 @@ mod tests {
         shed(Shed::Critical);
         assert!(matches!(heard.try_recv(), Ok(Command::Shed(Shed::Critical))));
         assert!(!crate::lock(&WORKERS).iter().any(|w| w.commands.ptr_eq(&gone_weak)), "forgotten");
+        drop(running);
+    }
+
+    /// A close from the store thread, which the worker waits for, is
+    /// refused rather than skipped.
+    #[test]
+    fn a_close_from_the_store_thread_is_refused() {
+        let (tx, heard) = channel();
+        let running = Arc::new(tx);
+        let library = PathBuf::from("/nowhere-closed");
+        crate::lock(&WORKERS)
+            .push(Started { library: library.clone(), commands: Arc::downgrade(&running) });
+        let closing = library.clone();
+        let closed = crate::engine::store::store().write(move || close(&closing, &[key(1)]));
+        assert!(matches!(closed.wait(), Some(Err(crate::StoreError::Invalid(_)))));
+        assert!(!heard.try_iter().any(|c| matches!(c, Command::Remove { .. })), "nothing sent");
         drop(running);
     }
 

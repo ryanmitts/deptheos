@@ -996,10 +996,11 @@ impl History {
     /// deleting them ([`PaintClosed`], [`crate::paint::worker::close`],
     /// [`crate::adjust::session::close`]). Refused when Adjust is still
     /// on one or writing it after the wait ([`StoreError::StillAdjusting`]),
+    /// when paint doesn't answer in time ([`StoreError::StillPainting`]),
     /// and from the store thread, which both wait on.
     pub fn close_paint(&self, ids: &[RenderId]) -> Result<PaintClosed> {
         let adjust = crate::adjust::session::close(&self.root, ids)?;
-        crate::paint::worker::close(&self.root, ids);
+        crate::paint::worker::close(&self.root, ids)?;
         Ok(PaintClosed { _adjust: adjust })
     }
 

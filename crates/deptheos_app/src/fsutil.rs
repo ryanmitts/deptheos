@@ -81,6 +81,11 @@ pub enum StoreError {
     #[error("{count} renders still open in Adjust or writing")]
     StillAdjusting { count: usize },
 
+    /// Renders about to be deleted are still busy in Retouch after the
+    /// wait ran out: the delete is refused.
+    #[error("renders still busy in Retouch")]
+    StillPainting,
+
     /// A fault: a file this build wrote isn't as written, or a misuse.
     #[error("{0}")]
     Invalid(String),

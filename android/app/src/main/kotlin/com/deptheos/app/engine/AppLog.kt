@@ -26,10 +26,13 @@ class AppLog(private val category: String) {
 
     private fun write(level: LogLevel, priority: Int, line: Line.() -> String) {
         Log.println(priority, "Deptheos", "$category: ${Line(false).line()}")
-        logLine(level, category, Line(true).line())
+        toFile(level, category, Line(true).line())
     }
 
     companion object {
+        /** Where a line for the file goes: the engine, or nowhere in the JVM tests. */
+        internal var toFile: (LogLevel, String, String) -> Unit = ::logLine
+
         /**
          * Start the log file in the cache's `Logs` (Android empties a
          * cache only when storage runs low), headed with the version.

@@ -3,6 +3,7 @@ package com.deptheos.app.model
 import com.deptheos.app.engine.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.EngineException
@@ -164,19 +165,33 @@ class LatestLoad(
             if (cancelsOvertaken && current?.wanted?.invoke() == false) currentJob?.cancel()
             return
         }
-        runner = scope.launch {
-            while (true) {
-                val load = next ?: break
-                next = null
-                current = load
-                val job = launch { load.load() }
-                currentJob = job
-                job.join()
+        // Started once held, so the finally below can't run before it is.
+        val started = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                while (true) {
+                    val load = next ?: break
+                    next = null
+                    current = load
+                    val job = launch {
+                        try {
+                            load.load()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            loadLog.error { "$name: a load failed: $e" }
+                        }
+                    }
+                    currentJob = job
+                    job.join()
+                }
+            } finally {
+                current = null
+                currentJob = null
+                runner = null
             }
-            current = null
-            currentJob = null
-            runner = null
         }
+        runner = started
+        started.start()
     }
 
     /**
@@ -185,7 +200,8 @@ class LatestLoad(
      * landing as `landing` says with `answers` and `holds`. `landed` is
      * told once it lands as awaited (`null` on failure); `release` is
      * handed what `make` made and nothing kept; `ended` is called last,
-     * however the load went.
+     * however the load went. A throw from `make` or as it lands is a
+     * failed load, logged, and the loads after it still run.
      */
     fun <A : LoadRequest, M : LoadMade> load(
         request: A,
@@ -221,24 +237,33 @@ class LatestLoad(
                         loadLog.debug { "$name $number canceled" }
                         if (latest().waits(request)) set(latest().abandoned())
                         return@Queued
-                    } catch (e: Exception) {
-                        loadLog.error { "$name $number failed: ${e.message}" }
+                    } catch (e: Throwable) {
+                        loadLog.error { "$name $number failed: $e" }
                         null
                     }
-                    when (val landing = latest().landing(request, value, answers, holds)) {
-                        is Landing.Landed -> {
-                            set(landing.to)
-                            if (landing.to is Latest.Failed) loadLog.debug { "$name $number couldn't be made" }
-                            landed(value)
+                    try {
+                        when (val landing = latest().landing(request, value, answers, holds)) {
+                            is Landing.Landed -> {
+                                set(landing.to)
+                                if (landing.to is Latest.Failed) loadLog.debug { "$name $number couldn't be made" }
+                                landed(value)
+                            }
+                            is Landing.Held -> {
+                                set(landing.to)
+                                loadLog.debug { "$name $number overtaken: held while the newer one loads" }
+                            }
+                            Landing.Dropped -> {
+                                value?.let(release)
+                                loadLog.debug { "$name $number dropped: overtaken" }
+                            }
                         }
-                        is Landing.Held -> {
-                            set(landing.to)
-                            loadLog.debug { "$name $number overtaken: held while the newer one loads" }
-                        }
-                        Landing.Dropped -> {
-                            value?.let(release)
-                            loadLog.debug { "$name $number dropped: overtaken" }
-                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // A failed load: what was made goes unless it is shown.
+                        loadLog.error { "$name $number failed as it landed: $e" }
+                        if (latest().waits(request)) set(Latest.Failed(request))
+                        if (value != null && value !in latest().held) release(value)
                     }
                 } finally {
                     ended()

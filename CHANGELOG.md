@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.4
+
+- Desktop stacks are no longer refused up front for GPU memory, fixing "The GPU
+  ran out of memory" on NVIDIA GPUs under Vulkan.
+- Depth's **Confidence-weighted depth edges** (on by default, under Advanced on
+  desktop and phones; `--no-confidence-edges` on the command line): coarse
+  blend levels lean to the surer side of a depth edge, reducing soft halos
+  between a sharp subject and a plain background.
+- Wavelet's bottom-row footprint reflection matches how frames are sampled at
+  the edges.
+
 ## 0.2.3
 
 This version's Library is format 4, which saves a render's angle: opening a

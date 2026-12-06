@@ -24,7 +24,7 @@ Nearly all engine and desktop tests need a GPU adapter: stackers and goldens, GP
 - **Local GPU suite.** The Rust suite runs locally on the developer's GPU through `justfile` recipes, kept fast by the per-user native library cache (ADR-134).
 - **One integration-test binary per crate.** `tests/integration/main.rs` combines test modules in `deptheos_core` and `deptheos_app`. Only tests needing process isolation are separate binaries—for example, tests that measure process-wide Metal peak memory, install the global logger, initialize rayon's global pool, or swap the process-wide host decoder.
 - **Mobile bridge and instrumentation tests.** `crates/deptheos_ffi` is tested from Rust; iOS runs UI layout tests (`ios/DeptheosMobileUITests`, `LayoutTests`); Android runs instrumented tests (`EngineTest`, `DecoderTest`) covering the UniFFI bridge and decoder, and JVM tests of its models (`android/app/src/test`, `just android-unit`).
-- **GitHub Actions.** `tests.yml` runs the workspace under `cargo-nextest` (with Cargo's `ci-test` profile) on macOS, Windows and Linux (clippy on macOS), plus the website parameter check. `lint.yml` checks the files docs name, the phone apps' thread rules and the formatting on every push and pull request. Windows (WARP) and Linux (lavapipe) run GPU tests on software adapters (`DEPTHEOS_SOFTWARE_GPU=1`) with `DEPTHEOS_REQUIRE_GPU=1` so skipping fails the job; macOS VMs may skip when no Metal adapter is exposed. `web.yml` checks notices and runs website typechecks, unit tests and builds without compiling Rust. `release.yml` validates tags, notices, design tokens and website parameters before building native packages.
+- **GitHub Actions.** `tests.yml` runs the workspace under `cargo-nextest` (with Cargo's `ci-test` profile) on macOS, Windows and Linux (clippy on macOS), plus the website parameter check. `lint.yml` checks the files docs name, the phone apps' thread rules and the formatting on every push and pull request. Windows (WARP) and Linux (lavapipe) run GPU tests on software adapters (`DEPTHEOS_SOFTWARE_GPU=1`) with `DEPTHEOS_REQUIRE_GPU=1` so skipping fails the job; macOS VMs may skip when no Metal adapter is exposed. `nightly.yml` builds and tests everything that ships each night `main` has moved (the workspace with clippy on all three systems, the examples, stackrig, the iOS app for the Simulator, the Android app and its JVM tests), and by hand before a release. `web.yml` checks notices and runs website typechecks, unit tests and builds without compiling Rust. `release.yml` validates tags, notices, design tokens and website parameters before building native packages.
 - **Website browser checks** (`just web-smoke`) run locally against a live Vite server in headless Chrome.
 
 ## Alternatives considered
@@ -66,6 +66,7 @@ Splitting `deptheos_core`'s integration tests across separate binaries triggered
 - `.github/workflows/tests.yml`
 - `.github/workflows/lint.yml`
 - `.github/workflows/android.yml`
+- `.github/workflows/nightly.yml`
 - `.github/workflows/web.yml`
 - `.github/workflows/release.yml`
 - `.config/nextest.toml`

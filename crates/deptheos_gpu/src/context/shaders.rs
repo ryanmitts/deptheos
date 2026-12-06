@@ -164,8 +164,84 @@ mod tests {
         }
     }
 
+    /// `source` without its comments, `/* */` ones nested as WGSL nests
+    /// them, line breaks kept so line numbers stay.
+    fn code_of(source: &str) -> String {
+        let (mut code, mut depth, mut chars) = (String::new(), 0, source.chars().peekable());
+        while let Some(c) = chars.next() {
+            match (c, chars.peek()) {
+                ('/', Some('*')) => {
+                    chars.next();
+                    depth += 1;
+                }
+                ('*', Some('/')) if depth > 0 => {
+                    chars.next();
+                    depth -= 1;
+                }
+                ('/', Some('/')) if depth == 0 => {
+                    while chars.peek().is_some_and(|&c| c != '\n') {
+                        chars.next();
+                    }
+                }
+                ('\n', _) => code.push('\n'),
+                _ if depth == 0 => code.push(c),
+                _ => {}
+            }
+        }
+        code
+    }
+
+    /// Why `code` could loop on data, if it could: a `while`, a `loop`, or
+    /// a `for` with no condition. Only its syntax is read: a `for`'s
+    /// bounds are the author's to keep to constants, uniforms or sizes.
+    fn unbounded(code: &str) -> Option<String> {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        for (n, line) in code.lines().enumerate() {
+            if let Some(word) = line.split(|c| !is_word(c)).find(|w| *w == "while" || *w == "loop")
+            {
+                return Some(format!("{}: a `{word}`", n + 1));
+            }
+        }
+        let mut rest = code;
+        while let Some(at) = rest.find("for") {
+            let before = rest[..at].chars().next_back();
+            let after = rest[at + 3..].trim_start();
+            rest = &rest[at + 3..];
+            if before.is_some_and(is_word) || !after.starts_with('(') {
+                continue;
+            }
+            // To the `)` that closes the header, past calls inside it.
+            let mut depth = 0;
+            let close = after.char_indices().find_map(|(i, c)| {
+                depth += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                (depth == 0).then_some(i)
+            });
+            let header = &after[1..close.unwrap_or(after.len())];
+            if header.split(';').nth(1).is_none_or(|condition| condition.trim().is_empty()) {
+                let line = code.len() - rest.len();
+                let n = code[..line].matches('\n').count() + 1;
+                return Some(format!("{n}: a `for` with no condition"));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_loop_check_reads_past_comments_and_finds_open_loops() {
+        assert_eq!(unbounded(&code_of("// while\n/* loop /* nested */ while */ let a = 1;")), None);
+        assert!(unbounded(&code_of("for (var i = 0u; i < 4u; i++) {}")).is_none());
+        assert!(unbounded(&code_of("for (var y = u32(floor(a)); f32(y) < b; y++) {}")).is_none());
+        assert!(unbounded(&code_of("/* x */\nfor (;;) { break; }")).unwrap().starts_with("2:"));
+        assert!(unbounded(&code_of("loop { break; }")).is_some());
+        assert!(unbounded(&code_of("let format = 1; let loops_ = 2;")).is_none());
+    }
+
     /// `create_module` drops naga's loop guard, so no shader may loop on
-    /// data: every loop is a counted `for`.
+    /// data: every loop is a `for` with a condition.
     #[test]
     fn no_shader_has_a_while_or_a_loop() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -174,12 +250,8 @@ mod tests {
         assert!(files.len() > 10, "found {} shaders", files.len());
         for file in files {
             let source = std::fs::read_to_string(&file).unwrap();
-            for (n, line) in source.lines().enumerate() {
-                let code = line.split("//").next().unwrap_or_default();
-                let words = code.split(|c: char| !(c.is_alphanumeric() || c == '_'));
-                if let Some(word) = words.into_iter().find(|w| *w == "while" || *w == "loop") {
-                    panic!("{}:{}: a `{word}`", file.display(), n + 1);
-                }
+            if let Some(why) = unbounded(&code_of(&source)) {
+                panic!("{}:{why}", file.display());
             }
         }
     }

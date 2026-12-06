@@ -248,7 +248,7 @@ final class AppModel {
     /// `isIdleTimerDisabled`: Auto-Lock is off while any reason holds, so
     /// the camera closing as its stack starts doesn't turn it back on.
     enum Awake: String, Hashable {
-        case camera, stack, batch
+        case camera, stack, batch, benchmark
     }
 
     /// Changed only by `keepAwake`.

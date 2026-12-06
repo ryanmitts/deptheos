@@ -104,7 +104,8 @@ struct BenchmarkView: View {
                     } label: {
                         Label("Run Benchmark", systemImage: "play.fill")
                     }
-                    .disabled(model.engine == nil || availableSources.isEmpty)
+                    // Not while a stack or batch runs: they would share the GPU.
+                    .disabled(model.engine == nil || availableSources.isEmpty || !model.running.isIdle)
                 }
             }
 
@@ -184,7 +185,7 @@ struct BenchmarkView: View {
     }
 
     private func startBenchmark() {
-        guard let engine = model.engine else { return }
+        guard let engine = model.engine, model.running.isIdle else { return }
 
         running = true
         errorMessage = nil
@@ -192,7 +193,7 @@ struct BenchmarkView: View {
         copied = false
         jsonFileURL = nil
         statusText = "Preparing frames…"
-        UIApplication.shared.isIdleTimerDisabled = true
+        model.keepAwake(.benchmark, true)
 
         let req = Request()
         request = req
@@ -218,9 +219,12 @@ struct BenchmarkView: View {
 
         Task {
             defer {
-                UIApplication.shared.isIdleTimerDisabled = false
-                running = false
-                request = nil
+                // Unless canceled and another run started meanwhile.
+                if request === req {
+                    model.keepAwake(.benchmark, false)
+                    running = false
+                    request = nil
+                }
             }
             do {
                 let resolved: (name: String, paths: [String])
@@ -233,9 +237,10 @@ struct BenchmarkView: View {
                     resolved = (stack.name, paths)
                 case .sample(let sample):
                     guard let dir = sample.bundled,
-                          let urls = try? FileManager.default.contentsOfDirectory(
-                            at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-                          )
+                          let urls = try? await Blocking.run(.interactive, {
+                              try FileManager.default.contentsOfDirectory(
+                                at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+                          })
                     else {
                         errorMessage = "Bundled sample frames could not be found."
                         return
@@ -276,7 +281,7 @@ struct BenchmarkView: View {
         request?.cancel()
         request = nil
         running = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        model.keepAwake(.benchmark, false)
     }
 
     private func writeTempJSON(_ summary: BenchSummary) -> URL? {

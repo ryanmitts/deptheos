@@ -97,6 +97,12 @@ android {
         }
     }
 
+    // The JVM tests (src/test, `just android-unit`) reach android.util.Log
+    // through the app's logger; there it does nothing.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     // libdeptheos_ffi.so is stripped by android/build-engine.sh.
     packaging {
         jniLibs.keepDebugSymbols += "**/libdeptheos_ffi.so"
@@ -207,6 +213,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.11.1")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

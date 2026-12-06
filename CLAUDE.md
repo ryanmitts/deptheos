@@ -206,4 +206,5 @@ Android's Gradle build runs `android/build-engine.sh` directly in
 the app.
 `just android-app` builds, installs and opens it on the connected phone;
 `just android-test` runs its instrumented tests (`EngineTest`, `DecoderTest`)
-there.
+there. `just android-unit` runs its JVM tests (`android/app/src/test`),
+without a phone.

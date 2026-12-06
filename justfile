@@ -227,6 +227,11 @@ android-app:
 android-lint:
     cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:lintDebug
 
+# The app's JVM tests (android/app/src/test), no phone needed (the engine built first; one class: just android-unit LatestLoadTest)
+[group('android')]
+android-unit class="":
+    cd android && JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" ./gradlew -q :app:testDebugUnitTest {{ if class == "" { "" } else { "--tests '*." + class + "'" } }}
+
 # The instrumented tests on the connected phone, over the installed app, its Library kept (one class: just android-test EngineTest)
 [group('android')]
 android-test class="":

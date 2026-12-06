@@ -199,8 +199,6 @@ class AppModel(internal val context: Context) {
         scope.launch {
             try {
                 AppLog.install(context)
-                // An end-to-end run starts from nothing (`E2E.kt`).
-                if (E2E.run != null) Blocking.run { files.app.deleteRecursively() }
                 preferences.load()
                 // An earlier launch's links point at descriptors not this process's.
                 Blocking.run {
@@ -226,7 +224,6 @@ class AppModel(internal val context: Context) {
                 findRootsAgain()
                 viewer.foldersOpened()
                 launch { receiveShares() }
-                openTestFrames()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

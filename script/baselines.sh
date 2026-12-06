@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # The performance baselines (docs/releasing.md): three reference stacks
 # through the release CLI, each timed with its peak memory, as a table to
-# compare with the one in docs/releasing.md. The stacks are sets the
-# end-to-end cases use (e2e.toml), under the owner's sample folder:
+# compare with the one in docs/releasing.md, under the owner's sample folder:
 #
-#   canon1 JPEG      jpeg/canon1, Pyramid, to a TIFF          (case canon1)
-#   canon1 CR3       canon, LibRaw, Pyramid, to a linear DNG  (case canon1-raw)
-#   canon1 DNG       canon_dng, Wavelet, to a 16-bit TIFF     (case canon1-wavelet)
+#   canon1 JPEG      jpeg/canon1, Pyramid, to a TIFF
+#   canon1 CR3       canon, LibRaw, Pyramid, to a linear DNG
+#   canon1 DNG       canon_dng, Wavelet, to a 16-bit TIFF
 #
 # Usage: script/baselines.sh [sets folder]   (default ~/Desktop/sample_images)
 # The results go to a temporary folder, deleted at the end.

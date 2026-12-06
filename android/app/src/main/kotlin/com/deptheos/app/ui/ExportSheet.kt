@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.model.E2E
 import com.deptheos.app.model.ExportDestination
 import com.deptheos.app.model.ExportModel
 import com.deptheos.app.model.ExportSheetModel
@@ -87,7 +86,7 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
                 when (send.destination) {
                     ExportDestination.SHARE -> share.launch(shareIntent(context, send.file, mime))
                     ExportDestination.FILES -> document.launch(send.file.name to mime)
-                    ExportDestination.PHOTOS, ExportDestination.TEST_FOLDER -> Unit
+                    ExportDestination.PHOTOS -> Unit
                 }
                 sheet.handed(send)
             } catch (_: ActivityNotFoundException) {
@@ -106,7 +105,6 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
                     }
                 }
                 Options(sheet, words)
-                if (E2E.run != null) TestFolderRow(sheet)
                 Destination(sheet, ExportDestination.PHOTOS, R.string.export_save_to_photos, R.drawable.ic_image)
                 Destination(sheet, ExportDestination.SHARE, R.string.export_share, R.drawable.ic_share)
                 Destination(sheet, ExportDestination.FILES, R.string.export_save_to_files, R.drawable.ic_folder)
@@ -218,20 +216,6 @@ private fun Destination(sheet: ExportSheetModel, destination: ExportDestination,
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(enabled = enabled, role = Role.Button) { sheet.send(destination) },
-    )
-}
-
-/** Save to Test Folder, in an end-to-end run (`E2E.kt`): not translated, as debug builds alone show it. */
-@Composable
-private fun TestFolderRow(sheet: ExportSheetModel) {
-    val enabled = sheet.send.destination == null && sheet.send != ExportSheetModel.Send.Closed
-    ListItem(
-        headlineContent = { Text("Save to Test Folder") },
-        leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.testTag("export-test-folder").clickable(enabled = enabled, role = Role.Button) {
-            sheet.send(ExportDestination.TEST_FOLDER)
-        },
     )
 }
 

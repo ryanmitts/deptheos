@@ -18,7 +18,7 @@ The Rust engine is most of the app's code and all of its stacking speed. Debug b
 - **Verified notices and single ABI.** `preReleaseBuild` checks that `licenses/android-libraries.txt` lists every shipped runtime library (ADR-134), and the release targets `arm64-v8a` only (ADR-173). `just android-release` (`script/android-release.sh`) builds the Play `.aab` bundle, which the release workflow's `android` job runs with the upload key from its secrets (`.github/workflows/release.yml`).
 - **The APK a GitHub release carries is Play's.** It is the signed, universal APK downloaded from the Play Console for the release's bundle, so it and a Play install update each other. A release APK built here is signed with the upload key, which matches no phone's install, and is not distributed.
 - **Side-by-side `check` build type.** The `check` build type mirrors `release` (R8 shrinking and the release engine) with application ID suffix `.check` and debug signing, so testing a release build on a device never overwrites the installed app or deletes its Library.
-- **Side-by-side debug build.** The `debug` build type has application ID suffix `.debug` and the name Deptheos Debug, so the working build installs beside the app from Play, which Google's key signs, each with its own Library. The scripts that drive the debug app (`just android-app`, `script/android-test.sh`, `script/e2e-android.sh`) name that ID.
+- **Side-by-side debug build.** The `debug` build type has application ID suffix `.debug` and the name Deptheos Debug, so the working build installs beside the app from Play, which Google's key signs, each with its own Library. The scripts that drive the debug app (`just android-app`, `script/android-test.sh`) name that ID.
 
 ## Alternatives considered
 

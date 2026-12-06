@@ -25,10 +25,6 @@ ones that ship. Tick each line as it passes.
 
 - [ ] `just check`, `just lint`, `just test-words`, `just test-examples`,
       `just phones`.
-- [ ] `just e2e` (every desktop case), `just e2e-ios <case>` for each
-      iOS case and `just e2e-android <case>` for each Android case (`on`
-      in `e2e.toml`). A case without references yet is judged only by its
-      other checks: look at its pictures, then `just bless <case>`.
 - [ ] Performance: `just baselines` on the Mac the baselines below were
       made on; each stack's time and peak memory within about 10% of its
       row, or the reason known.
@@ -301,12 +297,10 @@ Tools:
 ## Performance baselines
 
 `just baselines` (`script/baselines.sh`) times three reference stacks with
-the release CLI, sets the end-to-end cases use, read from the sample
-frames' folder (`just baselines <folder>`, the folder `just e2e-sets` also
-reads by default): canon1's 48 JPEGs with Pyramid to a TIFF (case
-`canon1`), its 47 CR3s through LibRaw with Pyramid to a linear DNG
-(`canon1-raw`), and its 46 linear DNGs (Adobe DNG Converter's) with
-Wavelet to a 16-bit TIFF (`canon1-wavelet`), all at 8192 × 5464. Seconds
+the release CLI, read from the sample frames' folder (`just baselines <folder>`,
+default `~/Desktop/sample_images`): canon1's 48 JPEGs with Pyramid to a TIFF,
+its 47 CR3s through LibRaw with Pyramid to a linear DNG, and its 46 linear DNGs
+(Adobe DNG Converter's) with Wavelet to a 16-bit TIFF, all at 8192 × 5464. Seconds
 are wall time for the whole command, reading included; peak memory is
 `/usr/bin/time -l`'s peak memory footprint on a Mac (the GPU's buffers
 count, since its memory is shared), its maximum resident set elsewhere.

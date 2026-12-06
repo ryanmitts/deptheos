@@ -48,7 +48,7 @@ Half-float pictures hold any gamut for system conversion, but double the memory 
 
 ## Consequences
 
-- On an sRGB screen nothing changes: the engine draws sRGB, verified bit for bit by `just handoff-check`.
+- On an sRGB screen nothing changes: the engine draws sRGB.
 - A picture kept on screen while moving to a narrower-gamut display is converted by the system until redrawn.
 - Moving a macOS window between a P3 screen and an sRGB screen converts visible tiles from the source pixels on the next paint, preserving full P3 color on return while disk caches stay sRGB.
 - Simulator screenshots are always sRGB; the debug build's `-DumpShown` writes the displayed picture with its own color space.

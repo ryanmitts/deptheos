@@ -23,9 +23,8 @@ Nearly all engine and desktop tests need a GPU adapter: stackers and goldens, GP
 
 - **Local GPU suite.** The Rust suite runs locally on the developer's GPU through `justfile` recipes, kept fast by the per-user native library cache (ADR-134).
 - **One integration-test binary per crate.** `tests/integration/main.rs` combines test modules in `deptheos_core` and `deptheos_app`. Only tests needing process isolation are separate binaries—for example, tests that measure process-wide Metal peak memory, install the global logger, initialize rayon's global pool, or swap the process-wide host decoder.
-- **End-to-end tests with real frames.** `crates/deptheos_e2e` and `e2e.toml` drive real brackets through every app: desktop (`just e2e`), iOS in the Simulator (`just e2e-ios`) and Android on a device or emulator (`just e2e-android`, `EndToEndTest`). Mobile runs use scaled frame sets where needed for Simulator limits (ADR-110), scaling crop coordinates axis by axis. Cases can apply adjustments, reframes and export spaces, verifying format, bit depth, metadata tags (ADR-133), color space and visual match against human-blessed quarter-scale references stored outside the repo (`~/DeptheosE2E`) within a GPU-rounding PSNR threshold.
-- **Mobile bridge and instrumentation tests.** `crates/deptheos_ffi` is tested from Rust; iOS runs UI tests (`ios/DeptheosMobileUITests`) driven via debug launch arguments; Android runs instrumented tests (`EndToEndTest`, `EngineTest`, `DecoderTest`) covering the UniFFI bridge, decoder and full app flows.
-- **GitHub Actions.** `tests.yml` runs the workspace under `cargo-nextest` on macOS, Windows and Linux, plus website parameter checks. Windows (WARP) and Linux (lavapipe) run GPU tests on software adapters (`DEPTHEOS_SOFTWARE_GPU=1`) with `DEPTHEOS_REQUIRE_GPU=1` so skipping fails the job; macOS VMs may skip when no Metal adapter is exposed. `web.yml` checks notices and runs website typechecks, unit tests and builds without compiling Rust. `release.yml` validates tags, notices, design tokens and website parameters before building native packages.
+- **Mobile bridge and instrumentation tests.** `crates/deptheos_ffi` is tested from Rust; iOS runs UI layout tests (`ios/DeptheosMobileUITests`, `LayoutTests`); Android runs instrumented tests (`EngineTest`, `DecoderTest`) covering the UniFFI bridge and decoder.
+- **GitHub Actions.** `tests.yml` runs the workspace under `cargo-nextest` (with Cargo's `ci-test` profile) on macOS, Windows and Linux, plus lint checks and website parameter checks. Windows (WARP) and Linux (lavapipe) run GPU tests on software adapters (`DEPTHEOS_SOFTWARE_GPU=1`) with `DEPTHEOS_REQUIRE_GPU=1` so skipping fails the job; macOS VMs may skip when no Metal adapter is exposed. `web.yml` checks notices and runs website typechecks, unit tests and builds without compiling Rust. `release.yml` validates tags, notices, design tokens and website parameters before building native packages.
 - **Website browser checks** (`just web-smoke`) run locally against a live Vite server in headless Chrome.
 
 ## Alternatives considered
@@ -61,14 +60,7 @@ Splitting `deptheos_core`'s integration tests across separate binaries triggered
 - `crates/deptheos_core/tests/goldens/`
 - `crates/deptheos_core/src/io/input.rs`
 - `crates/deptheos_gpu/src/context.rs`
-- `crates/deptheos_e2e/`
-- `e2e.toml`
 - `crates/deptheos_gpui/src/test_support.rs`
-- `crates/deptheos_gpui/src/app/tests/e2e.rs`
-- `ios/DeptheosMobile/Views/Automation.swift`
-- `script/e2e-ios.sh`
-- `script/e2e-android.sh`
-- `android/app/src/androidTest/kotlin/com/deptheos/app/EndToEndTest.kt`
 - `android/app/src/androidTest/kotlin/com/deptheos/app/EngineTest.kt`
 - `android/app/src/androidTest/kotlin/com/deptheos/app/DecoderTest.kt`
 - `.github/workflows/tests.yml`

@@ -33,7 +33,6 @@ The crates:
 - `deptheos_ffi`: the phones' bridge (UniFFI: Swift for iOS, Kotlin for
   Android), every call `async` (ADR-143).
 - `deptheos_cli`: the `deptheos` command line.
-- `deptheos_e2e`: the end-to-end checker of exports (`e2e.toml`).
 - `deptheos_webexport`: the website's `manifest.json`, from the engine's
   own parameters (ADR-160).
 
@@ -186,7 +185,7 @@ them, `just -n <recipe>` prints a recipe's command without running it. Add
 a recipe there for a new command rather than writing it out here.
 
 ```sh
-just check          # the batch machine, stackers, native codecs, phones' bridge, desktop, CLI, e2e checker, website
+just check          # the batch machine, stackers, native codecs, phones' bridge, desktop, CLI, website
 just test-app       # the shared app layer, all of it (paint, view, Library, …)
 just test retouch   # one test or group by name
 just lint           # the files docs and comments name, clippy with the tests, and the formatting
@@ -194,28 +193,17 @@ just test-words     # the engine's and the desktop's sentences
 just test-examples  # the benches, probes and iOS smoke run still build
 just phones         # both phone apps compiled against the bridge (after any bridge change)
 just web-smoke      # the pages in a real browser, with `just web` running
-just e2e            # e2e.toml's cases through the desktop app, each export checked
-just e2e canon1     # one case
-just e2e-ios canon1 # one case in the Simulator (minutes)
-just e2e-android canon1 # one case on the connected phone (minutes)
-just bless canon1   # accept a case's current pictures as its references
 just lifecycles     # every lifecycle's doc comment
 ```
 
-The end-to-end cases are in `e2e.toml` at the root, listed by
-`just e2e-cases`; `crates/deptheos_e2e` reads it and checks every export.
-The references are in `~/DeptheosE2E/references/<case>`
-(`DEPTHEOS_E2E_REFERENCES` names another folder).
-
-iOS has a UI test target (`ios/DeptheosMobileUITests`, the end-to-end
-test) and no unit tests. After a Rust change, `just ios-engine`, then
-`just ios-build`, which builds by scheme: building by target doesn't
-resolve the local engine package.
+iOS has a UI test target (`ios/DeptheosMobileUITests`, `LayoutTests`) and no
+unit tests. After a Rust change, `just ios-engine`, then `just ios-build`,
+which builds by scheme: building by target doesn't resolve the local engine
+package.
 
 Android's Gradle build runs `android/build-engine.sh` directly in
 `preDebugBuild`, `preReleaseBuild`, and `preCheckBuild` before it builds
 the app.
 `just android-app` builds, installs and opens it on the connected phone;
-`just android-test` runs its instrumented tests there. The end-to-end test
-(`EndToEndTest`) runs only under `script/e2e-android.sh`, in a Library of
-its own, so the phone's is never touched.
+`just android-test` runs its instrumented tests (`EngineTest`, `DecoderTest`)
+there.

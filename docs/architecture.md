@@ -34,10 +34,6 @@ graph TD
   ffi --> render
   cli[deptheos_cli] --> app
   cli --> gpu
-  e2e[deptheos_e2e] --> app
-  e2e --> core
-  e2e --> dng
-  e2e --> adjust
   webexport[deptheos_webexport] --> core
   webexport --> aligner
   webexport --> adjust

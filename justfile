@@ -52,7 +52,7 @@ web-lan:
 
 # ---------------------------------------------------------------- test
 
-# The fast tests: the batch machine, stackers, small crates, native codecs, phones' bridge, desktop, command line, end-to-end checker, website
+# The fast tests: the batch machine, stackers, small crates, native codecs, phones' bridge, desktop, command line, website
 [group('test')]
 check: test-batch test-core test-small test-native test-ffi test-desktop test-tools web-check
 
@@ -91,10 +91,10 @@ test-ffi:
 test-desktop:
     cargo test -p deptheos_gpui
 
-# The command line tool and the end-to-end checker
+# The command line tool
 [group('test')]
 test-tools:
-    cargo test -p deptheos_cli -p deptheos_e2e
+    cargo test -p deptheos_cli
 
 # One test or group by name, in any crate: `just test retouch`
 [group('test')]
@@ -105,16 +105,6 @@ test name:
 [group('test')]
 bless-goldens:
     DEPTHEOS_BLESS_GOLDENS=1 cargo test -p deptheos_core --test integration output_is_pinned
-
-# Write the pixels every draw site hands over, on screen and in exports, to a folder (crates/deptheos_app/src/engine/handoff_tests.rs)
-[group('test')]
-handoff-capture dir:
-    DEPTHEOS_HANDOFF_WRITE={{quote(dir)}} cargo test --release -p deptheos_app --lib handoff_pixels -- --ignored --nocapture
-
-# Check every draw site still hands over the pixels `just handoff-capture` wrote, bit for bit, on the machine that wrote them
-[group('test')]
-handoff-check dir:
-    DEPTHEOS_HANDOFF_CHECK={{quote(dir)}} cargo test --release -p deptheos_app --lib handoff_pixels -- --ignored --nocapture
 
 # The user-facing sentences: every message's id and wording, both apps
 [group('test')]
@@ -164,68 +154,6 @@ phones: && ios-engine ios-build
 [group('test')]
 test-stackrig:
     cd tools/stackrig && swift test
-
-# ---------------------------------------------------------------- end to end
-
-# Real frames through the desktop app, each export checked: the smoke and full cases of e2e.toml, or those named (comma-separated)
-[group('end to end')]
-e2e case="":
-    DEPTHEOS_E2E_CASE={{quote(case)}} cargo test -p deptheos_gpui --bin deptheos-gui e2e -- --ignored --nocapture
-
-# The desktop's smoke cases: a few small ones, in a couple of minutes
-[group('end to end')]
-e2e-smoke:
-    DEPTHEOS_E2E_TIER=smoke cargo test -p deptheos_gpui --bin deptheos-gui e2e -- --ignored --nocapture
-
-# The desktop's cases of a tier or several (comma-separated): smoke, full, stress, converter
-[group('end to end')]
-e2e-tier tier:
-    DEPTHEOS_E2E_TIER={{quote(tier)}} cargo test -p deptheos_gpui --bin deptheos-gui e2e -- --ignored --nocapture
-
-# Build the end-to-end sets from the sample frames, each with its manifest; a set already there is kept
-[group('end to end')]
-e2e-sets samples="~/Desktop/sample_images" pcb="~/Pictures/PCB Sweep Raw/s050":
-    script/e2e-sets.sh {{samples}} {{quote(pcb)}}
-
-# A run's exports (kept by DEPTHEOS_E2E_OUT) in one folder to look through, each named for its case, platform and format
-[group('end to end')]
-e2e-review exports="~/DeptheosE2E/exports" review="~/DeptheosE2E/review":
-    script/e2e-review.sh {{exports}} {{review}}
-
-# Remove a run's kept exports and their review folder (never the sets or references), before a run and after signing off
-[group('end to end')]
-e2e-clean exports="~/DeptheosE2E/exports" review="~/DeptheosE2E/review":
-    rm -rf {{quote(replace_regex(exports, "^~", home_directory()))}} {{quote(replace_regex(review, "^~", home_directory()))}}
-
-# Real frames through the iOS app in the Simulator: one case of e2e.toml
-[group('end to end')]
-e2e-ios case="canon1":
-    script/e2e-ios.sh {{quote(case)}}
-
-# Real frames through the Android app on the connected phone: one case of e2e.toml
-[group('end to end')]
-e2e-android case="canon1":
-    script/e2e-android.sh {{quote(case)}}
-
-# Accept the desktop's current pictures as the references: every desktop case, or those named (comma-separated)
-[group('end to end')]
-bless case="":
-    DEPTHEOS_E2E_BLESS=1 DEPTHEOS_E2E_CASE={{quote(case)}} cargo test -p deptheos_gpui --bin deptheos-gui e2e -- --ignored --nocapture
-
-# Accept the iOS app's current pictures as the references for a case
-[group('end to end')]
-bless-ios case="canon1":
-    script/e2e-ios.sh {{quote(case)}} --bless
-
-# Accept the Android app's current pictures as the references for a case
-[group('end to end')]
-bless-android case="canon1":
-    script/e2e-android.sh {{quote(case)}} --bless
-
-# List the end-to-end cases
-[group('end to end')]
-e2e-cases:
-    @cargo run -q -p deptheos_e2e --bin e2e-check -- cases
 
 # ---------------------------------------------------------------- tidy
 

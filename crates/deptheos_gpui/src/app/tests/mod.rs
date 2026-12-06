@@ -22,7 +22,6 @@ use deptheos_app::view::{Back, Compare, Layout, Light, Target};
 mod adjust;
 mod batch;
 mod compare;
-mod e2e;
 mod export;
 mod frames;
 mod library;

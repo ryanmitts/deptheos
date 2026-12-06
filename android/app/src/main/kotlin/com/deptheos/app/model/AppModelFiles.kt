@@ -106,11 +106,9 @@ sealed interface Kept {
 
 /**
  * At launch, before anything can be added: every grant no folder the
- * Library keeps is, holds or is inside is given back. Not in an
- * end-to-end run, whose Library isn't the phone's.
+ * Library keeps is, holds or is inside is given back.
  */
 internal suspend fun AppModel.releaseUnusedGrants(engine: Engine) {
-    if (E2E.run != null) return
     val roots = try {
         Request().ask { engine.bookmarkedRoots(it) }
     } catch (e: CancellationException) {

@@ -19,12 +19,11 @@ private val log = AppLog("files")
 /**
  * Where the app keeps its files, all in its own storage: the Library, the
  * frames copied in (Imports), the camera's bursts (Captures) and the
- * bundled samples unpacked from the APK (ADR-173). An end-to-end run
- * keeps its own under `E2E` (`model/E2E.kt`).
+ * bundled samples unpacked from the APK (ADR-173).
  */
 class AppFiles(private val context: Context) {
     /** The app's own folder, which the engine keeps its state under. */
-    val app: File = E2E.run?.let { File(context.filesDir, "E2E") } ?: context.filesDir
+    val app: File = context.filesDir
 
     /** The Library (ADR-140); the engine takes `library.lock` in it. */
     val library: File get() = File(app, "Library")

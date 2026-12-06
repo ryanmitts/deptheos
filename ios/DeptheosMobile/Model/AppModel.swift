@@ -561,7 +561,6 @@ final class AppModel {
             selectedFile = firstFrame
             await loadSourcePreview()
             #if DEBUG
-            await openTestFrames()
             await probeLocalTone()
             await probeAdjustTick()
             #endif

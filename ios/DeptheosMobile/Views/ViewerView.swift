@@ -67,9 +67,6 @@ struct ViewerView: View {
                     }
                     .allowsHitTesting(false)
                 }
-                #if DEBUG
-                if E2E.frames != nil { E2EViewProbe() }
-                #endif
             }
         }
         .background {

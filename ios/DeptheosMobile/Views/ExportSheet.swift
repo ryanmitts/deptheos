@@ -35,10 +35,6 @@ struct ExportSheet: View {
 
     private enum Destination: Equatable {
         case photos, share, files
-        #if DEBUG
-        /// The end-to-end test's folder (`E2E.exports`).
-        case testFolder
-        #endif
     }
 
     /// The file for the options chosen, and where it is going. Each
@@ -161,19 +157,6 @@ struct ExportSheet: View {
                         comment: "Export sheet footer: the exported picture's size. The placeholders are its width and height in pixels, as numbers in the user's locale.")
                 }
                 Section {
-                    #if DEBUG
-                    if E2E.exports != nil {
-                        // Not translated: debug builds only, for the test; first, so
-                        // it shows at the sheet's first height.
-                        Button {
-                            Task { await send(to: .testFolder) }
-                        } label: {
-                            Label { Text(verbatim: "Save to Test Folder") } icon: { Image(systemName: "testtube.2") }
-                        }
-                        .disabled(export.destination != nil)
-                        .accessibilityIdentifier("export-test-folder")
-                    }
-                    #endif
                     row(
                         .photos,
                         LocalizedStringResource("Save to Photos", comment: "Export sheet: saves the exported file directly to the Photos library."),
@@ -362,28 +345,7 @@ struct ExportSheet: View {
         export = .sending(file, destination)
         // The share sheet and the Files mover show while it is sending.
         if destination == .photos { await saveToPhotosLibrary(file) }
-        #if DEBUG
-        if destination == .testFolder { saveToTestFolder(file) }
-        #endif
     }
-
-    #if DEBUG
-    /// With a note of what was asked for, in the test's folder.
-    private func saveToTestFolder(_ file: URL) {
-        let bits = options.sixteenBit ? 16 : 8
-        // The frame the render was painted from, while Retouch has it open.
-        let paintedFrom = model.paint.painted
-            ? model.paint.paintedFrom.sorted().first.map { URL(fileURLWithPath: $0).lastPathComponent }
-            : nil
-        do {
-            try E2E.keep(file, format: options.format, bits: bits, paintedFrom: paintedFrom)
-            dismiss()
-        } catch {
-            model.report(error)
-            if case .sending(file, .testFolder) = export { export = .written(file) }
-        }
-    }
-    #endif
 
     private func saveToPhotosLibrary(_ file: URL) async {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)

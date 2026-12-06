@@ -64,4 +64,4 @@ The app hands the engine a buffer to read back into. The same copies are avoided
 - `crates/deptheos_app/src/adjust/preview.rs`
 - `crates/deptheos_app/src/runs/probe.rs`
 - `crates/deptheos_ffi/src/bench.rs`
-- `ios/DeptheosMobile/Model/E2E.swift`
+- `ios/DeptheosMobile/Model/Probes.swift`

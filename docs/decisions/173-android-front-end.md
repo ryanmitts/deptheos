@@ -43,7 +43,7 @@ Android differs from iOS where those rules meet the platform: activities are rec
 
 - **Adjust** follows ADR-153, ADR-139 and ADR-171: `RenderMode.Adjusting`, aspect-driven deck, window crop in `TiledPicture`, each picture placed by the angle it was drawn at (`PaneLayout`), the crop tool's angle in a slider's row (`AdjustControl`) or turned by one finger outside the crop while two pan and zoom, Back closing the crop tool with the reframe it opened on put back, single-copy preview, the clipping overlay by a tap on the histogram's lights (ADR-177), a slider's value typed in a dialog with the text keyboard (number keyboards may have no minus) while the deck ignores the keyboard's insets so the photo keeps its size, and `ProcessLifecycleOwner` plus thermal status for away/hot.
 - **Camera2 and GLES focus peaking.** Take Burst uses Camera2 so brackets can step `LENS_FOCUS_DISTANCE` per settled shot (unavailable in CameraX) alongside sweeps and `DngCreator` RAW (ADR-162). Focus peaking runs in GLES compute shaders on a dedicated `camera-peaking` thread for per-frame mean/variance reductions. Bursts save to `Captures/` and the preview texture lives on `AppModel`.
-- **Tests and notices.** `script/e2e-android.sh` injects config via `E2ERunner`, isolates Library/preferences, pushes fixtures via `run-as`, and checks exports against Android references. `preReleaseBuild` verifies `licenses/android-libraries.txt` matches the release classpath.
+- **Tests and notices.** `preReleaseBuild` verifies `licenses/android-libraries.txt` matches the release classpath.
 
 ## Alternatives considered
 
@@ -72,7 +72,6 @@ Simpler, but doubles storage use for large brackets and gives up in-place readin
 ## Code
 
 - `android/app/build.gradle.kts`, `android/build-engine.sh`, `script/check-phone-rules.sh`, `crates/deptheos_ffi/uniffi.toml`.
-- `script/e2e-android.sh`, `android/app/src/androidTest/kotlin/com/deptheos/app/EndToEndTest.kt`, `android/app/src/androidTest/kotlin/com/deptheos/app/E2ERunner.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/E2E.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/DeptheosApp.kt`, `android/app/src/main/kotlin/com/deptheos/app/MainActivity.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/model/AppModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Panel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/LatestLoad.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelOpening.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/Running.kt`.
 - `android/app/src/main/kotlin/com/deptheos/app/model/LibraryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/HistoryModel.kt`, `android/app/src/main/kotlin/com/deptheos/app/model/AppModelDeleted.kt`.

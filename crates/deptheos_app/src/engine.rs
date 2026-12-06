@@ -19,9 +19,6 @@ pub mod store;
 pub(crate) mod straightened;
 pub mod work;
 
-#[cfg(test)]
-mod handoff_tests;
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 

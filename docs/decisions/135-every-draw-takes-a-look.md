@@ -70,4 +70,3 @@ Unadjusted standard stacks keep their CPU display and export pass-through. When 
 - `crates/deptheos_render/tests/integration/regions.rs`
 - `crates/deptheos_render/tests/integration/standard.rs`
 - `crates/deptheos_render/src/dng_render/reference.rs`
-- `crates/deptheos_app/src/engine/handoff_tests.rs`

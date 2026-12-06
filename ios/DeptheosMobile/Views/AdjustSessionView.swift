@@ -115,9 +115,6 @@ struct AdjustSessionView: View {
             .measure("adjust deck place", for: DeckPlace.self) { DeckPlace(for: $0.size) } action: { place = $0 }
             // A typed value's keyboard covers the deck: nothing moves.
             .ignoresSafeArea(.keyboard)
-            #if DEBUG
-            .background { if E2E.adjusting != nil { E2EAdjustHook() } }
-            #endif
             .navigationTitle(Text(model.adjustTitle))
             .navigationBarTitleDisplayMode(.inline)
             .barsNeverMinimize()

@@ -19,6 +19,6 @@ classes=com.deptheos.app
 only=()
 [[ -n "${1:-}" ]] && only=(-e class "$classes.$1")
 out=$(mktemp -t deptheos-android-test)
-"$adb" shell am instrument -w -r ${only[@]+"${only[@]}"} "$package.test/$classes.E2ERunner" | tee "$out" |
+"$adb" shell am instrument -w -r ${only[@]+"${only[@]}"} "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out" |
     grep -E '^(OK|FAILURES|Tests run)|INSTRUMENTATION_STATUS: (test|stack)=' | sed 's/INSTRUMENTATION_STATUS: //' || true
 grep -q '^OK (' "$out" || { echo "failed: $out" >&2; exit 1; }

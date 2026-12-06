@@ -442,11 +442,6 @@ impl ExportDialog {
         options::resolve(asked, source)
     }
 
-    /// The depth is fixed by the format, 8-bit frames or ProPhoto.
-    pub fn depth_fixed(&self) -> bool {
-        self.resolved().depth_fixed
-    }
-
     /// The spaces of an adjusted RAW render, ProPhoto only where 16 bits
     /// can be written.
     fn render_spaces(&self, cx: &mut Context<Self>) -> gpui::Div {

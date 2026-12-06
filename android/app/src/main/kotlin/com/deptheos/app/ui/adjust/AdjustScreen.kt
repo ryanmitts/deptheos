@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.model.E2E
 import com.deptheos.app.model.adjustTitle
 import com.deptheos.app.model.canAdjust
 import com.deptheos.app.model.copyAdjustments
@@ -103,12 +102,6 @@ fun AdjustScreen(model: AppModel) {
     LaunchedEffect(panelGroups) {
         val groups = panelGroups ?: return@LaunchedEffect
         if (group !in groups) groups.firstOrNull()?.let { group = it }
-    }
-    // The end-to-end test's sliders, once Adjust is ready (`E2E.kt`).
-    if (E2E.adjusts) {
-        val phase = adjust.status?.phase
-        val panel = adjust.open?.panel != null
-        LaunchedEffect(phase, panel) { E2E.adjust(adjust) }
     }
     // Adjust is dark, as Stacking is.
     DeptheosDarkTheme {

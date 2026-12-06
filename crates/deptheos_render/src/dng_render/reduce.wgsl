@@ -66,12 +66,15 @@ fn level(e: f32) -> f32 {
     }
     var lo = 0u;
     var hi = n - 1u;
-    while (hi - lo > 1u) {
-        let mid = (lo + hi) / 2u;
-        if (response[mid] <= e) {
-            lo = mid;
-        } else {
-            hi = mid;
+    // Bisection, counted (`create_module`): 32 halvings cover any u32 span.
+    for (var i = 0u; i < 32u; i++) {
+        if (hi - lo > 1u) {
+            let mid = (lo + hi) / 2u;
+            if (response[mid] <= e) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
         }
     }
     let t = (e - response[lo]) / max(response[hi] - response[lo], 1e-12);

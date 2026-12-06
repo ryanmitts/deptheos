@@ -148,3 +148,39 @@ fn compose_module(
         })
         .unwrap_or_else(|e| panic!("Shader composition failed for '{label}': {e:?}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn wgsl_files(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() && !path.ends_with("target") {
+                wgsl_files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "wgsl") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// `create_module` drops naga's loop guard, so no shader may loop on
+    /// data: every loop is a counted `for`.
+    #[test]
+    fn no_shader_has_a_while_or_a_loop() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut files = Vec::new();
+        wgsl_files(crates, &mut files);
+        assert!(files.len() > 10, "found {} shaders", files.len());
+        for file in files {
+            let source = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in source.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                let words = code.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+                if let Some(word) = words.into_iter().find(|w| *w == "while" || *w == "loop") {
+                    panic!("{}:{}: a `{word}`", file.display(), n + 1);
+                }
+            }
+        }
+    }
+}

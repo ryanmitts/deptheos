@@ -18,12 +18,75 @@ pub enum RawError {
     #[error("path is not valid for the C API: {0}")]
     InvalidPath(String),
 
-    #[error("failed to decode RAW file {path}: {reason}")]
-    DecodeFailed { path: String, reason: String },
+    #[error("failed to decode RAW file {path}: {cause}")]
+    DecodeFailed { path: String, cause: Cause },
 
     /// The decode's cancel flag was set ([`Budget::cancel`]).
     #[error("canceled")]
     Canceled,
+}
+
+/// Why LibRaw couldn't decode a file: the causes a user can act on, and
+/// the rest as they came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The file is damaged, or isn't the kind of file it should be.
+    Damaged,
+    /// A camera or format LibRaw doesn't read, or not a RAW file.
+    Unsupported,
+    /// Memory ran out.
+    OutOfMemory,
+    /// More pixels than a read takes.
+    TooLarge,
+    /// The file couldn't be opened or read.
+    Unreadable,
+    /// Anything else, as LibRaw or this crate said it, for the log.
+    Other(String),
+}
+
+// LibRaw's codes (`LibRaw_errors` in `libraw/libraw_const.h`) that name a
+// cause; `the_causes_are_libraw_s_codes` pins them.
+const FILE_UNSUPPORTED: c_int = -2;
+const NONEXISTENT_IMAGE: c_int = -3;
+const NOT_IMPLEMENTED: c_int = -8;
+const UNSUFFICIENT_MEMORY: c_int = -100_007;
+const DATA_ERROR: c_int = -100_008;
+const IO_ERROR: c_int = -100_009;
+const BAD_CROP: c_int = -100_011;
+const TOO_BIG: c_int = -100_012;
+const MEMPOOL_OVERFLOW: c_int = -100_013;
+
+impl Cause {
+    /// The cause a LibRaw status code names.
+    fn from_code(code: c_int) -> Self {
+        match code {
+            DATA_ERROR | BAD_CROP | NONEXISTENT_IMAGE => Self::Damaged,
+            FILE_UNSUPPORTED | NOT_IMPLEMENTED => Self::Unsupported,
+            UNSUFFICIENT_MEMORY | MEMPOOL_OVERFLOW => Self::OutOfMemory,
+            TOO_BIG => Self::TooLarge,
+            IO_ERROR => Self::Unreadable,
+            _ => Self::Other(strerror(code)),
+        }
+    }
+}
+
+impl std::fmt::Display for Cause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Damaged => f.write_str("damaged, or not a file of its kind"),
+            Self::Unsupported => f.write_str("a kind LibRaw doesn't read"),
+            Self::OutOfMemory => f.write_str("out of memory"),
+            Self::TooLarge => f.write_str("too large"),
+            Self::Unreadable => f.write_str("the file couldn't be read"),
+            Self::Other(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// LibRaw's own words for a status code.
+fn strerror(code: c_int) -> String {
+    // SAFETY: dt_raw_strerror returns a static NUL-terminated string.
+    unsafe { CStr::from_ptr(dt_raw_strerror(code)) }.to_string_lossy().into_owned()
 }
 
 /// What a decode keeps to (ADR-143): the flag that stops it, the threads
@@ -437,10 +500,9 @@ pub fn read(path: &Path, budget: Budget) -> Result<RawImage> {
     })?;
 
     if width <= 0 || height <= 0 || channels != 3 {
-        return Err(RawError::DecodeFailed {
-            path: path.display().to_string(),
-            reason: format!("decoder returned {width}x{height} with {channels} channels, need RGB"),
-        });
+        let reason =
+            format!("decoder returned {width}x{height} with {channels} channels, need RGB");
+        return Err(failed(path, Cause::Other(reason)));
     }
     let (width, height) = (width as u32, height as u32);
     let mut pixels = vec![0u16; width as usize * height as usize * 3];
@@ -514,10 +576,8 @@ pub fn read_preview(path: &Path, min_size: u32) -> Result<Preview> {
             PreviewData::Rgb8(bytes)
         }
         _ => {
-            return Err(RawError::DecodeFailed {
-                path: path.display().to_string(),
-                reason: format!("unexpected preview format {format} ({width}x{height})"),
-            });
+            let reason = format!("unexpected preview format {format} ({width}x{height})");
+            return Err(failed(path, Cause::Other(reason)));
         }
     };
     Ok(Preview { data, width, height, flip })
@@ -545,10 +605,7 @@ pub fn read_half_size(path: &Path, budget: Budget) -> Result<(Vec<u8>, u32, u32)
         )
     })?;
     if width <= 0 || height <= 0 {
-        return Err(RawError::DecodeFailed {
-            path: path.display().to_string(),
-            reason: format!("decoder returned {width}x{height}"),
-        });
+        return Err(failed(path, Cause::Other(format!("decoder returned {width}x{height}"))));
     }
     let (width, height) = (width as u32, height as u32);
     let mut pixels = vec![0u8; width as usize * height as usize * 3];
@@ -571,10 +628,7 @@ impl Decode {
         // SAFETY: no arguments; NULL when out of memory.
         let ptr = unsafe { dt_raw_decoder() };
         if ptr.is_null() {
-            return Err(RawError::DecodeFailed {
-                path: path.display().to_string(),
-                reason: "no memory for a decoder".into(),
-            });
+            return Err(failed(path, Cause::OutOfMemory));
         }
         let interrupt = Interrupt(Arc::new(Mutex::new(Some(DecodePtr(ptr)))));
         let watched = budget.watch.map(|watch| watch(interrupt.clone()));
@@ -602,15 +656,11 @@ impl Drop for Decode {
 
 /// A LibRaw status code as a `Result`.
 fn check(path: &Path, code: c_int) -> Result<()> {
-    if code == SUCCESS {
-        return Ok(());
-    }
-    // SAFETY: dt_raw_strerror returns a static NUL-terminated string.
-    let reason = unsafe { CStr::from_ptr(dt_raw_strerror(code)) };
-    Err(RawError::DecodeFailed {
-        path: path.display().to_string(),
-        reason: reason.to_string_lossy().into_owned(),
-    })
+    if code == SUCCESS { Ok(()) } else { Err(failed(path, Cause::from_code(code))) }
+}
+
+fn failed(path: &Path, cause: Cause) -> RawError {
+    RawError::DecodeFailed { path: path.display().to_string(), cause }
 }
 
 /// A frame as the C API takes it: its path, and the descriptor its host
@@ -623,9 +673,9 @@ struct Source {
 
 impl Source {
     fn open(path: &Path) -> Result<Self> {
-        let hosted = deptheos_open::hosted(path).transpose().map_err(|e| {
-            RawError::DecodeFailed { path: path.display().to_string(), reason: e.to_string() }
-        })?;
+        let hosted = deptheos_open::hosted(path)
+            .transpose()
+            .map_err(|e| failed(path, Cause::Other(e.to_string())))?;
         Ok(Self { path: c_path(path)?, hosted })
     }
 
@@ -766,11 +816,46 @@ mod tests {
 
     #[test]
     fn missing_file_errors_cleanly() {
-        let err = read(Path::new("/nonexistent/frame.cr2"), Budget::unlimited());
-        assert!(matches!(err, Err(RawError::DecodeFailed { .. })));
-        let err = read_metadata(Path::new("/nonexistent/frame.cr2"));
-        assert!(matches!(err, Err(RawError::DecodeFailed { .. })));
-        let err = read_size(Path::new("/nonexistent/frame.cr2"));
-        assert!(matches!(err, Err(RawError::DecodeFailed { .. })));
+        let unreadable = |e: Result<_>| {
+            matches!(e, Err(RawError::DecodeFailed { cause: Cause::Unreadable, .. }))
+        };
+        assert!(unreadable(
+            read(Path::new("/nonexistent/frame.cr2"), Budget::unlimited()).map(drop)
+        ));
+        assert!(unreadable(read_metadata(Path::new("/nonexistent/frame.cr2")).map(drop)));
+        assert!(unreadable(read_size(Path::new("/nonexistent/frame.cr2")).map(drop)));
+    }
+
+    /// A file that isn't RAW is unsupported, not a fault without a cause.
+    #[test]
+    fn a_file_that_isn_t_raw_is_unsupported() {
+        let path = std::env::temp_dir().join(format!("deptheos-raw-{}.cr2", std::process::id()));
+        std::fs::write(&path, b"plain text, not a camera's file\n".repeat(4096)).unwrap();
+        let read = read_metadata(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(read, Err(RawError::DecodeFailed { cause: Cause::Unsupported, .. })),
+            "{:?}",
+            read.err()
+        );
+    }
+
+    /// The codes the causes come from are LibRaw's, by its own words.
+    #[test]
+    fn the_causes_are_libraw_s_codes() {
+        for (code, words) in [
+            (FILE_UNSUPPORTED, "Unsupported file format or not RAW file"),
+            (NONEXISTENT_IMAGE, "Request for nonexisting image number"),
+            (NOT_IMPLEMENTED, "Decoder not implemented for this data format"),
+            (UNSUFFICIENT_MEMORY, "Unsufficient memory"),
+            (DATA_ERROR, "Corrupted data or unexpected EOF"),
+            (IO_ERROR, "Input/output error"),
+            (BAD_CROP, "Bad crop box"),
+            (TOO_BIG, "Image too big for processing"),
+            (MEMPOOL_OVERFLOW, "Libraw internal mempool overflowed"),
+        ] {
+            assert_eq!(strerror(code), words, "{code}");
+        }
+        assert!(matches!(Cause::from_code(-1), Cause::Other(_)));
     }
 }

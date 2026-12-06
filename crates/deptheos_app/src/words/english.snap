@@ -144,8 +144,6 @@ clause-dng-damaged
     couldn't be read as a DNG, because it's damaged or isn't one
 clause-dng-not-supported
     is a kind of DNG Deptheos can't read
-clause-dng-no-memory
-    couldn't be read, because there isn't enough memory
 clause-dng-too-large
     is too large to read: a DNG can have at most <max> MP
 clause-truncated
@@ -184,6 +182,12 @@ clause-too-large-to-read
     is too large to read
 clause-raw-decode
     couldn't be read as a RAW file
+clause-raw-damaged
+    couldn't be read as a RAW file, because it's damaged
+clause-raw-not-supported
+    isn't a kind of RAW file Deptheos can read
+clause-read-no-memory
+    couldn't be read, because there isn't enough memory
 setting-smoothness
     Smoothness
 setting-radius

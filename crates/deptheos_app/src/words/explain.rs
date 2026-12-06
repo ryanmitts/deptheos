@@ -16,7 +16,7 @@ use deptheos_core::io::Refused;
 use deptheos_core::{ConverterError, CoreError, Setting};
 use deptheos_dng::{Cause as DngCause, DngError};
 use deptheos_gpu::{FrameLimit, GpuError};
-use deptheos_raw::RawError;
+use deptheos_raw::{Cause as RawCause, RawError};
 
 use crate::frames::names::file_label;
 use crate::frames::sources::SourcesError;
@@ -414,14 +414,20 @@ fn unread_core(error: &CoreError, w: &Words) -> Option<Unread> {
     })
 }
 
+/// A RAW file LibRaw couldn't read, said by why: its [`RawCause`].
 fn unread_raw(error: &RawError, w: &Words) -> Option<Unread> {
-    let name = |path: &str| Some(file_label(Path::new(path)));
-    match error {
-        RawError::DecodeFailed { path, .. } => {
-            Some(Unread::new(name(path), say!(w, "clause-raw-decode"), ""))
-        }
-        RawError::InvalidPath(_) | RawError::Canceled => None,
-    }
+    let RawError::DecodeFailed { path, cause } = error else {
+        return None;
+    };
+    let (clause, advice) = match cause {
+        RawCause::Damaged => (say!(w, "clause-raw-damaged"), String::new()),
+        RawCause::Unsupported => (say!(w, "clause-raw-not-supported"), String::new()),
+        RawCause::OutOfMemory => (say!(w, "clause-read-no-memory"), say!(w, "close-or-smaller")),
+        RawCause::TooLarge => (say!(w, "clause-too-large-to-read"), String::new()),
+        RawCause::Unreadable => (say!(w, "clause-unreadable"), String::new()),
+        RawCause::Other(_) => (say!(w, "clause-raw-decode"), String::new()),
+    };
+    Some(Unread::new(Some(file_label(Path::new(path))), clause, advice))
 }
 
 /// A slider's name.
@@ -734,7 +740,7 @@ fn dng_unread(path: &str, cause: &DngCause, w: &Words) -> Unread {
     let (clause, advice) = match cause {
         DngCause::Damaged => (say!(w, "clause-dng-damaged"), String::new()),
         DngCause::Unsupported => (say!(w, "clause-dng-not-supported"), String::new()),
-        DngCause::OutOfMemory => (say!(w, "clause-dng-no-memory"), say!(w, "close-or-smaller")),
+        DngCause::OutOfMemory => (say!(w, "clause-read-no-memory"), say!(w, "close-or-smaller")),
         DngCause::TooLarge => (
             say!(
                 w,
@@ -1285,9 +1291,14 @@ mod tests {
                 "raw decode",
                 core(CoreError::Raw(RawError::DecodeFailed {
                     path: "/x/a.CR3".into(),
-                    reason: "LibRaw -4".into(),
+                    cause: RawCause::Other("LibRaw -4".into()),
                 })),
             ),
+            ("raw damaged", core(CoreError::Raw(raw_read(RawCause::Damaged)))),
+            ("raw not supported", core(CoreError::Raw(raw_read(RawCause::Unsupported)))),
+            ("raw no memory", core(CoreError::Raw(raw_read(RawCause::OutOfMemory)))),
+            ("raw too large", core(CoreError::Raw(raw_read(RawCause::TooLarge)))),
+            ("raw unreadable", core(CoreError::Raw(raw_read(RawCause::Unreadable)))),
             (
                 "dng read",
                 core(CoreError::Dng(dng_read(DngCause::Other { code: 0, message: "".into() }))),
@@ -1634,10 +1645,8 @@ mod tests {
             Error::Alignment(AlignmentError::NoMatch { difference: 90.0, max: 50.0 }),
             Error::Core(CoreError::Decode { path: "/x/a.heic".into(), message: "x".into() }),
             Error::Core(CoreError::Io(io(ErrorKind::NotFound))),
-            Error::Core(CoreError::Raw(RawError::DecodeFailed {
-                path: "/x/a.CR3".into(),
-                reason: "-4".into(),
-            })),
+            Error::Core(CoreError::Raw(raw_read(RawCause::Other("-4".into())))),
+            Error::Core(CoreError::Raw(raw_read(RawCause::Damaged))),
             Error::Core(CoreError::Converter(ConverterError::Stopped("a.CR3".into()))),
             Error::Core(CoreError::Dng(dng_read(DngCause::OutOfMemory))),
             Error::Core(CoreError::InvalidState("frame decode thread panicked".into())),
@@ -1657,6 +1666,33 @@ mod tests {
             left_out_reason(&Error::Alignment(AlignmentError::Uncorrelated), &words),
             "doesn't look like the frame before it, or barely overlaps it; try Grid search"
         );
+    }
+
+    fn raw_read(cause: RawCause) -> RawError {
+        RawError::DecodeFailed { path: "/x/a.CR3".into(), cause }
+    }
+
+    /// LibRaw's reason is worded for the user, its text in details.
+    #[test]
+    fn a_raw_read_says_why() {
+        let words = english(Platform::Desktop);
+        let said = |cause| Error::Core(CoreError::Raw(raw_read(cause))).explain(&words);
+        assert_eq!(
+            said(RawCause::Damaged).reason,
+            "\"a.CR3\" couldn't be read as a RAW file, because it's damaged."
+        );
+        assert_eq!(
+            said(RawCause::Unsupported).reason,
+            "\"a.CR3\" isn't a kind of RAW file Deptheos can read."
+        );
+        let memory = said(RawCause::OutOfMemory);
+        assert_eq!(memory.reason, "\"a.CR3\" couldn't be read, because there isn't enough memory.");
+        assert_eq!(memory.advice, "Close other apps, or stack smaller frames.");
+        assert_eq!(said(RawCause::TooLarge).reason, "\"a.CR3\" is too large to read.");
+        assert_eq!(said(RawCause::Unreadable).reason, "\"a.CR3\" couldn't be read.");
+        let other = said(RawCause::Other("Unspecified error".into()));
+        assert_eq!(other.reason, "\"a.CR3\" couldn't be read as a RAW file.");
+        assert!(other.details.contains("Unspecified error"), "{}", other.details);
     }
 
     fn dng_read(cause: DngCause) -> DngError {

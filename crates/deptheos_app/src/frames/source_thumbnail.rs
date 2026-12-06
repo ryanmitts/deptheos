@@ -157,7 +157,7 @@ fn decode_preview(
 ) -> Result<RgbImage, deptheos_raw::RawError> {
     let failed = |reason: String| deptheos_raw::RawError::DecodeFailed {
         path: path.display().to_string(),
-        reason,
+        cause: deptheos_raw::Cause::Other(reason),
     };
     let rgb = match preview.data {
         PreviewData::Jpeg(bytes) => {

@@ -155,7 +155,6 @@ clause-dng-read = couldn't be read as a DNG
 # A DNG the DNG SDK couldn't read, by what the SDK said.
 clause-dng-damaged = couldn't be read as a DNG, because it's damaged or isn't one
 clause-dng-not-supported = is a kind of DNG { -app-name } can't read
-clause-dng-no-memory = couldn't be read, because there isn't enough memory
 # $max: the most megapixels a DNG read takes.
 clause-dng-too-large = is too large to read: a DNG can have at most { $max } MP
 clause-truncated = is incomplete: the file ends before its image does
@@ -179,6 +178,11 @@ pixel-layout-advice = Save it as an RGB file of 8 or 16 bits per channel.
 clause-empty = has no pixels
 clause-too-large-to-read = is too large to read
 clause-raw-decode = couldn't be read as a RAW file
+# A RAW file LibRaw couldn't read, by what LibRaw said.
+clause-raw-damaged = couldn't be read as a RAW file, because it's damaged
+clause-raw-not-supported = isn't a kind of RAW file { -app-name } can read
+# A DNG or RAW file whose read ran out of memory.
+clause-read-no-memory = couldn't be read, because there isn't enough memory
 
 # A slider's name.
 setting-smoothness = Smoothness

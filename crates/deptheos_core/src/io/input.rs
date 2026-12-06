@@ -400,6 +400,15 @@ fn classify_alpha(
             1
         }
     };
+    // Most frames with alpha are opaque: no levels made for them.
+    let opaque = match samples {
+        Samples::U8(v) => v.par_chunks(channels).all(|p| p[channels - 1] == u8::MAX),
+        Samples::U16(v) => v.par_chunks(channels).all(|p| p[channels - 1] == u16::MAX),
+        Samples::F32(v) => v.par_chunks(channels).all(|p| p[channels - 1] >= 1.0),
+    };
+    if opaque {
+        return Some(AlphaUse::Opaque);
+    }
     let levels: Vec<u8> = match samples {
         Samples::U8(v) => {
             v.par_chunks(channels).map(|p| level(f32::from(p[channels - 1]) / 255.0)).collect()
@@ -410,10 +419,6 @@ fn classify_alpha(
         Samples::F32(v) => v.par_chunks(channels).map(|p| level(p[channels - 1])).collect(),
     };
     let transparent = levels.par_iter().any(|&l| l == 0);
-    let partial = levels.par_iter().any(|&l| l == 1);
-    if !transparent && !partial {
-        return Some(AlphaUse::Opaque);
-    }
     // Every partial pixel within the band of a transparent one.
     let near_transparent = |i: usize| {
         let (x, y) = (i % w, i / w);

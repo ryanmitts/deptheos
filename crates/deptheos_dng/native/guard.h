@@ -19,6 +19,7 @@ static_assert(dng_error_not_yet_implemented == 100001, "dng_error_code changed")
 static_assert(dng_error_user_canceled == 100003, "dng_error_code changed");
 static_assert(dng_error_memory == 100005, "dng_error_code changed");
 static_assert(dng_error_bad_format == 100006, "dng_error_code changed");
+static_assert(dng_error_open_file == 100008, "dng_error_code changed");
 static_assert(dng_error_end_of_file == 100011, "dng_error_code changed");
 static_assert(dng_error_file_is_damaged == 100012, "dng_error_code changed");
 static_assert(dng_error_unsupported_dng == 100015, "dng_error_code changed");

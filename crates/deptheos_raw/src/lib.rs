@@ -19,6 +19,11 @@ pub enum RawError {
     #[error("path is not valid for the C API: {0}")]
     InvalidPath(String),
 
+    /// The file couldn't be opened, by its host or by the system, which
+    /// says why.
+    #[error("couldn't open RAW file {path}: {source}")]
+    Open { path: String, source: std::io::Error },
+
     #[error("failed to decode RAW file {path}: {cause}")]
     DecodeFailed { path: String, cause: Cause },
 
@@ -692,9 +697,19 @@ impl Drop for Decode {
     }
 }
 
-/// A LibRaw status code as a `Result`.
+/// A LibRaw status code as a `Result`. LibRaw says only that it couldn't
+/// read a file; one that doesn't open says why from the system.
 fn check(path: &Path, code: c_int) -> Result<()> {
-    if code == SUCCESS { Ok(()) } else { Err(failed(path, Cause::from_code(code))) }
+    if code == SUCCESS {
+        return Ok(());
+    }
+    let cause = Cause::from_code(code);
+    if cause == Cause::Unreadable
+        && let Err(source) = deptheos_open::open(path)
+    {
+        return Err(RawError::Open { path: path.display().to_string(), source });
+    }
+    Err(failed(path, cause))
 }
 
 fn failed(path: &Path, cause: Cause) -> RawError {
@@ -702,36 +717,25 @@ fn failed(path: &Path, cause: Cause) -> RawError {
 }
 
 /// A frame as the C API takes it: its path, and the descriptor its host
-/// opened it with, which LibRaw reads instead (`deptheos_open`, ADR-174).
+/// opened it with, which LibRaw reads instead (ADR-174).
 struct Source {
     path: Vec<PathChar>,
-    #[cfg_attr(not(unix), allow(dead_code))]
-    hosted: Option<std::fs::File>,
+    descriptor: deptheos_open::Descriptor,
 }
 
 impl Source {
     fn open(path: &Path) -> Result<Self> {
-        let hosted = deptheos_open::hosted(path)
-            .transpose()
-            .map_err(|e| failed(path, Cause::Other(e.to_string())))?;
-        Ok(Self { path: c_path(path)?, hosted })
+        let descriptor = deptheos_open::Descriptor::open(path)
+            .map_err(|source| RawError::Open { path: path.display().to_string(), source })?;
+        Ok(Self { path: c_path(path)?, descriptor })
     }
 
     fn path(&self) -> *const PathChar {
         self.path.as_ptr()
     }
 
-    /// The host's descriptor, or -1 to open the path.
     fn fd(&self) -> c_int {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            self.hosted.as_ref().map_or(-1, |file| file.as_raw_fd())
-        }
-        #[cfg(not(unix))]
-        {
-            -1
-        }
+        self.descriptor.fd()
     }
 }
 
@@ -852,11 +856,10 @@ mod tests {
             .expect("a thread that used OpenMP never exited, or no thread could start after it");
     }
 
+    /// A file that isn't there says so, as the system does.
     #[test]
     fn missing_file_errors_cleanly() {
-        let unreadable = |e: Result<_>| {
-            matches!(e, Err(RawError::DecodeFailed { cause: Cause::Unreadable, .. }))
-        };
+        let unreadable = |e: Result<_>| matches!(e, Err(RawError::Open { source, .. }) if source.kind() == std::io::ErrorKind::NotFound);
         assert!(unreadable(
             read(Path::new("/nonexistent/frame.cr2"), Budget::unlimited()).map(drop)
         ));

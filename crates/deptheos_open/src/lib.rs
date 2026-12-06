@@ -35,11 +35,36 @@ pub fn open(path: &Path) -> io::Result<File> {
 }
 
 /// The frame at `path` as the host opened it, or `None` when no host
-/// claims it: a native reader then opens the path itself, as it always
-/// does on the desktop and iOS.
-pub fn hosted(path: &Path) -> Option<io::Result<File>> {
+/// claims it.
+fn hosted(path: &Path) -> Option<io::Result<File>> {
     let opener = OPENER.read().unwrap_or_else(|e| e.into_inner()).clone()?;
     opener.open(path)
+}
+
+/// What a native reader (LibRaw, the DNG SDK) reads a frame through: the
+/// descriptor its host opened it with, or none, and the reader opens the
+/// path itself, as it always does on the desktop and iOS.
+pub struct Descriptor(#[cfg_attr(not(unix), allow(dead_code))] Option<File>);
+
+impl Descriptor {
+    /// The frame at `path` as its host opened it, if one claims it, or why
+    /// the host couldn't.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        hosted(path).transpose().map(Self)
+    }
+
+    /// The host's descriptor, or -1 to open the path.
+    pub fn fd(&self) -> std::os::raw::c_int {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            self.0.as_ref().map_or(-1, |file| file.as_raw_fd())
+        }
+        #[cfg(not(unix))]
+        {
+            -1
+        }
+    }
 }
 
 /// The whole frame at `path`, read through [`open`].
@@ -99,6 +124,7 @@ mod tests {
         // No host: by path, and nothing hosted.
         assert_eq!(contents(open(&plain).unwrap()), "on disk");
         assert!(hosted(&plain).is_none());
+        assert_eq!(Descriptor::open(&plain).unwrap().fd(), -1);
         assert_eq!(open(&mirror.join("absent.jpg")).unwrap_err().kind(), io::ErrorKind::NotFound);
 
         let host = Arc::new(Host { under: mirror.clone(), instead, opened: AtomicUsize::new(0) });
@@ -113,10 +139,18 @@ mod tests {
             io::ErrorKind::PermissionDenied,
             "the host's refusal is the read's"
         );
-        assert_eq!(host.opened.load(Ordering::Relaxed), 4);
+        #[cfg(unix)]
+        assert!(Descriptor::open(&frame).unwrap().fd() >= 0);
+        assert_eq!(
+            Descriptor::open(&mirror.join("refused.jpg")).err().map(|e| e.kind()),
+            Some(io::ErrorKind::PermissionDenied),
+            "and a native reader's"
+        );
+        let opened = if cfg!(unix) { 6 } else { 5 };
+        assert_eq!(host.opened.load(Ordering::Relaxed), opened);
         // Others still open by path.
         assert_eq!(contents(open(&plain).unwrap()), "on disk");
         assert!(hosted(&plain).is_none());
-        assert_eq!(host.opened.load(Ordering::Relaxed), 4);
+        assert_eq!(host.opened.load(Ordering::Relaxed), opened);
     }
 }

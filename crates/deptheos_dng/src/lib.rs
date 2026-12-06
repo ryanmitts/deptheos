@@ -39,6 +39,11 @@ pub enum DngError {
     #[error("not valid for the C API: {0}")]
     InvalidPath(String),
 
+    /// The file couldn't be opened, by its host or by the system, which
+    /// says why.
+    #[error("couldn't open DNG {path}: {source}")]
+    Open { path: String, source: std::io::Error },
+
     #[error("failed to read DNG {path}: {cause}")]
     ReadFailed { path: String, cause: Cause },
 
@@ -1230,7 +1235,17 @@ fn hue_sat_from_c(dims: [u32; 3], encoding: u32, data: *mut f32, count: i64) -> 
     })
 }
 
+/// `dng_error_open_file` (`native/guard.h` pins it).
+const OPEN_FILE: i32 = 100_008;
+
+/// A read's failure. The SDK says only that it couldn't open a file; one
+/// that doesn't open says why from the system.
 fn read_failed(path: &Path, cause: Cause) -> DngError {
+    if matches!(cause, Cause::Other { code: OPEN_FILE, .. })
+        && let Err(source) = deptheos_open::open(path)
+    {
+        return DngError::Open { path: path.display().to_string(), source };
+    }
     DngError::ReadFailed { path: path.display().to_string(), cause }
 }
 
@@ -1246,32 +1261,21 @@ fn check_pixel_count(got: usize, width: u32, height: u32, channels: u32) -> Resu
 }
 
 /// A frame as the C API reads it: its path, and the descriptor its host
-/// opened it with, read instead (`deptheos_open`, ADR-174).
+/// opened it with, read instead (ADR-174).
 struct Source {
     path: CString,
-    #[cfg_attr(not(unix), allow(dead_code))]
-    hosted: Option<std::fs::File>,
+    descriptor: deptheos_open::Descriptor,
 }
 
 impl Source {
     fn open(path: &Path) -> Result<Self> {
-        let hosted = deptheos_open::hosted(path)
-            .transpose()
-            .map_err(|e| read_failed(path, Cause::Other { code: 0, message: e.to_string() }))?;
-        Ok(Self { path: c_path(path)?, hosted })
+        let descriptor = deptheos_open::Descriptor::open(path)
+            .map_err(|source| DngError::Open { path: path.display().to_string(), source })?;
+        Ok(Self { path: c_path(path)?, descriptor })
     }
 
-    /// The host's descriptor, or -1 to open the path.
     fn fd(&self) -> c_int {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            self.hosted.as_ref().map_or(-1, |file| file.as_raw_fd())
-        }
-        #[cfg(not(unix))]
-        {
-            -1
-        }
+        self.descriptor.fd()
     }
 }
 
@@ -1293,20 +1297,14 @@ fn c_path(path: &Path) -> Result<CString> {
 mod tests {
     use super::*;
 
+    /// A file that isn't there says so, as the system does.
     #[test]
     fn missing_file_errors_cleanly() {
-        assert!(matches!(
-            DngImage::read_with_pixels(
-                Path::new("/nonexistent/x.dng"),
-                FileCache::Use,
-                crate::Budget::unlimited()
-            ),
-            Err(DngError::ReadFailed { .. })
-        ));
-        assert!(matches!(
-            DngImage::read_metadata(Path::new("/nonexistent/x.dng")),
-            Err(DngError::ReadFailed { .. })
-        ));
+        let missing = |e: Result<_>| matches!(e, Err(DngError::Open { source, .. }) if source.kind() == std::io::ErrorKind::NotFound);
+        let path = Path::new("/nonexistent/x.dng");
+        let read = DngImage::read_with_pixels(path, FileCache::Use, crate::Budget::unlimited());
+        assert!(missing(read.map(drop)));
+        assert!(missing(DngImage::read_metadata(path).map(drop)));
     }
 
     /// The SDK's codes a user can act on become their causes; the rest

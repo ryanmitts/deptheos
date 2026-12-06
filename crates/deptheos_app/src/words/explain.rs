@@ -367,6 +367,9 @@ fn unread_core(error: &CoreError, w: &Words) -> Option<Unread> {
     Some(match error {
         CoreError::Raw(e) => unread_raw(e, w)?,
         CoreError::Dng(DngError::ReadFailed { path, cause }) => dng_unread(path, cause, w),
+        CoreError::Dng(DngError::Open { path, source }) => {
+            Unread::new(Some(file_label(Path::new(path))), io_clause(source, w), "")
+        }
         CoreError::Decode { path, .. } => Unread::new(name(path), say!(w, "clause-picture"), ""),
         CoreError::Truncated { path } => {
             Unread::new(name(path), say!(w, "clause-truncated"), say!(w, "truncated-advice"))
@@ -414,10 +417,15 @@ fn unread_core(error: &CoreError, w: &Words) -> Option<Unread> {
     })
 }
 
-/// A RAW file LibRaw couldn't read, said by why: its [`RawCause`].
+/// A RAW file LibRaw couldn't read, said by why: its [`RawCause`], or
+/// why it didn't open.
 fn unread_raw(error: &RawError, w: &Words) -> Option<Unread> {
-    let RawError::DecodeFailed { path, cause } = error else {
-        return None;
+    let (path, cause) = match error {
+        RawError::DecodeFailed { path, cause } => (path, cause),
+        RawError::Open { path, source } => {
+            return Some(Unread::new(Some(file_label(Path::new(path))), io_clause(source, w), ""));
+        }
+        RawError::InvalidPath(_) | RawError::Canceled => return None,
     };
     let (clause, advice) = match cause {
         RawCause::Damaged => (say!(w, "clause-raw-damaged"), String::new()),
@@ -448,8 +456,7 @@ fn said_core(error: &CoreError, w: &Words) -> Said {
         CoreError::InvalidState(_) | CoreError::NoFrames => Said::Fault,
         CoreError::Canceled => Said::Canceled,
         CoreError::Image(e) => said_image(e, w),
-        CoreError::Raw(RawError::Canceled) => Said::Canceled,
-        CoreError::Raw(e) => unread_raw(e, w).map_or(Said::Fault, |u| u.said(w)),
+        CoreError::Raw(e) => said_raw(e, w),
         CoreError::Dng(e) => said_dng(e, w),
         CoreError::Io(e) => said_io(Named::Unknown, e, w),
         CoreError::Converter(e) => said_converter(e, w),
@@ -709,7 +716,7 @@ impl Explain for ThumbnailError {
     fn explain(&self, words: &Words) -> Explanation {
         let w = words;
         let said = match self {
-            ThumbnailError::Raw(e) => unread_raw(e, w).map_or(Said::Fault, |u| u.said(w)),
+            ThumbnailError::Raw(e) => said_raw(e, w),
             ThumbnailError::Image(e) => said_image(e, w),
             ThumbnailError::Io(e) => said_io(Named::Unknown, e, w),
             ThumbnailError::Dng(e) => said_dng(e, w),
@@ -724,8 +731,17 @@ impl Explain for ThumbnailError {
 
 impl Explain for RawError {
     fn explain(&self, words: &Words) -> Explanation {
-        let said = unread_raw(self, words).map_or(Said::Fault, |u| u.said(words));
-        explanation(said, self, words)
+        explanation(said_raw(self, words), self, words)
+    }
+}
+
+fn said_raw(error: &RawError, w: &Words) -> Said {
+    match error {
+        RawError::Open { path, source } => {
+            said_io(Named::File(&file_label(Path::new(path))), source, w)
+        }
+        RawError::Canceled => Said::Canceled,
+        e => unread_raw(e, w).map_or(Said::Fault, |u| u.said(w)),
     }
 }
 
@@ -757,6 +773,9 @@ fn dng_unread(path: &str, cause: &DngCause, w: &Words) -> Unread {
 fn said_dng(error: &DngError, w: &Words) -> Said {
     match error {
         DngError::ReadFailed { path, cause } => dng_unread(path, cause, w).said(w),
+        DngError::Open { path, source } => {
+            said_io(Named::File(&file_label(Path::new(path))), source, w)
+        }
         e if e.cause() == Some(&DngCause::OutOfMemory) => {
             user(say!(w, "dng-no-memory"), say!(w, "close-or-smaller"))
         }
@@ -780,6 +799,7 @@ fn said_dng(error: &DngError, w: &Words) -> Said {
 fn dng_clause(error: &DngError, w: &Words) -> String {
     match error {
         DngError::ReadFailed { path, cause } => dng_unread(path, cause, w).clause,
+        DngError::Open { source, .. } => io_clause(source, w),
         e => any_clause(&said_dng(e, w), w),
     }
 }
@@ -1300,6 +1320,20 @@ mod tests {
             ("raw too large", core(CoreError::Raw(raw_read(RawCause::TooLarge)))),
             ("raw unreadable", core(CoreError::Raw(raw_read(RawCause::Unreadable)))),
             (
+                "raw not found",
+                core(CoreError::Raw(RawError::Open {
+                    path: "/x/a.CR3".into(),
+                    source: io(ErrorKind::NotFound),
+                })),
+            ),
+            (
+                "dng denied",
+                core(CoreError::Dng(DngError::Open {
+                    path: "/x/a.dng".into(),
+                    source: io(ErrorKind::PermissionDenied),
+                })),
+            ),
+            (
                 "dng read",
                 core(CoreError::Dng(dng_read(DngCause::Other { code: 0, message: "".into() }))),
             ),
@@ -1693,6 +1727,27 @@ mod tests {
         let other = said(RawCause::Other("Unspecified error".into()));
         assert_eq!(other.reason, "\"a.CR3\" couldn't be read as a RAW file.");
         assert!(other.details.contains("Unspecified error"), "{}", other.details);
+    }
+
+    /// A frame its host or the system couldn't open says why, as any file
+    /// does, in a notice and in a left-out frame's clause.
+    #[test]
+    fn a_frame_that_doesn_t_open_says_why() {
+        let words = english(Platform::Desktop);
+        let raw = |kind| RawError::Open { path: "/x/a.CR3".into(), source: io(kind) };
+        let dng = |kind| DngError::Open { path: "/x/a.dng".into(), source: io(kind) };
+        let missing = Error::Core(CoreError::Raw(raw(ErrorKind::NotFound))).explain(&words);
+        assert_eq!(missing.cause, Cause::NotFound);
+        assert!(missing.reason.contains("\"a.CR3\""), "{}", missing.reason);
+        let denied = Error::Core(CoreError::Dng(dng(ErrorKind::PermissionDenied))).explain(&words);
+        assert_eq!(denied.cause, Cause::NotAllowed);
+        assert!(denied.reason.contains("\"a.dng\""), "{}", denied.reason);
+        let clause = |e| left_out_reason(&Error::Core(e), &words);
+        assert_eq!(clause(CoreError::Raw(raw(ErrorKind::NotFound))), "can't be found");
+        assert_eq!(
+            clause(CoreError::Dng(dng(ErrorKind::PermissionDenied))),
+            "can't be opened, because Deptheos isn't allowed to"
+        );
     }
 
     fn dng_read(cause: DngCause) -> DngError {

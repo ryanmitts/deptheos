@@ -77,4 +77,18 @@ fn every_decoder_reads_through_the_hosts_descriptor() {
     // The DNG SDK's pixels.
     let linear = deptheos_core::io::decode_linear(&frame("converter.dng")).unwrap();
     assert!(linear.image.width() > 0);
+
+    // A frame the host can't open fails as the host said, in both native
+    // readers.
+    let gone = frame("gone.dng");
+    let raw = deptheos_raw::read_metadata(&gone).err();
+    assert!(
+        matches!(&raw, Some(deptheos_raw::RawError::Open { source, .. }) if source.kind() == io::ErrorKind::NotFound),
+        "{raw:?}"
+    );
+    let dng = deptheos_dng::DngImage::read_metadata(&gone).err();
+    assert!(
+        matches!(&dng, Some(deptheos_dng::DngError::Open { source, .. }) if source.kind() == io::ErrorKind::NotFound),
+        "{dng:?}"
+    );
 }

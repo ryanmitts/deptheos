@@ -99,6 +99,11 @@ impl Sample {
         self.frames.len()
     }
 
+    /// Its frames where the build carries them, by name.
+    pub fn frame_paths(&self) -> Vec<PathBuf> {
+        self.frames.iter().map(|f| self.dir.join(&f.name)).collect()
+    }
+
     /// The bytes its frames take.
     pub fn bytes(&self) -> u64 {
         self.frames.iter().map(|f| f.len).sum()

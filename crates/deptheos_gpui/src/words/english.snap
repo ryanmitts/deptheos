@@ -320,6 +320,8 @@ menu-try-sample
     Try a Sample Stack
 menu-report-a-problem
     Report a Problem…
+menu-benchmark
+    Benchmark…
 menu-save-diagnostics
     Save Diagnostics…
 menu-show-log-folder
@@ -2022,6 +2024,70 @@ diagnostics-saved
     Saved <name>. Email it to <address>: it holds the logs and crash reports, so don't attach it to a public issue.
 diagnostics-save-failed
     The diagnostics couldn't be saved.
+bench-title
+    Benchmark
+bench-intro
+    Times Pyramid + ECC end to end (disk read, decode, align, stack, and viewer image).
+bench-stack-heading
+    Stack
+bench-source-current (n=0)
+    Current stack: <name> (0 frames)
+bench-source-current (n=1)
+    Current stack: <name> (1 frame)
+bench-source-current (n=2)
+    Current stack: <name> (2 frames)
+bench-source-current (n=1000)
+    Current stack: <name> (1000 frames)
+bench-source-sample (n=0)
+    <name> (0 frames · 11 MP)
+bench-source-sample (n=1)
+    <name> (1 frame · 11 MP)
+bench-source-sample (n=2)
+    <name> (2 frames · 11 MP)
+bench-source-sample (n=1000)
+    <name> (1000 frames · 11 MP)
+bench-stack-unnamed
+    stack
+bench-no-stack
+    Open a stack with at least 2 frames to run a benchmark.
+bench-mode-heading
+    Mode
+bench-mode-quick
+    Quick (3 runs · 5 s pause)
+bench-mode-thorough
+    Thorough (5 runs · 30 s cooldown)
+bench-too-few-frames
+    Need at least 2 frames to run a benchmark.
+bench-warmup
+    Warming up GPU shaders…
+bench-cooldown
+    Cooling down before run <round> of <total> (<seconds> s)…
+bench-running
+    Run <round> of <total> · Frame <frame> of <frames>
+bench-result
+    <seconds> s median · <speed> MP/s · <per_frame> ms/frame
+bench-result-details
+    Range <fastest>–<slowest> s · <frames> × <width> × <height> <format> (<megapixels> MP) · <label>
+bench-copy
+    Copy Summary
+bench-copied
+    Copied
+bench-save-json
+    Save JSON…
+bench-close
+    Close
+bench-run
+    Run Benchmark
+bench-running-button
+    Running…
+bench-canceling
+    Canceling…
+bench-failed
+    The benchmark couldn't run.
+bench-save-title
+    Save Benchmark JSON
+bench-json-file-type
+    JSON
 cli-tool-missing
     This copy of Deptheos has no command line tool.
 cli-tool-not-installed

@@ -286,6 +286,8 @@ menu-choosing-a-method = Choosing a Method
 # opens the website's sample stacks.
 menu-try-sample = Try a Sample Stack
 menu-report-a-problem = Report a Problem…
+# Opens the sheet that times stacking on this computer.
+menu-benchmark = Benchmark…
 menu-save-diagnostics = Save Diagnostics…
 menu-show-log-folder = Show Log Folder
 menu-release-notes = Release Notes
@@ -1799,6 +1801,63 @@ diagnostics-zip-archive = Zip archive
 diagnostics-saved = Saved { $name }. Email it to { $address }: it holds the logs and crash reports, so don't attach it to a public issue.
 
 diagnostics-save-failed = The diagnostics couldn't be saved.
+
+## Help ▸ Benchmark… (bench_dialog.rs, app/diagnostics.rs): times stacking
+## the open stack or a sample stack the app carries.
+
+bench-title = Benchmark
+bench-intro = Times Pyramid + ECC end to end (disk read, decode, align, stack, and viewer image).
+# The heading over the stacks to time.
+bench-stack-heading = Stack
+# The open stack, as a choice. $name: its folder's name; $n: how many frames.
+bench-source-current = { $n ->
+    [one] Current stack: { $name } (1 frame)
+   *[other] Current stack: { $name } ({ $n } frames)
+}
+# A sample stack the app carries, as a choice. $name: the sample's name;
+# $n: how many frames.
+bench-source-sample = { $n ->
+    [one] { $name } (1 frame · 11 MP)
+   *[other] { $name } ({ $n } frames · 11 MP)
+}
+# The open stack's name when its folder has none.
+bench-stack-unnamed = stack
+# Shown in place of the stacks when there is none to time.
+bench-no-stack = Open a stack with at least 2 frames to run a benchmark.
+# The heading over how long to time.
+bench-mode-heading = Mode
+bench-mode-quick = Quick (3 runs · 5 s pause)
+bench-mode-thorough = Thorough (5 runs · 30 s cooldown)
+bench-too-few-frames = Need at least 2 frames to run a benchmark.
+bench-warmup = Warming up GPU shaders…
+# $round: the run next; $total: how many runs; $seconds: the seconds left.
+bench-cooldown = Cooling down before run { $round } of { $total } ({ $seconds } s)…
+# $round: the run under way; $total: how many runs; $frame: the frame
+# being stacked; $frames: how many frames.
+bench-running = Run { $round } of { $total } · Frame { $frame } of { $frames }
+# The result. $seconds: the median run's seconds ("1.23"); $speed:
+# megapixels a second ("45"); $per_frame: milliseconds a frame ("12.3").
+bench-result = { $seconds } s median · { $speed } MP/s · { $per_frame } ms/frame
+# The result's details. $fastest, $slowest: seconds ("1.20"); $frames: how
+# many frames; $width, $height: in pixels; $format: the frames' format
+# ("JPEG"); $megapixels: a frame's ("11.0"); $label: the computer's name.
+bench-result-details = Range { $fastest }–{ $slowest } s · { $frames } × { $width } × { $height } { $format } ({ $megapixels } MP) · { $label }
+bench-copy = Copy Summary
+# The Copy Summary button, once it copied.
+bench-copied = Copied
+bench-save-json = Save JSON…
+bench-close = Close
+bench-run = Run Benchmark
+# The Run Benchmark button while a benchmark runs.
+bench-running-button = Running…
+# The Run Benchmark button while a canceled benchmark stops.
+bench-canceling = Canceling…
+# The lead of the sentence when a benchmark fails.
+bench-failed = The benchmark couldn't run.
+# The save dialog's title.
+bench-save-title = Save Benchmark JSON
+# The save dialog's file type.
+bench-json-file-type = JSON
 
 ## Deptheos ▸ Install Command Line Tool… (app/command_line_tool.rs).
 

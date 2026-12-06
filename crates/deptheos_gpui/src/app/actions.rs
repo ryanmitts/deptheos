@@ -763,7 +763,7 @@ pub(crate) fn bar_menus(state: &MenuState, words: &DesktopWords) -> Vec<(BarMenu
                 try_sample_item(s, w),
                 MenuItem::separator(),
                 MenuItem::action(say!(w, "menu-report-a-problem"), ReportProblem),
-                MenuItem::action("Benchmark…", RunBenchmark),
+                MenuItem::action(say!(w, "menu-benchmark"), RunBenchmark),
                 MenuItem::action(say!(w, "menu-save-diagnostics"), SaveDiagnostics),
                 MenuItem::action(say!(w, "menu-show-log-folder"), ShowLogFolder)
                     .disabled(!s.log_folder),

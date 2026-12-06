@@ -147,7 +147,8 @@ impl AppView {
     }
 
     /// Help ▸ Benchmark…: open the in-app benchmark sheet with the open stack
-    /// (if ≥2 included frames) and any bundled samples.
+    /// (if ≥2 included frames) and the bundled samples, their frames as
+    /// [`super::sample::bundled`] listed them, so no folder is read here.
     pub(super) fn open_benchmark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::bench_dialog::{BenchDialog, BenchDialogEvent, BenchSource};
         use gpui::AppContext as _;
@@ -160,36 +161,20 @@ impl AppView {
                 .parent()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "stack".into());
+                .unwrap_or_else(|| say!(cx, "bench-stack-unnamed"));
             sources.push(BenchSource {
-                label: format!("Current stack: {name} ({} frames)", included.len()),
+                label: say!(cx, "bench-source-current", name = name.as_str(), n = included.len()),
                 stack_name: name,
                 paths: included,
             });
         }
         for sample in super::sample::bundled() {
-            if let Ok(entries) = std::fs::read_dir(sample.dir()) {
-                let mut paths: Vec<PathBuf> = entries
-                    .filter_map(|e| e.ok().map(|e| e.path()))
-                    .filter(|p| {
-                        p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                            matches!(
-                                e.to_ascii_lowercase().as_str(),
-                                "jpg" | "jpeg" | "png" | "tif" | "tiff" | "dng"
-                            )
-                        })
-                    })
-                    .collect();
-                paths.sort();
-                if paths.len() >= 2 {
-                    let s = sample.stack();
-                    sources.push(BenchSource {
-                        label: format!("{} ({} frames · 11 MP)", s.name(), paths.len()),
-                        stack_name: s.bundled_folder().into(),
-                        paths,
-                    });
-                }
-            }
+            let (s, paths) = (sample.stack(), sample.frame_paths());
+            sources.push(BenchSource {
+                label: say!(cx, "bench-source-sample", name = s.name(), n = paths.len()),
+                stack_name: s.bundled_folder().into(),
+                paths,
+            });
         }
         let engine = self.stacking.read(cx).engine();
         let dialog = cx.new(|_| BenchDialog::new(engine, sources));
@@ -200,9 +185,9 @@ impl AppView {
                 BenchDialogEvent::Close => true,
                 BenchDialogEvent::SaveJson { filename, json } => {
                     let dialog = file_dialog(window, dirs::desktop_dir().as_deref())
-                        .set_title("Save Benchmark JSON")
+                        .set_title(say!(cx, "bench-save-title"))
                         .set_file_name(filename)
-                        .add_filter("JSON", &["json"]);
+                        .add_filter(say!(cx, "bench-json-file-type"), &["json"]);
                     let json = json.clone();
                     this.picker.ask(
                         |this: &mut Self| &mut this.picker,

@@ -1,5 +1,9 @@
 package com.deptheos.app.model
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,6 +23,18 @@ class LatestTest {
         val second = tickets.next()
         assertEquals(false, tickets.isCurrent(first))
         assertEquals(true, tickets.isCurrent(second))
+    }
+
+    @Test
+    fun anOlderReadAnsweringLastIsNotApplied() = runTest {
+        val reads = Tickets()
+        val slow = CompletableDeferred<String>()
+        val older = async { reads.newest { slow.await() } }
+        yield()
+        val newer = async { reads.newest { "newer" } }
+        assertEquals("newer", newer.await())
+        slow.complete("older")
+        assertEquals(null, older.await())
     }
 
     @Test

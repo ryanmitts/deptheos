@@ -26,6 +26,13 @@ class Tickets {
     fun next(): Ticket = Ticket(++last)
 
     fun isCurrent(ticket: Ticket) = ticket.number == last
+
+    /** What `read` answers, or `null` if nothing, or if a newer read was asked meanwhile. */
+    suspend fun <T : Any> newest(read: suspend () -> T?): T? {
+        val ticket = next()
+        val answer = read() ?: return null
+        return answer.takeIf { isCurrent(ticket) }
+    }
 }
 
 interface LoadRequest {

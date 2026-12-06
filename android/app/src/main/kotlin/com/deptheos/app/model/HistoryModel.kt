@@ -80,6 +80,12 @@ class HistoryModel(private val app: AppModel) {
 
     private val thumbs = ThumbnailPolicy(THUMBNAILS_KEPT.toUInt())
 
+    /** The reads asked at once from several places, each applied only if the newest. */
+    private val deletedReads = Tickets()
+    private val unstackedReads = Tickets()
+    private val sizeReads = Tickets()
+    private val unreadableReads = Tickets()
+
     /** The tiles in view showing a thumbnail, latest last. */
     private val inView = mutableListOf<String>()
 
@@ -130,12 +136,12 @@ class HistoryModel(private val app: AppModel) {
     }
 
     suspend fun refreshDeleted() {
-        app.ask { engine, request -> engine.deleted(request) }?.let { deleted = it }
+        deletedReads.newest { app.ask { engine, request -> engine.deleted(request) } }?.let { deleted = it }
     }
 
     /** They change whenever another stack goes on screen. */
     suspend fun refreshUnstacked() {
-        app.ask { engine, request -> engine.listUnstacked(request) }?.let { unstacked = it }
+        unstackedReads.newest { app.ask { engine, request -> engine.listUnstacked(request) } }?.let { unstacked = it }
     }
 
     /** A render just kept by Stack. */
@@ -158,8 +164,8 @@ class HistoryModel(private val app: AppModel) {
     }
 
     private suspend fun measure() {
-        app.ask { engine, request -> engine.renderSizes(request) }?.let { sizes = it }
-        app.ask { engine, request -> engine.unreadable(request) }?.let { unreadable = it }
+        sizeReads.newest { app.ask { engine, request -> engine.renderSizes(request) } }?.let { sizes = it }
+        unreadableReads.newest { app.ask { engine, request -> engine.unreadable(request) } }?.let { unreadable = it }
     }
 
     /**

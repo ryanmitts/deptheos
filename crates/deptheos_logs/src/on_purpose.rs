@@ -8,7 +8,7 @@
 pub enum Kind {
     /// A panic on the calling thread; on a UI thread it ends the app.
     Panic,
-    /// A panic on an engine thread of its own; the app goes on.
+    /// A panic on a thread of its own; the app goes on.
     ThreadPanic,
     /// `abort()`: a native crash. On Windows it fails fast, past the
     /// minidump filter.
@@ -62,7 +62,8 @@ pub fn crash(kind: Kind) {
     match kind {
         Kind::Panic => panic!("a crash on purpose ({})", kind.name()),
         Kind::ThreadPanic => {
-            let spawned = crate::engine::work::thread("crash-on-purpose")
+            let spawned = std::thread::Builder::new()
+                .name("crash-on-purpose".into())
                 .spawn(move || panic!("a crash on purpose ({})", kind.name()));
             if let Err(e) = spawned {
                 tracing::warn!("no thread to crash on: {e}");

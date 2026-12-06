@@ -71,10 +71,10 @@ test-app:
 test-core:
     cargo test -p deptheos_core -p deptheos_render
 
-# Adjust's values, the aligner, the GPU device and opening a frame
+# Adjust's values, the aligner, the GPU device, opening a frame and the diagnostic log
 [group('test')]
 test-small:
-    cargo test -p deptheos_adjust -p deptheos_aligner -p deptheos_gpu -p deptheos_open
+    cargo test -p deptheos_adjust -p deptheos_aligner -p deptheos_gpu -p deptheos_open -p deptheos_logs
 
 # The native codecs: the DNG SDK and LibRaw
 [group('test')]

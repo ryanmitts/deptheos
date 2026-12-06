@@ -1,15 +1,16 @@
 //! What a log's header says about the machine: the OS and its version, the
 //! model, CPUs, memory and locale. The GPU is logged by its context.
 
-/// The header's lines, as (key, value).
-pub fn describe() -> Vec<(&'static str, String)> {
+/// The header's lines, as (key, value); `memory` is physical memory in
+/// bytes.
+pub fn describe(memory: u64) -> Vec<(&'static str, String)> {
     let mut lines = vec![("os", format!("{} ({})", os_version(), std::env::consts::ARCH))];
     if let Some(model) = model() {
         lines.push(("model", model));
     }
     let cpus = std::thread::available_parallelism().map_or(0, |n| n.get());
     lines.push(("cpus", cpus.to_string()));
-    let memory = crate::engine::memory::physical() as f64 / f64::from(1u32 << 30);
+    let memory = memory as f64 / f64::from(1u32 << 30);
     lines.push(("memory", format!("{memory:.0} GB")));
     lines.push(("locale", sys_locale::get_locale().unwrap_or_else(|| "unknown".into())));
     lines.push(("pid", std::process::id().to_string()));
@@ -124,7 +125,7 @@ fn windows_version() -> String {
 mod tests {
     #[test]
     fn describes_the_machine() {
-        let lines = super::describe();
+        let lines = super::describe(16 << 30);
         let os = &lines.iter().find(|(k, _)| *k == "os").unwrap().1;
         assert!(os.contains(std::env::consts::ARCH), "{os}");
         #[cfg(target_os = "macos")]

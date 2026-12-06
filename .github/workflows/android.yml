@@ -10,9 +10,9 @@ name: Android
 on:
   push:
     branches: [main]
-    paths: ["crates/deptheos_ffi/**", "crates/deptheos_app/**", "android/**", "Cargo.toml", "Cargo.lock", "script/check-android-bridge.sh", ".github/workflows/android.yml", ".github/actions/**"]
+    paths: ["crates/deptheos_ffi/**", "crates/deptheos_app/**", "crates/deptheos_logs/**", "android/**", "Cargo.toml", "Cargo.lock", "script/check-android-bridge.sh", ".github/workflows/android.yml", ".github/actions/**"]
   pull_request:
-    paths: ["crates/deptheos_ffi/**", "crates/deptheos_app/**", "android/**", "Cargo.toml", "Cargo.lock", "script/check-android-bridge.sh", ".github/workflows/android.yml", ".github/actions/**"]
+    paths: ["crates/deptheos_ffi/**", "crates/deptheos_app/**", "crates/deptheos_logs/**", "android/**", "Cargo.toml", "Cargo.lock", "script/check-android-bridge.sh", ".github/workflows/android.yml", ".github/actions/**"]
   workflow_dispatch:
 
 concurrency:

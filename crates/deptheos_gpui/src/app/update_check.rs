@@ -109,7 +109,7 @@ impl AppView {
             (say!(cx, "about-copy-version"), say!(cx, "about-copy-version-tooltip"));
         let (website, website_tip) = (say!(cx, "about-website"), say!(cx, "about-website-tooltip"));
         let gpu = self.sequences.read(cx).engine().gpu().adapter_info.name.clone();
-        let copied = version_text(&deptheos_app::engine::logs::system::os_version(), &gpu);
+        let copied = version_text(&deptheos_logs::system::os_version(), &gpu);
         let icon = app_icon();
         let muted = cx.theme().muted_foreground;
         window.open_dialog(cx, move |dialog, _, _| {

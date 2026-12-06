@@ -1,4 +1,4 @@
-//! The diagnostic log from the app's side ([`deptheos_app::engine::logs`]):
+//! The diagnostic log from the app's side ([`deptheos_logs`]):
 //! Help ▸ Show Log Folder, Help ▸ Save Diagnostics… (a zip of logs and
 //! recent crash reports for [`SUPPORT_ADDRESS`]), Settings' Verbose logging
 //! (until quit), and [`AppView::post`], through which fault notices offer
@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use deptheos_app::engine::logs;
+use deptheos_logs as logs;
 use gpui::{App, Context, SharedString, Window};
 
 use super::AppView;
@@ -359,7 +359,7 @@ mod tests {
         assert!(!is_verbose());
 
         let dir = tempfile::tempdir().unwrap().keep();
-        let app = logs::App { name: "Deptheos (test)", version: "0", build: "" };
+        let app = logs::App { name: "Deptheos (test)", version: "0", build: "", memory: 0 };
         let installed = logs::install(&app, Some(&dir));
         assert_eq!(log_folder().as_deref(), Some(dir.as_path()));
         set_verbose(true);

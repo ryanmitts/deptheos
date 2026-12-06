@@ -1,12 +1,17 @@
 //! The installed log, end to end: its own test binary, since `install`
 //! sets the process's subscriber and panic hook once.
 
-use deptheos_app::engine::logs;
+use deptheos_logs as logs;
 
 #[test]
 fn header_levels_redaction_panics_and_bundle() {
     let dir = tempfile::tempdir().unwrap();
-    let app = logs::App { name: "Deptheos (test)", version: "1.2.3", build: "abc1234 debug" };
+    let app = logs::App {
+        name: "Deptheos (test)",
+        version: "1.2.3",
+        build: "abc1234 debug",
+        memory: 16 << 30,
+    };
     let installed = logs::install(&app, Some(dir.path()));
     assert!(std::ptr::eq(installed, logs::install(&app, None)), "installs once");
     let file = installed.current_file().unwrap();

@@ -51,9 +51,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use deptheos_app::engine::logs;
 use deptheos_app::frames::folder::is_image;
 use deptheos_app::{DeviceChoice, DeviceInfo, Engine, GpuContext};
+use deptheos_logs as logs;
 use futures::StreamExt as _;
 use gpui::prelude::*;
 use gpui::{
@@ -158,8 +158,10 @@ fn main() {
         name: "Deptheos (desktop)",
         version: env!("CARGO_PKG_VERSION"),
         build: env!("DEPTHEOS_BUILD"),
+        memory: deptheos_app::engine::memory::physical(),
     };
     logs::install(&this_app, logs::default_dir().as_deref());
+    deptheos_app::route_logs_to_tracing();
     // Windows: a native crash leaves a minidump for Save Diagnostics….
     #[cfg(windows)]
     logs::dumps::install();
@@ -272,7 +274,11 @@ fn main() {
             }
             // The store thread's last writes, the log, and no static
             // destructor under a running codec (ADR-143).
-            deptheos_app::engine::work::exit();
+            deptheos_app::engine::work::exit(|| {
+                if let Some(logs) = logs::installed() {
+                    logs.flush();
+                }
+            });
         });
         // A no-op off macOS, where the toolbar's menu has About and Preferences.
         cx.set_menus(menus(&MenuState::default(), &words));

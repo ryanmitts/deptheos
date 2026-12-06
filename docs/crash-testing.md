@@ -8,12 +8,12 @@ them for the user to send; nothing is shown at the next launch. Reading a crash 
 have one is in `docs/releasing.md` (Reading a crash).
 
 The crashes on purpose are
-`deptheos_app::engine::logs::on_purpose` (`crates/deptheos_app/src/engine/logs/on_purpose.rs`):
+`deptheos_logs::on_purpose` (`crates/deptheos_logs/src/on_purpose.rs`):
 
 | Kind | What it does | The app | Leaves |
 |---|---|---|---|
 | `panic` | a Rust panic on the UI thread | ends (SIGABRT: a panic can't unwind out of the run loop) | the log's `PANIC` with backtrace, an OS crash report |
-| `thread-panic` | a Rust panic on an engine thread of its own | goes on | the log's `PANIC` |
+| `thread-panic` | a Rust panic on a thread of its own | goes on | the log's `PANIC` |
 | `abort` | `abort()`, no panic | ends (SIGABRT) | an OS crash report (on Windows no minidump: Rust's abort fails fast past the filter) |
 | `fault` | a read of an address never mapped | ends (SIGSEGV, `EXC_BAD_ACCESS` at `0x10`; an access violation on Windows) | an OS crash report, the Windows minidump |
 

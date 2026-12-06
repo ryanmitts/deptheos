@@ -86,10 +86,10 @@ fn ends_at_once(in_codec: usize, stacks: usize) -> bool {
 }
 
 /// The process's last step after quit's waits: flush the store thread (a
-/// few seconds at most), flush the log, and end the process at once if a
-/// codec call or stack run is under way, so no static destructor frees
-/// what it uses. Returns otherwise.
-pub fn exit() {
+/// few seconds at most), then the log (`flush_log`), and end the process
+/// at once if a codec call or stack run is under way, so no static
+/// destructor frees what it uses. Returns otherwise.
+pub fn exit(flush_log: impl FnOnce()) {
     if !crate::engine::store::store().flush(std::time::Duration::from_secs(5)) {
         tracing::error!("quitting with Library writes not done");
     }
@@ -102,9 +102,7 @@ pub fn exit() {
             "quitting while a codec call or a stack runs: ending the process now"
         );
     }
-    if let Some(logs) = crate::engine::logs::installed() {
-        logs.flush();
-    }
+    flush_log();
     if at_once {
         // SAFETY: skips atexit handlers and static destructors on purpose;
         // nothing is left to write.

@@ -9,7 +9,6 @@
 
 pub(crate) mod colormap;
 pub mod generation;
-pub mod logs;
 pub mod look;
 pub mod memory;
 pub mod orient;

@@ -8,12 +8,13 @@ in `docs/parity.md`.
 ## The crates
 
 The front ends depend on `deptheos_app` and nothing below it but what they
-must: the desktop on `deptheos_app` alone, the phones' bridge on `deptheos_core`
-too for its decoder (`set_host_decoder`) and errors, on `deptheos_render`
-for Adjust's and the screen's types and on `deptheos_open` for Android's
-opener, the CLI on `deptheos_gpu` for `bench`'s GPU profile. A render's
-adjustments are plain data in `deptheos_adjust`, which the color render
-turns into shader constants. The stackers in `deptheos_core`
+must: the desktop on `deptheos_app` and the log (`deptheos_logs`), the
+phones' bridge on those, on `deptheos_core` too for its decoder
+(`set_host_decoder`) and errors, on `deptheos_render` for Adjust's and
+the screen's types and on `deptheos_open` for Android's opener, the CLI
+on `deptheos_gpu` for `bench`'s GPU profile. A render's adjustments are
+plain data in `deptheos_adjust`, which the color render turns into
+shader constants. The stackers in `deptheos_core`
 use the aligner only in their tests, and can't reach the color render,
 which is `deptheos_render`'s, over them; `StackingSession` in `deptheos_app`
 joins the two (`crates/deptheos_app/src/runs/session.rs`). `deptheos_dng` reads a mosaic DNG's
@@ -30,6 +31,8 @@ graph TD
   gpui["deptheos_gpui (desktop)"] --> app
   ffi["deptheos_ffi (phones' bridge)"] --> app
   ffi --> core
+  ffi --> logs
+  gpui --> logs[deptheos_logs]
   ffi --> open
   ffi --> render
   cli[deptheos_cli] --> app

@@ -22,6 +22,7 @@ deptheos_app = { path = "crates/deptheos_app" }
 deptheos_render = { path = "crates/deptheos_render" }
 deptheos_adjust = { path = "crates/deptheos_adjust" }
 deptheos_open = { path = "crates/deptheos_open" }
+deptheos_logs = { path = "crates/deptheos_logs" }
 
 # Pinned to 29 (naga_oil 0.22 = naga 29). The GUI does not share this
 # device with a toolkit, so the pin is ours to move; gpui-kit's own wgpu
@@ -48,7 +49,7 @@ clap = { version = "4.5", features = ["derive"] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-# The diagnostics zip (deptheos_app::engine::logs). Deflate only; 8.6 rather than
+# The diagnostics zip (deptheos_logs). Deflate only; 8.6 rather than
 # the 9.x line, which was still changing daily.
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2"] }
 sys-locale = "0.3"

@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 deptheos_app = { workspace = true }
+# The diagnostic log.
+deptheos_logs = { workspace = true }
 gpui = { workspace = true }
 gpui-kit = { workspace = true }
 image = { workspace = true, features = ["jpeg", "png", "tiff", "rayon"] }

@@ -1,4 +1,4 @@
-//! The diagnostic log ([`deptheos_app::engine::logs`]) for the phones:
+//! The diagnostic log ([`deptheos_logs`]) for the phones:
 //! installed at launch into the app's cache (`Library/Caches/Logs` on iOS),
 //! the app's lines forwarded in
 //! ([`log_line`]), verbose on request, zipped for a bug report.
@@ -7,9 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use deptheos_app::engine::logs::on_purpose::{self, Kind};
-use deptheos_app::engine::logs::{self, App};
 use deptheos_app::words::ios::Line;
+use deptheos_logs::on_purpose::{self, Kind};
+use deptheos_logs::{self as logs, App};
 
 use deptheos_app::Words as AppWords;
 use deptheos_app::engine::work::Lane;
@@ -29,8 +29,9 @@ const APP_NAME: &str =
 pub async fn install_logging(directory: PathBuf, version: String, build: String) {
     let install = move || {
         let build = with_engine(&build);
-        let app = App { name: APP_NAME, version: &version, build: &build };
+        let app = App { name: APP_NAME, version: &version, build: &build, memory: memory() };
         logs::install(&app, Some(&directory));
+        deptheos_app::route_logs_to_tracing();
         Ok(())
     };
     let words = AppWords::english(crate::PLATFORM);
@@ -70,8 +71,15 @@ pub fn crash_on_purpose(kind: CrashKind) {
 /// engine's lines reach Xcode's console.
 pub(crate) fn install_fallback() {
     let build = with_engine("");
-    let app = App { name: APP_NAME, version: env!("CARGO_PKG_VERSION"), build: &build };
+    let app =
+        App { name: APP_NAME, version: env!("CARGO_PKG_VERSION"), build: &build, memory: memory() };
     logs::install(&app, None);
+    deptheos_app::route_logs_to_tracing();
+}
+
+/// Physical memory, for the log's header.
+fn memory() -> u64 {
+    deptheos_app::engine::memory::physical()
 }
 
 /// The app's `build` and the commit the engine was built from, which can

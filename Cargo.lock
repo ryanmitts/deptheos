@@ -1702,7 +1702,6 @@ dependencies = [
 name = "deptheos_app"
 version = "0.2.4"
 dependencies = [
- "backtrace",
  "bytemuck",
  "chrono",
  "deptheos_aligner",
@@ -1739,12 +1738,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tiff",
  "tracing",
- "tracing-subscriber",
  "unicode-normalization",
  "uuid",
  "wgpu",
  "windows 0.62.2",
- "zip",
  "zstd",
 ]
 
@@ -1820,6 +1817,7 @@ version = "0.2.4"
 dependencies = [
  "deptheos_app",
  "deptheos_core",
+ "deptheos_logs",
  "deptheos_open",
  "deptheos_render",
  "fast_image_resize",
@@ -1856,6 +1854,7 @@ version = "0.2.4"
 dependencies = [
  "chrono",
  "deptheos_app",
+ "deptheos_logs",
  "dirs 6.0.0",
  "futures",
  "gpui-kit",
@@ -1876,6 +1875,24 @@ dependencies = [
  "tracing",
  "ureq",
  "winresource",
+]
+
+[[package]]
+name = "deptheos_logs"
+version = "0.2.4"
+dependencies = [
+ "backtrace",
+ "chrono",
+ "dirs 6.0.0",
+ "flate2",
+ "libc",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
+ "zip",
 ]
 
 [[package]]

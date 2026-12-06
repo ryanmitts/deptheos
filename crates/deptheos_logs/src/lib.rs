@@ -62,6 +62,8 @@ pub struct App<'a> {
     pub version: &'a str,
     /// The build: a commit and profile, or "" when unknown.
     pub build: &'a str,
+    /// Physical memory in bytes, for the header.
+    pub memory: u64,
 }
 
 /// The installed log: its folder, and the level while the app runs.
@@ -103,7 +105,6 @@ pub fn install(app: &App<'_>, dir: Option<&Path>) -> &'static Logs {
                 .with_writer(FileWriter::new(sink))
         });
         let _ = tracing_subscriber::registry().with(filter).with(stderr).with(file).try_init();
-        crate::route_logs_to_tracing();
         if let (Some(dir), Some(e)) = (dir, failed) {
             tracing::warn!("no log file in {}: {e}", redact::redact(&dir.display().to_string()));
         }
@@ -213,7 +214,7 @@ impl Logs {
     fn write_header(&self, app: &App<'_>) {
         let build = if app.build.is_empty() { String::new() } else { format!(" ({})", app.build) };
         tracing::info!(target: "deptheos::session", "{} {}{build}", app.name, app.version);
-        for (key, value) in system::describe() {
+        for (key, value) in system::describe(app.memory) {
             tracing::info!(target: "deptheos::session", "{key}: {value}");
         }
         if let Some(path) = self.current_file() {
@@ -224,4 +225,10 @@ impl Logs {
             );
         }
     }
+}
+
+/// Lock `mutex` even when poisoned: nothing this crate locks holds
+/// invariants a panic could break.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }

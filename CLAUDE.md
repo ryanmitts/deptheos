@@ -28,7 +28,10 @@ The crates:
   host can take over (Android, ADR-174).
 - `deptheos_app`: what every front end shares: `Engine`, `StackingSession`,
   the Library (`History`), paint, the batch machine, the view reducer, the
-  work pool and store thread, logs and the user's sentences (`Words`).
+  work pool and store thread and the user's sentences (`Words`).
+- `deptheos_logs`: the desktop and phone apps' diagnostic log, its bundle
+  and crash handling (ADR-166), outside `deptheos_app` so the CLI doesn't
+  build it.
 - `deptheos_gpui`: the desktop app, on GPUI (ADR-101).
 - `deptheos_ffi`: the phones' bridge (UniFFI: Swift for iOS, Kotlin for
   Android), every call `async` (ADR-143).
@@ -154,7 +157,7 @@ request: check after every `await`, before changing anything.
 ## Logs
 
 Every front end logs through `tracing`. The desktop and phone apps set it up
-with `deptheos_app::engine::logs::install` (`crates/deptheos_app/src/engine/logs.rs`):
+with `deptheos_logs::install` (`crates/deptheos_logs/src/lib.rs`):
 stderr, plus a file per launch that users send with bug reports (the CLI
 logs to stderr only, `install_logs` in `deptheos_cli/src/main.rs`). `info`
 and up is what a user's file holds; `debug` only with Verbose Logging on.

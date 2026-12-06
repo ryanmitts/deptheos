@@ -1,0 +1,48 @@
+[package]
+name = "deptheos_logs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+# The diagnostics zip (bundle.rs), deflated by flate2's Rust backend,
+# which zip leaves to its user to choose.
+zip = { workspace = true }
+flate2 = "1.1"
+# The log's timestamps, in UTC (sink.rs).
+chrono = { workspace = true }
+# The header's locale (system.rs).
+sys-locale = { workspace = true }
+dirs = { workspace = true }
+libc = { workspace = true }
+# A panic's frames as addresses, for a release build's symbols
+# (images.rs); the version std's own backtrace is.
+backtrace = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", default-features = false, features = [
+    # The OS version in the header (system.rs).
+    "Wdk_System_SystemServices",
+    "Win32_System_SystemInformation",
+    # The executable's load address in a panic's log (images.rs).
+    "Win32_System_LibraryLoader",
+    # A native crash's minidump (dumps.rs).
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_Security",
+] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }

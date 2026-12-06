@@ -188,7 +188,7 @@ pub fn footprint() -> Option<u64> {
 }
 
 /// Physical RAM, or 16 GB when it can't be read.
-pub(crate) fn physical() -> u64 {
+pub fn physical() -> u64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         let mut bytes: u64 = 0;

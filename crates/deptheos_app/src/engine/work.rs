@@ -748,12 +748,18 @@ mod tests {
         let pool = Pool::new(4);
         let (started, starts) = mpsc::channel();
         let root = Cancel::root();
-        let first = pool.run(
-            Lane::Interactive,
-            Key::kind("open"),
-            &root,
-            held(started.clone(), "first", Cancel::root()),
-        );
+        let first_gate = Cancel::root();
+        let first = {
+            let started = started.clone();
+            let first_gate = first_gate.clone();
+            pool.run(Lane::Interactive, Key::kind("open"), &root, move || {
+                started.send("first").unwrap();
+                while !first_gate.is_canceled() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                "first"
+            })
+        };
         assert_eq!(starts.recv_timeout(SOON), Ok("first"));
         let first_token = first.token().clone();
         let queued = pool.run(
@@ -771,6 +777,7 @@ mod tests {
         );
         assert!(first_token.is_canceled(), "the running one is canceled");
         assert_eq!(queued.wait(), Err(Ended::Canceled), "the queued one never runs");
+        first_gate.cancel();
         assert_eq!(first.wait(), Ok("first"));
         assert_eq!(starts.recv_timeout(SOON), Ok("last"));
         gate.cancel();

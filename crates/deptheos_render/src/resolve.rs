@@ -34,21 +34,20 @@ impl OutputSpace {
     /// spaces: moxcms's, dated the same each time so an export made twice
     /// is the same bytes.
     pub fn wide_icc(self) -> Option<IccProfile> {
-        let mut profile = match self {
+        let profile = match self {
             Self::Srgb | Self::StackProfile => return None,
             Self::DisplayP3 => moxcms::ColorProfile::new_display_p3(),
             Self::AdobeRgb => moxcms::ColorProfile::new_adobe_rgb(),
             Self::ProPhoto => moxcms::ColorProfile::new_pro_photo_rgb(),
         };
-        profile.creation_date_time = moxcms::ColorDateTime {
-            year: 2026,
-            month: 1,
-            day_of_the_month: 1,
-            hours: 0,
-            minutes: 0,
-            seconds: 0,
-        };
-        IccProfile::from_bytes(profile.encode().ok()?)
+        let mut bytes = profile.encode().ok()?;
+        // moxcms's encode() stamps the current UTC time into the ICC header's
+        // creation date/time (bytes 24..36), ignoring `creation_date_time`;
+        // pin it to 2026-01-01 00:00:00 UTC so repeated calls match byte for byte.
+        if bytes.len() >= 36 {
+            bytes[24..36].copy_from_slice(&[7, 234, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+        }
+        IccProfile::from_bytes(bytes)
     }
 
     /// The wide space's profile as its ICC reads back, its colorants

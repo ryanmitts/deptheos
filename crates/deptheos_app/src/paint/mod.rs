@@ -31,7 +31,8 @@ pub use session::{Observer, PaintSession};
 pub use source::SourceKind;
 pub use tile::{TILE, TILE_PIXELS, TileData, TileId};
 pub use worker::{
-    Command, Failure, Flattened, Output, PaintState, PaintWorker, SourceLoader, wait_painted,
+    Command, DocStatus, Failure, Flattened, Output, PaintState, PaintWorker, SourceLoader,
+    wait_painted,
 };
 
 // The brush's insides, for `dab_bench` only.

@@ -41,7 +41,7 @@ use std::time::Duration;
 use super::brush::{Brush, Dab};
 use super::display::DisplayPatch;
 use super::source::{SourceKind, step_frame};
-use super::worker::{Failure, Output, PaintState};
+use super::worker::{DocStatus, Failure, Output, PaintState};
 use crate::engine::present::PresentedImage;
 use crate::words::{Words, say};
 use crate::{CompletedStack, RenderId};
@@ -166,16 +166,7 @@ pub struct Status {
     /// The stack index the depth map is lit for, when the render has a
     /// frame map; `None` lights it whole.
     pub lit: Option<usize>,
-    pub undo: usize,
-    pub redo: usize,
-    /// What undo and redo would take back next ("Paint", "Erase").
-    pub undo_label: Option<String>,
-    pub redo_label: Option<String>,
-    pub painted: bool,
-    /// Why nothing painted can be saved.
-    pub unsaveable: Option<String>,
-    /// The sources some painted pixel came from, the original aside.
-    pub painted_from: Vec<SourceKind>,
+    pub doc: DocStatus,
 }
 
 /// What the app hears, in order. Each names its render.
@@ -737,13 +728,7 @@ impl Open {
             ready,
             last_frame: self.last_frame.clone(),
             lit,
-            undo: worker.map_or(0, |w| w.undo),
-            redo: worker.map_or(0, |w| w.redo),
-            undo_label: worker.and_then(|w| w.undo_label.clone()),
-            redo_label: worker.and_then(|w| w.redo_label.clone()),
-            painted: worker.is_some_and(|w| w.painted),
-            unsaveable: worker.and_then(|w| w.unsaveable.clone()),
-            painted_from: worker.map_or_else(Vec::new, |w| w.painted_from.clone()),
+            doc: worker.map(|w| w.doc.clone()).unwrap_or_default(),
         }
     }
 

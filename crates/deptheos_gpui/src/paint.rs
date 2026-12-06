@@ -269,17 +269,17 @@ impl Paint {
 
     /// Whether paint mode is on with something painted.
     pub fn is_painted(&self) -> bool {
-        self.state().is_some_and(|s| s.painted)
+        self.state().is_some_and(|s| s.doc.painted)
     }
 
     /// The sources some painted pixel came from; none outside paint mode.
     pub fn painted_from(&self) -> &[SourceKind] {
-        self.state().map_or(&[], |s| &s.painted_from)
+        self.state().map_or(&[], |s| &s.doc.painted_from)
     }
 
     /// How many steps Undo and Redo can take; none outside paint mode.
     pub fn steps(&self) -> [usize; 2] {
-        self.state().map_or([0, 0], |s| [s.undo, s.redo])
+        self.state().map_or([0, 0], |s| [s.doc.undo, s.doc.redo])
     }
 
     /// Why the render couldn't be opened for painting, while it couldn't.

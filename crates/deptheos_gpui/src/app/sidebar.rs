@@ -97,7 +97,7 @@ impl AppView {
     fn render_unsaveable(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let paint = self.paint.read(cx);
         let failed = paint.open_failure().map(|f| f.text.clone());
-        let text = failed.clone().or_else(|| paint.state()?.unsaveable.clone())?;
+        let text = failed.clone().or_else(|| paint.state()?.doc.unsaveable.clone())?;
         let theme = cx.theme();
         let color = if failed.is_some() { theme.danger } else { theme.warning };
         let card = h_flex()

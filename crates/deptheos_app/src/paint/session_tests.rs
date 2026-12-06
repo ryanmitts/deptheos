@@ -155,7 +155,7 @@ fn a_render_opened_scrubbed_painted_and_left() {
     session.begin_stroke(Brush { radius: 8.0, ..Brush::default() }, Some(dab(10.0)));
     session.dabs(vec![dab(50.0)]);
     session.end_stroke();
-    wait_for(&session, "the stroke", |s| s.undo == 1 && s.painted);
+    wait_for(&session, "the stroke", |s| s.doc.undo == 1 && s.doc.painted);
 
     // Left: its last tiles may still come, then nothing open.
     session.close();
@@ -173,7 +173,7 @@ fn a_render_opened_scrubbed_painted_and_left() {
         frames: frames.clone(),
         first: None,
     });
-    wait_for(&session, "the open over damaged paint", |s| s.ready && !s.painted);
+    wait_for(&session, "the open over damaged paint", |s| s.ready && !s.doc.painted);
     session.close();
     assert!(session.save(Duration::from_secs(10)));
 }
@@ -273,25 +273,25 @@ fn undo_and_redo_take_a_stroke_back_and_forth() {
     session.begin_stroke(Brush { radius: 6.0, ..Brush::default() }, Some(dab(20.0)));
     session.dabs(vec![dab(40.0)]);
     session.end_stroke();
-    wait_for(&session, "the stroke", |s| (s.undo, s.redo) == (1, 0) && s.painted);
+    wait_for(&session, "the stroke", |s| (s.doc.undo, s.doc.redo) == (1, 0) && s.doc.painted);
     let painted = flattened(&session);
     // The brush is soft: its middle is nearly the frame.
     assert!(at(&painted, inside) > 65000, "painted white: {}", at(&painted, inside));
     assert_eq!(at(&painted, outside), gray, "untouched away from the stroke");
 
     session.undo();
-    wait_for(&session, "the undo", |s| (s.undo, s.redo) == (0, 1));
-    assert!(!session.status().unwrap().painted);
+    wait_for(&session, "the undo", |s| (s.doc.undo, s.doc.redo) == (0, 1));
+    assert!(!session.status().unwrap().doc.painted);
     let undone = flattened(&session);
     assert_eq!((at(&undone, inside), at(&undone, outside)), (gray, gray), "the render again");
 
     session.redo();
-    wait_for(&session, "the redo", |s| (s.undo, s.redo) == (1, 0) && s.painted);
+    wait_for(&session, "the redo", |s| (s.doc.undo, s.doc.redo) == (1, 0) && s.doc.painted);
     assert_eq!(flattened(&session), painted, "the stroke again, as it was");
 
     // Undone again and left: what is saved is the render as stacked.
     session.undo();
-    wait_for(&session, "the second undo", |s| (s.undo, s.redo) == (0, 1));
+    wait_for(&session, "the second undo", |s| (s.doc.undo, s.doc.redo) == (0, 1));
     session.close();
     assert!(session.save(Duration::from_secs(10)));
     assert_eq!(at(&flattened(&session), inside), gray, "saved as last left");

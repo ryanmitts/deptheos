@@ -213,12 +213,12 @@ fn paint_state(cx: &mut TestAppContext, app: &Entity<AppView>) -> PaintSeen {
         let Some(s) = app.paint.read(cx).state() else { return PaintSeen::default() };
         PaintSeen {
             open: Some(s.key.clone()),
-            undo: s.undo,
-            redo: s.redo,
-            painted: s.painted,
+            undo: s.doc.undo,
+            redo: s.doc.redo,
+            painted: s.doc.painted,
             source: Some(s.selection.clone()),
             source_ready: s.ready,
-            painted_from: s.painted_from.clone(),
+            painted_from: s.doc.painted_from.clone(),
         }
     })
 }

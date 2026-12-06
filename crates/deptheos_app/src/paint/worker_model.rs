@@ -434,7 +434,7 @@ impl Rig {
                 self.send(Command::Open { key: key(), stack });
                 // Opening writes nothing, so a full disk can't make it
                 // unsaveable.
-                let unsaveable = self.worker().state().and_then(|s| s.unsaveable);
+                let unsaveable = self.worker().state().and_then(|s| s.doc.unsaveable);
                 assert_eq!(unsaveable, None, "nothing makes the paint unsaveable");
             }
             Step::Save => {
@@ -514,7 +514,7 @@ impl Rig {
         // Painted-from follows the relink.
         let frames: Vec<PathBuf> = (0..FRAMES.len()).map(|i| self.frame(i)).collect();
         if let Some(state) = self.worker().state() {
-            for kind in state.painted_from {
+            for kind in state.doc.painted_from {
                 if let SourceKind::Frame { path } = kind {
                     assert!(frames.contains(&path), "{} followed the relink", path.display());
                 }

@@ -280,7 +280,9 @@ fn strokes_patch_the_display_and_survive_a_render_switch() {
     h.stroke(&[[480.0, 300.0], [530.0, 320.0], [1100.0, 520.0], [1299.0, 699.0]], 40.0);
     h.stroke(&[[0.0, 0.0], [700.0, 10.0]], 25.0);
     // The state names the frame painted from.
-    h.settle(&mut shown, |s| s.undo == 2 && s.source_ready() && s.painted_from == [source.clone()]);
+    h.settle(&mut shown, |s| {
+        s.doc.undo == 2 && s.source_ready() && s.doc.painted_from == [source.clone()]
+    });
 
     // Paint B, then back to A, whose fresh display must match the patched one.
     open(&h, 2, &b);
@@ -292,7 +294,7 @@ fn strokes_patch_the_display_and_survive_a_render_switch() {
         pick: 0,
     });
     h.stroke(&[[10.0, 500.0], [590.0, 30.0]], 60.0);
-    h.settle(&mut shown_b, |s| s.undo == 1);
+    h.settle(&mut shown_b, |s| s.doc.undo == 1);
 
     open(&h, 1, &a);
     let reopened = h.canvas();
@@ -300,13 +302,15 @@ fn strokes_patch_the_display_and_survive_a_render_switch() {
     let mut shown = reopened;
     h.worker.send(Command::Undo);
     h.worker.send(Command::Undo);
-    h.settle(&mut shown, |s| s.undo == 0 && s.redo == 2 && !s.painted && s.painted_from.is_empty());
+    h.settle(&mut shown, |s| {
+        s.doc.undo == 0 && s.doc.redo == 2 && !s.doc.painted && s.doc.painted_from.is_empty()
+    });
     same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "A undone");
 
     // Redo, then Reset: the original, with no history left.
     h.worker.send(Command::Redo);
     h.worker.send(Command::Reset);
-    h.settle(&mut shown, |s| s.undo == 0 && s.redo == 0 && !s.painted);
+    h.settle(&mut shown, |s| s.doc.undo == 0 && s.doc.redo == 0 && !s.doc.painted);
     same(&shown, &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(), "A reset");
 
     // B kept its stroke throughout.
@@ -340,7 +344,7 @@ fn a_turned_render_is_painted_turned() {
     paint_source(&h, &engine, &a, 60000);
     h.stroke(&[[480.0, 300.0], [530.0, 320.0], [1100.0, 520.0], [1299.0, 699.0]], 40.0);
     h.stroke(&[[0.0, 0.0], [700.0, 10.0]], 25.0);
-    h.settle(&mut shown, |s| s.undo == 2);
+    h.settle(&mut shown, |s| s.doc.undo == 2);
     let (reply, flat) = channel();
     h.worker.send(Command::Flatten { key: key(1), stack: a.clone(), reply });
     let flat = flat.recv().unwrap().unwrap().expect("painted");
@@ -360,7 +364,7 @@ fn undoing_a_diagonal_stroke_updates_only_the_tiles_along_it() {
     let mut shown = h.canvas();
     paint_source(&h, &engine, &a, 60000);
     h.stroke(&[[0.0, 0.0], [2039.0, 1529.0]], 20.0);
-    h.settle(&mut shown, |s| s.undo == 1);
+    h.settle(&mut shown, |s| s.doc.undo == 1);
 
     h.worker.send(Command::Undo);
     let mut full = BTreeSet::new();
@@ -375,7 +379,7 @@ fn undoing_a_diagonal_stroke_updates_only_the_tiles_along_it() {
             }
             None
         }
-        Output::State(Some(s)) if s.undo == 0 => Some(()),
+        Output::State(Some(s)) if s.doc.undo == 0 => Some(()),
         _ => None,
     });
     assert!(full.contains(&[0, 0]) && full.contains(&[3, 2]), "the stroke's ends: {full:?}");
@@ -435,14 +439,14 @@ fn paint_survives_a_restart_and_history_does_not() {
         paint_source(&h, &engine, &a, 60000);
         h.stroke(&[[10.0, 10.0], [690.0, 390.0]], 50.0);
         h.stroke(&[[350.0, 0.0], [350.0, 399.0]], 30.0);
-        h.settle(&mut shown, |s| s.undo == 2);
+        h.settle(&mut shown, |s| s.doc.undo == 2);
         // A save answers once every earlier job, the spill too, is done.
         assert!(h.worker.save(Duration::from_secs(30)));
         assert!(undo_file.exists(), "the strokes' undo snapshots are spilled");
         h.worker.send(Command::Undo);
-        h.settle(&mut shown, |s| s.undo == 1 && s.redo == 1);
+        h.settle(&mut shown, |s| s.doc.undo == 1 && s.doc.redo == 1);
         h.worker.send(Command::Redo);
-        h.settle(&mut shown, |s| s.undo == 2 && s.redo == 0);
+        h.settle(&mut shown, |s| s.doc.undo == 2 && s.doc.redo == 0);
         // Leaving paint mode saves; so does the worker going away.
         h.worker.send(Command::Close);
         shown
@@ -472,11 +476,11 @@ fn paint_survives_a_restart_and_history_does_not() {
     open(&h, 1, &a);
     let mut shown = h.canvas();
     same(&shown, &painted, "reopened after a restart");
-    h.settle(&mut shown, |s| s.undo == 0 && s.redo == 0 && s.painted);
+    h.settle(&mut shown, |s| s.doc.undo == 0 && s.doc.redo == 0 && s.doc.painted);
 
     // Reset is saved at once: the original after the next restart.
     h.worker.send(Command::Reset);
-    h.settle(&mut shown, |s| s.undo == 0 && s.redo == 0 && !s.painted);
+    h.settle(&mut shown, |s| s.doc.undo == 0 && s.doc.redo == 0 && !s.doc.painted);
     drop(h);
     let h = Harness::new(&engine, &renders);
     open(&h, 1, &a);
@@ -486,7 +490,7 @@ fn paint_survives_a_restart_and_history_does_not() {
         &engine.present_pixels(Look::stored(&a), &a.pixels).unwrap(),
         "reset after a restart",
     );
-    h.settle(&mut shown, |s| s.undo == 0 && s.redo == 0 && !s.painted);
+    h.settle(&mut shown, |s| s.doc.undo == 0 && s.doc.redo == 0 && !s.doc.painted);
 }
 
 /// Outside Retouch a painted render shows under its saved adjustments, as
@@ -503,7 +507,7 @@ fn a_painted_render_shows_under_its_adjustments_as_it_exports() {
     let mut shown = h.canvas();
     paint_source(&h, &engine, &a, 60000);
     h.stroke(&[[10.0, 10.0], [290.0, 190.0]], 30.0);
-    h.settle(&mut shown, |s| s.undo == 1);
+    h.settle(&mut shown, |s| s.doc.undo == 1);
     h.worker.send(Command::Close);
 
     let mut saved = RenderAdjustments::NONE;
@@ -552,7 +556,7 @@ fn paint_that_cannot_be_read_is_not_left_out_quietly() {
         let mut shown = h.canvas();
         paint_source(&h, &engine, &a, 60000);
         h.stroke(&[[10.0, 10.0], [290.0, 190.0]], 30.0);
-        h.settle(&mut shown, |s| s.painted);
+        h.settle(&mut shown, |s| s.doc.painted);
         // Saved in memory nowhere else.
         assert!(h.worker.save(Duration::from_secs(30)));
         h.worker.send(Command::Close);
@@ -627,7 +631,7 @@ fn a_source_that_fails_to_load_refuses_the_stroke() {
                     level.tiles[(p.ty * level.cols + p.tx) as usize] = p.tile;
                 }
             }
-            Output::State(s) => assert!(s.is_none_or(|s| s.undo == 0), "nothing was painted"),
+            Output::State(s) => assert!(s.is_none_or(|s| s.doc.undo == 0), "nothing was painted"),
             _ => {}
         }
         if failures.len() == 2 {
@@ -650,7 +654,7 @@ fn undo_during_a_stroke_is_ignored_and_the_state_names_its_step() {
     let mut shown = h.canvas();
     paint_source(&h, &engine, &a, 60000);
     h.stroke(&[[10.0, 10.0], [390.0, 290.0]], 30.0);
-    h.settle(&mut shown, |s| s.undo == 1 && s.undo_label.as_deref() == Some("Paint"));
+    h.settle(&mut shown, |s| s.doc.undo == 1 && s.doc.undo_label.as_deref() == Some("Paint"));
 
     let brush = Brush { radius: 20.0, ..Brush::default() };
     let dab = |x, y| Command::Dabs(vec![Dab { x, y, pressure: 1.0 }]);
@@ -659,11 +663,11 @@ fn undo_during_a_stroke_is_ignored_and_the_state_names_its_step() {
     h.worker.send(Command::Undo);
     h.worker.send(dab(390.0, 10.0));
     h.worker.send(Command::EndStroke);
-    h.settle(&mut shown, |s| s.undo == 2 && s.redo == 0);
+    h.settle(&mut shown, |s| s.doc.undo == 2 && s.doc.redo == 0);
 
     h.worker.send(Command::Undo);
     h.settle(&mut shown, |s| {
-        s.undo == 1 && s.redo == 1 && s.redo_label.as_deref() == Some("Paint")
+        s.doc.undo == 1 && s.doc.redo == 1 && s.doc.redo_label.as_deref() == Some("Paint")
     });
 }
 
@@ -680,7 +684,7 @@ fn deleting_a_render_being_painted_closes_its_paint_first() {
     paint_source(&h, &engine, &a, 60000);
     h.stroke(&[[10.0, 10.0], [290.0, 190.0]], 30.0);
     h.stroke(&[[10.0, 190.0], [290.0, 10.0]], 30.0);
-    h.settle(&mut shown, |s| s.undo == 2);
+    h.settle(&mut shown, |s| s.doc.undo == 2);
     assert!(h.worker.save(Duration::from_secs(30)));
     assert!(render.join("paint-undo.sqlite").exists());
     h.stroke(&[[150.0, 0.0], [150.0, 199.0]], 30.0);
@@ -710,14 +714,14 @@ fn closing_paint_reaches_only_its_own_library() {
     let mut shown = other.canvas();
     paint_source(&other, &engine, &a, 60000);
     other.stroke(&[[10.0, 10.0], [290.0, 190.0]], 30.0);
-    other.settle(&mut shown, |s| s.undo == 1);
+    other.settle(&mut shown, |s| s.doc.undo == 1);
 
     let h = Harness::new(&engine, &mine);
     open(&h, 1, &a);
     h.canvas();
     mine.history.delete_renders(&[key(1)], mine.history.close_paint(&[key(1)]).unwrap()).unwrap();
     other.stroke(&[[10.0, 190.0], [290.0, 10.0]], 30.0);
-    other.settle(&mut shown, |s| s.undo == 2);
+    other.settle(&mut shown, |s| s.doc.undo == 2);
     assert!(other.worker.save(Duration::from_secs(30)), "its paint saved");
     assert!(theirs.history.render_path(&key(1)).join("paint.sqlite").exists());
 
@@ -739,7 +743,7 @@ fn a_delete_on_the_store_thread_ends_with_a_render_being_painted() {
     let mut shown = h.canvas();
     paint_source(&h, &engine, &a, 60000);
     h.stroke(&[[10.0, 10.0], [290.0, 190.0]], 30.0);
-    h.settle(&mut shown, |s| s.undo == 1);
+    h.settle(&mut shown, |s| s.doc.undo == 1);
     assert!(h.worker.save(Duration::from_secs(30)));
     h.stroke(&[[150.0, 0.0], [150.0, 199.0]], 30.0);
 

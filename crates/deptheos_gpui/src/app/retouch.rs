@@ -135,7 +135,7 @@ impl AppView {
         let ctx = Some(PAINT_KEY_CONTEXT);
         let paint = self.paint.read(cx);
         let [undo, redo] = paint.steps();
-        let labels = paint.state().map(|s| [s.undo_label.clone(), s.redo_label.clone()]);
+        let labels = paint.state().map(|s| [s.doc.undo_label.clone(), s.doc.redo_label.clone()]);
         let [undo_label, redo_label] = labels.unwrap_or_default();
         let undo_tip = undo_tip(undo_label.as_deref(), undo, cx);
         let redo_tip = redo_tip(redo_label.as_deref(), redo, cx);

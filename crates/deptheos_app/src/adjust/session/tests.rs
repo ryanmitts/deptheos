@@ -333,7 +333,7 @@ fn the_eyedropper_reads_the_patch_with_its_paint() {
     let (undo, steps) = std::sync::mpsc::channel();
     let worker = PaintWorker::spawn(engine.clone(), library.history.clone(), move |o| {
         if let Output::State(Some(state)) = o {
-            let _ = undo.send(state.undo);
+            let _ = undo.send(state.doc.undo);
         }
     });
     let stack = library.stack.clone();

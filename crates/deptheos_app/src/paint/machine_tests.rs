@@ -436,12 +436,12 @@ fn the_status_is_reported_once_per_change_with_the_workers_counts() {
     let mut s = PaintState::empty(key(1));
     s.pick = 2;
     s.source = Some(PickedSource { kind: kind(1), ready: true });
-    s.undo = 1;
-    s.painted = true;
-    s.painted_from = vec![kind(1)];
+    s.doc.undo = 1;
+    s.doc.painted = true;
+    s.doc.painted_from = vec![kind(1)];
     let out = m.on(Event::Worker(Output::State(Some(s.clone()))));
     assert!(matches!(reports(&out)[..], [Report::Status(st)]
-        if st.undo == 1 && st.painted && st.painted_from == [kind(1)]));
+        if st.doc.undo == 1 && st.doc.painted && st.doc.painted_from == [kind(1)]));
     // The same again: nothing new.
     assert!(m.on(Event::Worker(Output::State(Some(s)))).is_empty());
     // A state of another render says nothing of this one.

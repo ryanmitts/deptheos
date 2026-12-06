@@ -195,11 +195,11 @@ fn wait_painted_for(asked: Option<Receiver<Flattened>>, wait: Duration) -> Flatt
     }
 }
 
-/// The open render's doc and source, for the panel.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PaintState {
-    /// The render open.
-    pub key: RenderId,
+/// The open render's doc: its undo history, whether it is painted and can
+/// be saved. In [`PaintState`] and [`super::Status`]; empty before the
+/// worker reports.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DocStatus {
     pub undo: usize,
     pub redo: usize,
     /// What undo and redo would take back next ("Paint", "Erase").
@@ -209,29 +209,26 @@ pub struct PaintState {
     /// Why paint on the open render can't be saved, for a standing notice
     /// ([`super::Unsaveable`]).
     pub unsaveable: Option<String>,
+    /// The sources some painted pixel came from, the original aside.
+    pub painted_from: Vec<SourceKind>,
+}
+
+/// The open render's doc and source, for the panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintState {
+    /// The render open.
+    pub key: RenderId,
+    pub doc: DocStatus,
     /// The source picked; `None` until one is.
     pub source: Option<PickedSource>,
     /// The `pick` of the last [`Command::SetSource`] answered.
     pub pick: u64,
-    /// The sources some painted pixel came from, the original aside.
-    pub painted_from: Vec<SourceKind>,
 }
 
 impl PaintState {
     /// Render `key` before the worker has reported on it.
     pub fn empty(key: RenderId) -> Self {
-        Self {
-            key,
-            undo: 0,
-            redo: 0,
-            undo_label: None,
-            redo_label: None,
-            painted: false,
-            unsaveable: None,
-            source: None,
-            pick: 0,
-            painted_from: Vec::new(),
-        }
+        Self { key, doc: DocStatus::default(), source: None, pick: 0 }
     }
 
     /// The source picked, if any.
@@ -724,7 +721,7 @@ struct Worker {
     resend_state: bool,
     picked: u64,
     budget: Budget,
-    /// Kept counts for [`PaintState::painted_from`], recounted only after
+    /// Kept counts for [`DocStatus::painted_from`], recounted only after
     /// a change a stroke's end didn't follow (undo, redo, reset, another
     /// render).
     painted_from: Option<PaintedFrom>,
@@ -1523,21 +1520,19 @@ impl Worker {
             .sources
             .active()
             .map(|s| PickedSource { kind: s.kind.clone(), ready: s.is_paintable() });
-        Some(PaintState {
-            key,
+        let doc = DocStatus {
             undo,
             redo,
             undo_label,
             redo_label,
             painted: doc.is_some_and(|d| d.is_painted()),
             unsaveable: doc.and_then(PaintDoc::unsaveable).map(|why| why.text(self.engine.words())),
-            source,
-            pick: self.picked,
             painted_from,
-        })
+        };
+        Some(PaintState { key, doc, source, pick: self.picked })
     }
 
-    /// [`PaintState::painted_from`], from the kept counts while current.
+    /// [`DocStatus::painted_from`], from the kept counts while current.
     fn painted_from(&mut self) -> Vec<SourceKind> {
         let Some(active) = self.mode.active() else { return Vec::new() };
         let Some(doc) = self.docs.get(&active.key) else { return Vec::new() };

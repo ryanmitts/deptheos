@@ -159,11 +159,11 @@ impl AppView {
         MenuState {
             undo: match adjusting {
                 true => (steps[0] > 0).then(|| say!(cx, "adjust-step")),
-                false => paint.state().and_then(|s| s.undo_label.clone()),
+                false => paint.state().and_then(|s| s.doc.undo_label.clone()),
             },
             redo: match adjusting {
                 true => (steps[1] > 0).then(|| say!(cx, "adjust-step")),
-                false => paint.state().and_then(|s| s.redo_label.clone()),
+                false => paint.state().and_then(|s| s.doc.redo_label.clone()),
             },
             can_undo: steps[0] > 0,
             can_redo: steps[1] > 0,

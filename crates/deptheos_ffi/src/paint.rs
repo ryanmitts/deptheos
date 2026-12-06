@@ -226,11 +226,11 @@ impl From<&Status> for PaintStatus {
             ready: s.ready,
             last_frame: s.last_frame.clone(),
             lit_frame: None,
-            undo: s.undo as u32,
-            redo: s.redo as u32,
-            painted: s.painted,
-            unsaveable: s.unsaveable.clone(),
-            painted_from: s.painted_from.clone(),
+            undo: s.doc.undo as u32,
+            redo: s.doc.redo as u32,
+            painted: s.doc.painted,
+            unsaveable: s.doc.unsaveable.clone(),
+            painted_from: s.doc.painted_from.clone(),
         }
     }
 }

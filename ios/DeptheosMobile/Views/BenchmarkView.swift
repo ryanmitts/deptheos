@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 @preconcurrency import DeptheosEngine
 
+nonisolated private let benchLog = AppLog(category: "benchmark")
+
 /// Settings ▸ Benchmark: times Pyramid + ECC on the currently open stack or a
 /// bundled sample, reporting median time and MP/s and exporting the JSON record
 /// used by `web/measured/benchmarks/`.
@@ -10,13 +12,8 @@ struct BenchmarkView: View {
 
     @State private var source: BenchSource = .sample(.hornet)
     @State private var mode: BenchMode = .quick
-    @State private var running = false
-    @State private var request: Request?
-    @State private var statusText = ""
-    @State private var report: BenchSummary?
-    @State private var errorMessage: String?
-    @State private var copied = false
-    @State private var jsonFileURL: URL?
+    /// Changed only by `setRun`.
+    @State private var run = BenchRun.idle
 
     private var currentStackFrames: [String] {
         model.rows.filter(\.included).map(\.url.path)
@@ -74,14 +71,14 @@ struct BenchmarkView: View {
                         Text(sourceTitle(item)).tag(item)
                     }
                 }
-                .disabled(running)
+                .disabled(run.isRunning)
 
                 Picker("Mode", selection: $mode) {
                     ForEach(BenchMode.allCases, id: \.self) { m in
                         Text(m.label).tag(m)
                     }
                 }
-                .disabled(running)
+                .disabled(run.isRunning)
             } header: {
                 Text("Configuration")
             } footer: {
@@ -89,10 +86,10 @@ struct BenchmarkView: View {
             }
 
             Section {
-                if running {
+                if case .running(_, let status) = run {
                     HStack(spacing: 12) {
                         ProgressView()
-                        Text(statusText.isEmpty ? "Starting…" : statusText)
+                        Text(status)
                             .foregroundStyle(.secondary)
                     }
                     Button("Cancel", role: .destructive) {
@@ -109,14 +106,14 @@ struct BenchmarkView: View {
                 }
             }
 
-            if let errorMessage {
+            if case .failed(let message) = run {
                 Section {
-                    Text(errorMessage)
+                    Text(message)
                         .foregroundStyle(.red)
                 }
             }
 
-            if let report {
+            if case .done(let report, let jsonFileURL, let copied) = run {
                 Section("Results") {
                     LabeledContent("Median") {
                         Text(String(format: "%.2f s", report.seconds))
@@ -145,7 +142,7 @@ struct BenchmarkView: View {
                 Section {
                     Button {
                         UIPasteboard.general.string = report.markdown
-                        copied = true
+                        setRun(.done(report, json: jsonFileURL, copied: true))
                     } label: {
                         Label(copied ? "Copied Summary" : "Copy Summary", systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
@@ -185,18 +182,9 @@ struct BenchmarkView: View {
     }
 
     private func startBenchmark() {
-        guard let engine = model.engine, model.running.isIdle else { return }
-
-        running = true
-        errorMessage = nil
-        report = nil
-        copied = false
-        jsonFileURL = nil
-        statusText = "Preparing frames…"
-        model.keepAwake(.benchmark, true)
-
+        guard let engine = model.engine, model.running.isIdle, !run.isRunning else { return }
         let req = Request()
-        request = req
+        setRun(.running(req, status: "Preparing frames…"))
         let selectedSource = source
         let currentName = model.stackName ?? "stack"
         let currentPaths = currentStackFrames
@@ -206,26 +194,19 @@ struct BenchmarkView: View {
 
         let observer = BenchProgressBridge { update in
             Task { @MainActor in
-                switch update {
+                let status = switch update {
                 case .warmup:
-                    statusText = "Warming up GPU shaders…"
+                    "Warming up GPU shaders…"
                 case let .cooldown(round, totalRounds, secondsLeft):
-                    statusText = "Cooling down before run \(round) of \(totalRounds) (\(secondsLeft) s)…"
+                    "Cooling down before run \(round) of \(totalRounds) (\(secondsLeft) s)…"
                 case let .running(round, totalRounds, frame, frames):
-                    statusText = "Run \(round) of \(totalRounds) · Frame \(frame) of \(frames)"
+                    "Run \(round) of \(totalRounds) · Frame \(frame) of \(frames)"
                 }
+                setStatus(status, of: req)
             }
         }
 
         Task {
-            defer {
-                // Unless canceled and another run started meanwhile.
-                if request === req {
-                    model.keepAwake(.benchmark, false)
-                    running = false
-                    request = nil
-                }
-            }
             do {
                 let resolved: (name: String, paths: [String])
                 switch selectedSource {
@@ -242,7 +223,7 @@ struct BenchmarkView: View {
                                 at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
                           })
                     else {
-                        errorMessage = "Bundled sample frames could not be found."
+                        end(req, .failed("Bundled sample frames could not be found."))
                         return
                     }
                     let sorted = urls
@@ -253,11 +234,11 @@ struct BenchmarkView: View {
                 }
 
                 guard resolved.paths.count >= 2 else {
-                    errorMessage = "Need at least 2 frames to run a benchmark."
+                    end(req, .failed("Need at least 2 frames to run a benchmark."))
                     return
                 }
 
-                statusText = "Warming up GPU shaders…"
+                setStatus("Warming up GPU shaders…", of: req)
                 let summary = try await engine.runBenchmark(
                     name: resolved.name,
                     paths: resolved.paths,
@@ -267,21 +248,39 @@ struct BenchmarkView: View {
                     request: req,
                     observer: observer
                 )
-                report = summary
-                jsonFileURL = writeTempJSON(summary)
+                end(req, .done(summary, json: writeTempJSON(summary), copied: false))
             } catch EngineError.Canceled {
-                // User canceled.
+                end(req, .idle)
             } catch {
-                errorMessage = error.localizedDescription
+                end(req, .failed(error.localizedDescription))
             }
         }
     }
 
     private func cancelBenchmark() {
-        request?.cancel()
-        request = nil
-        running = false
-        model.keepAwake(.benchmark, false)
+        guard case .running(let req, _) = run else { return }
+        req.cancel()
+        setRun(.idle)
+    }
+
+    /// Run `req` ending as `outcome`, unless it was canceled.
+    private func end(_ req: Request, _ outcome: BenchRun) {
+        guard case .running(let current, _) = run, current === req else { return }
+        setRun(outcome)
+    }
+
+    private func setStatus(_ status: String, of req: Request) {
+        guard case .running(let current, _) = run, current === req else { return }
+        setRun(.running(req, status: status))
+    }
+
+    /// The one place `run` changes, logged; Auto-Lock stays off while it runs.
+    private func setRun(_ new: BenchRun) {
+        if run.name != new.name {
+            benchLog.debug("benchmark: \(run.name, privacy: .public) → \(new.name, privacy: .public)")
+        }
+        run = new
+        model.keepAwake(.benchmark, new.isRunning)
     }
 
     private func writeTempJSON(_ summary: BenchSummary) -> URL? {
@@ -327,6 +326,39 @@ struct BenchmarkView: View {
         uname(&sysinfo)
         return withUnsafePointer(to: &sysinfo.machine) {
             $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+        }
+    }
+}
+
+/// The benchmark page's run.
+///
+/// Lifecycle: idle, running (its request and the line shown), done (the
+/// summary, its JSON file, whether it was copied) or failed (why). Changed
+/// only by `BenchmarkView.setRun`.
+///
+///     idle, done, failed ──Run Benchmark──▶ running
+///     running ──its progress──▶ running, the line changed
+///     running ──summary──▶ done
+///     running ──error──▶ failed
+///     running ──Cancel, the page left──▶ idle
+///     done ──Copy Summary──▶ done, copied
+private enum BenchRun {
+    case idle
+    case running(Request, status: String)
+    case done(BenchSummary, json: URL?, copied: Bool)
+    case failed(String)
+
+    var isRunning: Bool {
+        if case .running = self { true } else { false }
+    }
+
+    /// For the log.
+    var name: String {
+        switch self {
+        case .idle: "idle"
+        case .running: "running"
+        case .done: "done"
+        case .failed: "failed"
         }
     }
 }

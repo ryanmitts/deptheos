@@ -180,6 +180,9 @@ final class AdjustModel {
     /// Renders whose thumbnail rewrite hasn't landed: asked again once
     /// back in front (a rewrite in the background is refused).
     @ObservationIgnored private var unrewritten: Set<String> = []
+    /// Rewrites asked by `back` that haven't answered, so another `back`
+    /// doesn't ask them twice.
+    @ObservationIgnored private var rewriting: Set<String> = []
     /// The reframe Adjust last showed, kept past its close, for the viewer
     /// to tell whether its pictures still match.
     @ObservationIgnored private(set) var lastReframe: Reframe?
@@ -437,9 +440,11 @@ final class AdjustModel {
     func back(_ engine: Engine?) {
         session?.back()
         guard let engine else { return }
-        for id in unrewritten {
+        for id in unrewritten where rewriting.insert(id).inserted {
             Task { [weak self] in
-                guard (try? await engine.rewriteThumbnail(renderId: id)) == true else { return }
+                let rewritten = (try? await engine.rewriteThumbnail(renderId: id)) == true
+                self?.rewriting.remove(id)
+                guard rewritten else { return }
                 self?.unrewritten.remove(id)
                 self?.onRewritten?(id)
             }

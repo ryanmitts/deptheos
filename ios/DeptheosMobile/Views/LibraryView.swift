@@ -326,7 +326,11 @@ private final class LibraryGridState {
     var renaming: String?
     var name = ""
     var exportOpen = LibraryGrid.ExportOpen.idle {
-        didSet { stateLog.debug("library export: \(self.exportOpen.name, privacy: .public)") }
+        didSet {
+            stateLog.debug("library export: \(self.exportOpen.name, privacy: .public)")
+            // A load replaced or left is canceled.
+            if case .loading(_, let task) = oldValue { task.cancel() }
+        }
     }
 
     /// While the sheet shows.
@@ -369,28 +373,29 @@ private struct LibraryGrid: View {
 
     /// Export… on a render: its result loads, then the sheet shows.
     ///
-    /// Lifecycle: idle, loading (the render's id) or ready (what the sheet
-    /// exports). Held in `LibraryGridState.exportOpen`; changed only by a
+    /// Lifecycle: idle, loading (the render's id, its load) or ready (what
+    /// the sheet exports). Held in `LibraryGridState.exportOpen`; changed only by a
     /// tile's Export…, the sheet's dismissal (`exporting`) and leaving the
     /// Library.
     ///
     ///     idle ──Export…──▶ loading(id) ──loaded──▶ ready ──dismissed──▶ idle
+    ///     loading(id) ──another Export…, the Library left──▶ loading(other) or idle, its load canceled
     ///
     /// A load applies only while still asked for, so no sheet turns up late
     /// or swaps under an export.
     enum ExportOpen {
         case idle
-        case loading(String)
+        case loading(String, Task<Void, Never>)
         case ready(ExportTarget)
 
         func isLoading(_ id: String) -> Bool {
-            if case .loading(id) = self { true } else { false }
+            if case .loading(id, _) = self { true } else { false }
         }
 
         var name: String {
             switch self {
             case .idle: "idle"
-            case .loading(let id): "loading \(id)"
+            case .loading(let id, _): "loading \(id)"
             case .ready(let target): "ready \(target.renderID)"
             }
         }
@@ -769,12 +774,13 @@ private struct LibraryGrid: View {
             let id = cover.id
             // An export sheet on screen keeps its render.
             if case .ready = state.exportOpen { return }
-            state.exportOpen = .loading(id)
-            Task {
+            // Canceled once replaced or left (`exportOpen`).
+            let load = Task {
                 let result = await model.ask({ try await $0.loadRenderPixels(request: $1, id: id) })
-                guard state.exportOpen.isLoading(id) else { return }
+                guard !Task.isCancelled, state.exportOpen.isLoading(id) else { return }
                 state.exportOpen = result.map { .ready(ExportTarget(result: $0, renderID: id)) } ?? .idle
             }
+            state.exportOpen = .loading(id, load)
         }
         Button(
             LocalizedStringResource("Rename Stack…", comment: "Stack menu item: asks for a new name for the stack."),

@@ -207,31 +207,49 @@ mod tests {
         pixels
     }
 
-    fn drawn(ctx: &GpuContext, constants: &super::super::Constants, pixels: &[u16]) -> Vec<f64> {
-        let [w, h] = SIZE;
-        let mut uploader = ImageUploader::new(ctx);
-        let prep = uploader.prepare_rgb16(ctx, pixels, w, h).unwrap();
-        let input = ImageUploader::create_target(ctx, w, h, "reference_source");
-        let mut encoder = ctx.encoder("reference_upload");
-        prep.dispatch_to_rgba(ctx, &mut encoder, &input);
-        ctx.submit(encoder);
-        let output = DngRenderPipeline::create_output(ctx, w, h);
-        let prepared = PreparedRender::new(ctx, constants);
-        let whole = Region::whole(w, h);
-        DngRenderPipeline::new(ctx).draw(ctx, &prepared, Source::whole(&input), whole, &output);
-        let mut values = Vec::new();
-        download_texture_with(ctx, &output, [0, 0], [w, h], |row| match output.format() {
-            wgpu::TextureFormat::Rgba16Unorm => {
-                values.extend(row.as_chunks::<8>().0.iter().flat_map(|t| {
-                    [0, 2, 4].map(|i| f64::from(u16::from_le_bytes([t[i], t[i + 1]])) / 65535.0)
-                }))
-            }
-            _ => values.extend(row.as_chunks::<16>().0.iter().flat_map(|t| {
-                [0, 4, 8].map(|i| f64::from(f32::from_le_bytes(t[i..i + 4].try_into().unwrap())))
-            })),
-        })
-        .unwrap();
-        values
+    struct ReferenceHarness {
+        input: wgpu::Texture,
+        output: wgpu::Texture,
+        pipeline: DngRenderPipeline,
+    }
+
+    impl ReferenceHarness {
+        fn new(ctx: &GpuContext, pixels: &[u16]) -> Self {
+            let [w, h] = SIZE;
+            let mut uploader = ImageUploader::new(ctx);
+            let prep = uploader.prepare_rgb16(ctx, pixels, w, h).unwrap();
+            let input = ImageUploader::create_target(ctx, w, h, "reference_source");
+            let mut encoder = ctx.encoder("reference_upload");
+            prep.dispatch_to_rgba(ctx, &mut encoder, &input);
+            ctx.submit(encoder);
+            let output = DngRenderPipeline::create_output(ctx, w, h);
+            let pipeline = DngRenderPipeline::new(ctx);
+            Self { input, output, pipeline }
+        }
+
+        fn draw(&self, ctx: &GpuContext, constants: &super::super::Constants) -> Vec<f64> {
+            let [w, h] = SIZE;
+            let prepared = PreparedRender::new(ctx, constants);
+            let whole = Region::whole(w, h);
+            self.pipeline.draw(ctx, &prepared, Source::whole(&self.input), whole, &self.output);
+            let mut values = Vec::new();
+            download_texture_with(ctx, &self.output, [0, 0], [w, h], |row| {
+                match self.output.format() {
+                    wgpu::TextureFormat::Rgba16Unorm => {
+                        values.extend(row.as_chunks::<8>().0.iter().flat_map(|t| {
+                            [0, 2, 4]
+                                .map(|i| f64::from(u16::from_le_bytes([t[i], t[i + 1]])) / 65535.0)
+                        }))
+                    }
+                    _ => values.extend(row.as_chunks::<16>().0.iter().flat_map(|t| {
+                        [0, 4, 8]
+                            .map(|i| f64::from(f32::from_le_bytes(t[i..i + 4].try_into().unwrap())))
+                    })),
+                }
+            })
+            .unwrap();
+            values
+        }
     }
 
     /// How far the shader may be from the f64 reference, in 16-bit codes:
@@ -354,6 +372,7 @@ mod tests {
     fn the_shader_matches_the_f64_reference() {
         let Some(ctx) = GpuContext::new_or_skip() else { return };
         let pixels = scenes();
+        let harness = ReferenceHarness::new(&ctx, &pixels);
         let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
         let profiles = [
             None,
@@ -372,7 +391,7 @@ mod tests {
                     let resolved = resolve_adjusted(color, &adjustments, output);
                     for constants in framings(resolved, &adjustments) {
                         let Kind::Standard(standard) = &constants.kind else { unreachable!() };
-                        let gpu = drawn(&ctx, &constants, &pixels);
+                        let gpu = harness.draw(&ctx, &constants);
                         let worst = worst(&pixels, &gpu, |stored, at| {
                             super::standard(standard, stored, at, SIZE)
                         });
@@ -409,6 +428,7 @@ mod tests {
     fn the_linear_shader_matches_the_f64_reference() {
         let Some(ctx) = GpuContext::new_or_skip() else { return };
         let pixels = scenes();
+        let harness = ReferenceHarness::new(&ctx, &pixels);
         let outputs = [
             (OutputSpace::Srgb, LINEAR_BOUND, [CHROMA_BOUND, LINEAR_BOUND]),
             (OutputSpace::DisplayP3, LINEAR_BOUND, [CHROMA_BOUND, LINEAR_BOUND]),
@@ -427,7 +447,7 @@ mod tests {
                 let Kind::Linear { uniform, tone, curve, .. } = &constants.kind else {
                     unreachable!()
                 };
-                let gpu = drawn(&ctx, &constants, &pixels);
+                let gpu = harness.draw(&ctx, &constants);
                 let worst = worst(&pixels, &gpu, |stored, at| {
                     let camera = stored.map(|v| f64::from(v) / 65535.0);
                     super::linear(uniform, tone, curve.as_ref(), camera, at, SIZE)

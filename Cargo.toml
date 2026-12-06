@@ -136,6 +136,18 @@ mimalloc = "0.1"
 [profile.dev]
 opt-level = 3
 
+# CI tests: compile workspace crates and test binaries at opt-level 1 so
+# incremental builds stay fast and caches stay under GitHub's 10 GB limit,
+# while keeping third-party dependencies at opt-level 2 so codecs and math
+# stay fast. Line tables only keep debug info small.
+[profile.ci-test]
+inherits = "dev"
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.ci-test.package."*"]
+opt-level = 2
+
 # With debug assertions, objc2 checks each message's selector against the
 # receiver's class before sending it. Xcode's GPU Frame Capture wraps the
 # Metal device in a proxy that forwards selectors it doesn't declare, so

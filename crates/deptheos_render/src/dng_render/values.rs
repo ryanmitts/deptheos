@@ -371,16 +371,19 @@ fn pixels_of(cells: Region, step: u32, frame: [u32; 2]) -> Region {
     Region { x, y, width: x_end - x, height: y_end - y }
 }
 
-/// One simple pass, recorded into an encoder.
+/// One simple pass, recorded into an encoder, inside a draw: the pooled
+/// planes its passes drop wait for its submit.
 struct Recorder<'a> {
     ctx: &'a GpuContext,
     values: &'a Values,
-    encoder: wgpu::CommandEncoder,
+    encoder: deptheos_gpu::Encoder,
+    _drawing: deptheos_gpu::Drawing,
 }
 
 impl<'a> Recorder<'a> {
     fn new(ctx: &'a GpuContext, values: &'a Values) -> Self {
-        Self { ctx, values, encoder: ctx.encoder("local_values") }
+        let _drawing = ctx.drawing();
+        Self { ctx, values, encoder: ctx.encoder("local_values"), _drawing }
     }
 
     fn run(

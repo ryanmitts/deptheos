@@ -206,7 +206,7 @@ impl Download {
     /// `size` bytes of `buffer` (made with `COPY_SRC`).
     pub fn submit(
         ctx: &GpuContext,
-        mut encoder: wgpu::CommandEncoder,
+        mut encoder: crate::Encoder,
         buffer: &wgpu::Buffer,
         size: u64,
     ) -> Self {

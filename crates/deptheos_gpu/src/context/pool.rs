@@ -7,6 +7,10 @@
 //! After lightcraft 5bdb4e7a6 `crates/gpu/src/ctx.rs` (`Buf`, `Retired`,
 //! `RenderScope`, `Gpu::pool`, `Gpu::trim`; MIT OR Apache-2.0), for
 //! textures, reused at their exact size.
+//!
+//! An encoder from [`GpuContext::encoder`] counts as recording on its thread
+//! until it is submitted or dropped; a pooled texture dropped then, outside
+//! a draw, is a bug (a debug assertion): its commands may still read it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -132,6 +136,8 @@ thread_local! {
     static RETIRED: Retired = const { Retired(RefCell::new(Vec::new())) };
     /// Draws running on this thread, which may hold unsubmitted commands.
     static DRAWING: Cell<u32> = const { Cell::new(0) };
+    /// This thread's encoders not yet submitted or dropped.
+    static RECORDING: Cell<u32> = const { Cell::new(0) };
 }
 
 /// This thread's retired textures into their pools.
@@ -187,6 +193,11 @@ impl Drop for PooledTexture {
             return;
         };
         if !drawing {
+            debug_assert!(
+                RECORDING.try_with(Cell::get).unwrap_or(0) == 0,
+                "a pooled texture dropped while an encoder records, outside a draw \
+                 (GpuContext::drawing)"
+            );
             pool.give(self.kind, texture);
             return;
         }
@@ -211,6 +222,46 @@ impl Drop for Drawing {
         if outer {
             pool_retired();
         }
+    }
+}
+
+/// A command encoder from [`GpuContext::encoder`], recording on the thread
+/// that made it until [`GpuContext::submit`] takes it or it is dropped.
+pub struct Encoder {
+    encoder: Option<wgpu::CommandEncoder>,
+    /// Counted on its thread, so it stays there.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Encoder {
+    pub(super) fn new(encoder: wgpu::CommandEncoder) -> Self {
+        RECORDING.with(|r| r.set(r.get() + 1));
+        Self { encoder: Some(encoder), _thread: std::marker::PhantomData }
+    }
+
+    /// The commands, to submit: no longer recording.
+    pub(super) fn finish(mut self) -> wgpu::CommandBuffer {
+        self.encoder.take().expect("an encoder finished once").finish()
+    }
+}
+
+impl std::ops::Deref for Encoder {
+    type Target = wgpu::CommandEncoder;
+
+    fn deref(&self) -> &wgpu::CommandEncoder {
+        self.encoder.as_ref().expect("a live encoder")
+    }
+}
+
+impl std::ops::DerefMut for Encoder {
+    fn deref_mut(&mut self) -> &mut wgpu::CommandEncoder {
+        self.encoder.as_mut().expect("a live encoder")
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        let _ = RECORDING.try_with(|r| r.set(r.get().saturating_sub(1)));
     }
 }
 
@@ -292,6 +343,17 @@ mod tests {
         drop(drawing);
         ctx.trim_pool(0);
         assert_eq!(ctx.pooled_bytes(), 0);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "while an encoder records")]
+    fn a_texture_dropped_while_recording_outside_a_draw_is_a_bug() {
+        let Some(ctx) = GpuContext::new_or_skip() else {
+            panic!("no GPU: while an encoder records");
+        };
+        let _encoder = ctx.encoder("pool_test");
+        drop(ctx.pooled_texture(8, 8, wgpu::TextureFormat::R32Float, USAGE, "pool_test"));
     }
 
     #[test]

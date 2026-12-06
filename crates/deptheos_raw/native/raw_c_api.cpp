@@ -271,9 +271,7 @@ void fill_metadata(DtRawMetadata *out, const libraw_data_t &d) {
 // A DNG's DefaultCrop, which LibRaw reads (`raw_inset_crops[0]`, raw
 // coordinates) but doesn't apply, set as the `cropbox` it does (relative to
 // the active area), so a mosaic DNG decodes to the size the DNG SDK gives
-// it. A crop past the active area's edge is cut to it, so the size read
-// before decoding is the size decoded. Other files' in-camera crops are
-// LibRaw's guesses, so left alone.
+// it. Other files' in-camera crops are LibRaw's guesses, so left alone.
 void crop_to_dng_default(LibRaw &processor) {
     const libraw_data_t &d = processor.imgdata;
     const libraw_raw_inset_crop_t &crop = d.sizes.raw_inset_crops[0];
@@ -282,16 +280,11 @@ void crop_to_dng_default(LibRaw &processor) {
         || crop.ctop < d.sizes.top_margin) {
         return;
     }
-    const unsigned left = crop.cleft - d.sizes.left_margin;
-    const unsigned top = crop.ctop - d.sizes.top_margin;
-    if (left >= d.sizes.width || top >= d.sizes.height) {
-        return;
-    }
     unsigned *box = processor.imgdata.params.cropbox;
-    box[0] = left;
-    box[1] = top;
-    box[2] = std::min<unsigned>(crop.cwidth, d.sizes.width - left);
-    box[3] = std::min<unsigned>(crop.cheight, d.sizes.height - top);
+    box[0] = crop.cleft - d.sizes.left_margin;
+    box[1] = crop.ctop - d.sizes.top_margin;
+    box[2] = crop.cwidth;
+    box[3] = crop.cheight;
 }
 
 // Linear camera RGB: raw color, no white balance, gamma 1.0, no

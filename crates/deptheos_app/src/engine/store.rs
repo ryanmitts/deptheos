@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -50,73 +49,30 @@ struct Queue {
     /// Kept values not written yet, by key: the newest, and when it is due.
     kept: HashMap<String, (Instant, Job)>,
     mode: Mode,
+    /// Jobs run so far, kept values included: a flush waits for its count.
+    done: u64,
 }
 
-/// Lifecycle: waiting, writing, flushing, writing while flushing. Jobs
-/// change it ([`Mode::start_job`], [`Mode::end_job`]); each
-/// [`Store::flush`] makes kept values due at once until it ends
-/// ([`Mode::start_flush`], [`Mode::end_flush`]), and flushes overlap, so
-/// the flushing states count them and the last to end leaves them.
+/// Lifecycle: waiting or writing, changed by the store thread as it runs
+/// each job ([`Mode::start_job`], [`Mode::end_job`]).
 ///
 /// ```text
 /// Waiting ──a job──▶ Writing ──done──▶ Waiting
-/// Flushing(n) ──a job──▶ FlushingWriting(n) ──done──▶ Flushing(n)
-/// Waiting, Writing ──a flush──▶ Flushing(1), FlushingWriting(1)
-/// Flushing(n), FlushingWriting(n) ──a flush──▶ Flushing(n + 1), FlushingWriting(n + 1)
-/// Flushing(n + 1), FlushingWriting(n + 1) ──one ends──▶ Flushing(n), FlushingWriting(n)
-/// Flushing(1), FlushingWriting(1) ──it ends──▶ Waiting, Writing
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Mode {
     #[default]
     Waiting,
     Writing,
-    Flushing(NonZeroUsize),
-    FlushingWriting(NonZeroUsize),
 }
 
 impl Mode {
-    fn writing(self) -> bool {
-        matches!(self, Self::Writing | Self::FlushingWriting(_))
-    }
-
-    fn flushing(self) -> bool {
-        matches!(self, Self::Flushing(_) | Self::FlushingWriting(_))
-    }
-
     fn start_job(&mut self) {
-        self.to(match *self {
-            Self::Waiting | Self::Writing => Self::Writing,
-            Self::Flushing(n) | Self::FlushingWriting(n) => Self::FlushingWriting(n),
-        });
+        self.to(Self::Writing);
     }
 
     fn end_job(&mut self) {
-        self.to(match *self {
-            Self::Waiting | Self::Writing => Self::Waiting,
-            Self::Flushing(n) | Self::FlushingWriting(n) => Self::Flushing(n),
-        });
-    }
-
-    fn start_flush(&mut self) {
-        self.to(match *self {
-            Self::Waiting => Self::Flushing(NonZeroUsize::MIN),
-            Self::Writing => Self::FlushingWriting(NonZeroUsize::MIN),
-            Self::Flushing(n) => Self::Flushing(n.saturating_add(1)),
-            Self::FlushingWriting(n) => Self::FlushingWriting(n.saturating_add(1)),
-        });
-    }
-
-    fn end_flush(&mut self) {
-        let fewer = |n: NonZeroUsize| NonZeroUsize::new(n.get() - 1);
-        self.to(match *self {
-            Self::Waiting | Self::Writing => {
-                debug_assert!(false, "a flush ended that never started");
-                *self
-            }
-            Self::Flushing(n) => fewer(n).map_or(Self::Waiting, Self::Flushing),
-            Self::FlushingWriting(n) => fewer(n).map_or(Self::Writing, Self::FlushingWriting),
-        });
+        self.to(Self::Waiting);
     }
 
     fn to(&mut self, next: Self) {
@@ -129,7 +85,17 @@ impl Mode {
 
 impl Queue {
     fn is_idle(&self) -> bool {
-        self.jobs.is_empty() && self.kept.is_empty() && !self.mode.writing()
+        self.jobs.is_empty() && self.kept.is_empty() && self.mode == Mode::Waiting
+    }
+
+    /// Every kept value as a job now, after the jobs sent, soonest due
+    /// first; then the count of jobs run once all sent so far are.
+    fn flush(&mut self) -> u64 {
+        let mut kept: Vec<_> = self.kept.drain().map(|(_, kept)| kept).collect();
+        kept.sort_by_key(|(at, _)| *at);
+        self.jobs.extend(kept.into_iter().map(|(_, job)| job));
+        let running = u64::from(self.mode == Mode::Writing);
+        self.done + running + self.jobs.len() as u64
     }
 
     /// The next job to run now, or how long until a kept one is due.
@@ -138,8 +104,7 @@ impl Queue {
             return Ok(job);
         }
         let now = Instant::now();
-        let flushing = self.mode.flushing();
-        let due = self.kept.iter().filter(|(_, (at, _))| flushing || *at <= now);
+        let due = self.kept.iter().filter(|(_, (at, _))| *at <= now);
         if let Some(key) = due.min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
             return Ok(self.kept.remove(&key).expect("a key just found").1);
         }
@@ -214,13 +179,15 @@ impl Store {
         !lock(&self.inner.queue).is_idle()
     }
 
-    /// Writes everything now, waiting up to `timeout`; `true` once done.
+    /// Writes everything sent so far now, kept values too, waiting up to
+    /// `timeout`; `true` once it is all written. What is sent meanwhile
+    /// isn't waited for.
     pub fn flush(&self, timeout: Duration) -> bool {
         let until = Instant::now() + timeout;
         let mut queue = lock(&self.inner.queue);
-        queue.mode.start_flush();
+        let ticket = queue.flush();
         self.inner.changed.notify_all();
-        while !queue.is_idle() {
+        while queue.done < ticket {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
@@ -228,8 +195,7 @@ impl Store {
             queue =
                 self.inner.changed.wait_timeout(queue, left).unwrap_or_else(|e| e.into_inner()).0;
         }
-        queue.mode.end_flush();
-        queue.is_idle()
+        queue.done >= ticket
     }
 }
 
@@ -259,6 +225,7 @@ impl Inner {
             }
             queue = lock(&self.queue);
             queue.mode.end_job();
+            queue.done += 1;
             self.changed.notify_all();
         }
     }
@@ -368,47 +335,54 @@ mod tests {
         assert!(matches!(waited, None | Some(None)), "{waited:?}");
     }
 
-    /// A flush and a job overlap either way round: each ends only itself.
+    /// A flush makes every kept value a job, soonest due first, after the
+    /// jobs already sent, and counts them all.
     #[test]
-    fn a_flush_and_a_job_end_apart() {
-        let mut mode = Mode::Waiting;
-        mode.start_job();
-        mode.start_flush();
-        assert_eq!(mode, Mode::FlushingWriting(NonZeroUsize::MIN));
-        mode.end_job();
-        assert_eq!(mode, Mode::Flushing(NonZeroUsize::MIN));
-        assert!(mode.flushing() && !mode.writing());
-        mode.start_job();
-        mode.end_flush();
-        assert_eq!(mode, Mode::Writing);
-        mode.end_job();
-        assert_eq!(mode, Mode::Waiting);
+    fn a_flush_queues_kept_values_after_the_jobs_sent() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let push = |n: u32| -> Job {
+            let order = order.clone();
+            Box::new(move || order.lock().unwrap().push(n))
+        };
+        let mut queue = Queue { done: 5, ..Queue::default() };
+        queue.jobs.push_back(push(1));
+        let now = Instant::now();
+        queue.kept.insert("late".into(), (now + KEEP_AFTER, push(3)));
+        queue.kept.insert("soon".into(), (now, push(2)));
+        assert_eq!(queue.flush(), 8);
+        assert!(queue.kept.is_empty());
+        while let Ok(job) = queue.next() {
+            job();
+        }
+        assert_eq!(*order.lock().unwrap(), [1, 2, 3]);
     }
 
-    /// Two flushes overlap: kept values stay due at once until the last
-    /// one ends, whichever ends first.
+    /// A flush waits for what was sent before it, not for what is kept
+    /// while it waits.
     #[test]
-    fn overlapping_flushes_end_flushing_only_at_the_last() {
-        let mut queue = Queue::default();
-        queue.mode.start_flush();
-        queue.mode.start_flush();
-        queue.mode.end_flush();
-        assert!(queue.mode.flushing());
-        queue.kept.insert("k".into(), (Instant::now() + KEEP_AFTER, Box::new(|| {})));
-        assert!(queue.next().is_ok(), "due at once while the second flush waits");
-        queue.mode.end_flush();
-        assert_eq!(queue.mode, Mode::Waiting);
-    }
-
-    /// A kept value is due at once while a flush waits, and not otherwise.
-    #[test]
-    fn a_kept_value_is_due_at_once_only_while_flushing() {
-        let mut queue = Queue::default();
-        queue.kept.insert("k".into(), (Instant::now() + KEEP_AFTER, Box::new(|| {})));
-        assert!(queue.next().is_err());
-        queue.mode.start_flush();
-        assert!(queue.next().is_ok());
-        queue.mode.end_flush();
-        assert!(queue.is_idle());
+    fn a_flush_does_not_wait_for_values_kept_after_it() {
+        let store = Store::start();
+        let (started, release) = (Arc::new(Mutex::new(false)), Arc::new(Mutex::new(false)));
+        let slow = {
+            let (started, release) = (started.clone(), release.clone());
+            store.write(move || {
+                *started.lock().unwrap() = true;
+                while !*release.lock().unwrap() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        while !*started.lock().unwrap() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::scope(|scope| {
+            let flushed = scope.spawn(|| store.flush(Duration::from_secs(5)));
+            std::thread::sleep(Duration::from_millis(20));
+            store.keep("after", || {});
+            *release.lock().unwrap() = true;
+            assert!(flushed.join().unwrap());
+        });
+        assert!(store.busy(), "the value kept after it stands");
+        drop(slow);
     }
 }

@@ -232,6 +232,21 @@ enum Prepared {
     Grid(grid::Pyramid),
 }
 
+/// The last frame that aligned, as the next is aligned against it.
+enum Reference {
+    Ecc(ecc::EccTemplate),
+    Grid(grid::Pyramid),
+}
+
+impl From<Prepared> for Reference {
+    fn from(prepared: Prepared) -> Self {
+        match prepared {
+            Prepared::Ecc(levels) => Self::Ecc(levels.into_template()),
+            Prepared::Grid(pyramid) => Self::Grid(pyramid),
+        }
+    }
+}
+
 /// Aligns a sequence of frames to its first, one of the aligners computing
 /// each frame's step.
 pub struct Aligner {
@@ -255,7 +270,7 @@ enum Sequence {
         /// Region covered by every frame so far, in reference pixels.
         valid_area: Rect,
         /// The last frame that aligned.
-        reference: Prepared,
+        reference: Reference,
     },
 }
 
@@ -314,7 +329,7 @@ impl Aligner {
                 size: (width, height),
                 last: AlignedFrame::identity(),
                 valid_area: data_area,
-                reference: data,
+                reference: data.into(),
             };
             tracing::debug!("aligner: running");
             tracing::info!("{}: reference frame {width}x{height}", self.mode().key());
@@ -329,15 +344,15 @@ impl Aligner {
         }
 
         let step = match (&mut self.method, &*reference, &data) {
-            (Method::Ecc(a), Prepared::Ecc(template), Prepared::Ecc(levels)) => {
+            (Method::Ecc(a), Reference::Ecc(template), Prepared::Ecc(levels)) => {
                 a.step(template, levels, width, height)?
             }
-            (Method::Grid(a), Prepared::Grid(previous), Prepared::Grid(pyramid)) => {
+            (Method::Grid(a), Reference::Grid(previous), Prepared::Grid(pyramid)) => {
                 a.step(previous, pyramid, &last.transform, width)?
             }
             _ => return Err(mismatched_preparer()),
         };
-        *reference = data;
+        *reference = data.into();
         // Reference → previous applies first, then previous → this frame.
         *last = AlignedFrame {
             transform: step.transform * last.transform,

@@ -146,6 +146,17 @@ impl EccConfig {
 /// ([`EccAligner::prepare`]).
 pub(crate) struct EccLevels(pub(crate) Vec<EccInput>);
 
+/// The reference's blurred levels, coarse to fine: all a template is read
+/// for, its gradients let go ([`EccLevels::into_template`]).
+pub(crate) struct EccTemplate(Vec<Plane>);
+
+impl EccLevels {
+    /// The levels as the next frame's template.
+    pub fn into_template(self) -> EccTemplate {
+        EccTemplate(self.0.into_iter().map(|level| level.blurred).collect())
+    }
+}
+
 /// ECC against the previous frame, coarse to fine; [`crate::Aligner`]
 /// keeps the previous frame's levels as the templates.
 pub(crate) struct EccAligner {
@@ -215,7 +226,7 @@ impl EccAligner {
     /// full-resolution pixels.
     pub fn step(
         &self,
-        template: &EccLevels,
+        template: &EccTemplate,
         frame: &EccLevels,
         width: u32,
         height: u32,
@@ -234,7 +245,7 @@ impl EccAligner {
 /// Coarse-to-fine ECC of `frame` against `template`, from the identity.
 fn pairwise(
     config: &EccConfig,
-    template: &EccLevels,
+    template: &EccTemplate,
     frame: &EccLevels,
     width: u32,
     height: u32,
@@ -252,14 +263,14 @@ fn pairwise(
     for i in 0..num_levels {
         let (input, level) = (&frame.0[i], &template.0[i]);
         let criteria = config.criteria_for_level(i, num_levels);
-        let (level_w, level_h) = (level.blurred.width, level.blurred.height);
+        let (level_w, level_h) = (level.width, level.height);
 
         // Seed with the coarser result, carried to this level's grid.
         let (sx, sy) = (level_w as f64 / width as f64, level_h as f64 / height as f64);
         let seeded = rescale_affine(&transform, sx, sy);
 
         let started = std::time::Instant::now();
-        let result = find_transform_ecc(&level.blurred, input, Some(&seeded), criteria)?;
+        let result = find_transform_ecc(level, input, Some(&seeded), criteria)?;
 
         debug!(
             "ECC level {i} ({level_w}x{level_h}): correlation {:.4}, converged {}, {} iterations, {:.2} ms",

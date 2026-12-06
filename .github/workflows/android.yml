@@ -1,0 +1,63 @@
+# The Android app against the bridge, on every push and pull request that
+# touches either: script/check-android-bridge.sh, the Android half of `just
+# phones`, which checks the bridge for the phone's target and compiles the
+# app's Kotlin against bindings made from the host library. The engine
+# isn't built for the phone. The setup is the release workflow's Android
+# job's.
+
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths: ["crates/deptheos_ffi/**", "crates/deptheos_app/**", "android/**", "Cargo.toml", "Cargo.lock", "script/check-android-bridge.sh", ".github/workflows/android.yml", ".github/actions/**"]
+  pull_request:
+    paths: ["crates/deptheos_ffi/**", "crates/deptheos_app/**", "android/**", "Cargo.toml", "Cargo.lock", "script/check-android-bridge.sh", ".github/workflows/android.yml", ".github/actions/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/fetch-libraw
+      # The bindings come from the engine built for the runner: the
+      # packages the Tests workflow's Linux job installs.
+      - name: Install the build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake clang \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan-dev libasound2-dev \
+            libssl-dev libzstd-dev
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        with:
+          tool: cargo-ndk@4.1.2
+      # The check builds the native codecs for the phone, with the NDK
+      # android/gradle.properties pins, which the runner's image doesn't carry.
+      - name: Install the NDK
+        run: |
+          ndk=$(sed -n 's/^deptheos\.ndk=//p' android/gradle.properties)
+          # `yes` ends on a closed pipe, which pipefail would take for a failure.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: The app against the bridge
+        run: |
+          # The JDK Android Studio builds with.
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          script/check-android-bridge.sh

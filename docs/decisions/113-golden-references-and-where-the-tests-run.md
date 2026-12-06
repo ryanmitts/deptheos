@@ -65,6 +65,7 @@ Splitting `deptheos_core`'s integration tests across separate binaries triggered
 - `android/app/src/androidTest/kotlin/com/deptheos/app/DecoderTest.kt`
 - `.github/workflows/tests.yml`
 - `.github/workflows/lint.yml`
+- `.github/workflows/android.yml`
 - `.github/workflows/web.yml`
 - `.github/workflows/release.yml`
 - `.config/nextest.toml`

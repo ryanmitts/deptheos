@@ -166,7 +166,7 @@ fmt:
 [group('tidy')]
 lint: check-paths
     script/check-phone-rules.sh
-    cargo clippy --workspace --tests
+    cargo clippy --workspace --tests -- -D warnings
     cargo fmt --all --check
 
 # Fail on a doc or comment naming a file that isn't in the repository (exceptions in script/check-paths.allow)

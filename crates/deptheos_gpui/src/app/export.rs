@@ -129,32 +129,46 @@ impl AppView {
         self.renders.update(cx, |r, cx| r.request_thumbnails(vec![id.clone()], cx));
         // Whether it is adjusted or straightened decides what the sheet
         // offers and says: read after the render's pending writes, off this
-        // thread.
+        // thread by a task the sheet holds.
         let history = self.renders.read(cx).store().clone();
         let shown = Some(id.clone());
-        cx.spawn_in(window, async move |this, cx| {
-            let read = crate::work::interactive("export-adjusted", move || {
-                let saved = history.adjustments_to_export(&id);
-                saved.map(|a| (!a.adjustments.is_neutral(), a.reframe))
+        let opening = cx.spawn_in(window, async move |this, cx| {
+            let read = crate::work::interactive("export-adjusted", {
+                let id = id.clone();
+                move || {
+                    let saved = history.adjustments_to_export(&id);
+                    saved.map(|a| (!a.adjustments.is_neutral(), a.reframe))
+                }
             });
             let neither = (false, deptheos_app::Reframe::NONE);
             let (adjusted, reframe) = read.await.ok().and_then(Result::ok).unwrap_or(neither);
             this.update_in(cx, |this, window, cx| {
+                if !matches!(this.sheet, Sheet::ExportOpening(_)) {
+                    return;
+                }
+                // This task, which ends now.
+                if let Sheet::ExportOpening(opening) = this.set_sheet(Sheet::None) {
+                    opening.detach();
+                }
                 // Opened only while it is still what was asked for.
                 let current = match &of {
                     ExportOf::Shown => {
                         this.can_export(cx) && this.result_doc(cx).map(|(_, k)| k) == shown
                     }
-                    ExportOf::Render { .. } => true,
+                    ExportOf::Render { .. } => {
+                        !this.is_processing(cx) && this.renders.read(cx).find(&id).is_some()
+                    }
                 };
-                if current && matches!(this.sheet, Sheet::None) {
-                    let info = ExportInfo { adjusted, reframe, ..info };
-                    this.open_export_dialog(of, info, window, cx);
+                if !current {
+                    tracing::debug!("export: what it was asked for changed meanwhile");
+                    return;
                 }
+                let info = ExportInfo { adjusted, reframe, ..info };
+                this.open_export_dialog(of, info, window, cx);
             })
             .ok();
-        })
-        .detach();
+        });
+        self.set_sheet(Sheet::ExportOpening(opening));
     }
 
     /// The Export sheet over `info`.

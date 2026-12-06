@@ -24,16 +24,21 @@ pub(crate) struct ExportSheet {
 /// The sheet over the window, one at a time: a sheet asked while another is
 /// up isn't opened.
 ///
-/// Lifecycle: `None`, `Batch` (Batch…), `Grow` (Export Grow Sequence…) or
-/// `Export` (Export…), held by `AppView` and changed only by
-/// [`AppView::set_sheet`]. `None` → any through [`AppView::open_modal`];
-/// each → `None` when its event says done, when closed, or (Export) once its
-/// name is found, before the file is written.
+/// Lifecycle: `None`, `Batch` (Batch…), `Grow` (Export Grow Sequence…),
+/// `ExportOpening` (Export…'s read of the render's adjustments) or `Export`
+/// (Export…), held by `AppView` and changed only by [`AppView::set_sheet`].
+/// `None` → any but `ExportOpening` through [`AppView::open_modal`];
+/// `None` → `ExportOpening` as Export… asks, → `None` once read, then
+/// `Export` if still current; each other → `None` when its event says
+/// done, when closed, or (Export) once its name is found, before the file
+/// is written.
 pub(crate) enum Sheet {
     None,
     Batch(Modal<BatchDialog>),
     Bench(Modal<crate::bench_dialog::BenchDialog>),
     Grow(Modal<crate::grow_dialog::GrowDialog>),
+    /// The read the Export sheet opens after, held here so leaving drops it.
+    ExportOpening(Task<()>),
     Export(ExportSheet),
 }
 
@@ -44,6 +49,7 @@ impl Sheet {
             Sheet::Batch(_) => "batch",
             Sheet::Bench(_) => "bench",
             Sheet::Grow(_) => "grow",
+            Sheet::ExportOpening(_) => "export opening",
             Sheet::Export(_) => "export",
         }
     }
@@ -51,7 +57,7 @@ impl Sheet {
     /// The dialog's entity, while one is up.
     fn dialog(&self) -> Option<gpui::EntityId> {
         match self {
-            Sheet::None => None,
+            Sheet::None | Sheet::ExportOpening(_) => None,
             Sheet::Batch(m) => Some(m.dialog.entity_id()),
             Sheet::Bench(m) => Some(m.dialog.entity_id()),
             Sheet::Grow(m) => Some(m.dialog.entity_id()),
@@ -112,10 +118,10 @@ impl AppView {
         });
     }
 
-    /// The only place [`Self::sheet`] changes.
-    pub(crate) fn set_sheet(&mut self, sheet: Sheet) {
+    /// The only place [`Self::sheet`] changes; the sheet it replaced.
+    pub(crate) fn set_sheet(&mut self, sheet: Sheet) -> Sheet {
         tracing::debug!("sheet: {} -> {}", self.sheet.name(), sheet.name());
-        self.sheet = sheet;
+        std::mem::replace(&mut self.sheet, sheet)
     }
 }
 

@@ -106,6 +106,38 @@ fn export_from_the_library_says_what_it_read(cx: &mut TestAppContext) {
     wait_until(cx, "the thumbnail", |cx| dialog.read_with(cx, |d, cx| d.thumbnail(cx)).is_some());
 }
 
+/// The Library's Export… of a render deleted while its adjustments are
+/// read opens no sheet, and leaves none in the way.
+#[gpui::test]
+fn export_from_the_library_of_a_render_deleted_meanwhile_opens_nothing(cx: &mut TestAppContext) {
+    let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 3) else { return };
+    stack(cx, window, &app);
+    let first = active(cx, &app).unwrap();
+    stack(cx, window, &app);
+    act(cx, window, &app, |app, window, cx| app.set_screen(Screen::Library, window, cx));
+
+    let held = crate::work::gate::hold("export-adjusted");
+    act(cx, window, &app, |app, window, cx| app.export_from_library(first.clone(), window, cx));
+    wait_until(cx, "the read, held", |_| held.waiting() == 1);
+    let gone = first.clone();
+    act(cx, window, &app, |app, window, cx| {
+        app.renders.update(cx, |r, cx| r.delete(vec![gone], window, cx))
+    });
+    wait_until(cx, "the delete", |cx| {
+        app.read_with(cx, |app, cx| {
+            let renders = app.renders.read(cx);
+            !renders.is_deleting() && renders.find(&first).is_none()
+        })
+    });
+    held.open();
+    wait_until(cx, "the read", |cx| {
+        app.read_with(cx, |app, _| matches!(app.sheet, crate::app::Sheet::None))
+    });
+    let vcx = gpui::VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(app.read_with(cx, |app, _| export_sheet(app)).is_none(), "no sheet");
+}
+
 /// The Library's Export… during a batch does nothing, then or later.
 #[gpui::test]
 fn export_from_the_library_during_a_batch_does_nothing(cx: &mut TestAppContext) {

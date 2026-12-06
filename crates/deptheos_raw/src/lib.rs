@@ -51,8 +51,8 @@ pub enum Cause {
     Other(String),
 }
 
-// LibRaw's codes (`LibRaw_errors` in `libraw/libraw_const.h`) that name a
-// cause; `the_causes_are_libraw_s_codes` pins them.
+// LibRaw's codes (its `LibRaw_errors`) that name a cause;
+// `the_causes_are_libraw_s_codes` pins them.
 const FILE_UNSUPPORTED: c_int = -2;
 const NONEXISTENT_IMAGE: c_int = -3;
 const NOT_IMPLEMENTED: c_int = -8;

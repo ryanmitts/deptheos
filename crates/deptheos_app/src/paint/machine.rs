@@ -171,8 +171,8 @@ pub struct Status {
 
 /// What the app hears, in order. Each names its render.
 pub enum Report {
-    /// Paint mode's state changed.
-    Status(Status),
+    /// Paint mode's state changed, boxed: the largest report by far.
+    Status(Box<Status>),
     /// Paint mode left render `key`.
     Closed { key: RenderId },
     /// The canvas's whole display, as it opened.
@@ -352,7 +352,7 @@ impl Machine {
             && self.reported.as_ref() != Some(&status)
         {
             self.reported = Some(status.clone());
-            out.report(Report::Status(status));
+            out.report(Report::Status(Box::new(status)));
         }
         out.0
     }

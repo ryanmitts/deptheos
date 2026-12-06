@@ -10,7 +10,7 @@ use deptheos_render::reframe::{Rect, Size};
 
 use crate::engine::Engine;
 use crate::engine::orient::Orient;
-use crate::engine::present::{PixelRect, PresentedImage, ToDisplay, read_display};
+use crate::engine::present::{Canvas, PixelRect, PresentedImage, ToDisplay, read_display};
 use crate::view::{Framing, Pane};
 use crate::{Error, Result};
 
@@ -64,7 +64,8 @@ pub(crate) fn present_until(
     if !full {
         tracing::info!("a straightened {}x{} display below full size", size.width, size.height);
     }
-    PresentedImage::try_from_rows(size, full, to.space, |y0, rows| {
+    let canvas = Canvas { space: to.space, angle: reframe.angle };
+    PresentedImage::try_from_rows(size, full, canvas, |y0, rows| {
         let height = (rows.len() / (size.width as usize * 4)) as u32;
         let band = PixelRect { x: 0, y: y0 as u32, width: size.width, height };
         // The band's part of the window: rows of it, or columns turned.
@@ -97,7 +98,7 @@ pub(crate) fn present_until(
     })
     .and_then(|image| {
         ctx.check().map_err(|e| Error::Core(e.into()))?;
-        Ok(image.at_angle(reframe.angle))
+        Ok(image)
     })
 }
 

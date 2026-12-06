@@ -109,6 +109,24 @@ impl TiledLevel {
 /// An image and its half-size levels: `levels[k]` is at
 /// `1 / 2^(first_level + k)` scale, each drawn over the full-size rect, so a
 /// chain may start below full size (the map starts at half).
+/// What a picture's pixels are in and the canvas they show, which every
+/// picture made from rows is given whole, so one made from another keeps
+/// both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Canvas {
+    pub space: ScreenSpace,
+    /// The angle the canvas is turned to; 0 when not straightened.
+    pub angle: f64,
+}
+
+#[cfg(test)]
+impl Canvas {
+    /// `space`, not straightened.
+    pub fn flat(space: ScreenSpace) -> Self {
+        Self { space, angle: 0.0 }
+    }
+}
+
 #[derive(Clone)]
 pub struct PresentedImage {
     width: u32,
@@ -129,19 +147,19 @@ impl PresentedImage {
         Self { width, height, first_level: 0, levels, space: ScreenSpace::Srgb, angle: 0.0 }
     }
 
-    /// `first` as level `first_level` of a `full`-sized picture in `space`,
-    /// its smaller levels made from it, `count` levels in all.
+    /// `first` as level `first_level` of a `full`-sized picture on
+    /// `canvas`, its smaller levels made from it, `count` levels in all.
     #[cfg(test)]
     pub(crate) fn from_first(
         first: CpuImage,
         count: usize,
         first_level: u32,
         full: Size,
-        space: ScreenSpace,
+        canvas: Canvas,
     ) -> Self {
         let size = Size { width: first.width, height: first.height };
         let row = first.width as usize * 4;
-        Self::from_rows(size, count, first_level, full, space, |y0, rows| {
+        Self::from_rows(size, count, first_level, full, canvas, |y0, rows| {
             rows.copy_from_slice(&first.pixels[y0 * row..][..rows.len()]);
         })
     }
@@ -155,7 +173,7 @@ impl PresentedImage {
         count: usize,
         first_level: u32,
         full: Size,
-        space: ScreenSpace,
+        canvas: Canvas,
         mut fill: impl FnMut(usize, &mut [u8]),
     ) -> Self {
         let (w, h) = (first.width as usize, first.height as usize);
@@ -165,16 +183,17 @@ impl PresentedImage {
         }
         let made = levels.finish();
         let (width, height) = (full.width, full.height);
-        Self { width, height, first_level, levels: made.levels, space, angle: 0.0 }
+        let Canvas { space, angle } = canvas;
+        Self { width, height, first_level, levels: made.levels, space, angle }
     }
 
-    /// A `full`-sized picture in `space` and its levels, its rows made by
+    /// A `full`-sized picture on `canvas` and its levels, its rows made by
     /// a `fill` that can fail. Without `keep_full`, its full-size level is
     /// only halved, never held, when there is a smaller one.
     pub(crate) fn try_from_rows(
         full: Size,
         keep_full: bool,
-        space: ScreenSpace,
+        canvas: Canvas,
         mut fill: impl FnMut(usize, &mut [u8]) -> Result<()>,
     ) -> Result<Self> {
         let (w, h) = (full.width as usize, full.height as usize);
@@ -187,7 +206,13 @@ impl PresentedImage {
             levels.fill(BAND_ROWS.min(h - y0), |rows| filled = fill(y0, rows));
             filled?;
         }
-        Ok(levels.finish().in_space(space))
+        Ok(Self { angle: canvas.angle, ..levels.finish().in_space(canvas.space) })
+    }
+
+    /// The space its pixels are in and the canvas angle it is on, which a
+    /// picture made from it keeps.
+    pub(crate) fn canvas(&self) -> Canvas {
+        Canvas { space: self.space, angle: self.angle }
     }
 
     /// The space its pixels are in, which the app tags it with.
@@ -204,11 +229,6 @@ impl PresentedImage {
     /// (`view::Framing`); 0 when not straightened.
     pub fn angle(&self) -> f64 {
         self.angle
-    }
-
-    /// It, said to be the canvas of `angle`.
-    pub(crate) fn at_angle(self, angle: f64) -> Self {
-        Self { angle, ..self }
     }
 
     /// Full-size width, whatever the first level's.

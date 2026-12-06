@@ -9,6 +9,8 @@ use deptheos_render::Reframe;
 use deptheos_render::reframe::{Flip, Size, Turn};
 use rayon::prelude::*;
 
+#[cfg(test)]
+use crate::engine::present::Canvas;
 use crate::engine::present::{CpuImage, PixelRect, PresentedImage};
 
 /// The turn and flip of a `picture`-sized stored picture.
@@ -177,8 +179,7 @@ impl Orient {
                 }
             });
         };
-        PresentedImage::from_rows(turned, count, image.first_level, whole, image.space(), fill)
-            .at_angle(image.angle())
+        PresentedImage::from_rows(turned, count, image.first_level, whole, image.canvas(), fill)
     }
 }
 
@@ -212,14 +213,24 @@ mod tests {
     fn a_picture_turned_is_its_pixels_turned_and_its_levels_made_again() {
         for reframe in every() {
             let orient = Orient::of(reframe, PICTURE);
-            let whole =
-                PresentedImage::from_first(picture(), 3, 0, PICTURE, crate::ScreenSpace::Srgb);
+            let whole = PresentedImage::from_first(
+                picture(),
+                3,
+                0,
+                PICTURE,
+                Canvas::flat(crate::ScreenSpace::Srgb),
+            );
             let turned = orient.presented(whole);
             let want = orient.image(&picture());
             assert_eq!((turned.width(), turned.height()), (want.width, want.height), "{reframe:?}");
             assert!(turned.levels[0].assemble().pixels == want.pixels, "{reframe:?}");
-            let again =
-                PresentedImage::from_first(want, 3, 0, orient.size(), crate::ScreenSpace::Srgb);
+            let again = PresentedImage::from_first(
+                want,
+                3,
+                0,
+                orient.size(),
+                Canvas::flat(crate::ScreenSpace::Srgb),
+            );
             for (a, b) in turned.levels.iter().zip(&again.levels) {
                 assert!(a.assemble().pixels == b.assemble().pixels, "{reframe:?}: levels");
             }
@@ -231,9 +242,8 @@ mod tests {
     fn a_picture_turned_keeps_its_canvas_angle() {
         for reframe in every().into_iter().filter(|r| !Orient::of(*r, PICTURE).is_none()) {
             let orient = Orient::of(reframe, PICTURE);
-            let whole =
-                PresentedImage::from_first(picture(), 2, 0, PICTURE, crate::ScreenSpace::Srgb)
-                    .at_angle(3.5);
+            let canvas = Canvas { space: crate::ScreenSpace::Srgb, angle: 3.5 };
+            let whole = PresentedImage::from_first(picture(), 2, 0, PICTURE, canvas);
             assert_eq!(orient.presented_from(&whole).angle(), 3.5, "{reframe:?}");
             assert_eq!(orient.presented(whole).angle(), 3.5, "{reframe:?}");
         }
@@ -244,8 +254,13 @@ mod tests {
     fn a_shared_picture_turns_as_an_owned_one() {
         for reframe in every() {
             let orient = Orient::of(reframe, PICTURE);
-            let whole =
-                PresentedImage::from_first(picture(), 4, 1, PICTURE, crate::ScreenSpace::Srgb);
+            let whole = PresentedImage::from_first(
+                picture(),
+                4,
+                1,
+                PICTURE,
+                Canvas::flat(crate::ScreenSpace::Srgb),
+            );
             let shared = orient.presented_from(&whole);
             let owned = orient.presented(whole);
             assert_eq!(shared.levels.len(), owned.levels.len(), "{reframe:?}");

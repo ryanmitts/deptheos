@@ -257,8 +257,14 @@ impl Inner {
 pub struct Written<T>(oneshot::Receiver<T>);
 
 impl<T> Written<T> {
-    /// Block until the write is done; `None` if it panicked.
+    /// Block until the write is done; `None` if it panicked, or at once
+    /// on the store thread, where the write would never run.
     pub fn wait(self) -> Option<T> {
+        if store().is_current() {
+            tracing::error!("a write waited for on the store thread: refused");
+            debug_assert!(false, "Written::wait on the store thread");
+            return None;
+        }
         futures::executor::block_on(self.0).ok()
     }
 }
@@ -336,6 +342,15 @@ mod tests {
     fn a_panicking_write_does_not_stop_the_thread() {
         assert_eq!(store().write(|| panic!("died")).wait(), None::<()>);
         assert_eq!(store().write(|| 7).wait(), Some(7));
+    }
+
+    /// A wait on the store thread returns rather than wait forever (and
+    /// panics in a debug build, which the write reports as `None`).
+    #[test]
+    fn a_wait_on_the_store_thread_returns() {
+        let nested = store().write(|| store().write(|| 7).wait());
+        let waited = nested.wait();
+        assert!(matches!(waited, None | Some(None)), "{waited:?}");
     }
 
     /// A flush and a job overlap either way round: each ends only itself.

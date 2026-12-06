@@ -1,16 +1,13 @@
 //! Large textures reused instead of made per pass. A texture of the exact
-//! size, format and use comes from the pool when one is there. A dropped
-//! one waits in its thread's list until that thread next submits, since
-//! commands it recorded may still read it, then joins the pool. Outside a
-//! draw ([`GpuContext::drawing`]) nothing is recorded, so it joins at once.
+//! size, format and use comes from the pool when one is there. One dropped
+//! while its thread has an [`Encoder`] open waits until the last of them is
+//! submitted or dropped, since their commands may still read it, then joins
+//! the pool; with none open it joins at once. Commands already submitted
+//! run before any a later user submits, so they never see it reused.
 //!
 //! After lightcraft 5bdb4e7a6 `crates/gpu/src/ctx.rs` (`Buf`, `Retired`,
 //! `RenderScope`, `Gpu::pool`, `Gpu::trim`; MIT OR Apache-2.0), for
 //! textures, reused at their exact size.
-//!
-//! An encoder from [`GpuContext::encoder`] counts as recording on its thread
-//! until it is submitted or dropped; a pooled texture dropped then, outside
-//! a draw, is a bug (a debug assertion): its commands may still read it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -119,7 +116,7 @@ impl TexturePool {
     }
 }
 
-/// Textures this thread dropped since its last submit, with their pools.
+/// Textures this thread dropped while it had encoders open, with their pools.
 struct Retired(RefCell<Vec<(Weak<TexturePool>, Kind, wgpu::Texture)>>);
 
 impl Drop for Retired {
@@ -134,8 +131,6 @@ impl Drop for Retired {
 
 thread_local! {
     static RETIRED: Retired = const { Retired(RefCell::new(Vec::new())) };
-    /// Draws running on this thread, which may hold unsubmitted commands.
-    static DRAWING: Cell<u32> = const { Cell::new(0) };
     /// This thread's encoders not yet submitted or dropped.
     static RECORDING: Cell<u32> = const { Cell::new(0) };
 }
@@ -188,16 +183,11 @@ impl Drop for PooledTexture {
     fn drop(&mut self) {
         let Some(texture) = self.texture.take() else { return };
         let Some(pool) = self.pool.upgrade() else { return };
-        let Ok(drawing) = DRAWING.try_with(|d| d.get() > 0) else {
+        let Ok(recording) = RECORDING.try_with(|r| r.get() > 0) else {
             std::mem::forget(texture);
             return;
         };
-        if !drawing {
-            debug_assert!(
-                RECORDING.try_with(Cell::get).unwrap_or(0) == 0,
-                "a pooled texture dropped while an encoder records, outside a draw \
-                 (GpuContext::drawing)"
-            );
+        if !recording {
             pool.give(self.kind, texture);
             return;
         }
@@ -209,24 +199,10 @@ impl Drop for PooledTexture {
     }
 }
 
-/// A draw on this thread ([`GpuContext::drawing`]): pooled textures
-/// dropped during it wait for this thread's next submit.
-pub struct Drawing(());
-
-impl Drop for Drawing {
-    fn drop(&mut self) {
-        let outer = DRAWING.with(|d| {
-            d.set(d.get().saturating_sub(1));
-            d.get() == 0
-        });
-        if outer {
-            pool_retired();
-        }
-    }
-}
-
-/// A command encoder from [`GpuContext::encoder`], recording on the thread
-/// that made it until [`GpuContext::submit`] takes it or it is dropped.
+/// A command encoder from [`GpuContext::encoder`], open on the thread that
+/// made it until [`GpuContext::submit`] has submitted it or it is dropped
+/// (its commands then discarded). The pooled textures the thread dropped
+/// meanwhile join their pools as its last one closes.
 pub struct Encoder {
     encoder: Option<wgpu::CommandEncoder>,
     /// Counted on its thread, so it stays there.
@@ -239,8 +215,8 @@ impl Encoder {
         Self { encoder: Some(encoder), _thread: std::marker::PhantomData }
     }
 
-    /// The commands, to submit: no longer recording.
-    pub(super) fn finish(mut self) -> wgpu::CommandBuffer {
+    /// The commands, to submit; it stays open until dropped after.
+    pub(super) fn finish(&mut self) -> wgpu::CommandBuffer {
         self.encoder.take().expect("an encoder finished once").finish()
     }
 }
@@ -261,7 +237,13 @@ impl std::ops::DerefMut for Encoder {
 
 impl Drop for Encoder {
     fn drop(&mut self) {
-        let _ = RECORDING.try_with(|r| r.set(r.get().saturating_sub(1)));
+        let last = RECORDING.try_with(|r| {
+            r.set(r.get().saturating_sub(1));
+            r.get() == 0
+        });
+        if last == Ok(true) {
+            pool_retired();
+        }
     }
 }
 
@@ -284,13 +266,6 @@ impl GpuContext {
         PooledTexture { texture: Some(texture), kind, pool: Arc::downgrade(&self.pool) }
     }
 
-    /// Marks a draw on this thread until the guard drops. Everything it
-    /// records goes through [`Self::submit`].
-    pub fn drawing(&self) -> Drawing {
-        DRAWING.with(|d| d.set(d.get() + 1));
-        Drawing(())
-    }
-
     /// Bytes the pool holds free.
     pub fn pooled_bytes(&self) -> u64 {
         self.pool.pooled.load(Ordering::Relaxed)
@@ -305,11 +280,6 @@ impl GpuContext {
     pub fn set_pool_limit(&self, bytes: u64) {
         self.pool.limit.store(bytes, Ordering::Relaxed);
         self.pool.trim(bytes);
-    }
-
-    /// After a submit: this thread's dropped textures may be reused.
-    pub(super) fn submitted(&self) {
-        pool_retired();
     }
 }
 
@@ -331,29 +301,31 @@ mod tests {
         assert!(*ctx.pooled_texture(64, 32, format, USAGE, "pool_test") == held);
     }
 
+    /// While an encoder is open, a dropped texture waits until the last
+    /// open one is submitted, then joins the pool.
     #[test]
-    fn during_a_draw_a_dropped_texture_waits_for_the_next_submit() {
+    fn a_texture_dropped_while_encoders_are_open_waits_for_the_last() {
         let Some(ctx) = GpuContext::new_or_skip() else { return };
         let format = wgpu::TextureFormat::R32Float;
-        let drawing = ctx.drawing();
+        let (first, second) = (ctx.encoder("pool_test"), ctx.encoder("pool_test"));
         drop(ctx.pooled_texture(16, 16, format, USAGE, "pool_test"));
         assert_eq!(ctx.pooled_bytes(), 0);
-        ctx.submit(ctx.encoder("pool_test"));
+        ctx.submit(second);
+        assert_eq!(ctx.pooled_bytes(), 0, "the first may still read it");
+        ctx.submit(first);
         assert_eq!(ctx.pooled_bytes(), 16 * 16 * 4);
-        drop(drawing);
         ctx.trim_pool(0);
-        assert_eq!(ctx.pooled_bytes(), 0);
     }
 
+    /// An encoder dropped unsubmitted closes as one submitted does.
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "while an encoder records")]
-    fn a_texture_dropped_while_recording_outside_a_draw_is_a_bug() {
-        let Some(ctx) = GpuContext::new_or_skip() else {
-            panic!("no GPU: while an encoder records");
-        };
-        let _encoder = ctx.encoder("pool_test");
+    fn an_encoder_dropped_unsubmitted_lets_its_textures_go() {
+        let Some(ctx) = GpuContext::new_or_skip() else { return };
+        let encoder = ctx.encoder("pool_test");
         drop(ctx.pooled_texture(8, 8, wgpu::TextureFormat::R32Float, USAGE, "pool_test"));
+        assert_eq!(ctx.pooled_bytes(), 0);
+        drop(encoder);
+        assert_eq!(ctx.pooled_bytes(), 8 * 8 * 4);
     }
 
     #[test]

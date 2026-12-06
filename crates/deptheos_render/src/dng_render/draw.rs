@@ -205,7 +205,6 @@ impl DngRenderPipeline {
         region: Region,
     ) -> PooledTexture {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
-        let _drawing = ctx.drawing();
         let output = ctx.pooled_texture(
             region.width,
             region.height,
@@ -428,7 +427,6 @@ impl DngRenderPipeline {
         let Planes::Built(planes) = &prepared.planes else {
             panic!("local tone draws with its planes (`with_planes`)")
         };
-        let _drawing = ctx.drawing();
         let texture = values_texture(ctx, region.width, region.height);
         let shared = kept.and_then(|(held, from)| Some((region.overlap(held)?, held, from)));
         if let Some((both, held, from)) = shared {
@@ -529,7 +527,6 @@ impl DngRenderPipeline {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
         assert!(region.contains(only) && held.contains(only), "{only:?}: {region:?}, {held:?}");
         assert!(region.width <= output.width() && region.height <= output.height());
-        let _drawing = ctx.drawing();
         let views = self.views(source, output);
         let planes_view = planes.create_view(&Default::default());
         let at = [held.x, held.y];
@@ -582,7 +579,6 @@ impl DngRenderPipeline {
     ) -> deptheos_core::Result<()> {
         assert!(source.covers.contains(region), "{region:?} outside {:?}", source.covers);
         assert!(region.width <= output.width() && region.height <= output.height());
-        let _drawing = ctx.drawing();
         let views = self.views(source, output);
         // The local tone's values are made a strip at a time, so a whole
         // picture never holds them at once.

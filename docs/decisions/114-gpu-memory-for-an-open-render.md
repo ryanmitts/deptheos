@@ -29,7 +29,7 @@ A render's generation numbers its stored picture plus paint. Paint increments it
 
 ### The texture pool
 
-Large per-pass textures—redraw outputs, per-strip log brightness, the local tone's passes and values—come from a pool on `GpuContext`. A texture is reused only at its exact size, format and usage, because draw bounds derive from texture dimensions. Dropped textures wait in a per-thread list until that thread next submits, so recorded commands can still read them; outside an active draw scope they return to the pool immediately. The pool retains at most 768 MB on desktop and 256 MB on phones (iOS and Android), freeing oldest entries first, and a memory shed empties it.
+Large per-pass textures—redraw outputs, per-strip log brightness, the local tone's passes and values—come from a pool on `GpuContext`. A texture is reused only at its exact size, format and usage, because draw bounds derive from texture dimensions. A texture dropped while its thread has an encoder open (`GpuContext::encoder`) waits in a per-thread list until the last open one is submitted or dropped, so recorded commands can still read it; with none open it returns to the pool immediately, since submitted commands run before any later user's. The pool retains at most 768 MB on desktop and 256 MB on phones (iOS and Android), freeing oldest entries first, and a memory shed empties it.
 
 ### The budget
 
@@ -61,7 +61,7 @@ At the same time, the CPU holds the stored pixels, frame map, display levels and
 
 - Any pixel change outside paint's commit, undo, redo or reset must advance the render's generation, or Adjust displays stale copies.
 - Any new parameter that affects log brightness must be added to the planes key.
-- Any pass that records into its own encoder and drops a pooled texture before submitting must run inside `GpuContext::drawing`.
+- Every encoder comes from `GpuContext::encoder` and is submitted through `GpuContext::submit`, which is what holds a dropped pooled texture back from reuse while commands may still read it.
 
 ## Code
 

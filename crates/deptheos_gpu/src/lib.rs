@@ -12,9 +12,8 @@ mod traffic;
 pub mod wgsl_mirror;
 
 pub use context::{
-    DeviceChoice, DeviceInfo, DeviceKind, Drawing, Encoder, FormatSupport, GpuContext,
-    MemoryBudget, MemoryPool, POOL_LIMIT, PooledTexture, StagedFrames, clear_thread_faults,
-    trim_pools,
+    DeviceChoice, DeviceInfo, DeviceKind, Encoder, FormatSupport, GpuContext, MemoryBudget,
+    MemoryPool, POOL_LIMIT, PooledTexture, StagedFrames, clear_thread_faults, trim_pools,
 };
 pub use error::{FrameLimit, GpuError, Result};
 pub use traffic::Traffic;

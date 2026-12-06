@@ -20,7 +20,7 @@ mod shaders;
 pub use adapter::{DeviceChoice, DeviceInfo, DeviceKind};
 use memory::{BudgetSource, d3d12_memory, gigabytes, vulkan_heaps};
 pub use memory::{MemoryBudget, MemoryPool};
-pub use pool::{Drawing, Encoder, POOL_LIMIT, PooledTexture, trim_pools};
+pub use pool::{Encoder, POOL_LIMIT, PooledTexture, trim_pools};
 
 /// Optional storage-texture formats this adapter supports, each with a
 /// fallback picked by the `*_format()` helpers on [`GpuContext`]; GPU
@@ -289,11 +289,12 @@ impl GpuContext {
         )
     }
 
-    /// Finish `encoder` and submit it on its own; then the pooled textures
-    /// this thread dropped before may be reused.
-    pub fn submit(&self, encoder: Encoder) -> wgpu::SubmissionIndex {
+    /// Finish `encoder` and submit it on its own. It closes after the
+    /// submit, so the pooled textures this thread dropped while it was the
+    /// last one open are reused only by commands that run after its.
+    pub fn submit(&self, mut encoder: Encoder) -> wgpu::SubmissionIndex {
         let index = self.queue.submit(std::iter::once(encoder.finish()));
-        self.submitted();
+        drop(encoder);
         index
     }
 

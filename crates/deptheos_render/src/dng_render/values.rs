@@ -371,19 +371,16 @@ fn pixels_of(cells: Region, step: u32, frame: [u32; 2]) -> Region {
     Region { x, y, width: x_end - x, height: y_end - y }
 }
 
-/// One simple pass, recorded into an encoder, inside a draw: the pooled
-/// planes its passes drop wait for its submit.
+/// One simple pass, recorded into an encoder.
 struct Recorder<'a> {
     ctx: &'a GpuContext,
     values: &'a Values,
     encoder: deptheos_gpu::Encoder,
-    _drawing: deptheos_gpu::Drawing,
 }
 
 impl<'a> Recorder<'a> {
     fn new(ctx: &'a GpuContext, values: &'a Values) -> Self {
-        let _drawing = ctx.drawing();
-        Self { ctx, values, encoder: ctx.encoder("local_values"), _drawing }
+        Self { ctx, values, encoder: ctx.encoder("local_values") }
     }
 
     fn run(
@@ -553,7 +550,6 @@ impl DngRenderPipeline {
         needs: Needs,
         cancel: Option<&Cancel>,
     ) -> deptheos_core::Result<LocalPlanes> {
-        let _drawing = ctx.drawing();
         let frame = source.frame;
         let whole = Region::whole(frame[0], frame[1]);
         // A band is done before the next is recorded, so canceling stops
@@ -686,7 +682,6 @@ impl DngRenderPipeline {
         region: Region,
         (output, at): (&wgpu::Texture, [u32; 2]),
     ) {
-        let _drawing = ctx.drawing();
         let frame = planes.frame;
         let whole = Region::whole(frame[0], frame[1]);
         let detail = planes.base.as_ref().map_or(0, |b| b.free.detail);
@@ -907,7 +902,6 @@ mod tests {
         let light = upload(&ctx, [w, h], 1, &plane.data, "median_test");
         let frame = [w as u32, h as u32];
         for detail in [1, 12, local_tone::BASE_DETAIL_MAX as u32] {
-            let _drawing = ctx.drawing();
             let base = DetailFree { detail, coarse: None };
             let mut passes = Recorder::new(&ctx, &values);
             let whole = Region::whole(frame[0], frame[1]);
@@ -921,7 +915,6 @@ mod tests {
         let plane = pattern(8256usize.div_ceil(step), 5504usize.div_ceil(step));
         let coarse = upload(&ctx, [plane.width, plane.height], 1, &plane.data, "median_test");
         let detail = local_tone::base_sizes(8256).1;
-        let _drawing = ctx.drawing();
         let made = read_plane(&ctx, &values.median_of(&ctx, &coarse, detail as u32));
         assert!(made == local_tone::median(&plane, detail), "the coarse plane");
         ctx.check().unwrap();

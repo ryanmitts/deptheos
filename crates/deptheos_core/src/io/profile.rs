@@ -202,7 +202,13 @@ pub(super) fn source_space(
         },
         &ColorTag::Cicp { primaries, transfer, full_range } => {
             refuse_hdr(Some(transfer))?;
-            match cicp_profile(primaries, transfer, full_range) {
+            match cicp_profile(primaries, transfer) {
+                // Narrow range is video's: read as untagged rather than with
+                // its blacks and whites left unexpanded.
+                _ if !full_range => {
+                    tracing::debug!("ignoring narrow-range cICP {primaries}/{transfer}");
+                    (untagged(), None)
+                }
                 Some(profile) if gray => (from_gray(profile.red_trc.expect("a curve")), None),
                 Some(profile) => (profile, None),
                 None => {
@@ -251,12 +257,12 @@ fn refuse_hdr(transfer: Option<u8>) -> std::result::Result<(), Refused> {
 
 /// The profile of a PNG's `cICP` (an RGB one; full range, the only kind a
 /// PNG holds); `None` for code points with no primaries or curve here.
-fn cicp_profile(primaries: u8, transfer: u8, full_range: bool) -> Option<moxcms::ColorProfile> {
+fn cicp_profile(primaries: u8, transfer: u8) -> Option<moxcms::ColorProfile> {
     let cicp = moxcms::CicpProfile {
         color_primaries: primaries.try_into().ok()?,
         transfer_characteristics: transfer.try_into().ok()?,
         matrix_coefficients: moxcms::MatrixCoefficients::Bt709,
-        full_range,
+        full_range: true,
     };
     // Code points this reads: primaries and a curve.
     let _: moxcms::ColorPrimaries = cicp.color_primaries.try_into().ok()?;
@@ -720,6 +726,10 @@ mod tests {
         let p3 = encoded_space(p3).expect("not sRGB");
         let ours = IccProfile::from_bytes(encoded(moxcms::ColorProfile::new_display_p3())).unwrap();
         assert!(p3.same_space(&ours));
+        let narrow = ColorTag::Cicp { primaries: 12, transfer: 13, full_range: false };
+        assert_eq!(encoded_space(narrow), None, "narrow range reads as untagged");
+        let narrow_pq = ColorTag::Cicp { primaries: 9, transfer: 16, full_range: false };
+        assert!(matches!(source_space(&narrow_pq, false, false), Err(Refused::Hdr)));
     }
 
     fn chunks(srgb: bool, gamma: Option<f32>, chromaticities: Option<[(f32, f32); 4]>) -> ColorTag {

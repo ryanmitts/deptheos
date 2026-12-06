@@ -208,7 +208,18 @@ class PaintModel(private val app: AppModel) {
         val engine = app.engine ?: return null
         val made = engine.paintSession(Observer(reports), app.displaySide)
         session = made
-        app.launch { for (report in reports) take(report) }
+        app.launch {
+            for (report in reports) {
+                // One report that fails is logged; the next is still read.
+                try {
+                    take(report)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    paintLog.error { "a report failed: $e" }
+                }
+            }
+        }
         paintLog.debug { "paint session started" }
         return made
     }

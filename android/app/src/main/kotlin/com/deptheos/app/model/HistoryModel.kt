@@ -267,18 +267,25 @@ class HistoryModel(private val app: AppModel) {
     private fun startRead(token: ULong, ids: List<String>) {
         val engine = app.engine ?: return apply(thumbs.finished(token))
         app.launch {
-            for (id in ids) {
-                val bitmap = try {
-                    val image = Request().ask { engine.renderThumbnail(it, id) }
-                    Blocking.run(urgent = false) { image.toBitmap() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: EngineException) {
-                    null
+            // The policy reads again only once told this read finished, however it ends.
+            try {
+                for (id in ids) {
+                    val bitmap = try {
+                        val image = Request().ask { engine.renderThumbnail(it, id) }
+                        Blocking.run(urgent = false) { image.toBitmap() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: EngineException) {
+                        null
+                    } catch (e: Throwable) {
+                        log.error { "a thumbnail couldn't be read: $e" }
+                        null
+                    }
+                    apply(thumbs.read(token, id, bitmap != null), bitmap?.let { id to it })
                 }
-                apply(thumbs.read(token, id, bitmap != null), bitmap?.let { id to it })
+            } finally {
+                apply(thumbs.finished(token))
             }
-            apply(thumbs.finished(token))
         }
     }
 

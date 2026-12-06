@@ -64,8 +64,8 @@ import com.deptheos.app.model.askEmptyDeleted
 import com.deptheos.app.model.emptyDeleted
 import com.deptheos.app.model.named
 import com.deptheos.app.model.restoreFromList
+import kotlinx.coroutines.CancellationException
 import uniffi.deptheos_ffi.DeletedInfo
-import uniffi.deptheos_ffi.EngineException
 import uniffi.deptheos_ffi.Request
 
 /**
@@ -242,7 +242,10 @@ private fun DeletedRow(model: AppModel, item: DeletedInfo, state: DeletedList) {
         thumbnail = try {
             val image = Request().ask { engine.deletedThumbnail(it, item.id) }
             Blocking.run(urgent = false) { image.toBitmap() }
-        } catch (e: EngineException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Shown without one: an engine error or a bitmap that couldn't be made.
             null
         }
     }

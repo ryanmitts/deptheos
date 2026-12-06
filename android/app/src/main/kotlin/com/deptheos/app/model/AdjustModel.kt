@@ -263,7 +263,17 @@ class AdjustModel(private val app: AppModel) {
         app.launch {
             while (true) {
                 reports.signal.receive()
-                while (true) take(reports.next() ?: break)
+                while (true) {
+                    val report = reports.next() ?: break
+                    // One report that fails is logged; the next is still read.
+                    try {
+                        take(report)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        stateLog.error { "adjust: a report failed: $e" }
+                    }
+                }
             }
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(

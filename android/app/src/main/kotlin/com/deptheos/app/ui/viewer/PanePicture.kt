@@ -7,7 +7,6 @@ import com.deptheos.app.engine.AppLog
 import com.deptheos.app.engine.Blocking
 import com.deptheos.app.engine.toBitmap
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
 import uniffi.deptheos_ffi.Picture
 import uniffi.deptheos_ffi.PictureLevel
 import uniffi.deptheos_ffi.Pictured
@@ -113,7 +112,7 @@ class PanePicture private constructor(
                         paintTileCore().toInt(),
                     )
                 }
-            } catch (e: CancellationException) {
+            } catch (e: Throwable) {
                 pictured.picture.destroy()
                 throw e
             }

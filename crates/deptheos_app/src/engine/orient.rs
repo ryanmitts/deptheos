@@ -161,7 +161,8 @@ impl Orient {
         self.turned_from(image, image.levels.len())
     }
 
-    /// `image`'s first level turned, `count` levels made from it.
+    /// `image`'s first level turned, `count` levels made from it, on the
+    /// same canvas angle.
     fn turned_from(&self, image: &PresentedImage, count: usize) -> PresentedImage {
         let level = &image.levels[0];
         let size = Size { width: level.width, height: level.height };
@@ -177,6 +178,7 @@ impl Orient {
             });
         };
         PresentedImage::from_rows(turned, count, image.first_level, whole, image.space(), fill)
+            .at_angle(image.angle())
     }
 }
 
@@ -221,6 +223,19 @@ mod tests {
             for (a, b) in turned.levels.iter().zip(&again.levels) {
                 assert!(a.assemble().pixels == b.assemble().pixels, "{reframe:?}: levels");
             }
+        }
+    }
+
+    /// A picture turned stays on the canvas angle it was on.
+    #[test]
+    fn a_picture_turned_keeps_its_canvas_angle() {
+        for reframe in every().into_iter().filter(|r| !Orient::of(*r, PICTURE).is_none()) {
+            let orient = Orient::of(reframe, PICTURE);
+            let whole =
+                PresentedImage::from_first(picture(), 2, 0, PICTURE, crate::ScreenSpace::Srgb)
+                    .at_angle(3.5);
+            assert_eq!(orient.presented_from(&whole).angle(), 3.5, "{reframe:?}");
+            assert_eq!(orient.presented(whole).angle(), 3.5, "{reframe:?}");
         }
     }
 

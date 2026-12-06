@@ -564,10 +564,12 @@ impl Inner {
                 let Some(inner) = me.upgrade() else { return };
                 // Only the patch is read, with its paint if any.
                 let library = inner.history.root();
-                let painted =
-                    crate::paint::worker::read(library, open.key.clone(), open.stack.clone(), rect)
-                        .and_then(|rx| rx.recv().ok())
-                        .and_then(|read| read.ok().flatten());
+                let asked =
+                    crate::paint::worker::read(library, open.key.clone(), open.stack.clone(), rect);
+                let painted = crate::paint::wait_painted(asked).unwrap_or_else(|e| {
+                    tracing::warn!("adjust: the eyedropper read without paint: {e}");
+                    None
+                });
                 let patch = painted
                     .unwrap_or_else(|| eyedropper::cut(&open.stack, &open.stack.pixels, rect));
                 let white = eyedropper::white(&open.stack, &patch);

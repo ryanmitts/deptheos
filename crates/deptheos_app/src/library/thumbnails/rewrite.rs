@@ -139,18 +139,9 @@ impl History {
                     done(Ok(Rewrote::Overtaken));
                     return;
                 }
-                let pixels = match flattened.map(|rx| rx.recv()) {
-                    None | Some(Ok(Ok(None))) => None,
-                    Some(Ok(Ok(Some(pixels)))) => Some(pixels),
-                    Some(Ok(Err(e))) => {
-                        done(Err(e));
-                        return;
-                    }
-                    Some(Err(_)) => {
-                        let why = "the paint worker stopped before the paint was flattened";
-                        done(Err(Error::InvalidState(why.into())));
-                        return;
-                    }
+                let pixels = match crate::paint::wait_painted(flattened) {
+                    Ok(pixels) => pixels,
+                    Err(e) => return done(Err(e)),
                 };
                 let pixels = pixels.as_deref().unwrap_or(&stack.pixels);
                 let generation = engine.generations().of(&sent.id);

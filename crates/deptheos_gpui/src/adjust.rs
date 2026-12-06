@@ -15,7 +15,7 @@ use deptheos_app::adjust::{AdjustSession, Observer, Panel, Resting, Slider, Upda
 use deptheos_app::engine::orient::Orient;
 use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::history::History;
-use deptheos_app::paint::Flattened;
+use deptheos_app::paint::{Flattened, wait_painted};
 use deptheos_app::slider::SliderSpec;
 use deptheos_app::{
     Adjustments, CompletedStack, Engine, Look, PresentedImage, RenderId, Words, reframe,
@@ -592,10 +592,10 @@ impl Adjust {
         self.session.open(key.clone(), stack.clone());
         let making = cx.spawn(async move |this, cx| {
             let made = crate::work::interactive("adjust-before", move || {
-                let pixels = match flattened.recv() {
-                    Ok(Ok(Some(pixels))) => Some(pixels),
-                    _ => None,
-                };
+                let pixels = wait_painted(Some(flattened)).unwrap_or_else(|e| {
+                    tracing::warn!("adjust: Before drawn without its paint: {e}");
+                    None
+                });
                 let pixels = pixels.as_deref().unwrap_or(&stack.pixels);
                 engine.present_pixels(Look::stored(&stack), pixels)
             })

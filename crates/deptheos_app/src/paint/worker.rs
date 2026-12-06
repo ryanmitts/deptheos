@@ -171,6 +171,30 @@ pub enum Command {
 /// [`Command::Flatten`]'s answer.
 pub type Flattened = Result<Option<Vec<u16>>, Error>;
 
+/// How long [`wait_painted`] waits for the worker's answer.
+const PAINTED_WAIT: Duration = Duration::from_secs(60);
+
+/// Waits up to [`PAINTED_WAIT`] for a flatten's or read's answer: the
+/// pixels, `None` with nothing painted or no worker asked; an error when
+/// the paint can't be read, or the worker stopped or didn't answer first.
+pub fn wait_painted(asked: Option<Receiver<Flattened>>) -> Flattened {
+    wait_painted_for(asked, PAINTED_WAIT)
+}
+
+fn wait_painted_for(asked: Option<Receiver<Flattened>>, wait: Duration) -> Flattened {
+    let Some(rx) = asked else { return Ok(None) };
+    match rx.recv_timeout(wait) {
+        Ok(painted) => painted,
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(Error::InvalidState("the paint worker stopped before answering".into()))
+        }
+        Err(RecvTimeoutError::Timeout) => {
+            tracing::error!("paint: no answer after {wait:?}");
+            Err(Error::InvalidState("the paint worker didn't answer in time".into()))
+        }
+    }
+}
+
 /// The open render's doc and source, for the panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintState {
@@ -1575,6 +1599,22 @@ mod tests {
         assert!(matches!(closed.wait(), Some(Err(crate::StoreError::Invalid(_)))));
         assert!(!heard.try_iter().any(|c| matches!(c, Command::Remove { .. })), "nothing sent");
         drop(running);
+    }
+
+    /// A painted answer is waited for: given, none asked, the worker gone
+    /// or too slow.
+    #[test]
+    fn a_painted_answer_is_waited_for() {
+        let wait = Duration::from_millis(20);
+        let (tx, rx) = channel();
+        tx.send(Ok(Some(vec![1u16]))).unwrap();
+        assert_eq!(wait_painted_for(Some(rx), wait).unwrap(), Some(vec![1]));
+        assert_eq!(wait_painted_for(None, wait).unwrap(), None);
+        let (tx, rx) = channel::<Flattened>();
+        drop(tx);
+        assert!(wait_painted_for(Some(rx), wait).is_err(), "the worker gone");
+        let (_tx, rx) = channel::<Flattened>();
+        assert!(wait_painted_for(Some(rx), wait).is_err(), "no answer in time");
     }
 
     fn key(n: u64) -> RenderId {

@@ -756,14 +756,10 @@ impl Engine {
     ) -> Result<PresentedImage> {
         let saved = history.adjustments_to_show(key);
         let flattened = crate::paint::worker::flatten(history.root(), key.clone(), stack.clone());
-        let painted = match flattened.map(|rx| rx.recv()) {
-            Some(Ok(Ok(painted))) => painted,
-            Some(Ok(Err(e))) => {
-                tracing::warn!("a compared result shown without its paint: {e}");
-                None
-            }
-            Some(Err(_)) | None => None,
-        };
+        let painted = crate::paint::wait_painted(flattened).unwrap_or_else(|e| {
+            tracing::warn!("a compared result shown without its paint: {e}");
+            None
+        });
         self.present_compared(stack, &saved, painted.as_deref().unwrap_or(&stack.pixels))
     }
 
@@ -789,8 +785,8 @@ impl Engine {
 
     /// Saves `stack` with the paint `flattened` answers
     /// ([`crate::paint::PaintSession::flatten`]), or as it is when there is
-    /// none. Unreadable paint ([`Error::PaintUnread`]) or a worker gone
-    /// fails the save rather than drop the retouching. Blocks until written.
+    /// none. Unreadable paint ([`Error::PaintUnread`]) or a worker gone or
+    /// too slow fails the save rather than drop the retouching. Blocks until written.
     pub fn save_flattened(
         &self,
         look: Look<'_>,
@@ -798,16 +794,7 @@ impl Engine {
         path: &Path,
         save: SaveOptions,
     ) -> Result<()> {
-        let pixels = match flattened.map(|rx| rx.recv()) {
-            None => None,
-            Some(Ok(pixels)) => pixels?,
-            Some(Err(_)) => {
-                return Err(Error::InvalidState(
-                    "the paint worker stopped before the paint was flattened".into(),
-                ));
-            }
-        };
-        match pixels {
+        match crate::paint::wait_painted(flattened)? {
             Some(pixels) => self.save_pixels(look, &pixels, path, save),
             None => self.save(look, path, save),
         }

@@ -54,18 +54,15 @@ impl Inner {
             tracing::info!("adjust: {need} won't fit in {} MB", limit >> 20);
             return Err(say!(words, "adjust-no-memory"));
         }
-        let painted = match self.painted(&open.key, stack).map(|rx| rx.recv()) {
-            None | Some(Ok(Ok(None))) => None,
-            Some(Ok(Ok(Some(pixels)))) => Some(pixels),
-            Some(Ok(Err(e))) => {
-                tracing::warn!("adjust: render {}'s paint not read: {e}", open.key.as_str());
-                return Err(crate::words::explain::Explain::explain(&e, words).text(words));
+        let painted = crate::paint::wait_painted(self.painted(&open.key, stack)).map_err(|e| {
+            tracing::warn!("adjust: render {}'s paint not read: {e}", open.key.as_str());
+            match e {
+                crate::Error::PaintUnread(_) => {
+                    crate::words::explain::Explain::explain(&e, words).text(words)
+                }
+                _ => say!(words, "adjust-open-failed"),
             }
-            Some(Err(_)) => {
-                tracing::warn!("adjust: the paint worker stopped before flattening");
-                return Err(say!(words, "adjust-open-failed"));
-            }
-        };
+        })?;
         let pixels = painted.as_deref().unwrap_or(&stack.pixels);
         let generation = engine.generations().of(&open.key);
         GpuCopies::make(engine, stack, pixels, generation).map_err(|e| {

@@ -172,10 +172,10 @@ fn map_read_blocking(
     });
 
     let timeout = Some(crate::WAIT_LIMIT);
-    device.poll(wgpu::PollType::Wait { submission_index, timeout }).map_err(|e| match e {
-        wgpu::PollError::Timeout => GpuError::TimedOut(crate::WAIT_LIMIT),
-        e => GpuError::DeviceLost(e.to_string()),
-    })?;
+    // A lost device shows in the caller's `GpuContext::check` instead.
+    device
+        .poll(wgpu::PollType::Wait { submission_index, timeout })
+        .map_err(crate::error::poll_error)?;
 
     use std::sync::mpsc::RecvTimeoutError;
     receiver

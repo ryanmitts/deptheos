@@ -89,3 +89,19 @@ impl std::fmt::Display for FrameLimit {
 }
 
 pub type Result<T> = std::result::Result<T, GpuError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wait that fails for a reason other than time is the engine's
+    /// fault, not a lost device; a lost device shows in `GpuContext::check`.
+    #[test]
+    fn a_failed_wait_keeps_its_cause() {
+        assert!(matches!(poll_error(wgpu::PollError::Timeout), GpuError::TimedOut(_)));
+        assert!(matches!(
+            poll_error(wgpu::PollError::WrongSubmissionIndex(2, 1)),
+            GpuError::Internal(_)
+        ));
+    }
+}

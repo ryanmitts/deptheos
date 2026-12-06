@@ -32,14 +32,9 @@ extension AppModel {
         let renders = { [history, stackID] in history.renders.filter { $0.stack == stackID }.map(\.id) }
         let answer = showingsMemo.answer(for: key) { key in
             let renders = renders()
-            do {
-                return try await Request().run {
-                    try await engine.showings(
-                        request: $0, working: key.working, shown: key.shown, renders: renders)
-                }
-            } catch {
-                Self.unanswered("showings", error)
-                return nil
+            return try await Request().run {
+                try await engine.showings(
+                    request: $0, working: key.working, shown: key.shown, renders: renders)
             }
         }
         return answer ?? .nothing
@@ -255,7 +250,7 @@ extension AppModel {
                     try await engine.renderSetup(request: $0, id: key.id, working: key.working)
                 }
             } catch EngineError.Canceled {
-                return nil
+                throw EngineError.Canceled
             } catch {
                 infoLog.error("render info: \(Self.message(error).string, privacy: .public)")
                 return []

@@ -397,23 +397,18 @@ final class AppModel {
     /// only blocks touches, so a tile tapped doesn't dim it.
     var libraryHeld: Bool { !running.isIdle || adding.waits || sampleCopy != .idle }
 
-    /// None until the engine's first check of the list has answered.
+    /// None until the engine's first check of the list has answered; why
+    /// it couldn't, if it failed.
     var stackHint: UserText? {
         if engine == nil { return engineDown }
+        if let error = stackProblemMemo.failure(for: stackProblemKey(rows)) { return Self.message(error) }
         return stackCheck.flatMap { $0 }.map(UserText.verbatim)
     }
 
     /// The engine's check of the list for Stack, asked on the pool: `nil`
     /// until it answers, then the problem, if any.
     var stackCheck: String?? {
-        stackProblemMemo.answer(for: stackProblemKey(rows)) { key in
-            do {
-                return .some(try await Self.stackProblem(key))
-            } catch {
-                Self.unanswered("stack check", error)
-                return nil
-            }
-        }
+        stackProblemMemo.answer(for: stackProblemKey(rows)) { key in try await Self.stackProblem(key) }
     }
 
     /// Why the included frames of `considered` can't be stacked, by the
@@ -449,21 +444,9 @@ final class AppModel {
     /// not until the engine answers.
     var offersRawDecoder: Bool {
         let answer = choosesDecoderMemo.answer(for: rows.map(\.file)) { files in
-            do {
-                return try await Request().run { try await choosesRawDecoder(request: $0, paths: files) }
-            } catch {
-                Self.unanswered("raw decoder offered", error)
-                return nil
-            }
+            try await Request().run { try await choosesRawDecoder(request: $0, paths: files) }
         }
         return answer ?? false
-    }
-
-    /// An `EngineMemo` ask with no answer: logged unless canceled.
-    nonisolated static func unanswered(_ what: String, _ error: Error) {
-        if case EngineError.Canceled = error { return }
-        if error is CancellationError { return }
-        appLog.error("\(what, privacy: .public): \(message(error).string, privacy: .public)")
     }
 
     // MARK: What is running
@@ -702,6 +685,11 @@ final class AppModel {
         for loads in [previewLoads, fullFrameLoads, alignedLoads, levelLoads, resultPictures, mapPictures] {
             loads.askAgain()
         }
+        showingsMemo.askAgain()
+        stackProblemMemo.askAgain()
+        orderWarningMemo.askAgain()
+        choosesDecoderMemo.askAgain()
+        renderSetupMemo.askAgain()
     }
 
     /// `call` under `request`, canceled with this task: its value, or `nil`

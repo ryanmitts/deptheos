@@ -96,20 +96,17 @@ extension AppModel {
         let key = OrderKey(
             files: list.files, source: list.source, order: list.order, unavailable: Set(unavailable.keys))
         return orderWarningMemo.answer(for: key) { [weak self] key in
-            guard let lease = await self?.accessInFull(key.files), !Task.isCancelled else { return nil }
+            guard let lease = await self?.accessInFull(key.files), !Task.isCancelled else {
+                throw CancellationError()
+            }
             defer { withExtendedLifetime(lease) {} }
-            do {
-                let away = try await Blocking.run(.interactive) {
-                    key.files.contains { FrameFiles.state(of: $0) == .inCloud }
-                }
-                if away { return .some(nil) }
-                let list = ListInfo(files: key.files, excluded: [], source: key.source, order: key.order)
-                return .some(try await Request().run {
-                    try await DeptheosEngine.orderWarning(request: $0, list: list, words: AppWords.words)
-                })
-            } catch {
-                Self.unanswered("frame order", error)
-                return nil
+            let away = try await Blocking.run(.interactive) {
+                key.files.contains { FrameFiles.state(of: $0) == .inCloud }
+            }
+            if away { return nil }
+            let list = ListInfo(files: key.files, excluded: [], source: key.source, order: key.order)
+            return try await Request().run {
+                try await DeptheosEngine.orderWarning(request: $0, list: list, words: AppWords.words)
             }
         } ?? nil
     }

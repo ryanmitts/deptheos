@@ -1,5 +1,5 @@
 //! The window's one export: the result on screen's (`export.rs`) or a
-//! Library render's, read first (`library_export.rs`). While one is read or
+//! Library render's, read first (also `export.rs`). While one is read or
 //! written, the other Export… items are disabled or inert and both bars say
 //! what it does.
 

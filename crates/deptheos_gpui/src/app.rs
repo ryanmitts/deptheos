@@ -16,11 +16,10 @@
 //!
 //! Its work is split into `impl AppView` blocks by subject in `app/`: `list`,
 //! `run`, `batch_run`, `batch_after`, `sequence`, `navigate`, `export`,
-//! `exporting`, `library_export`, `mode`, `paint_mode`, `retouch`, `view`,
-//! `view_bar`, `actions`, `bindings`, `menu`, `window_menu`, `toolbar`,
-//! `welcome`, `quit`, `update_check`, `diagnostics`, `chrome`, `sidebar`,
-//! `sheet`, `scrubber`, `working`, `sample`, `library_delete`, `away` and
-//! `command_line_tool`.
+//! `exporting`, `mode`, `retouch`, `view`, `view_bar`, `actions`,
+//! `bindings`, `menu`, `window_menu`, `toolbar`, `welcome`, `quit`,
+//! `update_check`, `diagnostics`, `chrome`, `sidebar`, `sheet`, `scrubber`,
+//! `working`, `sample`, `library_delete`, `away` and `command_line_tool`.
 
 pub mod actions;
 mod adjusting;
@@ -35,12 +34,10 @@ pub(crate) mod diagnostics;
 mod export;
 mod exporting;
 pub(crate) mod library_delete;
-mod library_export;
 mod list;
 mod menu;
 mod mode;
 mod navigate;
-mod paint_mode;
 pub(crate) mod quit;
 pub(crate) mod retouch;
 mod run;

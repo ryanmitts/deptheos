@@ -13,7 +13,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Library and a stack's renders | `gpui/src/renders/library.rs` | `Views/LibraryView.swift` | `ui/LibraryScreen.kt` | ADR-103 | `web/src/pages/docs/library/` |
 | Render Info | `gpui/src/renders/info.rs` | `Views/RenderInfoView.swift` | `ui/Inspector.kt` | ADR-103 | — |
 | Recently Deleted | `gpui/src/renders/library_deleted.rs` | `Views/RecentlyDeletedView.swift` | `ui/RecentlyDeletedScreen.kt` | ADR-103 | — |
-| Retouch | `gpui/src/app/retouch.rs` | `Views/RetouchDeck.swift` | `ui/retouch/RetouchScreen.kt` | ADR-103 | `web/src/pages/docs/retouching/` |
+| Retouch | `gpui/src/app/retouch.rs` | `Views/RetouchDeck.swift` | `ui/retouch/RetouchScreen.kt` (no depth map to pick a frame on) | ADR-103 | `web/src/pages/docs/retouching/` |
 | Adjust | `gpui/src/adjust.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustScreen.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's typed value | `gpui/src/adjust.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's number dragged | `gpui/src/adjust.rs` | none | none | none | `web/src/pages/docs/adjust/` |

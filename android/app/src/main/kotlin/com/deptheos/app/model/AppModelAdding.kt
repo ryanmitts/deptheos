@@ -305,6 +305,7 @@ internal fun AppModel.followSplitOffer() {
 /** Split into N Stacks: New Batch on the folder, Auto sort chosen. The frames stay in this stack. */
 fun AppModel.takeSplitOffer() {
     if (busy) return
+    followSplitOffer()
     val offer = frames.splitting.offer ?: return
     frames.dropAdded()
     setPanel(Panel.Closed)

@@ -392,7 +392,42 @@ pub struct History {
     unstacked: Arc<std::sync::Mutex<std::collections::HashSet<RenderId>>>,
     /// Each render's thumbnail rewrites sent.
     pub(crate) rewrites: crate::library::thumbnails::rewrite::Rewrites,
+    /// The manifests [`Self::list`] read.
+    reads: Arc<std::sync::Mutex<RenderReads>>,
     _lock: Arc<LibraryLock>,
+}
+
+/// The manifests [`History::list`] read, each with its file's [`Stamp`],
+/// so an unchanged one isn't parsed again. Each write replaces a manifest
+/// whole ([`write_json_atomic`]), so a change shows in its stamp.
+#[derive(Debug, Default)]
+struct RenderReads {
+    renders: HashMap<RenderId, (Stamp, Render)>,
+    /// The [`Frames::generation`] they were read at.
+    generation: u64,
+    /// The highest number of each stack's renders as last listed; `None`
+    /// before the first listing.
+    highest: Option<HashMap<StackId, u32>>,
+}
+
+/// A file's size, modification time and, on Unix, inode: an atomic
+/// replace changes the inode even within one tick of a coarse clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self { modified: meta.modified().ok()?, len: meta.len(), inode })
+    }
 }
 
 /// Proof that the paint and Adjust of renders about to be deleted were
@@ -446,11 +481,38 @@ impl History {
             frames: Arc::new(frames),
             unstacked: Arc::default(),
             rewrites: Default::default(),
+            reads: Arc::default(),
             _lock: lock,
         };
         history.sweep();
         history.purge_deleted(SystemTime::now());
         Ok(history)
+    }
+
+    /// Drop the roots no Library file names ([`Frames::prune`]), on the
+    /// pool's background lane: it reads every manifest and paint file. A
+    /// front end calls it once the Library has opened; skipped if the
+    /// Library has closed before it starts.
+    pub fn prune_roots_later(&self) {
+        // Held weakly until it runs, so the Library closes when its app lets go.
+        let lock = Arc::downgrade(&self._lock);
+        let (root, frames) = (self.root.clone(), self.frames.clone());
+        let (unstacked, rewrites, reads) =
+            (self.unstacked.clone(), self.rewrites.clone(), self.reads.clone());
+        let prune = move || {
+            let Some(_lock) = lock.upgrade() else { return };
+            Self { root, frames, unstacked, rewrites, reads, _lock }.prune_roots();
+        };
+        use crate::engine::work::{Key, Lane, pool};
+        let cancel = crate::engine::work::root();
+        pool().run(Lane::Background, Key::kind("library-prune"), cancel, prune).detach();
+    }
+
+    /// [`Self::prune_roots_later`], here: once a session, tried or not.
+    pub fn prune_roots(&self) {
+        if let Err(e) = self.frames.prune(|| self.roots_named()) {
+            tracing::warn!("the unused folders couldn't be forgotten: {e}");
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -463,25 +525,63 @@ impl History {
     }
 
     /// Every readable render, oldest first; an unreadable one is logged and
-    /// skipped.
+    /// skipped. A manifest unchanged since the last listing isn't parsed
+    /// again ([`RenderReads`]).
     pub fn list(&self) -> Result<Vec<Render>> {
         let dir = self.renders_dir();
+        let entries = std::fs::read_dir(&dir).map_err(io_error(&dir))?;
+        let mut reads = self.reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A relink since moves the frames of what was read.
+        if reads.generation != self.frames.generation() {
+            reads.renders.clear();
+            reads.generation = self.frames.generation();
+        }
         let mut renders = Vec::new();
-        for entry in std::fs::read_dir(&dir).map_err(io_error(&dir))?.flatten() {
+        let mut highest: HashMap<StackId, u32> = HashMap::new();
+        let mut note = |stack: &StackId, number: u32| {
+            let high = highest.entry(stack.clone()).or_default();
+            *high = (*high).max(number);
+        };
+        let mut seen = HashSet::new();
+        for entry in entries.flatten() {
             let Some(id) = entry.file_name().to_str().and_then(RenderId::parse) else { continue };
-            match read_versioned::<RenderFile>(&entry.path().join(RENDER_FILE))
-                .and_then(|file| Render::of(file, id, &self.frames))
+            let path = entry.path().join(RENDER_FILE);
+            // Stamped before it is read, so a change while reading reads again.
+            let stamp = Stamp::of(&path);
+            if let (Some(stamp), Some((was, render))) = (stamp, reads.renders.get(&id))
+                && *was == stamp
             {
-                Ok(render) => renders.push(render),
+                note(&render.stack, render.number);
+                renders.push(render.clone());
+                seen.insert(id);
+                continue;
+            }
+            let read = read_versioned::<RenderFile>(&path).and_then(|file| {
+                note(&file.stack, file.number);
+                Render::of(file, id.clone(), &self.frames)
+            });
+            match read {
+                Ok(render) => {
+                    if let Some(stamp) = stamp {
+                        reads.renders.insert(id.clone(), (stamp, render.clone()));
+                        seen.insert(id);
+                    }
+                    renders.push(render);
+                }
                 Err(e) => tracing::warn!("skipping render {}: {e}", entry.path().display()),
             }
         }
+        reads.renders.retain(|id, _| seen.contains(id));
+        reads.highest = Some(highest);
         renders.sort_by(|a, b| a.id.cmp(&b.id));
-        // Once a session, with every render read: the roots nothing uses.
-        if let Err(e) = self.frames.prune(|| self.roots_named()) {
-            tracing::warn!("the unused folders couldn't be forgotten: {e}");
-        }
         Ok(renders)
+    }
+
+    /// The highest number of `stack`'s renders as last listed, 0 for none;
+    /// `None` before the first listing this session.
+    pub(crate) fn highest_listed(&self, stack: &StackId) -> Option<u32> {
+        let reads = self.reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Some(reads.highest.as_ref()?.get(stack).copied().unwrap_or(0))
     }
 
     /// The copies in `roots` nothing uses ([`copies::unused`]): in use are
@@ -1352,6 +1452,26 @@ pub(crate) mod tests {
         format!("{n:032x}")
     }
 
+    /// A listing parses again only the manifests changed since the last,
+    /// and drops the renders gone.
+    #[test]
+    fn a_listing_reads_again_only_what_changed() {
+        let (_root, history) = store();
+        put_render(&history, &id(1), &["/a/Bee/1.jpg"], None);
+        put_render(&history, &id(2), &["/a/Bee/2.jpg"], None);
+        let one = RenderId::parse(&id(1)).unwrap();
+        assert_eq!(history.list().unwrap().len(), 2);
+
+        history.rename_render(&one, Some("Hornet")).unwrap();
+        std::fs::remove_dir_all(history.renders_dir().join(id(2))).unwrap();
+        let listed = history.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name.as_deref(), Some("Hornet"));
+
+        std::fs::write(history.render_path(&one).join(RENDER_FILE), b"{").unwrap();
+        assert!(history.list().unwrap().is_empty(), "damaged since: skipped");
+    }
+
     #[test]
     fn renders_list_oldest_first_with_their_batch() {
         let (_root, history) = store();
@@ -1552,9 +1672,9 @@ pub(crate) mod tests {
         assert_eq!(said.advice, "Choose a folder that isn't synced.");
     }
 
-    /// Roots no file names go once a new session lists the Library.
+    /// Roots no file names go once a new session prunes them.
     #[test]
-    fn a_folder_no_file_names_is_forgotten_once_listed() {
+    fn a_folder_no_file_names_is_forgotten_once_pruned() {
         let (root, history) = store();
         put_render(&history, &id(1), &["/kept/1.jpg"], None);
         history.frames().refs(&[frame(&history, "/dropped/2.jpg")]).unwrap();
@@ -1562,6 +1682,8 @@ pub(crate) mod tests {
         drop(history);
         let again = History::open(root.path()).unwrap();
         again.list().unwrap();
+        assert_eq!(again.frames().sources().roots().count(), 2, "a listing keeps them");
+        again.prune_roots();
         assert_eq!(again.frames().sources().roots().count(), 1);
         assert_eq!(again.list().unwrap()[0].frames, [frame(&again, "/kept/1.jpg")]);
     }
@@ -1576,7 +1698,7 @@ pub(crate) mod tests {
         std::fs::write(history.renders_dir().join(".DS_Store"), b"\0\0\0\x01Bud1").unwrap();
         drop(history);
         let again = History::open(root.path()).unwrap();
-        again.list().unwrap();
+        again.prune_roots();
         assert_eq!(again.frames().sources().roots().count(), 1);
     }
 

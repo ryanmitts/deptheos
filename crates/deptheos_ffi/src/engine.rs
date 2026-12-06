@@ -78,6 +78,7 @@ impl Engine {
                 .map_err(|e| EngineError::led(Line::GpuDidntStart, &e, &words))?;
             let history = History::open_in(history_directory, app_directory)
                 .map_err(|e| EngineError::led(Line::LibraryDidntOpen, &e, &words))?;
+            history.prune_roots_later();
             let history = Arc::new(history);
             Ok(Arc::new(Self {
                 engine,

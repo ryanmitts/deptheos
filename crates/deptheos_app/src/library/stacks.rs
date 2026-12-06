@@ -825,13 +825,15 @@ impl History {
 
     /// The number a render of `stack` being saved gets, recorded at once so
     /// two saves never share one. Numbers in Recently Deleted count. A stack
-    /// file with no number is seeded from its highest-numbered render.
+    /// file with no number (a new stack's, or a lost one's) is seeded from
+    /// its highest-numbered render: as listed this session
+    /// ([`History::highest_listed`]), else read from every manifest.
     pub(crate) fn claim_number(&self, stack: &StackId) -> Result<u32> {
         let deleted = self.deleted_numbers_of(stack);
         let mut claimed = 0;
         self.edit_stack_file(stack, |f| {
             if f.last_number == 0 {
-                f.last_number = self.highest_listed_number(stack);
+                f.last_number = self.highest_number(stack);
             }
             f.last_number = f.last_number.max(deleted) + 1;
             claimed = f.last_number;
@@ -840,18 +842,11 @@ impl History {
         Ok(claimed)
     }
 
-    /// The highest number of a render of `stack` in Renders/, 0 for none;
-    /// a render that can't be read is passed over.
-    fn highest_listed_number(&self, stack: &StackId) -> u32 {
-        let Ok(entries) = std::fs::read_dir(self.renders_dir()) else { return 0 };
-        let highest = entries
-            .flatten()
-            .filter(|e| e.file_name().to_str().and_then(RenderId::parse).is_some())
-            .filter_map(|e| read_versioned::<RenderFile>(&e.path().join(RENDER_FILE)).ok())
-            .filter(|file| file.stack == *stack)
-            .map(|file| file.number)
-            .max()
-            .unwrap_or(0);
+    /// The highest number of a render of `stack`, 0 for none: as listed
+    /// this session, else read from Renders/, passing over a render that
+    /// can't be read.
+    fn highest_number(&self, stack: &StackId) -> u32 {
+        let highest = self.highest_listed(stack).unwrap_or_else(|| self.highest_on_disk(stack));
         if highest > 0 {
             tracing::warn!(
                 "stack {}: its file held no number; numbering on from #{highest}",
@@ -859,6 +854,18 @@ impl History {
             );
         }
         highest
+    }
+
+    fn highest_on_disk(&self, stack: &StackId) -> u32 {
+        let Ok(entries) = std::fs::read_dir(self.renders_dir()) else { return 0 };
+        entries
+            .flatten()
+            .filter(|e| e.file_name().to_str().and_then(RenderId::parse).is_some())
+            .filter_map(|e| read_versioned::<RenderFile>(&e.path().join(RENDER_FILE)).ok())
+            .filter(|file| file.stack == *stack)
+            .map(|file| file.number)
+            .max()
+            .unwrap_or(0)
     }
 
     /// `render` was saved after its stack left the screen, so its kept
@@ -1828,6 +1835,14 @@ mod tests {
         std::fs::remove_file(history.stack_path(&stack(1))).unwrap();
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 8);
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 9, "from the file again");
+
+        // Once listed, from the listing, without reading the manifests.
+        put_render_in(&history, &id(6), &["/a/Bee/2.jpg"], None, Some((stack(1).as_str(), 12)));
+        history.list().unwrap();
+        std::fs::remove_file(history.stack_path(&stack(1))).unwrap();
+        assert_eq!(history.highest_listed(&stack(1)), Some(12));
+        assert_eq!(history.highest_listed(&stack(3)), Some(0), "a new stack's");
+        assert_eq!(history.claim_number(&stack(1)).unwrap(), 13);
     }
 
     /// A save numbers from the stack's file and numbers only go up across

@@ -198,7 +198,7 @@ pub struct Frames {
     named: Mutex<Named>,
     /// Bumped each time a relink moves a frame's path.
     generation: AtomicU64,
-    /// The unused roots were dropped this session.
+    /// Dropping the unused roots was tried this session.
     pruned: AtomicBool,
     /// How the front end makes a top root's bookmark, where it does.
     make_bookmark: OnceLock<MakeBookmark>,
@@ -725,8 +725,9 @@ impl Frames {
     /// Once a session, drop the roots no file and no frame this session
     /// names. `named` gives the files' roots; `None` drops nothing. A root
     /// added while `named` reads stays: its file may not be written yet.
+    /// Tried once, whatever comes of it: `named` reads the whole Library.
     pub(crate) fn prune(&self, named: impl FnOnce() -> Option<HashSet<RootId>>) -> Result<()> {
-        if self.pruned.load(Ordering::Relaxed) {
+        if self.pruned.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
         let before: HashSet<RootId> = self.sources().roots().map(|(id, _)| id.clone()).collect();
@@ -741,9 +742,7 @@ impl Frames {
                 sources.roots().map(|(id, _)| id).filter(|id| !before.contains(*id)).cloned(),
             );
             sources.prune(InUse::Read(&in_use)).map(drop)
-        })?;
-        self.pruned.store(true, Ordering::Relaxed);
-        Ok(())
+        })
     }
 
     /// Change the roots, one change at a time, from the roots held (the only
@@ -1118,10 +1117,13 @@ mod tests {
         let places = frames.places.clone();
         drop(frames);
 
-        // Unread files prune nothing.
+        // Unread files prune nothing, and aren't read again this session.
         let frames = Frames::open(places.clone()).unwrap();
         frames.prune(|| None).unwrap();
+        frames.prune(|| unreachable!("tried once a session")).unwrap();
         assert_eq!(frames.sources().roots().count(), 2);
+
+        let frames = Frames::open(places.clone()).unwrap();
         frames.paths(&session).unwrap();
         frames.prune(|| Some(HashSet::from([kept[0].root.clone()]))).unwrap();
         assert_eq!(frames.sources().roots().count(), 2, "this session read the other");

@@ -359,16 +359,30 @@ struct MainWindow {
     opened_rx: futures::channel::mpsc::UnboundedReceiver<Vec<PathBuf>>,
 }
 
-/// Open the Library Settings names, then `launch` the main window over it;
-/// if it won't open, the start window says why and launches once it does
-/// (`start.rs`).
+/// Open the Library Settings names off this thread, then `launch` the main
+/// window over it; if it won't open, the start window says why and
+/// launches once it does (`start.rs`).
 fn open_library(cx: &mut App, launch: start::Launch) {
-    let root = prefs::prefs(cx).history_root();
-    let refusal = match root.as_deref().map(|root| (start::open(root), root)) {
-        Some((Ok(opened), _)) => return launch(opened, cx),
-        Some((Err(e), root)) => start::Refusal::of(root, &e, cx),
-        None => start::Refusal::no_folder(cx),
+    let Some(root) = prefs::prefs(cx).history_root() else {
+        return open_start_window(start::Refusal::no_folder(cx), launch, cx);
     };
+    cx.spawn(async move |cx| {
+        let tried = root.clone();
+        let opened = work::interactive("library-open", move || start::open(&tried)).await;
+        cx.update(|cx| {
+            let refusal = match opened {
+                Ok(Ok(opened)) => return launch(opened, cx),
+                Ok(Err(e)) => start::Refusal::of(&root, &e, cx),
+                Err(fault) => start::Refusal::fault(&root, &fault, cx),
+            };
+            open_start_window(refusal, launch, cx);
+        });
+    })
+    .detach();
+}
+
+/// The start window, saying why the Library didn't open.
+fn open_start_window(refusal: start::Refusal, launch: start::Launch, cx: &mut App) {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(say!(cx, "window-title").into()),

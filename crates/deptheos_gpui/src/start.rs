@@ -26,10 +26,12 @@ pub(crate) struct Opened {
 }
 
 /// Open the Library at `root` and read the working version left; an
-/// unreadable `list.json` fails the open so nothing overwrites it. Blocking.
+/// unreadable `list.json` fails the open so nothing overwrites it. Then the
+/// roots nothing uses go, in the background. Blocking.
 pub(crate) fn open(root: &Path) -> Result<Opened, StoreError> {
     let history = History::open(root)?;
     let working = history.read_working()?;
+    history.prune_roots_later();
     Ok(Opened { history, working })
 }
 
@@ -55,6 +57,13 @@ impl Refusal {
         let why = crate::notices::sentences(cx.wording(), None, &explained, Details::Diagnostics);
         let newer = matches!(error, StoreError::NewerLibrary { .. });
         Self { folder: Some(folder.to_path_buf()), why: why.text, newer }
+    }
+
+    /// Opening the Library at `folder` panicked, with `fault`.
+    pub(crate) fn fault(folder: &Path, fault: &str, cx: &App) -> Self {
+        tracing::error!("opening the Library failed: {fault}");
+        let why = crate::notices::fault_sentence(cx.wording()).text;
+        Self { folder: Some(folder.to_path_buf()), why, newer: false }
     }
 
     /// No folder for the Library: the system names none and none is chosen.
@@ -150,11 +159,7 @@ impl LibraryStart {
                 return;
             }
             Ok(Err(e)) => Refusal::of(root, &e, cx),
-            Err(fault) => {
-                tracing::error!("opening the Library failed: {fault}");
-                let why = crate::notices::fault_sentence(cx.wording()).text;
-                Refusal { folder: Some(root.to_path_buf()), why, newer: false }
-            }
+            Err(fault) => Refusal::fault(root, &fault, cx),
         };
         self.set_start(Start::Refused(refusal), cx);
     }

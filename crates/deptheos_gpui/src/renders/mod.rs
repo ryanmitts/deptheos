@@ -844,13 +844,14 @@ impl Renders {
 
     /// Paste Adjustments onto render `id` (of `stack`), which Adjust
     /// hasn't open: its crop kept (ADR-153), written as a change quit waits
-    /// for, then its thumbnail drawn again. [`RendersEvent::Pasted`]
-    /// follows, for the window to show it again.
+    /// for, then its thumbnail drawn again under its paint, `flattened`.
+    /// [`RendersEvent::Pasted`] follows, for the window to show it again.
     pub fn paste_adjustments(
         &mut self,
         id: RenderId,
         stack: Arc<CompletedStack>,
         copied: deptheos_app::Adjustments,
+        flattened: std::sync::mpsc::Receiver<deptheos_app::paint::Flattened>,
         cx: &mut Context<Self>,
     ) {
         let store = self.store.clone();
@@ -863,7 +864,7 @@ impl Renders {
             let pasted = crate::notices::worked(&words, &failed, pasted);
             this.update(cx, |this, cx| match pasted {
                 Ok(_) => {
-                    this.rewrite_thumbnail(id.clone(), stack, None, cx);
+                    this.rewrite_thumbnail(id.clone(), stack, Some(flattened), cx);
                     cx.emit(RendersEvent::Pasted(id));
                 }
                 Err(why) => this.fail(why, cx),

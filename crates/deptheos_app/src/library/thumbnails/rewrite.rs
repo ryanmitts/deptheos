@@ -222,7 +222,9 @@ impl History {
         let written = deptheos_core::io::write_replacing(&path, |tmp| {
             std::fs::write(tmp, bytes).map_err(Into::into)
         });
-        tracing::debug!("render {}: thumbnail rewritten", sent.id.as_str());
+        if written.is_ok() {
+            tracing::debug!("render {}: thumbnail rewritten", sent.id.as_str());
+        }
         written.map(|()| Rewrote::Written).map_err(|e| {
             Error::from(crate::StoreError::Io {
                 path,

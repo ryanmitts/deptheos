@@ -117,7 +117,10 @@ impl AppView {
         } else if self.can_copy_adjustments(cx)
             && let Some((stack, render)) = self.result_doc(cx)
         {
-            self.renders.update(cx, |r, cx| r.paste_adjustments(render, stack, copied, cx));
+            // The stored pixels don't hold its paint.
+            let flattened = self.paint.update(cx, |p, _| p.flatten(render.clone(), stack.clone()));
+            self.renders
+                .update(cx, |r, cx| r.paste_adjustments(render, stack, copied, flattened, cx));
         }
     }
 

@@ -122,13 +122,16 @@ extension AppModel {
     /// Moved into Recently Deleted at once, the notice offering Undo
     /// (ADR-140).
     func deleteRenders(_ ids: [String]) async {
-        guard !ids.isEmpty, !busy, let (deletion, baseNow) = await history.delete(ids, base: base) else { return }
+        guard !ids.isEmpty, !busy else { return }
+        let (askedStack, askedBase) = (stackID, base)
+        guard let (deletion, baseNow) = await history.delete(ids, base: askedBase) else { return }
         let renderIDs = deletion.renders
         paint.remove(renderIDs)
         if let adjusted = adjust.renderID, renderIDs.contains(adjusted) { stopAdjusting() }
         // The base was deleted: the newest left in its stack is, so Edited
-        // and Revert still have one.
-        if baseNow != base {
+        // and Revert still have one, while that stack and base are still
+        // the ones on screen.
+        if baseNow != askedBase, stackID == askedStack, base == askedBase {
             base = baseNow
             saveList()
         }

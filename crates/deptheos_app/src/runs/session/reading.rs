@@ -244,8 +244,9 @@ impl StackingSession {
 
     /// A stack's peak need with `decodes` at once: the stacker's peak and
     /// the frame-size staging and upload buffers, and with `host`
-    /// ([`Self::host_frame`]) the CPU's: each decode and its preparation,
-    /// and the reference. Pass 1 bounds pass 2.
+    /// ([`Self::host_frame`]) the CPU's: each decode, the prepared frames
+    /// loaded ahead and the one aligned, and the reference. Pass 1 bounds
+    /// pass 2.
     ///
     /// Completing the stack holds less (`deptheos_core/tests/gpu_memory.rs`).
     fn memory_need(
@@ -261,7 +262,11 @@ impl StackingSession {
             StagedFrames::InPlace => 0,
         };
         let frames = (ReadAhead::staged(decodes) as u64 + upload) * frame_bytes;
-        let host = host.map_or(0, |h| decodes as u64 * (h.decode + h.prepared) + h.reference);
+        // The prefetcher keeps `decodes - 1` loads ahead, at least one, while
+        // the frame before is aligned (`deptheos_core::io::prefetch`).
+        let prepared = decodes.saturating_sub(1).max(1) as u64 + 1;
+        let host =
+            host.map_or(0, |h| decodes as u64 * h.decode + prepared * h.prepared + h.reference);
         let mut gpu = Stacker::gpu_bytes(&self.ctx, self.config, width, height, depth);
         if self.takes_snapshots {
             let packs = self.common.packer.is_some();

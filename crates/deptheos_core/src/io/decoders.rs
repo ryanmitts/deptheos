@@ -53,7 +53,9 @@ fn refused(path: &Path, what: Refused) -> CoreError {
     CoreError::Refused { path: path.to_path_buf(), what }
 }
 
-/// A frame's EXIF orientation and whether it is in-camera Adobe RGB (`R03`).
+/// A frame's EXIF orientation and whether it is in-camera Adobe RGB: `R03`
+/// with a `ColorSpace` other than sRGB, since a converter that writes sRGB
+/// may leave the `R03` behind.
 fn exif_tags(block: Vec<u8>) -> (Orientation, bool) {
     use exif::{In, Tag, Value};
     let reader = exif::Reader::new();
@@ -66,9 +68,12 @@ fn exif_tags(block: Vec<u8>) -> (Orientation, bool) {
         .and_then(|o| u8::try_from(o).ok())
         .and_then(Orientation::from_exif)
         .unwrap_or(Orientation::NoTransforms);
-    let adobe = exif.get_field(Tag::InteroperabilityIndex, In::PRIMARY).is_some_and(
+    let r03 = exif.get_field(Tag::InteroperabilityIndex, In::PRIMARY).is_some_and(
         |f| matches!(&f.value, Value::Ascii(v) if v.first().is_some_and(|s| s.starts_with(b"R03"))),
     );
+    let srgb =
+        exif.get_field(Tag::ColorSpace, In::PRIMARY).and_then(|f| f.value.get_uint(0)) == Some(1);
+    let adobe = r03 && !srgb;
     (orientation, adobe)
 }
 
@@ -680,6 +685,38 @@ fn ycbcr_to_rgb(samples: &[u8], [lr, lg, lb]: [f32; 3], reference: [f32; 6]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An EXIF block with interoperability index `R03` and `color_space`.
+    fn dcf_exif(color_space: Option<u16>) -> Vec<u8> {
+        use exif::{Context, Field, In, Tag, Value};
+        let r03 = Field {
+            tag: Tag::InteroperabilityIndex,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"R03".to_vec()]),
+        };
+        let space = color_space.map(|v| Field {
+            tag: Tag::ColorSpace,
+            ifd_num: In::PRIMARY,
+            value: Value::Short(vec![v]),
+        });
+        assert_eq!(r03.tag.context(), Context::Interop);
+        let mut writer = exif::experimental::Writer::new();
+        writer.push_field(&r03);
+        if let Some(space) = &space {
+            writer.push_field(space);
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        writer.write(&mut out, false).unwrap();
+        out.into_inner()
+    }
+
+    /// `R03` is Adobe RGB unless `ColorSpace` says sRGB.
+    #[test]
+    fn r03_is_adobe_rgb_unless_the_color_space_is_srgb() {
+        assert!(exif_tags(dcf_exif(None)).1);
+        assert!(exif_tags(dcf_exif(Some(0xFFFF))).1, "uncalibrated, as cameras write it");
+        assert!(!exif_tags(dcf_exif(Some(1))).1, "sRGB, as a converter left it");
+    }
 
     /// Planes interleave; a buffer missing some is refused.
     #[test]

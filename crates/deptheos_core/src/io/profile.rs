@@ -64,6 +64,16 @@ impl IccProfile {
         Self(ADOBE_RGB_V2.into())
     }
 
+    /// A version 2 profile for Display P3, for exports in that space.
+    pub fn display_p3() -> Self {
+        Self(DISPLAY_P3_V2.into())
+    }
+
+    /// A version 2 profile for ProPhoto RGB, for exports in that space.
+    pub fn pro_photo() -> Self {
+        Self(PRO_PHOTO_V2.into())
+    }
+
     /// Whether this profile is sRGB's space, under another name.
     fn is_srgb(&self) -> bool {
         Colorimetry::of_bytes(&self.0).is_some_and(|c| c.matches(&Colorimetry::srgb()))
@@ -400,12 +410,136 @@ fn eval_trc(trc: &moxcms::ToneReprCurve, x: f32) -> Option<f32> {
 /// colorants, D65 media white, one gamma of 563/256, no date.
 const ADOBE_RGB_V2: &[u8] = include_bytes!("adobe_rgb_v2.icc");
 
+/// A version 2 ICC profile for Display P3: moxcms's D50-adapted colorants,
+/// D65 media white, sRGB's curve as a 1024-entry table, no date.
+const DISPLAY_P3_V2: &[u8] = include_bytes!("display_p3_v2.icc");
+
+/// A version 2 ICC profile for ProPhoto RGB: moxcms's colorants, D50 media
+/// white, one gamma of 461/256, no date.
+const PRO_PHOTO_V2: &[u8] = include_bytes!("pro_photo_v2.icc");
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn encoded(profile: moxcms::ColorProfile) -> Vec<u8> {
         profile.encode().expect("moxcms encodes its own profiles")
+    }
+
+    const D65: moxcms::Xyzd = moxcms::Xyzd { x: 0.95045, y: 1.0, z: 1.08905 };
+    const D50: moxcms::Xyzd = moxcms::Xyzd { x: 0.9642, y: 1.0, z: 0.8249 };
+
+    /// A version 2 matrix and curves display profile, as the shipped ones
+    /// are laid out: `desc`, `cprt`, `wtpt`, the three colorants, and one
+    /// `curv` the three channels share (one entry: a gamma in u8Fixed8).
+    fn v2_profile(
+        description: &str,
+        made: &moxcms::ColorProfile,
+        white: moxcms::Xyzd,
+        curve: &[u16],
+    ) -> Vec<u8> {
+        let xyz = |c: moxcms::Xyzd| {
+            let mut b = b"XYZ \0\0\0\0".to_vec();
+            for v in [c.x, c.y, c.z] {
+                b.extend(((v * 65536.0).round() as i32).to_be_bytes());
+            }
+            b
+        };
+        let mut desc = b"desc\0\0\0\0".to_vec();
+        desc.extend((description.len() as u32 + 1).to_be_bytes());
+        desc.extend(description.as_bytes());
+        desc.push(0);
+        // No Unicode or ScriptCode description.
+        desc.extend([0; 8 + 3 + 67]);
+        let cprt = b"text\0\0\0\0Public domain\0".to_vec();
+        let mut curv = b"curv\0\0\0\0".to_vec();
+        curv.extend((curve.len() as u32).to_be_bytes());
+        curve.iter().for_each(|v| curv.extend(v.to_be_bytes()));
+        let tags: [(&[u8; 4], Vec<u8>); 7] = [
+            (b"desc", desc),
+            (b"cprt", cprt),
+            (b"wtpt", xyz(white)),
+            (b"rXYZ", xyz(made.red_colorant)),
+            (b"gXYZ", xyz(made.green_colorant)),
+            (b"bXYZ", xyz(made.blue_colorant)),
+            (b"rTRC", curv),
+        ];
+        let mut table = Vec::new();
+        let mut data = Vec::new();
+        let start = 128 + 4 + 12 * (tags.len() + 2);
+        for (signature, bytes) in tags {
+            let entry = [(start + data.len()) as u32, bytes.len() as u32];
+            let signatures: &[&[u8; 4]] =
+                if signature == b"rTRC" { &[b"rTRC", b"gTRC", b"bTRC"] } else { &[signature] };
+            for signature in signatures {
+                table.extend(*signature);
+                entry.iter().for_each(|v| table.extend(v.to_be_bytes()));
+            }
+            data.extend(bytes);
+            data.resize(data.len().next_multiple_of(4), 0);
+        }
+        let mut header = [0u8; 128];
+        header[0..4].copy_from_slice(&((start + data.len()) as u32).to_be_bytes());
+        header[8..12].copy_from_slice(&[2, 0x10, 0, 0]);
+        header[12..24].copy_from_slice(b"mntrRGB XYZ ");
+        header[36..40].copy_from_slice(b"acsp");
+        // The PCS illuminant, D50.
+        header[68..80].copy_from_slice(&[0, 0, 0xf6, 0xd6, 0, 1, 0, 0, 0, 0, 0xd3, 0x2d]);
+        let count = (table.len() / 12) as u32;
+        [&header[..], &count.to_be_bytes(), &table, &data].concat()
+    }
+
+    /// sRGB's curve, sampled for a `curv` table.
+    fn srgb_table() -> Vec<u16> {
+        (0..1024)
+            .map(|i| {
+                let v = f64::from(i) / 1023.0;
+                let y = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+                (y * 65535.0).round() as u16
+            })
+            .collect()
+    }
+
+    /// Each shipped profile is [`v2_profile`]'s, bit for bit. Run with
+    /// `DEPTHEOS_WRITE_ICC=1` to write them again.
+    #[test]
+    fn the_shipped_profiles_are_made_here() {
+        let made = [
+            (
+                "adobe_rgb_v2.icc",
+                ADOBE_RGB_V2,
+                v2_profile(
+                    "Compatible with Adobe RGB (1998)",
+                    &moxcms::ColorProfile::new_adobe_rgb(),
+                    D65,
+                    &[563],
+                ),
+            ),
+            (
+                "display_p3_v2.icc",
+                DISPLAY_P3_V2,
+                v2_profile(
+                    "Display P3",
+                    &moxcms::ColorProfile::new_display_p3(),
+                    D65,
+                    &srgb_table(),
+                ),
+            ),
+            (
+                "pro_photo_v2.icc",
+                PRO_PHOTO_V2,
+                v2_profile("ProPhoto RGB", &moxcms::ColorProfile::new_pro_photo_rgb(), D50, &[461]),
+            ),
+        ];
+        for (name, shipped, made) in made {
+            if std::env::var_os("DEPTHEOS_WRITE_ICC").is_some() {
+                let path =
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/io").join(name);
+                std::fs::write(path, &made).unwrap();
+            } else {
+                assert!(shipped == made.as_slice(), "{name} differs from what v2_profile makes");
+            }
+        }
     }
 
     /// The shipped Adobe RGB profile's bytes and contents are pinned.
@@ -442,6 +576,27 @@ mod tests {
         let moxcms_adobe = IccProfile::from_bytes(encoded(moxcms::ColorProfile::new_adobe_rgb()));
         assert!(ours.same_space(&moxcms_adobe.unwrap()), "same primaries and gamma");
         assert_eq!(ours.bytes(), IccProfile::adobe_rgb_compatible().bytes(), "deterministic");
+    }
+
+    /// Every export profile is version 2 with no `cicp` tag, and reads
+    /// back as moxcms's own space.
+    #[test]
+    fn the_export_profiles_are_version_2_and_their_spaces() {
+        let profiles = [
+            (IccProfile::adobe_rgb_compatible(), moxcms::ColorProfile::new_adobe_rgb()),
+            (IccProfile::display_p3(), moxcms::ColorProfile::new_display_p3()),
+            (IccProfile::pro_photo(), moxcms::ColorProfile::new_pro_photo_rgb()),
+        ];
+        for (ours, theirs) in profiles {
+            assert_eq!(ours.bytes()[8], 2, "{ours:?}");
+            let parsed = ours.parsed().expect("a valid profile");
+            assert!(parsed.cicp.is_none(), "{ours:?}");
+            let theirs = IccProfile::from_bytes(encoded(theirs)).unwrap();
+            assert!(ours.same_space(&theirs), "{ours:?}");
+            assert!(!ours.is_srgb(), "{ours:?}");
+        }
+        assert_eq!(IccProfile::display_p3().name().as_deref(), Some("Display P3"));
+        assert_eq!(IccProfile::pro_photo().name().as_deref(), Some("ProPhoto RGB"));
     }
 
     #[test]

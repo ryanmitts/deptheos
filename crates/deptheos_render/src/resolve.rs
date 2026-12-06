@@ -20,7 +20,7 @@ pub enum OutputSpace {
     /// A standard stack's own profile, its values passed through when
     /// unadjusted; a linear stack's render is sRGB.
     StackProfile,
-    /// A camera RAW stack's export spaces, each with moxcms's profile; a
+    /// A camera RAW stack's export spaces, each with its shipped profile; a
     /// standard stack draws Adobe RGB and ProPhoto in sRGB. Display P3 is
     /// also a wide-gamut screen's, for either kind.
     DisplayP3,
@@ -31,23 +31,15 @@ pub enum OutputSpace {
 
 impl OutputSpace {
     /// The ICC profile an export in this space embeds, for the wide
-    /// spaces: moxcms's, dated the same each time so an export made twice
-    /// is the same bytes.
+    /// spaces: a version 2 profile shipped with the engine, the same bytes
+    /// each time.
     pub fn wide_icc(self) -> Option<IccProfile> {
-        let profile = match self {
-            Self::Srgb | Self::StackProfile => return None,
-            Self::DisplayP3 => moxcms::ColorProfile::new_display_p3(),
-            Self::AdobeRgb => moxcms::ColorProfile::new_adobe_rgb(),
-            Self::ProPhoto => moxcms::ColorProfile::new_pro_photo_rgb(),
-        };
-        let mut bytes = profile.encode().ok()?;
-        // moxcms's encode() stamps the current UTC time into the ICC header's
-        // creation date/time (bytes 24..36), ignoring `creation_date_time`;
-        // pin it to 2026-01-01 00:00:00 UTC so repeated calls match byte for byte.
-        if bytes.len() >= 36 {
-            bytes[24..36].copy_from_slice(&[7, 234, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+        match self {
+            Self::Srgb | Self::StackProfile => None,
+            Self::DisplayP3 => Some(IccProfile::display_p3()),
+            Self::AdobeRgb => Some(IccProfile::adobe_rgb_compatible()),
+            Self::ProPhoto => Some(IccProfile::pro_photo()),
         }
-        IccProfile::from_bytes(bytes)
     }
 
     /// The wide space's profile as its ICC reads back, its colorants

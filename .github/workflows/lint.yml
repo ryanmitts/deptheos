@@ -1,0 +1,35 @@
+# The checks that need no build, on every push to main and every pull
+# request, whatever it touches: the files docs and comments name, the phone
+# apps' thread rules and the Rust's formatting. Clippy needs the native
+# libraries, so it runs in the Tests workflow's macOS job.
+
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt
+      - name: The files docs and comments name
+        run: python3 script/check-paths.py
+      - name: The phone apps' thread rules
+        run: script/check-phone-rules.sh
+      - name: The formatting
+        run: cargo fmt --all --check

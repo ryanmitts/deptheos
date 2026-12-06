@@ -145,9 +145,22 @@ fn start(engine: Arc<Engine>, library: &Library) -> (AdjustSession, Arc<Heard>) 
     (AdjustSession::new(engine, library.history.clone(), heard.clone()), heard)
 }
 
+/// `library`'s adjustments as last saved. While the store thread is
+/// replacing the file Windows refuses a read, so one that fails is tried
+/// again for a few seconds.
 fn saved(library: &Library) -> RenderAdjustments {
-    let render = library.history.render(&library.key).unwrap();
-    library.history.adjustments(&render).unwrap()
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let result =
+            library.history.render(&library.key).map_err(|e| format!("{e:?}")).and_then(|render| {
+                library.history.adjustments(&render).map_err(|e| format!("{e:?}"))
+            });
+        match result {
+            Ok(saved) => return saved,
+            Err(e) if Instant::now() >= deadline => panic!("saved adjustments: {e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
 }
 
 #[test]

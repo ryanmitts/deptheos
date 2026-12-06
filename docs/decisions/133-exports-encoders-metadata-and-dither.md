@@ -33,7 +33,7 @@ A stack stays 16 bits per channel until saved. Plain rounding to 8 bits turns sm
 
 Exporting a Library render draws it under its saved adjustments (ADR-135, ADR-152), read on the store thread after any pending writes so an export made while Adjust is open includes the latest edit. An unreadable adjustments file fails the export explicitly rather than silently exporting unadjusted. Unsaved results, batch outputs and aligned frames export without adjustments.
 
-Output color space and bit-depth rules are shared across desktop, iOS and Android (ADR-135, ADR-150): each app's export sheet checks whether the render is adjusted off the UI thread as it opens and offers the matching spaces and depths.
+Output color space and bit-depth rules are shared across desktop, iOS and Android (ADR-135, ADR-150): each app's export sheet checks whether the render is adjusted off the UI thread as it opens and offers the matching depths. A camera RAW render's JPEG, PNG or TIFF offers sRGB, Display P3, Adobe RGB and ProPhoto RGB (16 bits only) whether adjusted or not, since every RAW draw goes through the color render (ADR-130); a standard stack keeps its own profile, and a DNG stays linear.
 
 ### 8-bit saves are dithered
 

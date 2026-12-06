@@ -91,9 +91,9 @@ impl<'a> Look<'a> {
         Self { reframe: saved.reframe, ..exported }
     }
 
-    /// [`Self::saved`], an adjusted RAW render in `space` (`sixteen_bit`
-    /// or not); a standard stack keeps its own profile, but for one drawn
-    /// through tables, which writes sRGB (ADR-133).
+    /// [`Self::saved`], a RAW render in `space` (`sixteen_bit` or not),
+    /// adjusted or not; a standard stack keeps its own profile, but for one
+    /// drawn through tables, which writes sRGB (ADR-133).
     pub fn saved_in(
         stack: &'a CompletedStack,
         saved: &'a RenderAdjustments,
@@ -101,12 +101,11 @@ impl<'a> Look<'a> {
         sixteen_bit: bool,
     ) -> Self {
         let look = Self::saved(stack, saved);
-        let adjusted = !saved.adjustments.is_neutral();
-        match (&stack.color, adjusted) {
-            (StackColor::Linear { .. }, true) => {
+        match stack.color {
+            StackColor::Linear { .. } => {
                 Self { target: Target::File(space.output(sixteen_bit)), ..look }
             }
-            _ => look,
+            StackColor::Srgb { .. } => look,
         }
     }
 
@@ -260,5 +259,58 @@ impl<'a> Look<'a> {
                 wide.wide_icc()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ExportSpace;
+
+    /// A flat linear stack from a small test DNG.
+    fn linear_stack(dir: &std::path::Path) -> CompletedStack {
+        use deptheos_dng::test_dng::{Layout, TestDng};
+        let (w, h) = (16, 16);
+        let dng = TestDng {
+            width: w,
+            height: h,
+            cfa: false,
+            big_endian: false,
+            layout: Layout::Strips { rows: 16 },
+            black: [0; 3],
+            white: [65535; 3],
+            active: [0, 0, h, w],
+            crop: [0, 0, w, h],
+        };
+        let path = dir.join("flat.dng");
+        dng.write(&path, &vec![20000u16; (w * h * 3) as usize]);
+        let (image, metadata) =
+            crate::decode_linear_with_metadata(&path, Default::default()).unwrap();
+        let render_params = metadata.render_params().unwrap();
+        CompletedStack {
+            color: StackColor::Linear { metadata, render_params },
+            ..CompletedStack::srgb(w, h, image.to_rgb16().into_raw(), vec![path])
+        }
+    }
+
+    /// A RAW render exports in the space asked for, adjusted or not, with
+    /// that space's profile.
+    #[test]
+    fn a_raw_render_exports_in_its_space_unadjusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let stack = linear_stack(dir.path());
+        let adjusted = RenderAdjustments {
+            adjustments: Adjustments { exposure: 0.5, ..Adjustments::NEUTRAL },
+            ..RenderAdjustments::NONE
+        };
+        for saved in [RenderAdjustments::NONE, adjusted] {
+            let look = Look::saved_in(&stack, &saved, ExportSpace::DisplayP3, false);
+            assert_eq!(look.resolve().output(), OutputSpace::DisplayP3, "{saved:?}");
+            assert_eq!(look.icc(), Some(io::IccProfile::display_p3()), "{saved:?}");
+            let look = Look::saved_in(&stack, &saved, ExportSpace::ProPhoto, true);
+            assert_eq!(look.icc(), Some(io::IccProfile::pro_photo()), "{saved:?}");
+        }
+        let srgb = Look::saved_in(&stack, &RenderAdjustments::NONE, ExportSpace::Srgb, false);
+        assert_eq!(srgb.icc(), None);
     }
 }

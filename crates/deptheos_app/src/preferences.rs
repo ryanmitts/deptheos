@@ -37,7 +37,7 @@ pub struct ExportPreferences {
     pub sixteen_bit: bool,
     #[serde(with = "tiff_key")]
     pub tiff_compression: TiffCompression,
-    /// The space an adjusted camera RAW render exports in: the last choice
+    /// The space a camera RAW render exports in: the last choice
     /// in an Export sheet, not a setting.
     #[serde(rename = "export_space")]
     pub space: ExportSpace,
@@ -402,18 +402,17 @@ mod tests {
         assert_eq!(alignment.grid_horizontal_pct, 0.0);
     }
 
-    /// The space is kept as `export_space`; only an adjusted camera RAW
+    /// The space is kept as `export_space`; only a camera RAW
     /// render's JPEG, PNG or TIFF picks one, ProPhoto at 16 bits only.
     #[test]
-    fn the_space_is_kept_and_offered_for_an_adjusted_raw_render() {
+    fn the_space_is_kept_and_offered_for_a_raw_render() {
         use crate::library::export::ExportFormat::{Dng, Jpeg, Tiff};
         let export: ExportPreferences =
             serde_json::from_str(r#"{"export_space": "display_p3"}"#).unwrap();
         assert_eq!(export.save_options().space, ExportSpace::DisplayP3);
-        assert!(ExportSpace::offered(Tiff, true, true));
-        assert!(!ExportSpace::offered(Dng, true, true), "a DNG has no space");
-        assert!(!ExportSpace::offered(Tiff, true, false), "unadjusted: sRGB");
-        assert!(!ExportSpace::offered(Tiff, false, true), "a standard stack keeps its own");
+        assert!(ExportSpace::offered(Tiff, true));
+        assert!(!ExportSpace::offered(Dng, true), "a DNG has no space");
+        assert!(!ExportSpace::offered(Tiff, false), "a standard stack keeps its own");
         assert_eq!(ExportSpace::ProPhoto.for_format(Tiff, true), ExportSpace::ProPhoto);
         assert_eq!(ExportSpace::ProPhoto.for_format(Jpeg, true), ExportSpace::AdobeRgb);
         assert!(!ExportSpace::ProPhoto.is_available(Tiff, false));

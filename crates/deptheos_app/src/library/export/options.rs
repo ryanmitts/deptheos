@@ -1,6 +1,6 @@
 //! What an export's choices write, for the desktop's Export dialog and
 //! both phones' Export sheets: the bit depth, whether it is a choice, and
-//! the color space an adjusted camera RAW render picks.
+//! the color space a camera RAW render picks.
 
 use super::ExportFormat;
 use crate::ExportSpace;
@@ -12,8 +12,7 @@ pub struct ExportSource {
     pub linear: bool,
     /// The stack has 16 bits to write.
     pub sixteen_bit: bool,
-    /// The render has an adjustment set: 16 bits are written, and a RAW
-    /// render picks its space.
+    /// The render has an adjustment set: 16 bits are written.
     pub adjusted: bool,
 }
 
@@ -28,8 +27,7 @@ pub struct ExportAsked {
 /// What the sheet shows and the file is written with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportResolved {
-    /// The space is a choice: an adjusted camera RAW render's JPEG, PNG
-    /// or TIFF.
+    /// The space is a choice: a camera RAW render's JPEG, PNG or TIFF.
     pub offers_spaces: bool,
     /// The spaces the format can write, in the order offered.
     pub spaces: Vec<ExportSpace>,
@@ -46,7 +44,7 @@ pub struct ExportResolved {
 pub fn resolve(asked: ExportAsked, source: ExportSource) -> ExportResolved {
     let format = asked.format;
     let sixteen = source.sixteen_bit || source.adjusted;
-    let offers_spaces = ExportSpace::offered(format, source.linear, source.adjusted);
+    let offers_spaces = ExportSpace::offered(format, source.linear);
     let space = asked.space.for_format(format, sixteen);
     let prophoto = offers_spaces && space == ExportSpace::ProPhoto;
     ExportResolved {
@@ -94,11 +92,11 @@ mod tests {
         }
     }
 
-    /// An adjusted RAW render offers the four spaces, ProPhoto only at 16
-    /// bits, which it holds; unadjusted, as DNG or a standard stack, it
-    /// offers none.
+    /// A RAW render offers the four spaces, adjusted or not, ProPhoto only
+    /// at 16 bits, which it holds; as DNG or a standard stack, it offers
+    /// none.
     #[test]
-    fn an_adjusted_raw_render_picks_its_space() {
+    fn a_raw_render_picks_its_space() {
         let all = ExportSpace::ALL.to_vec();
         let no_prophoto = vec![Srgb, DisplayP3, AdobeRgb];
         // (linear, adjusted, format, space, 16 asked) →
@@ -108,7 +106,8 @@ mod tests {
             (true, true, Jpeg, ProPhoto, false, (true, no_prophoto, AdobeRgb, false, true)),
             (true, true, Tiff, DisplayP3, false, (true, all.clone(), DisplayP3, false, false)),
             (true, true, Dng, ProPhoto, false, (false, all.clone(), ProPhoto, true, true)),
-            (true, false, Tiff, DisplayP3, true, (false, all.clone(), DisplayP3, true, false)),
+            (true, false, Tiff, DisplayP3, true, (true, all.clone(), DisplayP3, true, false)),
+            (true, false, Tiff, ProPhoto, false, (true, all.clone(), ProPhoto, true, true)),
             (false, true, Tiff, DisplayP3, true, (false, all, DisplayP3, true, false)),
         ];
         for (linear, adjusted, format, space, sixteen_bit, want) in cases {

@@ -307,7 +307,7 @@ class ExportSheetModel internal constructor(
         private set
     var sixteenBit by mutableStateOf(preferences.export.sixteenBit)
         private set
-    /** An adjusted camera RAW render's; the last choice. */
+    /** A camera RAW render's; the last choice. */
     var space by mutableStateOf(preferences.export.space)
         private set
     /** Whether the render has adjustments set: `null` until read. */

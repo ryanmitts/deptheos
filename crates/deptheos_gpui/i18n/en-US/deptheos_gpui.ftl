@@ -1337,7 +1337,6 @@ export-sixteen-bits-tooltip = Keeps the full range of tones the result has, for 
 export-eight-bits-tooltip = Smaller files that every app opens, for sharing
 export-color = Color
 export-color-dng = Linear camera color, with the frames' camera profile
-export-color-developed = sRGB, developed through the frames' camera profile
 export-color-srgb = sRGB, like the frames
 # $profile: the frames' color space, the name its profile gives itself
 # ("Display P3").

@@ -105,7 +105,7 @@ impl ExportColor {
 pub struct ExportChoice {
     pub format: ExportFormat,
     pub sixteen_bit: bool,
-    /// The space an adjusted RAW render is written in.
+    /// The space a RAW render is written in.
     pub space: ExportSpace,
     /// The destination; a chosen folder becomes the last one used.
     pub dir: PathBuf,
@@ -312,22 +312,23 @@ fn space_id(space: ExportSpace) -> &'static str {
 
 /// The color line: what the pixels are; non-sRGB frames keep their space,
 /// embedded, but for a table-based profile adjusted; a DNG of an adjusted
-/// render carries only its white balance and crop.
-fn color_note(w: &DesktopWords, format: ExportFormat, info: &ExportInfo) -> SharedString {
+/// render carries only its white balance and crop. `None` for a RAW
+/// render's JPEG, PNG or TIFF, which picks its space instead.
+fn color_note(w: &DesktopWords, format: ExportFormat, info: &ExportInfo) -> Option<SharedString> {
     let adjusted = info.adjusted;
-    match (format, &info.color) {
+    Some(match (format, &info.color) {
         (ExportFormat::Dng, _) if adjusted => say!(w, "export-color-dng-adjusted").into(),
         (ExportFormat::Dng, _) => say!(w, "export-color-dng").into(),
         (_, ExportColor::Profile(_)) if adjusted && info.adjusted_in_srgb => {
             say!(w, "export-color-adjusted-srgb").into()
         }
-        (_, ExportColor::Linear) => say!(w, "export-color-developed").into(),
+        (_, ExportColor::Linear) => return None,
         (_, ExportColor::Srgb) => say!(w, "export-color-srgb").into(),
         (_, ExportColor::Profile(Some(name))) => {
             say!(w, "export-color-profile", profile = name.as_ref()).into()
         }
         (_, ExportColor::Profile(None)) => say!(w, "export-color-unnamed-profile").into(),
-    }
+    })
 }
 
 impl Render for ExportDialog {
@@ -335,7 +336,7 @@ impl Render for ExportDialog {
         let w = cx.wording().clone();
         let muted = cx.theme().muted_foreground;
         let linear = self.info.color.is_linear();
-        let color = div().text_sm().child(color_note(&w, self.format, &self.info));
+        let color = color_note(&w, self.format, &self.info).map(|c| div().text_sm().child(c));
         let angle = angle_note(self.format, self.info.reframe, w.shared());
         v_flex()
             .w_full()
@@ -356,7 +357,7 @@ impl Render for ExportDialog {
             .child(row(say!(w, "export-bit-depth")).child(self.render_depth(cx)))
             .map(|el| match self.resolved().offers_spaces {
                 true => el.child(row(say!(w, "export-color")).child(self.render_spaces(cx))),
-                false => el.child(row(say!(w, "export-color")).child(color)),
+                false => el.children(color.map(|c| row(say!(w, "export-color")).child(c))),
             })
             .child(
                 row(say!(w, "export-name")).child(
@@ -442,7 +443,7 @@ impl ExportDialog {
         options::resolve(asked, source)
     }
 
-    /// The spaces of an adjusted RAW render, ProPhoto only where 16 bits
+    /// The spaces of a RAW render, ProPhoto only where 16 bits
     /// can be written.
     fn render_spaces(&self, cx: &mut Context<Self>) -> gpui::Div {
         let w = cx.wording().clone();
@@ -668,30 +669,33 @@ mod tests {
         let w = DesktopWords::english();
         let note = |format, color: ExportColor, adjusted: bool, srgb: bool| {
             let info = ExportInfo { adjusted_in_srgb: srgb, ..info(color, true, adjusted) };
-            super::color_note(&w, format, &info).to_string()
+            super::color_note(&w, format, &info).map(|n| n.to_string())
         };
         let p3 = || ExportColor::Profile(Some("Display P3".into()));
-        assert_eq!(note(ExportFormat::Tiff, p3(), false, false), "Display P3, like the frames");
-        assert_eq!(note(ExportFormat::Tiff, p3(), true, false), "Display P3, like the frames");
         assert_eq!(
-            note(ExportFormat::Jpeg, ExportColor::Srgb, false, false),
-            "sRGB, like the frames"
+            note(ExportFormat::Tiff, p3(), false, false).as_deref(),
+            Some("Display P3, like the frames")
         );
         assert_eq!(
-            note(ExportFormat::Png, ExportColor::Profile(None), false, false),
-            "An unnamed color profile, like the frames"
+            note(ExportFormat::Tiff, p3(), true, false).as_deref(),
+            Some("Display P3, like the frames")
         );
         assert_eq!(
-            note(ExportFormat::Tiff, ExportColor::Linear, false, false),
-            "sRGB, developed through the frames' camera profile"
+            note(ExportFormat::Jpeg, ExportColor::Srgb, false, false).as_deref(),
+            Some("sRGB, like the frames")
         );
+        assert_eq!(
+            note(ExportFormat::Png, ExportColor::Profile(None), false, false).as_deref(),
+            Some("An unnamed color profile, like the frames")
+        );
+        assert_eq!(note(ExportFormat::Tiff, ExportColor::Linear, false, false), None, "a picker");
         let table = note(ExportFormat::Tiff, ExportColor::Profile(None), true, true);
-        assert_eq!(table, say!(w, "export-color-adjusted-srgb"));
+        assert_eq!(table, Some(say!(w, "export-color-adjusted-srgb")));
         let dng = note(ExportFormat::Dng, ExportColor::Linear, true, false);
-        assert_eq!(dng, say!(w, "export-color-dng-adjusted"));
+        assert_eq!(dng, Some(say!(w, "export-color-dng-adjusted")));
         assert_eq!(
             note(ExportFormat::Dng, ExportColor::Linear, false, false),
-            say!(w, "export-color-dng")
+            Some(say!(w, "export-color-dng"))
         );
     }
 }

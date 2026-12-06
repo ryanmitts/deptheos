@@ -32,11 +32,11 @@ pub struct SaveOptions {
     pub sixteen_bit: bool,
     /// How TIFF files compress their pixels.
     pub tiff_compression: io::TiffCompression,
-    /// The space an adjusted RAW render is written in; others ignore it.
+    /// The space a RAW render is written in; others ignore it.
     pub space: ExportSpace,
 }
 
-/// The color space an adjusted RAW render is exported in (ADR-133).
+/// The color space a RAW render is exported in (ADR-133).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportSpace {
@@ -63,11 +63,11 @@ impl ExportSpace {
         }
     }
 
-    /// Whether an export as `format` picks its space: an adjusted camera
-    /// RAW render's JPEG, PNG or TIFF. A standard stack keeps its own
-    /// profile and a DNG has none.
-    pub fn offered(format: ExportFormat, linear: bool, adjusted: bool) -> bool {
-        linear && adjusted && format != ExportFormat::Dng
+    /// Whether an export as `format` picks its space: a camera RAW
+    /// render's JPEG, PNG or TIFF, adjusted or not. A standard stack keeps
+    /// its own profile and a DNG has none.
+    pub fn offered(format: ExportFormat, linear: bool) -> bool {
+        linear && format != ExportFormat::Dng
     }
 
     /// Whether `format` writes it: ProPhoto only where 16 bits can be

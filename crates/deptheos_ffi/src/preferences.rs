@@ -37,12 +37,12 @@ pub struct ExportPreferences {
     /// sheet's last choice, which the next starts from.
     pub sixteen_bit: bool,
     pub tiff_compression: TiffCompression,
-    /// The space an adjusted camera RAW render exports in: the Export
+    /// The space a camera RAW render exports in: the Export
     /// sheet's last choice, which the next starts from.
     pub space: ExportSpace,
 }
 
-/// The color space an adjusted camera RAW render exports in
+/// The color space a camera RAW render exports in
 /// (`deptheos_app::ExportSpace`); others keep their own.
 #[uniffi::remote(Enum)]
 pub enum ExportSpace {

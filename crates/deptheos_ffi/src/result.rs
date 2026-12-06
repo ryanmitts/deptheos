@@ -102,7 +102,7 @@ pub fn export_format_label(format: ExportFormat) -> String {
 /// (`deptheos_app::library::export::options::ExportResolved`).
 #[uniffi::remote(Record)]
 pub struct ExportResolved {
-    /// The space is a choice: an adjusted camera RAW render's JPEG, PNG
+    /// The space is a choice: a camera RAW render's JPEG, PNG
     /// or TIFF.
     pub offers_spaces: bool,
     /// The spaces the format can write, in the order offered.
@@ -413,7 +413,7 @@ impl StackResult {
 
     /// What the Export sheet's choices write for this stack, `adjusted` or
     /// not ([`Self::export_adjusted`]): the depth, whether it is a choice,
-    /// and the space an adjusted camera RAW render picks.
+    /// and the space a camera RAW render picks.
     pub fn export_resolved(
         &self,
         format: ExportFormat,
@@ -575,7 +575,7 @@ impl StackResult {
     }
 }
 
-/// The look `stack` exports with as `format`: an adjusted camera RAW render
+/// The look `stack` exports with as `format`: a camera RAW render
 /// in the space `save` names, ProPhoto only at 16 bits (ADR-133).
 pub(crate) fn saved_in<'a>(
     stack: &'a CompletedStack,

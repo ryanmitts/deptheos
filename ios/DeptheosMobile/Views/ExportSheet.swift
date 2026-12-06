@@ -24,7 +24,7 @@ struct ExportSheet: View {
     /// on the desktop.
     @State private var quality = Double(defaultPreferences().export.jpegQuality)
     @State private var sixteenBit = true
-    /// An adjusted camera RAW render's; the last choice, as on the desktop.
+    /// A camera RAW render's; the last choice, as on the desktop.
     @State private var space = ExportSpace.srgb
     /// Whether the render has adjustments set: `nil` until read.
     @State private var adjusted: Bool?
@@ -136,7 +136,7 @@ struct ExportSheet: View {
                     if resolved.offersSpaces {
                         Picker(
                             LocalizedStringResource(
-                                "Color", comment: "Export sheet: the picker of the color space an adjusted RAW render is written in."),
+                                "Color", comment: "Export sheet: the picker of the color space a RAW render is written in."),
                             selection: Binding(get: { resolved.space }, set: { space = $0 })
                         ) {
                             ForEach(resolved.spaces, id: \.self) { space in

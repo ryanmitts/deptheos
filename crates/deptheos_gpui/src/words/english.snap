@@ -1526,8 +1526,6 @@ export-color
     Color
 export-color-dng
     Linear camera color, with the frames' camera profile
-export-color-developed
-    sRGB, developed through the frames' camera profile
 export-color-srgb
     sRGB, like the frames
 export-color-profile

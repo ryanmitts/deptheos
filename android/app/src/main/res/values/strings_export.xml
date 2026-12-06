@@ -18,7 +18,7 @@
     <string name="export_quality">Quality %1$d</string>
     <!-- Export sheet: the note shown when DNG is the format. -->
     <string name="export_dng_note">DNG keeps the linear camera data, with the frames\' camera profile, for your RAW editor to develop.</string>
-    <!-- Export sheet: the picker of the color space an adjusted RAW render is written in. -->
+    <!-- Export sheet: the picker of the color space a RAW render is written in. -->
     <string name="export_color">Color</string>
     <!-- Export sheet footer: the exported picture's size. %1$s and %2$s: its width and height in pixels, as numbers in the user's locale. -->
     <string name="export_size">%1$s × %2$s pixels</string>

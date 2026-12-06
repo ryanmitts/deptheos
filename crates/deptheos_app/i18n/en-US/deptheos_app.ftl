@@ -1111,7 +1111,7 @@ setup-frame-included = Included
 setup-pair-raw = RAW
 setup-pair-jpeg = JPEG
 
-## The color spaces an adjusted camera RAW render exports in, in the
+## The color spaces a camera RAW render exports in, in the
 ## Export sheet of both apps (ExportSpace).
 
 export-space-srgb = sRGB

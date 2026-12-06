@@ -374,6 +374,16 @@ extension AppModel {
         let stack: StackResult
         do {
             stack = try await Request().run { try await engine.loadRender(request: $0, id: id) }
+        } catch EngineError.Canceled {
+            // Stopped as the app left the foreground: asked again once
+            // back, unless something else was shown meanwhile.
+            guard viewGeneration == generation else { return }
+            log.debug("reopening the render shown: stopped, asked again in front")
+            stopped { [weak self] in
+                guard let self, self.viewGeneration == generation else { return }
+                Task { await self.reopenShown() }
+            }
+            return
         } catch {
             if viewGeneration == generation { report(error) }
             return

@@ -321,6 +321,15 @@ extension AppModel {
             await show(
                 stack, renderID: id, generation: generation, swapping: before,
                 keepsView: { [weak self] in self?.selectedFile != picked }, readAt: relinks)
+        } catch EngineError.Canceled {
+            // Stopped as the app left the foreground: asked again once
+            // back, unless something else was shown meanwhile.
+            guard viewGeneration == generation else { return }
+            stateLog.debug("opening: its render stopped, asked again in front")
+            stopped { [weak self] in
+                guard let self, self.viewGeneration == generation else { return }
+                Task { await self.showResult(of: id) }
+            }
         } catch {
             if viewGeneration == generation { report(error) }
         }

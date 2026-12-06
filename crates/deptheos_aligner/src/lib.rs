@@ -167,6 +167,17 @@ impl FramePreparer {
     /// planning memory. ECC holds 20 bytes a pixel per level (about 74 MB
     /// at the default 2048 px finest level); the grid a float pyramid.
     pub fn bytes(&self, width: u32, height: u32) -> u64 {
+        self.held(width, height, 20)
+    }
+
+    /// About the bytes the aligner's reference holds: ECC's 4 bytes a pixel
+    /// per level, its blur without gradients; the grid's whole pyramid.
+    pub fn reference_bytes(&self, width: u32, height: u32) -> u64 {
+        self.held(width, height, 4)
+    }
+
+    /// ECC's levels at `per_pixel` bytes, or the grid's pyramid.
+    fn held(&self, width: u32, height: u32, per_pixel: u64) -> u64 {
         let (w, h) = (u64::from(width), u64::from(height));
         match &self.0 {
             Preparer::Ecc(config) => {
@@ -177,7 +188,7 @@ impl FramePreparer {
                     .map(|resolution| {
                         let scale = (f64::from(resolution) / f64::from(src_max)).min(1.0);
                         let side = |n: u64| ((n as f64 * scale).round() as u64).max(1);
-                        side(w) * side(h) * 20
+                        side(w) * side(h) * per_pixel
                     })
                     .sum()
             }
@@ -501,6 +512,27 @@ mod tests {
                 }
             };
             let planned = preparer.bytes(w, h);
+            let off = (planned as f64 / held as f64 - 1.0).abs();
+            assert!(off < 0.03, "{mode:?}: planned {planned}, holds {held}");
+        }
+    }
+
+    /// The reference's planned bytes are what it holds, within 3 %.
+    #[test]
+    fn reference_bytes_are_what_the_reference_holds() {
+        let (w, h) = (3000, 2000);
+        let image = DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x ^ y) % 239) as u8])
+        }));
+        for mode in AlignMode::ALL {
+            let preparer = Aligner::new(mode).preparer();
+            let held: u64 = match Reference::from(preparer.prepare(&image).unwrap().data) {
+                Reference::Ecc(template) => template.bytes(),
+                Reference::Grid(pyramid) => {
+                    pyramid.layers.iter().map(|l| l.data.len() as u64 * 4).sum()
+                }
+            };
+            let planned = preparer.reference_bytes(w, h);
             let off = (planned as f64 / held as f64 - 1.0).abs();
             assert!(off < 0.03, "{mode:?}: planned {planned}, holds {held}");
         }

@@ -198,9 +198,10 @@ impl StackingSession {
         frame: FrameShape,
     ) -> Result<usize> {
         let FrameShape { width, height, .. } = frame;
+        let host = self.host_frame(budget.map(|b| b.pool), frame);
         let mut tried = (0, MemoryNeed::default());
         let fitted = window_that_fits(windows, |window| {
-            let need = self.memory_need(budget.map(|b| b.pool), window, frame);
+            let need = self.memory_need(host, window, frame);
             tried = (window, need);
             budget.map_or(Ok(()), |b| b.check(need.total(), width, height))
         });
@@ -215,18 +216,41 @@ impl StackingSession {
         }
     }
 
+    /// What the CPU holds of a stack's frames when it shares the budget
+    /// ([`MemoryPool::Shared`]): a decode at its peak
+    /// ([`io::decode_bytes`], the most of any frame's, read from each
+    /// header for the engine's own decoders) and, when aligning, a
+    /// preparation and the reference. Read once for every window tried.
+    fn host_frame(&self, pool: Option<MemoryPool>, frame: FrameShape) -> Option<HostFrame> {
+        if pool != Some(MemoryPool::Shared) {
+            return None;
+        }
+        let FrameShape { width, height, depth, .. } = frame;
+        let raw = self.options.raw_backend.camera_raw();
+        let pixels = u64::from(width) * u64::from(height);
+        let decode = self
+            .paths
+            .iter()
+            .map(|path| io::decode_bytes(path, raw, depth, pixels))
+            .max()
+            .unwrap_or_default();
+        let preparer = self.new_aligner().map(|a| a.preparer());
+        Some(HostFrame {
+            decode,
+            prepared: preparer.as_ref().map_or(0, |p| p.bytes(width, height)),
+            reference: preparer.as_ref().map_or(0, |p| p.reference_bytes(width, height)),
+        })
+    }
+
     /// A stack's peak need with `decodes` at once: the stacker's peak and
-    /// the frame-size staging and upload buffers. With
-    /// [`MemoryPool::Shared`], also the CPU's frames: each decode what its
-    /// decoder holds at its peak ([`io::decode_bytes`], the most of any
-    /// frame's, read from each header for the engine's own decoders), and,
-    /// when aligning, their preparations and the reference.
-    /// Pass 1 bounds pass 2.
+    /// the frame-size staging and upload buffers, and with `host`
+    /// ([`Self::host_frame`]) the CPU's: each decode and its preparation,
+    /// and the reference. Pass 1 bounds pass 2.
     ///
     /// Completing the stack holds less (`deptheos_core/tests/gpu_memory.rs`).
     fn memory_need(
         &self,
-        pool: Option<MemoryPool>,
+        host: Option<HostFrame>,
         decodes: usize,
         frame: FrameShape,
     ) -> MemoryNeed {
@@ -237,22 +261,7 @@ impl StackingSession {
             StagedFrames::InPlace => 0,
         };
         let frames = (ReadAhead::staged(decodes) as u64 + upload) * frame_bytes;
-        let host = match pool {
-            Some(MemoryPool::Shared) => {
-                let raw = self.options.raw_backend.camera_raw();
-                let pixels = u64::from(width) * u64::from(height);
-                let decode = self
-                    .paths
-                    .iter()
-                    .map(|path| io::decode_bytes(path, raw, depth, pixels))
-                    .max()
-                    .unwrap_or_default();
-                let prepared = self.new_aligner().map_or(0, |a| a.preparer().bytes(width, height));
-                let decoding = decodes as u64;
-                decoding * decode + (decoding + 1) * prepared
-            }
-            Some(MemoryPool::Gpu) | None => 0,
-        };
+        let host = host.map_or(0, |h| decodes as u64 * (h.decode + h.prepared) + h.reference);
         let mut gpu = Stacker::gpu_bytes(&self.ctx, self.config, width, height, depth);
         if self.takes_snapshots {
             let packs = self.common.packer.is_some();
@@ -260,6 +269,15 @@ impl StackingSession {
         }
         MemoryNeed { gpu, frames, host }
     }
+}
+
+/// One frame's CPU memory when the CPU shares the budget
+/// ([`StackingSession::host_frame`]).
+#[derive(Clone, Copy)]
+struct HostFrame {
+    decode: u64,
+    prepared: u64,
+    reference: u64,
 }
 
 /// The most decodes at once in `windows` that `check` passes, or its error

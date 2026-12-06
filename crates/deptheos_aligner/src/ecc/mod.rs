@@ -150,6 +150,14 @@ pub(crate) struct EccLevels(pub(crate) Vec<EccInput>);
 /// for, its gradients let go ([`EccLevels::into_template`]).
 pub(crate) struct EccTemplate(Vec<Plane>);
 
+impl EccTemplate {
+    /// The bytes its levels hold.
+    #[cfg(test)]
+    pub fn bytes(&self) -> u64 {
+        self.0.iter().map(|plane| plane.data.len() as u64 * 4).sum()
+    }
+}
+
 impl EccLevels {
     /// The levels as the next frame's template.
     pub fn into_template(self) -> EccTemplate {

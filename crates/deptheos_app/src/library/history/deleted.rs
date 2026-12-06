@@ -414,40 +414,9 @@ impl History {
         })
     }
 
-    /// The files in Recently Deleted that name roots. `None` when a folder
-    /// can't be read.
-    pub(crate) fn deleted_files(&self) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
-        let mut renders = Vec::new();
-        let mut files = Vec::new();
-        for (_, dir) in self.records().ok()? {
-            for entry in listing(&dir.join(RENDERS_DIR))? {
-                if entry.file_name().to_str().is_some_and(is_id) {
-                    renders.push(entry.path());
-                }
-            }
-            for sub in [FAILED_DIR, STACKS_DIR] {
-                files.extend(listing(&dir.join(sub))?.into_iter().map(|e| e.path()));
-            }
-        }
-        Some((renders, files))
-    }
-
     /// Every record's id and folder, unordered.
     fn records(&self) -> Result<Vec<(DeletedId, PathBuf)>> {
-        let dir = self.deleted_dir();
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(crate::fsutil::StoreError::Io { path: dir, source: e }),
-        };
-        Ok(entries
-            .flatten()
-            .filter_map(|e| {
-                let id = e.file_name().to_str().and_then(DeletedId::parse)?;
-                // A link so named is someone else's.
-                e.file_type().is_ok_and(|t| t.is_dir()).then(|| (id, e.path()))
-            })
-            .collect())
+        records_in(self.root())
     }
 
     pub(crate) fn deleted_dir(&self) -> PathBuf {
@@ -528,6 +497,43 @@ fn entries(dir: &Path) -> Vec<std::fs::DirEntry> {
 }
 
 /// The entries of `dir`: none when missing, `None` when unreadable.
+/// The files in the Recently Deleted of the Library at `root` that name
+/// roots: render folders, and failure and stack files. `None` when a
+/// folder can't be read.
+pub(crate) fn deleted_files(root: &Path) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut renders = Vec::new();
+    let mut files = Vec::new();
+    for (_, dir) in records_in(root).ok()? {
+        for entry in listing(&dir.join(RENDERS_DIR))? {
+            if entry.file_name().to_str().is_some_and(is_id) {
+                renders.push(entry.path());
+            }
+        }
+        for sub in [FAILED_DIR, STACKS_DIR] {
+            files.extend(listing(&dir.join(sub))?.into_iter().map(|e| e.path()));
+        }
+    }
+    Some((renders, files))
+}
+
+/// Every record's id and folder in the Library at `root`, unordered.
+fn records_in(root: &Path) -> Result<Vec<(DeletedId, PathBuf)>> {
+    let dir = root.join(DELETED_DIR);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(crate::fsutil::StoreError::Io { path: dir, source: e }),
+    };
+    Ok(entries
+        .flatten()
+        .filter_map(|e| {
+            let id = e.file_name().to_str().and_then(DeletedId::parse)?;
+            // A link so named is someone else's.
+            e.file_type().is_ok_and(|t| t.is_dir()).then(|| (id, e.path()))
+        })
+        .collect())
+}
+
 fn listing(dir: &Path) -> Option<Vec<std::fs::DirEntry>> {
     match std::fs::read_dir(dir) {
         Ok(entries) => entries.map(|e| e.ok()).collect(),

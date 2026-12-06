@@ -334,11 +334,11 @@ fn is_newest(render: &Render, renders: &[Render]) -> bool {
     !renders.iter().any(|r| r.stack == render.stack && r.number > render.number)
 }
 
-/// The stack files [`History::stacks_reusing`] read, with the size and
-/// modification time each had, so an unchanged one isn't read again.
+/// The stack files [`History::stacks_reusing`] read, each with its file's
+/// stamp (size, time and inode), so an unchanged one isn't read again.
 #[derive(Debug, Default)]
 pub struct StackReads {
-    files: HashMap<PathBuf, ((std::time::SystemTime, u64), StackInfo)>,
+    files: HashMap<PathBuf, (crate::library::history::Stamp, StackInfo)>,
     /// The [`Frames::generation`] they were read at.
     generation: u64,
 }
@@ -621,12 +621,17 @@ impl History {
         if outgoing.stack == *to {
             return Ok(Some(outgoing.clone()));
         }
-        // An unreadable stack file opens from its newest render.
+        // A damaged stack file opens from its newest render; one that can't
+        // be read refuses the switch, so a later keep never writes over it.
         let kept = self.read_stack_file(to).and_then(|file| {
             file.and_then(|f| f.working).map(|k| k.working(to, self.frames())).transpose()
         });
         let kept = match kept {
             Ok(kept) => kept,
+            Err(e @ StoreError::Io { .. }) => {
+                tracing::warn!("{} couldn't be read: {e}", self.stack_path(to).display());
+                return Err(e);
+            }
             Err(e) => {
                 tracing::warn!(
                     "{}: nothing kept is read from it: {e}",
@@ -747,16 +752,20 @@ impl History {
             if used {
                 continue;
             }
+            let mut forgot = false;
             let forgotten = self.edit_stack_file(stack, |f| {
                 if f.working.is_some() {
                     return false;
                 }
                 tracing::debug!("stack {}: forgotten with the last of it", stack.as_str());
                 *f = StackFile::default();
+                forgot = true;
                 true
             });
-            if let Err(e) = forgotten {
-                tracing::warn!("could not forget stack {}: {e}", stack.as_str());
+            match forgotten {
+                Ok(()) if forgot => self.forget_numbers(stack),
+                Ok(()) => {}
+                Err(e) => tracing::warn!("could not forget stack {}: {e}", stack.as_str()),
             }
         }
     }
@@ -790,8 +799,7 @@ impl History {
         let mut stacks = HashMap::new();
         let mut seen = std::collections::HashSet::new();
         for (stack, path) in files {
-            let stamp =
-                std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+            let stamp = crate::library::history::Stamp::of(&path);
             if let (Some(stamp), Some((was, info))) = (stamp, reads.files.get(&path))
                 && *was == stamp
             {
@@ -839,6 +847,7 @@ impl History {
             claimed = f.last_number;
             true
         })?;
+        self.note_claimed(stack, claimed);
         Ok(claimed)
     }
 
@@ -1843,6 +1852,10 @@ mod tests {
         assert_eq!(history.highest_listed(&stack(1)), Some(12));
         assert_eq!(history.highest_listed(&stack(3)), Some(0), "a new stack's");
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 13);
+
+        // A claim since the listing counts, with its file lost again.
+        std::fs::remove_file(history.stack_path(&stack(1))).unwrap();
+        assert_eq!(history.claim_number(&stack(1)).unwrap(), 14);
     }
 
     /// A save numbers from the stack's file and numbers only go up across
@@ -1883,6 +1896,20 @@ mod tests {
         assert!(history.read_stack_file(&stack(2)).unwrap().is_none());
         assert_eq!(next_of(&history, 2), 1);
         assert_eq!(history.claim_number(&stack(2)).unwrap(), 1);
+    }
+
+    /// A stack file that can't be read refuses a switch to its stack, so
+    /// nothing is written over the working version it keeps.
+    #[test]
+    fn an_unreadable_stack_file_refuses_a_switch_to_its_stack() {
+        let (_root, history) = two_stacks();
+        let renders = history.list().unwrap();
+        let path = history.stack_path(&stack(1));
+        std::fs::remove_file(&path).unwrap();
+        // A folder in its place reads as an I/O error on every system.
+        std::fs::create_dir(&path).unwrap();
+        let switched = history.switch_stack(&Working::new(None), &stack(1), &renders, None);
+        assert!(matches!(switched, Err(StoreError::Io { .. })), "{switched:?}");
     }
 
     /// A damaged stack file is set aside whole by the next edit and removed

@@ -340,12 +340,17 @@ fn folder_of(path: &Path) -> &Path {
 /// Whether the file name `name` is one of [`write_replacing`]'s
 /// temporaries (`.<name>.<pid>-<n>.tmp`): a crash mid-save may leave one.
 pub fn is_temporary(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp")) else {
-        return false;
-    };
-    rest.rsplit_once('.').and_then(|(_, tag)| tag.split_once('-')).is_some_and(|(pid, n)| {
-        [pid, n].iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-    })
+    temporary_for(name).is_some()
+}
+
+/// The name of the file the temporary `name` was to replace (`<name>`),
+/// when `name` is one of [`write_replacing`]'s temporaries.
+pub fn temporary_for(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".tmp")?;
+    let (target, tag) = rest.rsplit_once('.')?;
+    let (pid, n) = tag.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (!target.is_empty() && digits(pid) && digits(n)).then_some(target)
 }
 
 /// A hidden file name next to `path`, unique to this process and call
@@ -367,6 +372,7 @@ mod tests {
     fn temporaries_are_known_by_name() {
         let tmp = temporary_beside(Path::new("/x/paint.json")).unwrap();
         assert!(is_temporary(&tmp.file_name().unwrap().to_string_lossy()));
+        assert_eq!(temporary_for(&tmp.file_name().unwrap().to_string_lossy()), Some("paint.json"));
         for other in ["paint.json", ".paint.json", "a.tmp", ".a.tmp", ".a.1-.tmp", ".a.x-2.tmp"] {
             assert!(!is_temporary(other), "{other}");
         }

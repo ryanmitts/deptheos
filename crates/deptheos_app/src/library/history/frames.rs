@@ -724,13 +724,14 @@ impl Frames {
 
     /// Once a session, drop the roots no file and no frame this session
     /// names. `named` gives the files' roots; `None` drops nothing. A root
-    /// added while `named` reads stays: its file may not be written yet.
-    /// Tried once, whatever comes of it: `named` reads the whole Library.
+    /// added, moved or given a bookmark while `named` reads stays: its file
+    /// may not be written yet. Tried once, whatever comes of it: `named`
+    /// reads the whole Library.
     pub(crate) fn prune(&self, named: impl FnOnce() -> Option<HashSet<RootId>>) -> Result<()> {
         if self.pruned.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
-        let before: HashSet<RootId> = self.sources().roots().map(|(id, _)| id.clone()).collect();
+        let before = self.sources();
         let Some(mut in_use) = named() else {
             tracing::debug!("frames: not pruned, a file of the Library couldn't be read");
             return Ok(());
@@ -739,7 +740,10 @@ impl Frames {
             // Within the change, so every earlier change is seen.
             in_use.extend(lock(&self.named).frames.values().map(|f| f.root.clone()));
             in_use.extend(
-                sources.roots().map(|(id, _)| id).filter(|id| !before.contains(*id)).cloned(),
+                sources
+                    .roots()
+                    .filter(|(id, root)| before.root(id) != Some(*root))
+                    .map(|(id, _)| id.clone()),
             );
             sources.prune(InUse::Read(&in_use)).map(drop)
         })
@@ -1133,6 +1137,27 @@ mod tests {
         frames.prune(|| unreachable!("once a session")).unwrap();
         let roots: Vec<RootId> = frames.sources().roots().map(|(id, _)| id.clone()).collect();
         assert_eq!(roots, [kept[0].root.clone()]);
+    }
+
+    /// A root nothing names that is given a bookmark while the Library is
+    /// read for its roots stays, with its bookmark.
+    #[test]
+    fn pruning_keeps_a_root_given_a_bookmark_while_the_library_was_read() {
+        let (dir, frames) = library();
+        let folder = dir.path().join("Picked");
+        let root = frames.refs(&photos(dir.path(), "Picked", &["1.tif"])).unwrap()[0].root.clone();
+        let places = frames.places.clone();
+        drop(frames);
+
+        let frames = Frames::open(places).unwrap();
+        frames
+            .prune(|| {
+                assert_eq!(frames.keep(&folder, Bookmark(vec![4, 5])).unwrap().root, root);
+                Some(HashSet::new())
+            })
+            .unwrap();
+        let roots: Vec<RootId> = frames.sources().roots().map(|(id, _)| id.clone()).collect();
+        assert_eq!(roots, [root]);
     }
 
     /// A root added while the Library is read for its roots stays.

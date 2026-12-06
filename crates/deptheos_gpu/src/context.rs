@@ -196,12 +196,13 @@ impl GpuContext {
             }
         });
 
+        let format_support = Self::check_format_support(&adapter, &device);
         let ctx = Self {
             timestamp_queries: device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
             device,
             queue,
             adapter_info: adapter.get_info(),
-            format_support: Self::check_format_support(&adapter),
+            format_support,
             staged_frames,
             budget: BudgetSource::Device,
             lost,

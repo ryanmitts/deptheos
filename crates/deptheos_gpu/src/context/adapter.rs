@@ -135,10 +135,12 @@ impl GpuContext {
         staged_frames: StagedFrames,
     ) -> wgpu::Features {
         let supported = adapter.features();
-        let mut features = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
-        for candidate in
-            [wgpu::Features::TEXTURE_FORMAT_16BIT_NORM, wgpu::Features::TIMESTAMP_QUERY]
-        {
+        let mut features = wgpu::Features::empty();
+        for candidate in [
+            wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+            wgpu::Features::TEXTURE_FORMAT_16BIT_NORM,
+            wgpu::Features::TIMESTAMP_QUERY,
+        ] {
             if supported.contains(candidate) {
                 features |= candidate;
             }
@@ -167,17 +169,23 @@ impl GpuContext {
         limits
     }
 
-    pub(super) fn check_format_support(adapter: &wgpu::Adapter) -> FormatSupport {
+    /// Storage the device allows: past WebGPU's own formats, only with
+    /// `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` enabled on it.
+    pub(super) fn check_format_support(
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+    ) -> FormatSupport {
+        let enabled = device.features();
+        let specific = enabled.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
         let storage = |format| {
-            adapter
-                .get_texture_format_features(format)
-                .allowed_usages
-                .contains(wgpu::TextureUsages::STORAGE_BINDING)
+            specific
+                && adapter
+                    .get_texture_format_features(format)
+                    .allowed_usages
+                    .contains(wgpu::TextureUsages::STORAGE_BINDING)
         };
         FormatSupport {
-            rgba16unorm_storage: adapter
-                .features()
-                .contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
+            rgba16unorm_storage: enabled.contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
                 && storage(wgpu::TextureFormat::Rgba16Unorm),
             r8_storage: storage(wgpu::TextureFormat::R8Unorm),
         }

@@ -31,13 +31,22 @@ pub enum OutputSpace {
 
 impl OutputSpace {
     /// The ICC profile an export in this space embeds, for the wide
-    /// spaces: moxcms's.
+    /// spaces: moxcms's, dated the same each time so an export made twice
+    /// is the same bytes.
     pub fn wide_icc(self) -> Option<IccProfile> {
-        let profile = match self {
+        let mut profile = match self {
             Self::Srgb | Self::StackProfile => return None,
             Self::DisplayP3 => moxcms::ColorProfile::new_display_p3(),
             Self::AdobeRgb => moxcms::ColorProfile::new_adobe_rgb(),
             Self::ProPhoto => moxcms::ColorProfile::new_pro_photo_rgb(),
+        };
+        profile.creation_date_time = moxcms::ColorDateTime {
+            year: 2026,
+            month: 1,
+            day_of_the_month: 1,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
         };
         IccProfile::from_bytes(profile.encode().ok()?)
     }

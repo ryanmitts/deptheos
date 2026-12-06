@@ -247,10 +247,10 @@ fn reset_reset_all_undo_and_redo(cx: &mut TestAppContext) {
     wait_until(cx, "all reset", |cx| value(cx, &app, Slider::Contrast) == Some(0.0));
     let [undo, _] = steps(cx, &app);
 
-    cx.simulate_keystrokes(window, "cmd-z");
+    cx.simulate_keystrokes(window, "secondary-z");
     wait_until(cx, "undone", |cx| value(cx, &app, Slider::Contrast) == Some(20.0));
     assert_eq!(steps(cx, &app), [undo - 1, 1]);
-    cx.simulate_keystrokes(window, "cmd-shift-z");
+    cx.simulate_keystrokes(window, "secondary-shift-z");
     wait_until(cx, "redone", |cx| value(cx, &app, Slider::Contrast) == Some(0.0));
     let menu = app.read_with(cx, |app, cx| app.menu_state(cx));
     assert_eq!(menu.undo.as_deref(), Some("Adjustment"));
@@ -501,10 +501,10 @@ fn a_number_dragged_sideways_is_one_change(cx: &mut TestAppContext) {
     assert_eq!(saved(|a| a.contrast), 0.0, "nothing written until let go");
     release(cx, by(28.0));
     wait_until(cx, "its write", |_| saved(|a| a.contrast) == 30.0);
-    cx.simulate_keystrokes(window, "cmd-z");
+    cx.simulate_keystrokes(window, "secondary-z");
     set_to(cx, Slider::Contrast, 0.0);
     assert_eq!(steps(cx, &app), [0, 1], "one step back to where it was");
-    cx.simulate_keystrokes(window, "cmd-shift-z");
+    cx.simulate_keystrokes(window, "secondary-shift-z");
     set_to(cx, Slider::Contrast, 30.0);
     assert_eq!(steps(cx, &app), [1, 0]);
     assert!(!typing(cx, Slider::Contrast), "not typed");
@@ -693,7 +693,7 @@ fn copy_and_paste_between_renders(cx: &mut TestAppContext) {
         })
     });
     wait_until(cx, "set", |cx| steps(cx, &app)[0] == 1);
-    cx.simulate_keystrokes(window, "cmd-shift-c");
+    cx.simulate_keystrokes(window, "secondary-shift-c");
     assert!(cx.update(|cx| crate::adjust::copied(cx)).is_some_and(|a| a.exposure == 1.25));
     cx.simulate_keystrokes(window, "escape");
     wait_until(cx, "Adjust left", |cx| {
@@ -705,7 +705,7 @@ fn copy_and_paste_between_renders(cx: &mut TestAppContext) {
     stack(cx, window, &app);
     let second = active(cx, &app).unwrap();
     assert_ne!(second, first);
-    cx.simulate_keystrokes(window, "cmd-shift-v");
+    cx.simulate_keystrokes(window, "secondary-shift-v");
     let store = crate::test_support::library(cx, &app);
     wait_until(cx, "pasted", |_| {
         store.adjustments_to_export(&second).is_ok_and(|a| a.adjustments.exposure == 1.25)
@@ -722,7 +722,7 @@ fn copy_and_paste_between_renders(cx: &mut TestAppContext) {
         })
     });
     wait_until(cx, "set", |cx| value(cx, &app, Slider::Exposure) == Some(0.0));
-    cx.simulate_keystrokes(window, "cmd-shift-v");
+    cx.simulate_keystrokes(window, "secondary-shift-v");
     wait_until(cx, "pasted in Adjust", |cx| value(cx, &app, Slider::Exposure) == Some(1.25));
 }
 
@@ -766,7 +766,7 @@ fn the_crop_tool_drags_turns_and_cancels(cx: &mut TestAppContext) {
     assert_eq!((crop.x, crop.y), (0, 0), "anchored at the opposite corner");
 
     // ⌘] turns a quarter, one change.
-    cx.simulate_keystrokes(window, "cmd-]");
+    cx.simulate_keystrokes(window, "secondary-]");
     wait_until(cx, "the turn", |cx| steps(cx, &app)[0] == 2);
     assert_eq!(reframe(cx), Reframe { turn: Turn::Quarter, ..cropped });
 
@@ -967,9 +967,9 @@ fn turning_is_one_change_and_ends_with_the_focus(cx: &mut TestAppContext) {
     VisualTestContext::from_window(window, cx).simulate_mouse_up(at(25.0), MouseButton::Left, none);
     let (turned, undo) = reframed(cx, &app);
     assert!(turned.shown_angle() > 1.0 && undo == 2, "{turned:?}, {undo}");
-    cx.simulate_keystrokes(window, "cmd-z");
+    cx.simulate_keystrokes(window, "secondary-z");
     assert_eq!(reframed(cx, &app).0.angle, 0.0, "one step back");
-    cx.simulate_keystrokes(window, "cmd-shift-z");
+    cx.simulate_keystrokes(window, "secondary-shift-z");
     assert_eq!(reframed(cx, &app), (turned, 2));
 
     let still = |cx: &mut TestAppContext, undo, at: &dyn Fn(f32) -> gpui::Point<Pixels>| {

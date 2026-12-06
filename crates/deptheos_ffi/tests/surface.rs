@@ -8,7 +8,7 @@
 //! (`just phones`).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use uniffi_meta::{FnParamMetadata, Metadata, Type};
 
@@ -124,12 +124,31 @@ fn lines(items: &[Metadata]) -> BTreeSet<String> {
     out
 }
 
+/// The library Cargo built with this test, every crate type of it: beside
+/// the test, or (Cargo 1.100's layout, a folder per build of the package)
+/// the newest in the folders beside the test's own.
+fn built_library() -> PathBuf {
+    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    let name = format!("{prefix}deptheos_ffi{suffix}");
+    let test = std::env::current_exe().unwrap();
+    let beside = test.with_file_name(&name);
+    if beside.exists() {
+        return beside;
+    }
+    let package = test.ancestors().nth(3).expect("the package's build folder");
+    let builds = std::fs::read_dir(package).unwrap().flatten();
+    builds
+        .map(|build| build.path().join("out").join(&name))
+        .filter(|library| library.exists())
+        .max_by_key(|library| library.metadata().and_then(|m| m.modified()).ok())
+        .unwrap_or_else(|| {
+            panic!("no {name} beside {} or under {}", test.display(), package.display())
+        })
+}
+
 #[test]
 fn surface_is_as_the_snapshot_records() {
-    // Cargo builds the library beside this test, every crate type of it.
-    let (prefix, suffix) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-    let library =
-        std::env::current_exe().unwrap().with_file_name(format!("{prefix}deptheos_ffi{suffix}"));
+    let library = built_library();
     let bytes = std::fs::read(&library).unwrap();
     let items = uniffi_bindgen::macro_metadata::extract_from_bytes(&bytes).unwrap();
     let ours: Vec<_> =

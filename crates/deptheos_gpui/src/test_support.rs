@@ -112,6 +112,22 @@ pub fn library(
     app.read_with(cx, |app, cx| app.renders.read(cx).store().clone())
 }
 
+/// `library`'s working version as last saved. While the store thread is
+/// replacing the file Windows refuses a read, so one that fails is tried
+/// again for a few seconds.
+pub fn working(
+    library: &deptheos_app::library::history::History,
+) -> deptheos_app::library::stacks::Working {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match library.read_working() {
+            Ok(working) => return working,
+            Err(e) if Instant::now() >= deadline => panic!("the working version: {e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+}
+
 /// Close `app`'s window and let the app go, as a quit does, until its
 /// Library's lock is free for the next launch.
 pub fn quit(cx: &mut TestAppContext, window: AnyWindowHandle, app: Entity<crate::app::AppView>) {

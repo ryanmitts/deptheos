@@ -165,7 +165,7 @@ fn new_stack_switches_once_the_store_has_written_it(cx: &mut TestAppContext) {
     });
     assert_ne!(second, first);
     deptheos_app::engine::store::store().flush(crate::test_support::STORE_DRAINS);
-    assert_eq!(crate::test_support::library(cx, &app).read_working().unwrap().stack, second);
+    assert_eq!(crate::test_support::working(&crate::test_support::library(cx, &app)).stack, second);
 }
 
 /// A strip click during a stack switch waits for it: nothing of the leaving
@@ -352,7 +352,7 @@ fn stacks_number_their_renders(cx: &mut TestAppContext) {
 
     // Kept for the next launch.
     wait_until(cx, "the list saved", |cx| {
-        let working = crate::test_support::library(cx, &app).read_working().unwrap();
+        let working = crate::test_support::working(&crate::test_support::library(cx, &app));
         working.stack == bee && working.base.as_ref() == Some(&third)
     });
     crate::test_support::quit(cx, window, app);
@@ -479,7 +479,7 @@ fn showing_a_render_leaves_the_working_version_alone(cx: &mut TestAppContext) {
     // It is kept: a relaunch shows it, and the history.
     wait_until(cx, "the list saved", |cx| {
         let Working { list, settings, .. } =
-            crate::test_support::library(cx, &app).read_working().unwrap();
+            crate::test_support::working(&crate::test_support::library(cx, &app));
         list.files.len() == 5
             && list.excluded.len() == 2
             && matches!(settings, Some(Settings { config: StackerConfig::Depth(_), .. }))
@@ -619,11 +619,11 @@ fn a_changed_setting_is_written_as_it_changes(cx: &mut TestAppContext) {
     let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 2) else { return };
     let store = app.read_with(cx, |app, cx| app.renders.read(cx).store().clone());
     let depth = StackerConfig::Depth(DepthConfig { smoothing: 7.0, ..DepthConfig::default() });
-    let written = || match store.read_working().unwrap().settings {
+    let written = || match crate::test_support::working(&store).settings {
         Some(Settings { config: StackerConfig::Depth(depth), .. }) => Some(depth.smoothing),
         _ => None,
     };
-    wait_until(cx, "the list written", |_| !store.read_working().unwrap().list.is_empty());
+    wait_until(cx, "the list written", |_| !crate::test_support::working(&store).list.is_empty());
     assert_ne!(written(), Some(7.0));
 
     act(cx, window, &app, |app, window, cx| {
@@ -876,7 +876,7 @@ fn a_session_across_two_stacks_is_kept(cx: &mut TestAppContext) {
         left.sort();
         let mut want = vec![bee1.clone(), ant1.clone()];
         want.sort();
-        let working = history.read_working().unwrap();
+        let working = crate::test_support::working(&history);
         left == want && working.stack == ants_stack && working.list.excluded.len() == 1
     });
 

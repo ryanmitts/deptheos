@@ -162,7 +162,7 @@ fn a_folder_renamed_is_found_again_at_launch(cx: &mut TestAppContext) {
     stack(cx, window, &app);
     let render = active(cx, &app).unwrap();
     wait_until(cx, "the list saved", |cx| {
-        crate::test_support::library(cx, &app).read_working().unwrap().base.as_ref()
+        crate::test_support::working(&crate::test_support::library(cx, &app)).base.as_ref()
             == Some(&render)
     });
 
@@ -196,7 +196,7 @@ fn a_folder_that_only_partly_matches_is_not_offered(cx: &mut TestAppContext) {
     stack(cx, window, &app);
     let render = active(cx, &app).unwrap();
     wait_until(cx, "the list saved", |cx| {
-        crate::test_support::library(cx, &app).read_working().unwrap().base.as_ref()
+        crate::test_support::working(&crate::test_support::library(cx, &app)).base.as_ref()
             == Some(&render)
     });
     crate::test_support::quit(cx, window, app);
@@ -239,7 +239,7 @@ fn a_frame_on_a_volume_not_there_is_not_connected(cx: &mut TestAppContext) {
     stack(cx, window, &app);
     let render = active(cx, &app).unwrap();
     wait_until(cx, "the list saved", |cx| {
-        crate::test_support::library(cx, &app).read_working().unwrap().base.as_ref()
+        crate::test_support::working(&crate::test_support::library(cx, &app)).base.as_ref()
             == Some(&render)
     });
     crate::test_support::quit(cx, window, app);
@@ -279,7 +279,7 @@ fn relinking_a_moved_folder(cx: &mut TestAppContext) {
     // Wait for the render's base write, so it can't land over the relinked list.
     let render = active(cx, &app).unwrap();
     wait_until(cx, "the list saved", |cx| {
-        crate::test_support::library(cx, &app).read_working().unwrap().base.as_ref()
+        crate::test_support::working(&crate::test_support::library(cx, &app)).base.as_ref()
             == Some(&render)
     });
     crate::test_support::quit(cx, window, app);
@@ -311,7 +311,8 @@ fn relinking_a_moved_folder(cx: &mut TestAppContext) {
     let stored = deptheos_app::frames::sources::canonical(&moved).unwrap();
     wait_until(cx, "the list saved", |cx| {
         let first =
-            crate::test_support::library(cx, &app).read_working().unwrap().list.files[0].clone();
+            crate::test_support::working(&crate::test_support::library(cx, &app)).list.files[0]
+                .clone();
         first.starts_with(&stored) || first.starts_with(&moved)
     });
 }

@@ -495,6 +495,23 @@ fn drawn_into(
     drawn
 }
 
+/// How two histograms differ, for a failure's message.
+fn counts_apart(got: &Histogram, want: &Histogram) -> String {
+    let sum = |h: &Histogram| h.luminance.iter().map(|&n| u64::from(n)).sum::<u64>();
+    let bins = got.luminance.iter().zip(&want.luminance).filter(|(a, b)| a != b).count();
+    let moved: u64 =
+        got.luminance.iter().zip(&want.luminance).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+    format!(
+        "{} of {} pixels counted against {} of {}, {bins} luminance bins apart by {moved}, clipping {:?} against {:?}",
+        sum(got),
+        got.pixels,
+        sum(want),
+        want.pixels,
+        got.clipping,
+        want.clipping
+    )
+}
+
 /// The histogram's GPU counts are the CPU's of the same draw, exactly, and
 /// starting it before the picture changes neither, tick or settled, at
 /// both tiers: for both kinds of stack and one with a profile, into sRGB,
@@ -565,7 +582,7 @@ fn the_histogram_counts_as_the_cpu_does_and_before_the_picture() {
                 let counting = after.start_histogram(&engine, &counted, reframe.crop, draft);
                 let same = draw(&mut after);
                 let got = after.finish_histogram(&engine, counting).unwrap();
-                assert!(got == want, "{name}: the counts");
+                assert!(got == want, "{name}: the counts, {}", counts_apart(&got, &want));
                 assert!(same.pixels == picture.pixels, "{name}: the picture");
             }
         }

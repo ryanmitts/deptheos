@@ -435,6 +435,8 @@ mod tests {
 
     /// Drawing only what the sampler reads of each part, with local tone
     /// or without, gives the same canvas bit for bit as drawing all of it.
+    /// A software GPU draws the smaller picture at three angles: WARP took
+    /// over five minutes for all of them.
     #[test]
     fn drawing_what_is_read_draws_as_the_whole_part() {
         use deptheos_core::upload::ImageUploader;
@@ -456,7 +458,12 @@ mod tests {
             ..crate::Adjustments::NEUTRAL
         };
         let global = crate::Adjustments { contrast: 30.0, ..crate::Adjustments::NEUTRAL };
-        for (w, h) in [(2300u32, 1700u32), (900, 1300)] {
+        let software = ctx.device_info().is_software();
+        let sizes: &[(u32, u32)] =
+            if software { &[(900, 1300)] } else { &[(2300, 1700), (900, 1300)] };
+        let angles: &[f64] =
+            if software { &[-45.0, -2.5, 8.0] } else { &[-45.0, -17.0, -2.5, 0.4, 8.0, 30.0] };
+        for &(w, h) in sizes {
             let pixels: Vec<u16> = (0..w * h * 3)
                 .map(|i| {
                     let (x, y) = (i / 3 % w, i / 3 / w);
@@ -472,7 +479,7 @@ mod tests {
             ctx.submit(encoder);
             let source = Source::whole(&input);
             let picture = [w, h];
-            for angle in [-45.0, -17.0, -2.5, 0.4, 8.0, 30.0] {
+            for &angle in angles {
                 let tilt = Tilt::of(Size { width: w, height: h }, angle);
                 let window = tilt.largest();
                 for color in [crate::Color::Linear(&params), crate::Color::Standard(None)] {

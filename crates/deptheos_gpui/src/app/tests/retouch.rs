@@ -662,7 +662,7 @@ fn quit_saves_the_paint_and_the_list_before_it_exits(cx: &mut TestAppContext) {
             // tests share the thread).
             assert!(deptheos_app::engine::store::store().flush(crate::test_support::STORE_DRAINS));
             assert!(paint.exists(), "the stroke is saved before the exit");
-            let list = library.read_working().unwrap().list;
+            let list = crate::test_support::working(&library).list;
             // The file stores paths under its root, which may resolve the temp
             // folder's link: compare by name.
             let names = |set: &std::collections::BTreeSet<PathBuf>| -> Vec<_> {

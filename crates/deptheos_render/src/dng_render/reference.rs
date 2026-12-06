@@ -258,6 +258,8 @@ mod tests {
     /// 8-bit code.
     const CHROMA_BOUND: f64 = 2.0;
     const CHROMA_OWN_BOUND: f64 = 96.0;
+    /// On a software GPU, whose `pow` rounds further: lavapipe measured 111.
+    const CHROMA_OWN_SOFTWARE_BOUND: f64 = 128.0;
     /// Into ProPhoto, whose gamut keeps the colors chroma takes far out,
     /// and whose pure power (no linear toe) magnifies their rounding at
     /// black.
@@ -358,10 +360,12 @@ mod tests {
             Some(IccProfile::from_bytes(p3).unwrap()),
             Some(IccProfile::adobe_rgb_compatible()),
         ];
+        let software = ctx.device_info().is_software();
+        let chroma_own = if software { CHROMA_OWN_SOFTWARE_BOUND } else { CHROMA_OWN_BOUND };
         for icc in &profiles {
             for (output, bound, wider) in [
                 (OutputSpace::Srgb, SRGB_BOUND, [CHROMA_BOUND, SRGB_BOUND]),
-                (OutputSpace::StackProfile, OWN_BOUND, [CHROMA_OWN_BOUND, VIGNETTE_OWN_BOUND]),
+                (OutputSpace::StackProfile, OWN_BOUND, [chroma_own, VIGNETTE_OWN_BOUND]),
             ] {
                 for adjustments in adjustments() {
                     let color = Color::Standard(icc.as_ref());

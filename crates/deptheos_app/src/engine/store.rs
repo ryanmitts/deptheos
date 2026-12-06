@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -52,58 +53,69 @@ struct Queue {
 }
 
 /// Lifecycle: waiting, writing, flushing, writing while flushing. Jobs
-/// change it ([`Mode::start_job`], [`Mode::end_job`]); a [`Store::flush`]
-/// makes kept values due at once ([`Mode::start_flush`],
-/// [`Mode::end_flush`]).
+/// change it ([`Mode::start_job`], [`Mode::end_job`]); each
+/// [`Store::flush`] makes kept values due at once until it ends
+/// ([`Mode::start_flush`], [`Mode::end_flush`]), and flushes overlap, so
+/// the flushing states count them and the last to end leaves them.
 ///
 /// ```text
 /// Waiting ──a job──▶ Writing ──done──▶ Waiting
-/// Flushing ──a job──▶ FlushingWriting ──done──▶ Flushing
-/// Waiting, Writing ──a flush──▶ Flushing, FlushingWriting ──it ends──▶ Waiting, Writing
+/// Flushing(n) ──a job──▶ FlushingWriting(n) ──done──▶ Flushing(n)
+/// Waiting, Writing ──a flush──▶ Flushing(1), FlushingWriting(1)
+/// Flushing(n), FlushingWriting(n) ──a flush──▶ Flushing(n + 1), FlushingWriting(n + 1)
+/// Flushing(n + 1), FlushingWriting(n + 1) ──one ends──▶ Flushing(n), FlushingWriting(n)
+/// Flushing(1), FlushingWriting(1) ──it ends──▶ Waiting, Writing
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Mode {
     #[default]
     Waiting,
     Writing,
-    Flushing,
-    FlushingWriting,
+    Flushing(NonZeroUsize),
+    FlushingWriting(NonZeroUsize),
 }
 
 impl Mode {
     fn writing(self) -> bool {
-        matches!(self, Self::Writing | Self::FlushingWriting)
+        matches!(self, Self::Writing | Self::FlushingWriting(_))
     }
 
     fn flushing(self) -> bool {
-        matches!(self, Self::Flushing | Self::FlushingWriting)
+        matches!(self, Self::Flushing(_) | Self::FlushingWriting(_))
     }
 
     fn start_job(&mut self) {
         self.to(match *self {
             Self::Waiting | Self::Writing => Self::Writing,
-            Self::Flushing | Self::FlushingWriting => Self::FlushingWriting,
+            Self::Flushing(n) | Self::FlushingWriting(n) => Self::FlushingWriting(n),
         });
     }
 
     fn end_job(&mut self) {
         self.to(match *self {
             Self::Waiting | Self::Writing => Self::Waiting,
-            Self::Flushing | Self::FlushingWriting => Self::Flushing,
+            Self::Flushing(n) | Self::FlushingWriting(n) => Self::Flushing(n),
         });
     }
 
     fn start_flush(&mut self) {
         self.to(match *self {
-            Self::Waiting | Self::Flushing => Self::Flushing,
-            Self::Writing | Self::FlushingWriting => Self::FlushingWriting,
+            Self::Waiting => Self::Flushing(NonZeroUsize::MIN),
+            Self::Writing => Self::FlushingWriting(NonZeroUsize::MIN),
+            Self::Flushing(n) => Self::Flushing(n.saturating_add(1)),
+            Self::FlushingWriting(n) => Self::FlushingWriting(n.saturating_add(1)),
         });
     }
 
     fn end_flush(&mut self) {
+        let fewer = |n: NonZeroUsize| NonZeroUsize::new(n.get() - 1);
         self.to(match *self {
-            Self::Waiting | Self::Flushing => Self::Waiting,
-            Self::Writing | Self::FlushingWriting => Self::Writing,
+            Self::Waiting | Self::Writing => {
+                debug_assert!(false, "a flush ended that never started");
+                *self
+            }
+            Self::Flushing(n) => fewer(n).map_or(Self::Waiting, Self::Flushing),
+            Self::FlushingWriting(n) => fewer(n).map_or(Self::Writing, Self::FlushingWriting),
         });
     }
 
@@ -307,16 +319,18 @@ mod tests {
     /// writes it at once.
     #[test]
     fn a_kept_value_is_written_once_it_stands() {
+        // Its own store: another test's flush would make it due at once.
+        let store = Store::start();
         let written = Arc::new(Mutex::new(Vec::new()));
         for value in 1..=3 {
             let written = written.clone();
-            store().keep("store-test", move || written.lock().unwrap().push(value));
+            store.keep("store-test", move || written.lock().unwrap().push(value));
         }
-        assert!(store().busy());
-        assert!(store().flush(Duration::from_secs(5)));
+        assert!(store.busy());
+        assert!(store.flush(Duration::from_secs(5)));
         assert_eq!(*written.lock().unwrap(), [3]);
         let later = written.clone();
-        store().keep("store-test", move || later.lock().unwrap().push(4));
+        store.keep("store-test", move || later.lock().unwrap().push(4));
         let start = Instant::now();
         while written.lock().unwrap().len() < 2 {
             assert!(start.elapsed() < Duration::from_secs(5), "never written");
@@ -329,11 +343,12 @@ mod tests {
     /// A value forgotten before it stands is never written.
     #[test]
     fn a_forgotten_value_is_not_written() {
+        let store = Store::start();
         let written = Arc::new(Mutex::new(Vec::new()));
         let kept = written.clone();
-        store().keep("store-forget-test", move || kept.lock().unwrap().push(1));
-        store().forget("store-forget-test");
-        assert!(store().flush(Duration::from_secs(5)));
+        store.keep("store-forget-test", move || kept.lock().unwrap().push(1));
+        store.forget("store-forget-test");
+        assert!(store.flush(Duration::from_secs(5)));
         assert!(written.lock().unwrap().is_empty());
     }
 
@@ -359,15 +374,30 @@ mod tests {
         let mut mode = Mode::Waiting;
         mode.start_job();
         mode.start_flush();
-        assert_eq!(mode, Mode::FlushingWriting);
+        assert_eq!(mode, Mode::FlushingWriting(NonZeroUsize::MIN));
         mode.end_job();
-        assert_eq!(mode, Mode::Flushing);
+        assert_eq!(mode, Mode::Flushing(NonZeroUsize::MIN));
         assert!(mode.flushing() && !mode.writing());
         mode.start_job();
         mode.end_flush();
         assert_eq!(mode, Mode::Writing);
         mode.end_job();
         assert_eq!(mode, Mode::Waiting);
+    }
+
+    /// Two flushes overlap: kept values stay due at once until the last
+    /// one ends, whichever ends first.
+    #[test]
+    fn overlapping_flushes_end_flushing_only_at_the_last() {
+        let mut queue = Queue::default();
+        queue.mode.start_flush();
+        queue.mode.start_flush();
+        queue.mode.end_flush();
+        assert!(queue.mode.flushing());
+        queue.kept.insert("k".into(), (Instant::now() + KEEP_AFTER, Box::new(|| {})));
+        assert!(queue.next().is_ok(), "due at once while the second flush waits");
+        queue.mode.end_flush();
+        assert_eq!(queue.mode, Mode::Waiting);
     }
 
     /// A kept value is due at once while a flush waits, and not otherwise.

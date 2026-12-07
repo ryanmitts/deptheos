@@ -269,7 +269,7 @@ pub struct Aligner {
 ///
 /// Lifecycle: `Empty` → `Running` when a frame 0 is accepted (a refused
 /// one leaves it `Empty`); while `Running`, each frame that aligns becomes
-/// the reference and moves `last` and `valid_area` on, and one that fails
+/// the reference and moves `last`, `chain` and `valid_area` on, and one that fails
 /// changes nothing. Changed only by [`Aligner::align_prepared`].
 enum Sequence {
     Empty,
@@ -278,6 +278,9 @@ enum Sequence {
         size: (u32, u32),
         /// Reference → last aligned frame.
         last: AlignedFrame,
+        /// `last`'s transform composed in f64, so rounding doesn't build up
+        /// over a long stack; `last` is its f32 copy.
+        chain: Affine2<f64>,
         /// Region covered by every frame so far, in reference pixels.
         valid_area: Rect,
         /// The last frame that aligned.
@@ -330,7 +333,8 @@ impl Aligner {
         let PreparedFrame { width, height, data_area, data } = frame;
         let whole = Rect { x: 0, y: 0, width, height };
         let data_area = data_area.map_or(whole, |area| whole.intersection(area));
-        let Sequence::Running { size, last, valid_area, reference } = &mut self.sequence else {
+        let Sequence::Running { size, last, chain, valid_area, reference } = &mut self.sequence
+        else {
             match (&mut self.method, &data) {
                 (Method::Ecc(a), Prepared::Ecc(levels)) => a.first(levels)?,
                 (Method::Grid(a), Prepared::Grid(pyramid)) => a.first(pyramid)?,
@@ -339,6 +343,7 @@ impl Aligner {
             self.sequence = Sequence::Running {
                 size: (width, height),
                 last: AlignedFrame::identity(),
+                chain: Affine2::identity(),
                 valid_area: data_area,
                 reference: data.into(),
             };
@@ -365,8 +370,9 @@ impl Aligner {
         };
         *reference = data.into();
         // Reference → previous applies first, then previous → this frame.
+        *chain = Affine2::from_matrix_unchecked(step.transform.matrix().cast::<f64>()) * *chain;
         *last = AlignedFrame {
-            transform: step.transform * last.transform,
+            transform: Affine2::from_matrix_unchecked(chain.matrix().cast::<f32>()),
             brightness: step.brightness * last.brightness,
         };
 

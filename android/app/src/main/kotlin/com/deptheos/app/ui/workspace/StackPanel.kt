@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +79,7 @@ import uniffi.deptheos_ffi.runningLegend
  * batch's progress over its stack's.
  */
 @Composable
-internal fun StackPanel(model: AppModel, pickers: FramePickers, short: Boolean) {
+internal fun StackPanel(model: AppModel, pickers: FramePickers, short: Boolean, choices: PanelChoices) {
     val batch = model.running.batch
     val stacking = model.running.stack
     Column(verticalArrangement = Arrangement.spacedBy(if (short) Kit.gap else Kit.pad)) {
@@ -93,14 +92,14 @@ internal fun StackPanel(model: AppModel, pickers: FramePickers, short: Boolean) 
                 StackProgress(model, stacking)
                 LiveKey(model, stacking)
             }
-            else -> StackSetup(model, pickers)
+            else -> StackSetup(model, pickers, choices)
         }
     }
 }
 
 @Composable
-private fun StackSetup(model: AppModel, pickers: FramePickers) {
-    var more by rememberSaveable { mutableStateOf(false) }
+private fun StackSetup(model: AppModel, pickers: FramePickers, choices: PanelChoices) {
+    val more = choices.stackMore
     val beside = model.roomy && model.sidebar != null
     MethodTabs(model)
     PrimarySetting(model)
@@ -111,7 +110,7 @@ private fun StackSetup(model: AppModel, pickers: FramePickers) {
         }
     }
     if (more) StackSettingsMore(model, rememberLocate(model))
-    Footer(model, more) { more = !more }
+    Footer(model, more) { choices.stackMore = !more }
 }
 
 /** "62 of 66 frames" with why Stack is off, More Settings, All Frames, and Stack. */

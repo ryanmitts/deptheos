@@ -24,7 +24,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +63,7 @@ import uniffi.deptheos_ffi.BrushRange
 import uniffi.deptheos_ffi.SourceKind
 
 /** What the chips under the tools pick: the source, or one of the brush's settings. */
-private enum class RetouchSetting { SOURCE, SIZE, HARDNESS, OPACITY, FLOW, COLOR_MATCH }
+internal enum class RetouchSetting { SOURCE, SIZE, HARDNESS, OPACITY, FLOW, COLOR_MATCH }
 
 /**
  * The Retouch panel, as iOS's (ADR-163): Brush or Eraser, the eye that
@@ -76,9 +75,15 @@ private enum class RetouchSetting { SOURCE, SIZE, HARDNESS, OPACITY, FLOW, COLOR
  * session an event through `PaintModel`; what shows is its answer.
  */
 @Composable
-fun RetouchPanel(model: AppModel, open: RetouchOpen, short: Boolean, onPreviewBrush: (Boolean) -> Unit) {
+internal fun RetouchPanel(
+    model: AppModel,
+    open: RetouchOpen,
+    short: Boolean,
+    setting: RetouchSetting,
+    onSetting: (RetouchSetting) -> Unit,
+    onPreviewBrush: (Boolean) -> Unit,
+) {
     val paint = model.paint
-    var setting by rememberSaveable { mutableStateOf(RetouchSetting.SOURCE) }
     LaunchedEffect(setting) { if (setting != RetouchSetting.SIZE && setting != RetouchSetting.HARDNESS) onPreviewBrush(false) }
     val painting = open.stage == RetouchStage.Painting
     Column(verticalArrangement = Arrangement.spacedBy(if (short) Kit.gap else Kit.pad)) {
@@ -103,7 +108,7 @@ fun RetouchPanel(model: AppModel, open: RetouchOpen, short: Boolean, onPreviewBr
                 enabled = open.hasFrameMap && painting,
             )
         }
-        Chips(model, setting) { setting = it }
+        Chips(model, setting, onSetting)
         when (setting) {
             RetouchSetting.SOURCE -> SourceRow(model, open)
             else -> BrushSetting(model, setting, onPreviewBrush)

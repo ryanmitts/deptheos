@@ -142,6 +142,7 @@ fun Workspace(model: AppModel) {
     // Composed while the workspace is, so a picker's result lands whatever the panels did meanwhile.
     val pickers = rememberFramePickers(model, PickedInto.STACK_ON_SCREEN)
     val toast = remember { Toast() }
+    val choices = rememberPanelChoices()
     var previewing by remember { mutableStateOf(false) }
     DeptheosDarkTheme {
         val shape = rememberShape()
@@ -151,8 +152,8 @@ fun Workspace(model: AppModel) {
             if (shape.roomy && controls && model.sidebar != null) {
                 SourcesSidebar(model, pickers, Modifier.width(SIDEBAR).fillMaxHeight())
             }
-            PhotoArea(model, shape, pickers, toast, previewing, { previewing = it }, Modifier.weight(1f).fillMaxHeight())
-            if (shape.short && controls) SideColumn(model, shape, pickers, toast) { previewing = it }
+            PhotoArea(model, shape, pickers, choices, toast, previewing, { previewing = it }, Modifier.weight(1f).fillMaxHeight())
+            if (shape.short && controls) SideColumn(model, shape, pickers, choices, toast) { previewing = it }
         }
         SystemBars(shown = controls)
         if (!shape.roomy) SourcesSheet(model, pickers)
@@ -188,6 +189,7 @@ private fun PhotoArea(
     model: AppModel,
     shape: Shape,
     pickers: FramePickers,
+    choices: PanelChoices,
     toast: Toast,
     previewing: Boolean,
     onPreviewBrush: (Boolean) -> Unit,
@@ -262,6 +264,7 @@ private fun PhotoArea(
                 model,
                 shape,
                 pickers,
+                choices,
                 toast,
                 onPreviewBrush,
                 Modifier.align(Alignment.BottomCenter).onSizeChanged { tray = it.height },
@@ -321,6 +324,7 @@ private fun Tray(
     model: AppModel,
     shape: Shape,
     pickers: FramePickers,
+    choices: PanelChoices,
     toast: Toast,
     onPreviewBrush: (Boolean) -> Unit,
     modifier: Modifier,
@@ -349,7 +353,7 @@ private fun Tray(
                             .verticalScroll(rememberScrollState())
                             .padding(start = Kit.pad, end = Kit.pad, bottom = Kit.pad),
                     ) {
-                        ToolPanel(model, pickers, short = false, onPreviewBrush)
+                        ToolPanel(model, pickers, choices, short = false, onPreviewBrush)
                     }
                 }
             }
@@ -360,7 +364,7 @@ private fun Tray(
 
 /** A phone held sideways: the panel scrolling above the tabs, in a column beside the photo. */
 @Composable
-private fun SideColumn(model: AppModel, shape: Shape, pickers: FramePickers, toast: Toast, onPreviewBrush: (Boolean) -> Unit) {
+private fun SideColumn(model: AppModel, shape: Shape, pickers: FramePickers, choices: PanelChoices, toast: Toast, onPreviewBrush: (Boolean) -> Unit) {
     val width = (shape.width * 0.4f).coerceIn(280.dp, 330.dp)
     Column(
         Modifier
@@ -372,22 +376,24 @@ private fun SideColumn(model: AppModel, shape: Shape, pickers: FramePickers, toa
     ) {
         Box(Modifier.weight(1f).fillMaxWidth().kitPanel()) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(Kit.pad)) {
-                ToolPanel(model, pickers, short = true, onPreviewBrush)
+                ToolPanel(model, pickers, choices, short = true, onPreviewBrush)
             }
         }
         WorkTabs(model, toast, collapsible = false, Modifier.fillMaxWidth())
     }
 }
 
-/** The chosen tab's panel. */
+/** The chosen tab's panel, what it shows held in `choices`. */
 @Composable
-private fun ToolPanel(model: AppModel, pickers: FramePickers, short: Boolean, onPreviewBrush: (Boolean) -> Unit) {
+private fun ToolPanel(model: AppModel, pickers: FramePickers, choices: PanelChoices, short: Boolean, onPreviewBrush: (Boolean) -> Unit) {
     val mode = model.mode
     when (model.workTab) {
-        WorkTab.STACK -> StackPanel(model, pickers, short)
+        WorkTab.STACK -> StackPanel(model, pickers, short, choices)
         WorkTab.VIEW -> ViewPanel(model, short)
-        WorkTab.RETOUCH -> (mode as? RenderMode.Retouching)?.let { RetouchPanel(model, it.open, short, onPreviewBrush) }
-        WorkTab.ADJUST -> AdjustPanel(model, short)
+        WorkTab.RETOUCH -> (mode as? RenderMode.Retouching)?.let {
+            RetouchPanel(model, it.open, short, choices.retouchSetting, { to -> choices.retouchSetting = to }, onPreviewBrush)
+        }
+        WorkTab.ADJUST -> AdjustPanel(model, short, choices)
     }
 }
 

@@ -26,7 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +53,7 @@ import com.deptheos.app.ui.kit.ParamScale
 import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.ui.kit.ParamStyle
 import com.deptheos.app.ui.kit.kitScrollFade
+import com.deptheos.app.ui.workspace.PanelChoices
 import kotlinx.coroutines.delay
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
@@ -74,18 +74,18 @@ import uniffi.deptheos_ffi.ViewEvent
  * and a failed open (with Try Again) say so at its head.
  */
 @Composable
-internal fun AdjustPanel(model: AppModel, short: Boolean) {
+internal fun AdjustPanel(model: AppModel, short: Boolean, choices: PanelChoices) {
     val adjust = model.adjust
     val phase = adjust.status?.phase
     val ready = phase == AdjustPhase.Ready
     val panel = adjust.open?.panel
     val value = adjust.value
     val tool = model.viewer.adjustView?.tool ?: Tool.Sliders
-    var group by rememberSaveable { mutableStateOf(Group.TONE) }
+    val group = choices.adjustGroup
     var dragging by remember { mutableStateOf<Slider?>(null) }
     val groups = panel?.groups?.map { it.group }
     LaunchedEffect(groups) {
-        if (groups != null && group !in groups) groups.firstOrNull()?.let { group = it }
+        if (groups != null && choices.adjustGroup !in groups) groups.firstOrNull()?.let { choices.adjustGroup = it }
     }
     val chipsAlpha by animateFloatAsState(if (dragging != null) 0.15f else 1f, tween(150), label = "adjustChipsAlpha")
     Column(verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else Kit.gap)) {
@@ -105,7 +105,7 @@ internal fun AdjustPanel(model: AppModel, short: Boolean) {
                         enabled = ready,
                     ) {
                         if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
-                        group = info.group
+                        choices.adjustGroup = info.group
                     }
                 }
                 val reframe = value.reframe()
@@ -121,7 +121,7 @@ internal fun AdjustPanel(model: AppModel, short: Boolean) {
                 AdjustCropDeck(model, enabled = ready, style = ParamStyle.Ruler)
             } else {
                 val info = panel.groups.firstOrNull { it.group == group } ?: panel.groups.firstOrNull()
-                if (info != null) GroupRuler(model, info, value, ready, dragging, chipsAlpha) { dragging = it }
+                if (info != null) GroupRuler(model, info, choices, value, ready, dragging, chipsAlpha) { dragging = it }
             }
         }
     }
@@ -132,13 +132,14 @@ internal fun AdjustPanel(model: AppModel, short: Boolean) {
 private fun GroupRuler(
     model: AppModel,
     info: AdjustGroupInfo,
+    choices: PanelChoices,
     value: AdjustValue,
     enabled: Boolean,
     dragging: Slider?,
     chipsAlpha: Float,
     onDragging: (Slider?) -> Unit,
 ) {
-    var picked by rememberSaveable(info.group) { mutableStateOf<Slider?>(null) }
+    val picked = choices.adjustSliders[info.group]
     val shown = info.sliders.firstOrNull { it.slider == picked } ?: info.sliders.firstOrNull() ?: return
     Row(Modifier.graphicsLayer { alpha = chipsAlpha }, verticalAlignment = Alignment.CenterVertically) {
         val scroll = rememberScrollState()
@@ -155,7 +156,7 @@ private fun GroupRuler(
                     on = each.slider == shown.slider,
                     edited = !control.isDefault(value),
                     enabled = enabled,
-                ) { picked = each.slider }
+                ) { choices.adjustSliders[info.group] = each.slider }
             }
             Spacer(Modifier.size(Kit.fadeWidth))
         }

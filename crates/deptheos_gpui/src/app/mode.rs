@@ -1,6 +1,7 @@
 //! What is being done to the render shown: viewing it, Retouch or Adjust,
 //! one at a time. The viewer's place and the two engine sessions follow
-//! [`AppView::set_mode`].
+//! [`AppView::set_mode`]. Also going in and out of Retouch, and either
+//! following the render an open shows.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -232,6 +233,23 @@ impl AppView {
         self.set_mode(Mode::Adjust(Adjusting { render, stack }), cx);
     }
 
+    /// Retouch or Adjust follows the render an open just showed. The open
+    /// has landed, so what would stop opening either (a sheet, a sample
+    /// copying in) doesn't hold it on the render left; one not saved, which
+    /// can't be edited, leaves it.
+    pub(super) fn carry_mode_to_shown(&mut self, cx: &mut Context<Self>) {
+        let Some((stack, render)) = self.result_doc(cx) else {
+            self.set_mode(Mode::Viewing, cx);
+            return;
+        };
+        let mode = match &self.mode {
+            Mode::Viewing => return,
+            Mode::Retouch(_) => Mode::Retouch(self.painting_of(stack, render, cx)),
+            Mode::Adjust(_) => Mode::Adjust(Adjusting { render, stack }),
+        };
+        self.set_mode(mode, cx);
+    }
+
     /// What Adjust says besides its panel and pictures.
     pub(super) fn on_adjust(
         &mut self,
@@ -299,6 +317,12 @@ impl AppView {
         }
         // Only a saved render is painted (see `paint_blocked`).
         let Some((stack, render)) = self.result_doc(cx) else { return };
+        let painting = self.painting_of(stack, render, cx);
+        self.set_mode(Mode::Retouch(painting), cx);
+    }
+
+    /// Retouch on `render`, the result shown, which is `stack`.
+    fn painting_of(&self, stack: Arc<CompletedStack>, render: RenderId, cx: &App) -> Painting {
         let files = self.files.read(cx);
         // Stepping goes through the list, plus any of the render's own
         // frames outside it.
@@ -310,7 +334,7 @@ impl AppView {
         // picks the first it did.
         let first_source = files.selected(cx).and_then(|id| files.path(id).map(Path::to_path_buf));
         let opened = self.paint.read(cx).generation(&render);
-        let painting = Painting {
+        Painting {
             render,
             stack,
             frames,
@@ -318,8 +342,7 @@ impl AppView {
             opened,
             sources: SourcesTab::Frames,
             labels: Vec::new(),
-        };
-        self.set_mode(Mode::Retouch(painting), cx);
+        }
     }
 
     /// Leave Retouch, keeping the painted canvas on screen.

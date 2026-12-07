@@ -275,12 +275,8 @@ impl AppView {
         self.viewer.update(cx, |v, cx| v.show_result(display, map, Some(&stack), reframe, cx));
         self.log_shown(cx);
         // Painting carries over to the render opened, and so does Adjust.
-        if self.is_retouching() {
-            self.enter_paint(cx);
-            return;
-        }
-        if self.adjusting().is_some() {
-            self.adjust_shown(cx);
+        if self.is_retouching() || self.adjusting().is_some() {
+            self.carry_mode_to_shown(cx);
             return;
         }
         // Its paint is part of the result: shown once the worker has it.

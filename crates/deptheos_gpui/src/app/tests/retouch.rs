@@ -212,6 +212,39 @@ fn paints_and_keeps_history_across_renders(cx: &mut TestAppContext) {
     });
 }
 
+/// Retouch follows a render opened while a sheet is over the window, which
+/// would keep it from opening but not from following.
+#[gpui::test]
+fn retouch_follows_a_render_opened_under_a_sheet(cx: &mut TestAppContext) {
+    let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 3) else {
+        return;
+    };
+    cx.update(|cx| cx.bind_keys(key_bindings()));
+    stack(cx, window, &app);
+    let first = active(cx, &app).unwrap();
+    exclude_first(cx, &app);
+    stack(cx, window, &app);
+    let second = active(cx, &app).unwrap();
+    cx.simulate_keystrokes(window, "p");
+    wait_until(cx, "the canvas", |cx| paint_state(cx, &app).open.as_ref() == Some(&second));
+
+    act(cx, window, &app, |app, window, cx| {
+        app.set_sheet(Sheet::ExportOpening(gpui::Task::ready(())));
+        assert!(!app.can_paint(cx), "a sheet keeps Retouch from opening");
+        app.renders.update(cx, |r, cx| r.open(&first, window, cx))
+    });
+    wait_until(cx, "the first render's doc", |cx| {
+        paint_state(cx, &app).open.as_ref() == Some(&first)
+    });
+    app.read_with(cx, |app, _| {
+        assert_eq!(
+            app.painting().map(|p| &p.render),
+            Some(&first),
+            "Retouch is on the render shown"
+        );
+    });
+}
+
 /// Leaving Retouch keeps the canvas with the last stroke's end: the
 /// worker's last tiles still reach it.
 #[gpui::test]

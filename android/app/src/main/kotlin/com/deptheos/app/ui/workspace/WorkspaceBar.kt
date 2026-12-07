@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
@@ -136,9 +139,8 @@ private fun Title(model: AppModel, modifier: Modifier) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            subtitle(model)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = HudText.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            val lines = subtitles(model)
+            if (lines.isNotEmpty()) Fitting(lines, MaterialTheme.typography.bodySmall, HudText.copy(alpha = 0.75f))
         }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
             MenuItem(R.string.tile_rename_stack, R.drawable.ic_edit, enabled = renamable) {
@@ -155,14 +157,29 @@ private fun Title(model: AppModel, modifier: Modifier) {
     }
 }
 
-/** A run's stage; Retouch's render and strokes; Adjust's render; else what the viewer shows. */
+/**
+ * A run's stage; Retouch's render and strokes, or the render alone where
+ * that doesn't fit; Adjust's render; else what the viewer shows. Longest
+ * first.
+ */
 @Composable
-private fun subtitle(model: AppModel): String? {
-    model.running.stack?.let { return progressLabel(it) }
+private fun subtitles(model: AppModel): List<String> {
+    model.running.stack?.let { return listOf(progressLabel(it)) }
     return when (model.mode) {
-        is RenderMode.Retouching -> stringResource(R.string.workspace_subtitle, model.retouchTitle, model.strokesText)
-        is RenderMode.Adjusting -> model.adjustTitle
-        RenderMode.Viewing -> model.viewerSubtitle
+        is RenderMode.Retouching -> listOf(stringResource(R.string.workspace_subtitle, model.retouchTitle, model.strokesText), model.retouchTitle)
+        is RenderMode.Adjusting -> listOf(model.adjustTitle)
+        RenderMode.Viewing -> listOfNotNull(model.viewerSubtitle)
+    }
+}
+
+/** The first of `lines` that fits on one line, else the last cut short. */
+@Composable
+private fun Fitting(lines: List<String>, style: TextStyle, color: Color) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        val room = constraints.maxWidth
+        val line = lines.firstOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width <= room } ?: lines.last()
+        Text(line, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

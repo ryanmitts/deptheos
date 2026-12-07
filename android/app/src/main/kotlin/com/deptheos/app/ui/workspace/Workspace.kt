@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -75,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -193,6 +195,7 @@ private fun PhotoArea(
     val controls = model.panel.controls
     var bar by remember { mutableIntStateOf(0) }
     var tray by remember { mutableIntStateOf(0) }
+    var before by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val sides = ChromeInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
@@ -200,11 +203,24 @@ private fun PhotoArea(
     val beside = shape.roomy && model.sidebar != null
     val barHeight = with(density) { bar.toDp() }
     val trayHeight = if (shape.short) foot else with(density) { tray.toDp() }
+    // Crop's handles stay clear of the screen's edges, where a swipe is the system's.
+    val cropping = model.mode is RenderMode.Adjusting && model.viewer.adjustView?.tool is Tool.Crop
+    val gestures = WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal).asPaddingValues()
+    fun side(chrome: Dp, gesture: Dp, atScreenEdge: Boolean): Dp = when {
+        !cropping -> if (atScreenEdge) chrome else 0.dp
+        atScreenEdge -> maxOf(chrome, gesture) + CROP_EDGE
+        else -> CROP_EDGE
+    }
+    // Adjust's Before keeps clear of the photo: in a gutter beside it held sideways or in a wide window, where the photo
+    // is held by its height, else in room above it.
+    val adjusting = model.mode is RenderMode.Adjusting
+    val gutter = if (adjusting && (shape.short || shape.roomy)) with(density) { before.width.toDp() } else 0.dp
+    val headroom = if (adjusting && gutter == 0.dp) with(density) { before.height.toDp() } else 0.dp
     val clear = PaddingValues(
-        start = if (beside) 0.dp else sides.calculateStartPadding(direction),
-        top = barHeight,
-        end = if (shape.short) 0.dp else sides.calculateEndPadding(direction),
-        bottom = trayHeight,
+        start = side(sides.calculateStartPadding(direction), gestures.calculateStartPadding(direction), !beside),
+        top = barHeight + headroom,
+        end = side(sides.calculateEndPadding(direction), gestures.calculateEndPadding(direction), !shape.short) + gutter,
+        bottom = trayHeight + if (cropping && shape.short) CROP_EDGE else 0.dp,
     )
     Box(modifier) {
         when (val mode = model.mode) {
@@ -218,7 +234,7 @@ private fun PhotoArea(
             is RenderMode.Retouching -> RetouchPhoto(model, mode.open, clear, previewing)
             is RenderMode.Adjusting -> AdjustPhoto(model, Modifier.fillMaxSize(), clear) { model.toggleControls() }
         }
-        if (model.mode is RenderMode.Adjusting) AdjustOverlays(model, controls, Modifier.padding(top = barHeight))
+        if (model.mode is RenderMode.Adjusting) AdjustOverlays(model, controls, gutter, Modifier.padding(top = barHeight)) { before = it }
         if (controls) {
             WorkspaceBar(model, shape, toast, Modifier.align(Alignment.TopStart).fillMaxWidth().onSizeChanged { bar = it.height })
         }
@@ -253,23 +269,26 @@ private fun PhotoArea(
 
 /**
  * Over Adjust's photo, under the bar: Before at the top-trailing corner,
- * with the histogram under it; Before's label while held, and the
- * session's notices.
+ * in `gutter` beside the photo or the room above it that its size
+ * (`onBefore`) reserves, with the histogram under it; Before's label
+ * while held, and the session's notices.
  */
 @Composable
-private fun AdjustOverlays(model: AppModel, controls: Boolean, modifier: Modifier) {
+private fun AdjustOverlays(model: AppModel, controls: Boolean, gutter: Dp, modifier: Modifier, onBefore: (IntSize) -> Unit) {
     val adjust = model.adjust
     val view = model.viewer.adjustView
     val holding = view?.before == true
     val end = ChromeInsets.only(WindowInsetsSides.End).asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
+    // Before's size with the room around it.
+    val gap = with(LocalDensity.current) { (BEFORE_MARGIN * 2).roundToPx() }
     Box(modifier.fillMaxSize()) {
         if (controls) {
             Column(
-                Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp + end),
+                Modifier.align(Alignment.TopEnd).padding(top = BEFORE_MARGIN, end = BEFORE_MARGIN + end),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                BeforeButton(model, enabled = adjust.status?.phase == AdjustPhase.Ready)
+                BeforeButton(model, enabled = adjust.status?.phase == AdjustPhase.Ready, Modifier.onSizeChanged { onBefore(IntSize(it.width + gap, it.height + gap)) })
                 if (adjust.histogramShown && view?.tool !is Tool.Crop && !holding) {
                     adjust.open?.histogram?.let { AdjustHistogram(model, it, Modifier.size(132.dp, 48.dp)) }
                 }
@@ -281,12 +300,12 @@ private fun AdjustOverlays(model: AppModel, controls: Boolean, modifier: Modifie
                 color = HudBackground,
                 contentColor = HudText,
                 border = androidx.compose.foundation.BorderStroke(1.dp, HudBorder),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, end = gutter),
             ) {
                 Text(stringResource(R.string.adjust_before), Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
-        AdjustNotices(model, Modifier.align(Alignment.TopCenter).padding(top = 56.dp, start = 12.dp, end = 12.dp))
+        AdjustNotices(model, Modifier.align(Alignment.TopCenter).padding(top = 56.dp, start = 12.dp, end = 12.dp + gutter))
     }
 }
 
@@ -492,6 +511,9 @@ private val SHORT = 560.dp
 /** At least this wide, and not short: room for the side bar. */
 private val ROOMY = 840.dp
 private val SIDEBAR = 300.dp
+private val BEFORE_MARGIN = 12.dp
+/** Crop's handles this far inside the photo's sides, past the edges' Back swipe. */
+private val CROP_EDGE = 20.dp
 /** At least this wide, the tabs show their icons. */
 private val ICONS_FROM = 480.dp
 /** The most of the window's height the tray's panel takes before it scrolls. */

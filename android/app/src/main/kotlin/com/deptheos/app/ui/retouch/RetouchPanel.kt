@@ -168,8 +168,9 @@ private fun Chips(model: AppModel, setting: RetouchSetting, choose: (RetouchSett
 }
 
 /**
- * The eye: a tap shows the source in the canvas's place or the canvas
- * again; held, it shows the source only while held.
+ * The eye, open at rest and filled while the source shows: a tap shows
+ * the source in the canvas's place or the canvas again; held, it shows
+ * the source only while held.
  */
 @Composable
 private fun Eye(model: AppModel) {
@@ -178,7 +179,7 @@ private fun Eye(model: AppModel) {
         label = stringResource(R.string.retouch_show_source),
         on = paint.peeking,
         onChange = { if (it != paint.peeking) paint.setPeeking(it) },
-        icon = R.drawable.ic_visibility_off,
+        icon = R.drawable.ic_visibility_outline,
         onIcon = R.drawable.ic_visibility,
         tapToggles = true,
     )

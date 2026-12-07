@@ -66,6 +66,12 @@ extension AppModel {
         paint.app = self
         paint.onPresented = { [weak self] id, painted in
             guard let self, let shown = result, shown.renderID == id, !paint.active else { return }
+            // Only while still asked for: Adjust's settled picture, or the
+            // render read again, has taken its place.
+            guard case .painting = shown.displayPicture else {
+                appLog.debug("paint's picture landed after another took its place: dropped")
+                return
+            }
             // Nothing painted (reset, or unshowable, which was said): the
             // result as stacked, remade by `fitPictures`, unless shown.
             if painted == nil, shown.display === shown.plainDisplay { return }

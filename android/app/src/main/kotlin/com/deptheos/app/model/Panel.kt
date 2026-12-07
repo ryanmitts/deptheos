@@ -120,6 +120,7 @@ enum class WorkTab { STACK, VIEW, RETOUCH, ADJUST }
  * Lifecycle: stack or view. Changed only by `AppModel.setViewingTab`.
  *
  *     stack ◀──the tabs──▶ view
+ *     stack ──Retouch, Adjust (left to view)──▶ view
  *     any ──a stack opened──▶ view with a render shown, else stack
  *     view ──Stack (the run starts)──▶ stack ──its render kept and shown──▶ view
  */

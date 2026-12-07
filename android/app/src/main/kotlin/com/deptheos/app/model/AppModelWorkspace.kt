@@ -58,8 +58,8 @@ fun AppModel.selectTab(tab: WorkTab) {
     tabSwitch = null
     when (tab) {
         WorkTab.STACK -> setViewingTab(ViewingTab.STACK)
-        WorkTab.VIEW -> setViewingTab(ViewingTab.VIEW)
-        WorkTab.RETOUCH, WorkTab.ADJUST -> Unit
+        // Retouch and Adjust leave to View, whatever ends them.
+        WorkTab.VIEW, WorkTab.RETOUCH, WorkTab.ADJUST -> setViewingTab(ViewingTab.VIEW)
     }
     closeSources()
     if (panel == Panel.Folded) setPanel(Panel.Open)

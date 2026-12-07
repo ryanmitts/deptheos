@@ -339,6 +339,8 @@ struct FrameRow: View {
         "Exclude", comment: "Excludes a frame, or the frames selected, from the stack; it stays in the list.")
 
     @Environment(AppModel.self) private var model
+    /// Off in the 300-point side bar, whose rows are tighter so names fit.
+    @Environment(\.phoneLayout) private var phoneLayout
     let number: Int
     let row: ListRow
     let editing: Bool
@@ -346,20 +348,21 @@ struct FrameRow: View {
 
     var body: some View {
         let state = model.unavailable[row.file]
-        HStack(spacing: 10) {
+        let gap: CGFloat = phoneLayout ? 10 : 6
+        HStack(spacing: gap) {
             // A button, as a render's row, so a tap always shows the frame;
             // while selecting, taps go to the list.
             Button {
                 model.revealViewer()
                 Task { await model.select(row.file) }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: gap) {
                     Text(number, format: .number.grouping(.never))
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 22, alignment: .trailing)
-                    Thumbnail(image: model.frameThumbnail(row.file), side: 36)
+                        .frame(minWidth: phoneLayout ? 22 : 18, alignment: .trailing)
+                    Thumbnail(image: model.frameThumbnail(row.file), side: phoneLayout ? 36 : 30)
                         .opacity(row.included ? 1 : 0.4)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: row.name)
@@ -382,7 +385,7 @@ struct FrameRow: View {
                             .foregroundStyle(.orange)
                         }
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: phoneLayout ? 8 : 0)
                 }
                 .contentShape(.rect)
             }
@@ -393,7 +396,7 @@ struct FrameRow: View {
                     model.toggleIncluded(row)
                 } label: {
                     Image(systemName: row.included ? "eye" : "eye.slash")
-                        .frame(width: 32, height: 32)
+                        .frame(width: phoneLayout ? 32 : 28, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

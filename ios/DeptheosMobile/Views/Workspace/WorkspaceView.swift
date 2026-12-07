@@ -70,10 +70,8 @@ struct WorkspaceView: View {
     @State private var previewingBrush = false
     @State private var adjustChoice = AdjustChoice()
     @AppStorage("adjustHistogramShown") private var histogramShown = false
-    /// A rail is being scrubbed: its loupe names the frame.
-    @State private var scrubbing = false
-    /// The eye a scrub of Retouch's Source rail turned on, to turn off after.
-    @State private var peekedForScrub = false
+    /// A rail being scrubbed: its loupe names the frame.
+    @State private var scrub: RailScrub?
 
     /// Built for a window `size`, so it doesn't slide in with the wrong
     /// shape.
@@ -160,7 +158,7 @@ struct WorkspaceView: View {
         case .retouching:
             RetouchPhoto(
                 below: depths.below, extraChromeInsets: depths.extra, previewingBrush: previewingBrush,
-                chrome: edges, labelInsets: safeArea, showsLabels: !scrubbing)
+                chrome: edges, labelInsets: safeArea, showsLabels: scrub == nil)
                 .scrollEdgeEffectHidden(true, for: .all)
                 .ignoresSafeArea(.container, edges: .all)
                 .environment(\.automationLoupe, Automation.flag("RailLoupe"))
@@ -515,16 +513,24 @@ struct WorkspaceView: View {
     }
 
     /// A rail scrubbed: its loupe names the frame, so the labels go; on
-    /// Retouch's Source rail, the source shows while it is.
+    /// Retouch's Source rail, the source shows while it is, and the eye
+    /// goes off after only if the scrub turned it on, on the same render.
     private func scrubbed(_ value: Bool) {
-        scrubbing = value
-        guard model.retouching else { return }
-        if value, !model.paint.peeking {
-            model.paint.setPeeking(true)
-            peekedForScrub = true
-        } else if !value, peekedForScrub {
-            peekedForScrub = false
-            model.paint.setPeeking(false)
+        if value {
+            guard scrub == nil else { return }
+            var peeked: String?
+            if model.retouching, !model.paint.peeking, let id = model.paint.renderID {
+                model.paint.setPeeking(true)
+                peeked = id
+            }
+            workspaceLog.debug("scrub: none → scrubbing, source shown \(peeked == nil ? "no" : "yes", privacy: .public)")
+            scrub = RailScrub(peeked: peeked)
+        } else if let ended = scrub {
+            if let id = ended.peeked, model.retouching, model.paint.renderID == id, model.paint.peeking {
+                model.paint.setPeeking(false)
+            }
+            workspaceLog.debug("scrub: scrubbing → none")
+            scrub = nil
         }
     }
 
@@ -566,6 +572,17 @@ struct WorkspaceView: View {
 }
 
 private let workspaceLog = AppLog(category: "workspace")
+
+/// A rail's scrub, while it lasts: the render whose source it showed in
+/// Retouch, if it turned the eye on.
+///
+/// Lifecycle: none, or scrubbing. Held in `WorkspaceView.scrub`; changed
+/// only by `scrubbed`, from the rails' `RailScrubbing`.
+///
+///     none ──a rail scrubbed──▶ scrubbing ──let go──▶ none
+private struct RailScrub: Equatable {
+    var peeked: String?
+}
 
 /// Over the top of Retouch's photo: the canvas opening, Sharpest Frame's
 /// hint, the source shown, the depth map with its way back, or Only Pencil

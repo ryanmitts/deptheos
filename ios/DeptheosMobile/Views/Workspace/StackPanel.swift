@@ -99,23 +99,28 @@ struct StackPanel: View {
 
     private var sidebarShown: Bool { sidebar?.wrappedValue == true }
 
-    /// The method's one main slider.
+    /// The method's one main slider, dotted once changed from the base and
+    /// ticked at the render shown's value.
     @ViewBuilder
     private func primarySetting(_ settings: StackSettingsModel) -> some View {
         @Bindable var settings = settings
+        let old = OldValues(model.baseRender?.settings, shown: model.shownRender?.settings)
         switch settings.algorithm {
         case .pyramid:
             SettingSlider(
                 name: LocalizedStringResource("Smoothness", comment: "Settings: the Pyramid method's slider, a name."),
-                value: $settings.smoothness, range: settings.ranges.smoothness)
+                value: $settings.smoothness, range: settings.ranges.smoothness,
+                old: old.smoothness, tick: old.shown.smoothness)
         case .depth:
             SettingSlider(
                 name: LocalizedStringResource("Smoothing", comment: "Settings: the Depth method's main slider, a name."),
-                value: $settings.smoothing, range: settings.ranges.smoothing)
+                value: $settings.smoothing, range: settings.ranges.smoothing,
+                old: old.smoothing, tick: old.shown.smoothing)
         case .wavelet:
             SettingSlider(
                 name: LocalizedStringResource("Denoise", comment: "Settings: the Wavelet method's slider, a name."),
-                value: $settings.denoise, range: settings.ranges.denoise)
+                value: $settings.denoise, range: settings.ranges.denoise,
+                old: old.denoise, tick: old.shown.denoise)
         }
     }
 

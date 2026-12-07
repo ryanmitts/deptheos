@@ -348,7 +348,7 @@ private struct Help: View {
 
 /// The base's values, where its method is chosen, for the dots; the render
 /// shown's, for the ticks.
-private struct OldValues {
+struct OldValues {
     var algorithm: AlgorithmKind?
     var smoothness: Float?
     var radius: Float?

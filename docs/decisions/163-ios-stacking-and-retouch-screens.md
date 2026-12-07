@@ -28,7 +28,7 @@ Retouch paints a render back from one of its frames, another render of the stack
 
 - **One panel.** Retouch's tab holds Brush and Eraser, the source peek, Sharpest Frame, and chips for the source and the brush's settings; the source's chip shows the Paint From rail (ADR-149), and scrubbing it shows the source frame.
 - **Source beside the canvas.** `RetouchPhoto` shows Painted, Split, Side by Side or Top and Bottom panes (or peeks the source in place), synced in zoom and pan while painting stays on the canvas. Depth Map overlays the lit frame map (ADR-149) as pan-only, and Sharpest Frame picks the contributing frame from a tap or two-finger tap.
-- **Shared mode and paint session.** Retouch and Adjust are cases of one `RenderMode` in `ios/DeptheosMobile/Model/AppModel+Mode.swift` (ADR-171), preventing both from opening together. Paint source selection, scrubbing and failure states come from `PaintSession` (ADR-148). The canvas opens over the displayed render until tiles are ready, shows an inline retry card on failure, and clears/restores the viewer to the result on entry and exit.
+- **Shared mode and paint session.** Retouch and Adjust are cases of one `RenderMode` in `ios/DeptheosMobile/Model/AppModel+Mode.swift` (ADR-171), preventing both from opening together. Paint source selection, scrubbing and failure states come from `PaintSession` (ADR-148). The canvas opens over the displayed render until tiles are ready, says why with Retry in its panel on failure, and clears/restores the viewer to the result on entry and exit.
 
 ## Alternatives considered
 

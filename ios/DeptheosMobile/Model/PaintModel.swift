@@ -470,7 +470,7 @@ final class PaintModel {
 
     /// Read the session's status again after a call or report: reports only
     /// say it changed, so a late one never restores an older status. A
-    /// failed open shows on the canvas with Retry and Done, not an alert a
+    /// failed open shows in Retouch's panel with Retry, not an alert a
     /// dismissing sheet could hide.
     private func refresh() {
         guard let painting, let new = session?.status(), new.renderId == painting.renderID else { return }
@@ -830,7 +830,7 @@ enum PaintTouch: Equatable {
 /// Retouch's canvas, changed only by `PaintModel` as the session reports:
 /// opening, the viewer's picture standing in at the same fit, no strokes;
 /// ready, with the session's tiles (none for automation); or failed, with
-/// why, Retry and Done. Retry (`retryOpen`) opens it again.
+/// why and Retry, in Retouch's panel. Retry (`retryOpen`) opens it again.
 enum PaintCanvasState {
     case opening(standIn: CGImage?)
     case ready(tiles: PaintTiles?)

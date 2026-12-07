@@ -234,7 +234,7 @@ enum Automation {
         }
         // `-FakeRetouch YES`: Retouch's controls over the fake result.
         // `-RetouchCanvas opening`: the canvas as it opens; `failed`: its
-        // failure, with Retry and Done.
+        // failure, with Retry.
         if Automation.flag("FakeRetouch"), let result = model.result {
             let canvas: PaintCanvasState = switch Automation.string("RetouchCanvas") {
             case "opening": .opening(standIn: result.display)

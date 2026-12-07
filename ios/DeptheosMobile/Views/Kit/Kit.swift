@@ -295,7 +295,9 @@ struct KitTabs<ID: Hashable>: View {
                             }
                         }
                     }
-                    .contentShape(Capsule())
+                    // The row's edge is the tab's too: a 44 pt target.
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(KitPress())
                 .opacity(tab.enabled ? 1 : 0.35)
@@ -304,7 +306,7 @@ struct KitTabs<ID: Hashable>: View {
                 .help(Text(tab.title))
             }
         }
-        .padding(4)
+        .padding(.horizontal, 4)
         .background(Kit.fill, in: Capsule())
         .sensoryFeedback(.selection, trigger: selection)
     }

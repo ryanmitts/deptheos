@@ -19,6 +19,7 @@ encase = { workspace = true }
 glam = { workspace = true }
 nalgebra = { workspace = true }
 bytemuck = { workspace = true }
+half = { workspace = true }
 image = { workspace = true, features = ["jpeg", "png", "tiff", "rayon"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }

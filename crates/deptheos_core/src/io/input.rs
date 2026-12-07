@@ -26,6 +26,9 @@ use crate::upload::FrameDepth;
 pub enum StoredDepth {
     U8,
     U16,
+    /// 16-bit floating point (IEEE half), as a phone's high-precision
+    /// decode makes.
+    F16,
     /// 32-bit floating point.
     F32,
 }
@@ -35,9 +38,14 @@ impl StoredDepth {
     pub(super) fn bytes(self) -> u64 {
         match self {
             Self::U8 => 1,
-            Self::U16 => 2,
+            Self::U16 | Self::F16 => 2,
             Self::F32 => 4,
         }
+    }
+
+    /// Floating point: linear when untagged, and never kept as stored.
+    fn is_float(self) -> bool {
+        matches!(self, Self::F16 | Self::F32)
     }
 }
 
@@ -54,6 +62,9 @@ pub enum Layout {
     Gray,
     GrayAlpha(Alpha),
     Rgb,
+    /// RGB and a fourth sample that means nothing, as a phone's bitmap
+    /// holds an opaque image.
+    Rgbx,
     RgbAlpha(Alpha),
 }
 
@@ -63,14 +74,14 @@ impl Layout {
             Self::Gray => 1,
             Self::GrayAlpha(_) => 2,
             Self::Rgb => 3,
-            Self::RgbAlpha(_) => 4,
+            Self::Rgbx | Self::RgbAlpha(_) => 4,
         }
     }
 
     fn alpha(self) -> Option<Alpha> {
         match self {
             Self::GrayAlpha(a) | Self::RgbAlpha(a) => Some(a),
-            Self::Gray | Self::Rgb => None,
+            Self::Gray | Self::Rgb | Self::Rgbx => None,
         }
     }
 
@@ -113,6 +124,8 @@ pub struct DecodedHeader {
 pub enum Samples {
     U8(Vec<u8>),
     U16(Vec<u16>),
+    /// Half floats, as their bits.
+    F16(Vec<u16>),
     F32(Vec<f32>),
 }
 
@@ -214,6 +227,7 @@ pub fn input_frame(path: &Path, decoded: Decoded, into: Target<'_>) -> Result<Fr
     let (len, depth) = match &samples {
         Samples::U8(v) => (v.len(), StoredDepth::U8),
         Samples::U16(v) => (v.len(), StoredDepth::U16),
+        Samples::F16(v) => (v.len(), StoredDepth::F16),
         Samples::F32(v) => (v.len(), StoredDepth::F32),
     };
     if depth != header.depth || Some(len) != w.checked_mul(h).and_then(|p| p.checked_mul(channels))
@@ -234,7 +248,7 @@ pub fn input_frame(path: &Path, decoded: Decoded, into: Target<'_>) -> Result<Fr
     let mut notes = Vec::new();
     let as_stored = matches!(plan.work, Work::AsStored)
         && !matches!(alpha, AlphaUse::Partial(_))
-        && depth != StoredDepth::F32;
+        && !depth.is_float();
     let mut image = if as_stored {
         as_stored_rgb(samples, header.layout, w as u32, h as u32)
     } else {
@@ -273,6 +287,11 @@ pub fn input_frame(path: &Path, decoded: Decoded, into: Target<'_>) -> Result<Fr
     Ok(Frame { image, profile: plan.profile, data_area, notes })
 }
 
+/// A half float's value, from its bits.
+fn half_value(bits: u16) -> f32 {
+    half::f16::from_bits(bits).to_f32()
+}
+
 fn decode_error(path: &Path, message: String) -> CoreError {
     CoreError::Decode { path: path.to_path_buf(), message }
 }
@@ -296,7 +315,7 @@ fn upright(width: u32, height: u32, orientation: Orientation) -> (u32, u32) {
 
 /// The space of the frame with `header`, read from its tag.
 fn space(path: &Path, header: &DecodedHeader) -> Result<SourceSpace> {
-    let float = header.depth == StoredDepth::F32;
+    let float = header.depth.is_float();
     source_space(&header.color, header.layout.is_gray(), float)
         .map_err(|what| CoreError::Refused { path: path.to_path_buf(), what })
 }
@@ -404,6 +423,7 @@ fn classify_alpha(
     let opaque = match samples {
         Samples::U8(v) => v.par_chunks(channels).all(|p| p[channels - 1] == u8::MAX),
         Samples::U16(v) => v.par_chunks(channels).all(|p| p[channels - 1] == u16::MAX),
+        Samples::F16(v) => v.par_chunks(channels).all(|p| half_value(p[channels - 1]) >= 1.0),
         Samples::F32(v) => v.par_chunks(channels).all(|p| p[channels - 1] >= 1.0),
     };
     if opaque {
@@ -415,6 +435,9 @@ fn classify_alpha(
         }
         Samples::U16(v) => {
             v.par_chunks(channels).map(|p| level(f32::from(p[channels - 1]) / 65535.0)).collect()
+        }
+        Samples::F16(v) => {
+            v.par_chunks(channels).map(|p| level(half_value(p[channels - 1]))).collect()
         }
         Samples::F32(v) => v.par_chunks(channels).map(|p| level(p[channels - 1])).collect(),
     };
@@ -598,13 +621,16 @@ fn as_stored_rgb(samples: Samples, layout: Layout, w: u32, h: u32) -> DynamicIma
             Layout::Rgb => samples,
             Layout::Gray => expanded(1, &samples),
             Layout::GrayAlpha(_) => expanded(2, &samples),
-            Layout::RgbAlpha(_) => {
+            Layout::Rgbx | Layout::RgbAlpha(_) => {
                 // In place, front to back: no second frame-sized buffer.
                 let pixels = samples.len() / 4;
                 for i in 0..pixels {
                     samples.copy_within(4 * i..4 * i + 3, 3 * i);
                 }
                 samples.truncate(3 * pixels);
+                // The fourth sample's quarter back, in place where the
+                // allocator can.
+                samples.shrink_to_fit();
                 samples
             }
         }
@@ -615,7 +641,9 @@ fn as_stored_rgb(samples: Samples, layout: Layout, w: u32, h: u32) -> DynamicIma
         Samples::U16(v) => DynamicImage::ImageRgb16(
             ImageBuffer::from_raw(w, h, rgb(v, layout)).expect("checked against the header"),
         ),
-        Samples::F32(_) => unreachable!("floating point is always quantized"),
+        Samples::F16(_) | Samples::F32(_) => {
+            unreachable!("floating point is always quantized")
+        }
     }
 }
 
@@ -657,6 +685,7 @@ fn convert(
             let value = |c: usize| match samples {
                 Samples::U8(v) => f32::from(v[at + c]) / 255.0,
                 Samples::U16(v) => f32::from(v[at + c]) / 65535.0,
+                Samples::F16(v) => half_value(v[at + c]),
                 Samples::F32(v) => v[at + c],
             };
             let color = if gray { [value(0); 3] } else { [value(0), value(1), value(2)] };
@@ -799,6 +828,43 @@ mod tests {
         let frame = run(decoded, Target::Stack(&StackSpace::default()));
         assert_eq!(frame.image.as_bytes(), pixels.as_slice());
         assert_eq!((frame.profile, frame.data_area, frame.notes), (None, None, vec![]));
+    }
+
+    /// A phone's RGBX bitmap is its RGB, the fourth sample dropped in
+    /// place, whatever it holds.
+    #[test]
+    fn rgbx_is_its_rgb() {
+        let rgb: Vec<u8> = (0..4 * 3 * 3).map(|i| i as u8 * 7).collect();
+        let rgbx: Vec<u8> = rgb.chunks(3).flat_map(|p| [p[0], p[1], p[2], 0]).collect();
+        let decoded = Decoded {
+            header: header(4, 3, StoredDepth::U8, Layout::Rgbx, ColorTag::Untagged),
+            samples: Samples::U8(rgbx),
+        };
+        let frame = run(decoded, Target::Stack(&StackSpace::default()));
+        assert_eq!(frame.image.as_bytes(), rgb.as_slice());
+        assert_eq!((frame.data_area, frame.notes), (None, vec![]));
+    }
+
+    /// Half floats make the frame their values as 32-bit floats would.
+    #[test]
+    fn half_floats_are_read_as_floats() {
+        let values = [0.0f32, 0.25, 0.5, 0.75, 1.0, 0.125];
+        let p3 = icc(moxcms::ColorProfile::new_display_p3());
+        let floats = Decoded {
+            header: header(2, 1, StoredDepth::F32, Layout::Rgb, p3.clone()),
+            samples: Samples::F32(values.to_vec()),
+        };
+        let halves: Vec<u16> = values
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 9.0].map(|v| half::f16::from_f32(v).to_bits()))
+            .collect();
+        let halves = Decoded {
+            header: header(2, 1, StoredDepth::F16, Layout::Rgbx, p3.clone()),
+            samples: Samples::F16(halves),
+        };
+        let stack = stack_of(p3);
+        let want = rgb16(&run(floats, Target::Stack(&stack)));
+        assert_eq!(rgb16(&run(halves, Target::Stack(&stack))), want);
     }
 
     /// Binary alpha (a band of up to 2 px allowed) gives the largest opaque

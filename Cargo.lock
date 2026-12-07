@@ -1780,6 +1780,7 @@ dependencies = [
  "deptheos_raw",
  "encase",
  "glam 0.29.3",
+ "half",
  "image",
  "kamadak-exif",
  "libc",

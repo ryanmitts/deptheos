@@ -15,8 +15,7 @@ pub enum SampleDepth {
     Eight,
     /// Native-endian.
     Sixteen,
-    /// IEEE 16-bit float, native-endian (an Android `RGBA_F16` bitmap),
-    /// widened to 32-bit float as it arrives.
+    /// IEEE 16-bit float, native-endian (an Android `RGBA_F16` bitmap).
     Half,
 }
 
@@ -148,12 +147,12 @@ impl HostDecoder for HostAdapter {
             depth: match header.depth {
                 SampleDepth::Eight => io::StoredDepth::U8,
                 SampleDepth::Sixteen => io::StoredDepth::U16,
-                SampleDepth::Half => io::StoredDepth::F32,
+                SampleDepth::Half => io::StoredDepth::F16,
             },
             layout: match header.layout {
                 FrameLayout::Gray => io::Layout::Gray,
                 FrameLayout::GrayAlpha => io::Layout::GrayAlpha(premultiplied),
-                FrameLayout::Rgbx => io::Layout::Rgb,
+                FrameLayout::Rgbx => io::Layout::Rgbx,
                 FrameLayout::Rgba => io::Layout::RgbAlpha(premultiplied),
             },
             color,
@@ -204,43 +203,21 @@ impl OpenFrame for HostFrame {
             Some(opened.decode_into(pixels.as_mut_ptr() as u64, bytes).map(|()| pixels))
         }
         let failed = |e: EngineError| undecodable(e.to_string());
-        let skip = header.layout == FrameLayout::Rgbx;
+        // Handed over as the host wrote them: the input stage reads RGBX
+        // and half floats itself, so no second frame-sized buffer.
         let samples = match header.depth {
-            SampleDepth::Eight => {
-                let pixels =
-                    fill::<u8>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
-                io::Samples::U8(if skip { skip_fourth(pixels) } else { pixels })
-            }
-            SampleDepth::Sixteen => {
-                let pixels =
-                    fill::<u16>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
-                io::Samples::U16(if skip { skip_fourth(pixels) } else { pixels })
-            }
-            SampleDepth::Half => {
-                let halves =
-                    fill::<u16>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?;
-                let halves = if skip { skip_fourth(halves) } else { halves };
-                let mut pixels = zeroed::<f32>(halves.len()).ok_or_else(no_memory)?;
-                for (f, h) in pixels.iter_mut().zip(halves) {
-                    *f = half::f16::from_bits(h).to_f32();
-                }
-                io::Samples::F32(pixels)
-            }
+            SampleDepth::Eight => io::Samples::U8(
+                fill::<u8>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?,
+            ),
+            SampleDepth::Sixteen => io::Samples::U16(
+                fill::<u16>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?,
+            ),
+            SampleDepth::Half => io::Samples::F16(
+                fill::<u16>(&*opened, samples).ok_or_else(no_memory)?.map_err(failed)?,
+            ),
         };
         Ok(io::Decoded { header: decoded, samples })
     }
-}
-
-/// RGBX samples as RGB, in the same allocation.
-fn skip_fourth<T: Copy>(mut samples: Vec<T>) -> Vec<T> {
-    let pixels = samples.len() / 4;
-    for i in 0..pixels {
-        for c in 0..3 {
-            samples[i * 3 + c] = samples[i * 4 + c];
-        }
-    }
-    samples.truncate(pixels * 3);
-    samples
 }
 
 #[cfg(test)]
@@ -281,13 +258,15 @@ mod tests {
         }
     }
 
-    /// Half floats arrive as 32-bit floats, the fourth sample skipped.
+    /// Half floats and their fourth sample arrive as the host wrote them.
     #[test]
-    fn half_floats_arrive_as_floats() {
+    fn half_floats_arrive_as_written() {
         let frame = HostAdapter(Arc::new(HalfPixel)).open(Path::new("half.heic")).unwrap();
-        assert_eq!(frame.header().depth, io::StoredDepth::F32);
+        assert_eq!(frame.header().depth, io::StoredDepth::F16);
+        assert_eq!(frame.header().layout, io::Layout::Rgbx);
         let decoded = frame.decode().unwrap();
-        let io::Samples::F32(samples) = decoded.samples else { panic!("not f32") };
-        assert_eq!(samples, [0.5, 1.0, 0.25]);
+        let io::Samples::F16(samples) = decoded.samples else { panic!("not f16") };
+        let values: Vec<f32> = samples.iter().map(|&h| half::f16::from_bits(h).to_f32()).collect();
+        assert_eq!(values, [0.5, 1.0, 0.25, 7.0]);
     }
 }

@@ -12,9 +12,11 @@ struct AdjustSessionView: View {
     @State private var group: DeptheosEngine.Group = .tone
     /// Whether the portrait overlay drawer is expanded above the group bar.
     @State private var drawerOpen = true
-    /// The slider currently being dragged in portrait, so the rest of the
-    /// drawer can fade out to leave the photo unobstructed.
-    @State private var draggingSlider: DeptheosEngine.Slider?
+    /// The slider each heading shows on the portrait drawer's ruler.
+    @State private var parameter: [DeptheosEngine.Group: DeptheosEngine.Slider] = [:]
+    /// A portrait ruler is being dragged: the rest of the drawer fades out
+    /// to leave the photo unobstructed.
+    @State private var dragging = false
     /// Where the deck sits, from the window's shape.
     @State private var place = DeckPlace.under
     /// The strip's histogram, over the photo's corner.
@@ -83,8 +85,9 @@ struct AdjustSessionView: View {
                         if !column, drawerOpen {
                             AdjustCompactDrawer(
                                 group: $group,
+                                parameter: $parameter,
                                 drawerOpen: $drawerOpen,
-                                draggingSlider: $draggingSlider,
+                                dragging: $dragging,
                                 eyedropping: eyedropping,
                                 aspect: aspect
                             )
@@ -100,9 +103,9 @@ struct AdjustSessionView: View {
                             eyedropping: eyedropping,
                             aspect: aspect
                         )
-                        .opacity(draggingSlider == nil ? 1 : 0)
-                        .allowsHitTesting(draggingSlider == nil)
-                        .animation(.easeInOut(duration: 0.15), value: draggingSlider != nil)
+                        .opacity(dragging ? 0 : 1)
+                        .allowsHitTesting(!dragging)
+                        .animation(.easeInOut(duration: 0.15), value: dragging)
                         .background(Color.viewer.ignoresSafeArea())
                     }
                 }
@@ -384,21 +387,22 @@ struct AdjustDeck: View {
     }
 }
 
-/// Portrait overlay drawer above the bottom group bar: shows all sliders of the
-/// selected group (or Crop's controls). While dragging any slider, the glass
-/// backdrop, header, and other sliders dissolve out so the photo stays
-/// unobstructed while the active slider stays put under the finger.
+/// Portrait overlay drawer above the bottom group bar: the heading's
+/// sliders as chips over one ruler (or Crop's controls). While the ruler is
+/// dragged the panel, header and chips dissolve so the photo stays
+/// unobstructed while the ruler stays put under the finger.
 private struct AdjustCompactDrawer: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var group: DeptheosEngine.Group
+    @Binding var parameter: [DeptheosEngine.Group: DeptheosEngine.Slider]
     @Binding var drawerOpen: Bool
-    @Binding var draggingSlider: DeptheosEngine.Slider?
+    @Binding var dragging: Bool
     @Binding var eyedropping: Bool
     @Binding var aspect: CropAspect
 
     private var adjust: AdjustModel { model.adjust }
     private var ready: Bool { adjust.status?.phase == .ready }
-    private var isDragging: Bool { draggingSlider != nil }
     private var holdingBefore: Bool { model.adjustView?.before == true }
 
     var body: some View {
@@ -419,12 +423,32 @@ private struct AdjustCompactDrawer: View {
                     .padding(.horizontal, 8)
                 } else if let panel = adjust.panel, let value = adjust.value,
                           let info = panel.groups.first(where: { $0.group == group }) ?? panel.groups.first {
-                    VStack(spacing: 2) {
-                        drawerHeader(title: Text(info.label), showEyedropper: info.group == .whiteBalance)
-                            .padding(.horizontal, 10)
-                            .opacity(isDragging ? 0 : 1)
-                            .allowsHitTesting(!isDragging)
-                        groupSliders(info, value: value)
+                    VStack(spacing: 4) {
+                        Group {
+                            drawerHeader(title: Text(info.label), showEyedropper: info.group == .whiteBalance)
+                                .padding(.horizontal, 10)
+                            if info.sliders.count > 1 {
+                                chips(info, value: value)
+                            }
+                        }
+                        .opacity(dragging ? 0 : 1)
+                        .allowsHitTesting(!dragging)
+                        if let shown = shown(in: info) {
+                            AdjustSliderRow(control: .slider(shown), value: value, style: .ruler) { editing in
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: editing ? 0.14 : 0.18)) {
+                                    dragging = editing
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background {
+                                if dragging {
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .fill(Color.hud)
+                                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.hudBorder, lineWidth: 1))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -432,20 +456,44 @@ private struct AdjustCompactDrawer: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 8)
-        .frame(maxWidth: 560)
-        .background {
-            RoundedRectangle(cornerRadius: 22)
-                .fill(.clear)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
-                .opacity(isDragging ? 0 : 1)
-        }
+        .frame(maxWidth: Kit.panelWidth)
+        .background { Color.clear.kitPanel().opacity(dragging ? 0 : 1) }
         .opacity(holdingBefore ? 0 : 1)
         .allowsHitTesting(!holdingBefore)
-        .animation(.easeInOut(duration: 0.15), value: isDragging)
-        .animation(.easeInOut(duration: 0.12), value: holdingBefore)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: dragging)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: holdingBefore)
         .onChange(of: adjust.panel?.groups.map(\.group)) { _, groups in
             if let groups, !groups.contains(group), let first = groups.first { group = first }
         }
+        // Leaving the drawer mid-drag leaves nothing faded.
+        .onDisappear { dragging = false }
+    }
+
+    /// The slider on the ruler: the one picked for the heading, else its first.
+    private func shown(in info: AdjustGroupInfo) -> AdjustSliderInfo? {
+        info.sliders.first { $0.slider == parameter[info.group] } ?? info.sliders.first
+    }
+
+    /// The heading's sliders, each with its value and a dot once moved.
+    private func chips(_ info: AdjustGroupInfo, value: AdjustValue) -> some View {
+        let picked = shown(in: info)?.slider
+        return ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(info.sliders, id: \.slider) { each in
+                    KitChip(
+                        verbatim: each.label, value: value.text(slider: each.slider), on: each.slider == picked,
+                        edited: !value.isDefault(slider: each.slider)
+                    ) {
+                        parameter[info.group] = each.slider
+                    }
+                    .accessibilityIdentifier("adjust-chip-\(String(describing: each.slider))")
+                }
+            }
+            .padding(.horizontal, 10)
+        }
+        .scrollIndicators(.hidden)
+        .kitScrollFade()
+        .sensoryFeedback(.selection, trigger: picked)
     }
 
     private func drawerHeader(title: Text, showEyedropper: Bool) -> some View {
@@ -456,65 +504,27 @@ private struct AdjustCompactDrawer: View {
             }
             Spacer(minLength: 0)
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = false }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { drawerOpen = false }
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: Kit.control, height: Kit.control)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.vertical, -8)
             .accessibilityLabel(LocalizedStringResource("Hide Sliders", comment: "Adjust portrait drawer: collapses the sliders to show more of the photo."))
-        }
-    }
-
-    @ViewBuilder
-    private func groupSliders(_ info: AdjustGroupInfo, value: AdjustValue) -> some View {
-        let rows = VStack(spacing: 0) {
-            ForEach(info.sliders, id: \.slider) { each in
-                let active = draggingSlider == each.slider
-                AdjustSliderRow(control: .slider(each), value: value) { editing in
-                    withAnimation(.easeInOut(duration: editing ? 0.14 : 0.18)) {
-                        if editing {
-                            draggingSlider = each.slider
-                        } else if draggingSlider == each.slider {
-                            draggingSlider = nil
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background {
-                    if active {
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color.hud)
-                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.hudBorder, lineWidth: 1))
-                    }
-                }
-                .opacity(isDragging && !active ? 0 : 1)
-                .allowsHitTesting(!isDragging || active)
-            }
-        }
-        if info.sliders.count > 4 {
-            ScrollView {
-                rows
-                    .padding(.vertical, 2)
-            }
-            .frame(maxHeight: 272)
-            .scrollIndicators(.visible)
-            .scrollDisabled(isDragging)
-        } else {
-            rows
         }
     }
 }
 
-/// Portrait bottom bar: flat tabs for each slider group plus Crop (with edited
-/// dots), and Before pinned on the trailing edge. Tapping the active tab
-/// collapses or re-opens the drawer.
+/// Portrait bottom bar: a chip for each heading plus Crop, each with a dot
+/// once edited, and Before pinned on the trailing edge. A tap on the chip
+/// chosen folds or opens the drawer.
 private struct AdjustCompactDock: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var group: DeptheosEngine.Group
     @Binding var drawerOpen: Bool
     @Binding var eyedropping: Bool
@@ -532,36 +542,35 @@ private struct AdjustCompactDock: View {
                         ForEach(panel.groups, id: \.group) { info in
                             let selected = tool == .sliders && group == info.group
                             let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
-                            tabButton(label: Text(info.label), selected: selected, open: selected && drawerOpen, edited: edited) {
+                            KitChip(verbatim: info.label, on: selected, edited: edited) {
                                 if selected {
-                                    withAnimation(.easeInOut(duration: 0.2)) { drawerOpen.toggle() }
+                                    fold(!drawerOpen)
                                 } else {
                                     group = info.group
                                     if tool != .sliders { model.view(.tool(tool: .sliders)) }
-                                    withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true }
+                                    fold(true)
                                 }
                             }
                         }
                         let reframe = value.reframe()
                         let cropEdited = reframe.angle != 0 || reframe.crop != nil || reframe.flip != .none
                             || reframe.turn != .none
-                        let cropSelected = tool.isCrop
-                        tabButton(
-                            label: Text(LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip.")),
-                            selected: cropSelected,
-                            open: cropSelected && drawerOpen,
-                            edited: cropEdited
+                        KitChip(
+                            LocalizedStringResource("Crop", comment: "Adjust's tool picker: crop, turn and flip."),
+                            on: tool.isCrop, edited: cropEdited
                         ) {
-                            if cropSelected {
-                                withAnimation(.easeInOut(duration: 0.2)) { drawerOpen.toggle() }
+                            if tool.isCrop {
+                                fold(!drawerOpen)
                             } else {
                                 model.openCrop()
-                                withAnimation(.easeInOut(duration: 0.2)) { drawerOpen = true }
+                                fold(true)
                             }
                         }
                     }
+                    .padding(.trailing, 12)
                 }
                 .scrollIndicators(.hidden)
+                .kitScrollFade()
             } else {
                 Spacer(minLength: 0)
             }
@@ -569,26 +578,15 @@ private struct AdjustCompactDock: View {
         }
         .disabled(!ready)
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: 560)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
+        .padding(.vertical, 2)
+        .frame(maxWidth: Kit.panelWidth)
+        .kitPanel()
         .padding(.horizontal, 8)
         .padding(.bottom, 4)
     }
 
-    private func tabButton(label: Text, selected: Bool, open: Bool, edited: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                label.lineLimit(1)
-                if edited {
-                    Circle().frame(width: 5, height: 5).accessibilityHidden(true)
-                }
-            }
-        }
-        .buttonStyle(.bordered)
-        .tint(open ? .accentFill : (selected ? .primary : .secondary))
-        .controlSize(.small)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    private func fold(_ open: Bool) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { drawerOpen = open }
     }
 }
 
@@ -597,18 +595,13 @@ private struct AdjustBeforeButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Text(LocalizedStringResource("Before", comment: "Adjust: held, the photo shows without its adjustments."))
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(model.adjustView?.before == true ? Color.accentFill : Color.white.opacity(0.12)))
-            .onLongPressGesture(minimumDuration: 0, maximumDistance: 40, perform: {}) { pressing in
-                model.view(.holdBefore(held: pressing))
-            }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(LocalizedStringResource(
+        KitHold(
+            LocalizedStringResource("Before", comment: "Adjust: held, the photo shows without its adjustments."),
+            on: model.adjustView?.before == true,
+            hint: LocalizedStringResource(
                 "Touch and hold to see the photo without its adjustments",
-                comment: "VoiceOver hint on Adjust's Before button."))
+                comment: "VoiceOver hint on Adjust's Before button.")
+        ) { model.view(.holdBefore(held: $0)) }
             .accessibilityIdentifier("adjust-before")
             .help(LocalizedStringResource(
                 "Hold to see the render without its adjustments", comment: "Pointer tooltip of Adjust's Before button."))
@@ -670,120 +663,39 @@ private struct AdjustEyedropperButton: View {
     }
 }
 
-/// A slider's value being typed, on the render it was asked for.
-@Observable
-private final class TypedValue {
-    let renderID: String
-    var text = ""
-
-    init(renderID: String) { self.renderID = renderID }
-}
-
-/// One slider or the crop tool's angle: its label, its value as the engine
-/// words it, and the track
-/// in the engine's positions (the kelvin track's bend is its). A change
-/// goes on until let go, then commits; a double tap on the label resets
-/// it, and a tap on the value types one. VoiceOver reads the value, steps
-/// it and types it.
+/// One slider or the crop tool's angle (ADR-171) on a `ParamSlider`: its
+/// value as the engine words it, on the engine's track (the kelvin
+/// track's bend is its). A change goes on until let go, then commits; a
+/// double tap on the label resets it, and a tap on the value types one,
+/// on the render it was asked for.
 struct AdjustSliderRow: View {
     @Environment(AppModel.self) private var model
     let control: AdjustControl
     let value: AdjustValue
-    var onEditingChanged: ((Bool) -> Void)? = nil
-    /// The finger's place while dragging, so the thumb doesn't wait on the
-    /// engine's status.
-    @State private var dragging: Double?
-    /// The value being typed, in an alert.
-    @State private var typing: TypedValue?
-
-    private var adjust: AdjustModel { model.adjust }
-
-    private func startTyping() {
-        guard adjust.status?.phase == .ready, let id = adjust.renderID else { return }
-        typing = TypedValue(renderID: id)
-    }
+    var style = ParamSlider.Style.track
+    var onEditingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
-        let current = control.current(in: value)
-        let text = control.text(in: value)
-        // The fill runs from here to the thumb.
-        let neutral: Double? = control.position(of: control.neutral, in: value)
-        let position = Binding<Double>(
-            get: { dragging ?? control.position(of: current, in: value) },
-            set: { p in
-                dragging = p
-                adjust.set(control, to: control.number(at: p, in: value))
-            })
-        VStack(spacing: 2) {
-            HStack {
-                Text(control.label)
-                    .font(.subheadline)
-                    .onTapGesture(count: 2) { adjust.reset(control) }
-                Spacer()
-                Button(action: startTyping) {
-                    Text(text)
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(control.isDefault(in: value) ? .secondary : .primary)
-                        // A finger's room, the row as tall as its text.
-                        .padding(.vertical, 12)
-                        .padding(.leading, 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, -12)
-            }
-            Slider(
-                value: position,
-                in: 0...1,
-                neutralValue: neutral,
-                label: { Text(control.label) },
-                onEditingChanged: { editing in
-                    onEditingChanged?(editing)
-                    if !editing {
-                        dragging = nil
-                        adjust.commit()
-                    }
-                })
-            .accessibilityHidden(true)
-        }
-        // Dimmed while moving it changes nothing.
-        .opacity(control.isInert(in: value) ? 0.5 : 1)
-        .help(control.help)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(control.label))
-        .accessibilityValue(Text(text))
-        .accessibilityHint(Text(control.help))
-        .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? control.step : -control.step
-            let next = min(max(current + step, control.range.lowerBound), control.range.upperBound)
-            adjust.set(control, to: next)
-            adjust.commit()
-        }
-        .accessibilityAction(named: LocalizedStringResource("Reset", comment: "VoiceOver action on an Adjust slider: back to its start.")) {
-            adjust.reset(control)
-        }
-        .accessibilityAction(named: LocalizedStringResource("Type Value", comment: "VoiceOver action on an Adjust slider: types its value.")) {
-            startTyping()
-        }
-        .accessibilityIdentifier(control.identifier)
-        .alert(
-            Text(control.label),
-            isPresented: Binding(get: { typing != nil }, set: { if !$0 { typing = nil } }),
-            presenting: typing
-        ) { typed in
-            // Empty, the value shown behind it. The decimal pad has no minus.
-            TextField(text, text: Bindable(typed).text)
-                .keyboardType(.numbersAndPunctuation)
-                .autocorrectionDisabled()
-            Button(LocalizedStringResource("Set", comment: "Adjust: in the alert that types a slider's value, sets it.")) {
-                adjust.type(typed.text, for: control, on: typed.renderID)
-            }
-            Button(
-                LocalizedStringResource("Cancel", comment: "Adjust: in the alert that types a slider's value, closes it, and nothing changes."),
-                role: .cancel) {}
-        }
-        // Another render's value isn't this one's to set.
-        .onChange(of: adjust.renderID) { typing = nil }
+        let adjust = model.adjust
+        let (control, value) = (control, value)
+        ParamSlider(
+            verbatim: control.label,
+            value: ParamValue(
+                current: control.current(in: value), range: control.range, step: control.step,
+                neutral: control.neutral, text: control.text(in: value),
+                isDefault: control.isDefault(in: value), isInert: control.isInert(in: value),
+                position: { control.position(of: $0, in: value) },
+                number: { control.number(at: $0, in: value) },
+                set: { adjust.set(control, to: $0) },
+                commit: { adjust.commit() },
+                reset: { adjust.reset(control) },
+                beginTyping: {
+                    guard adjust.status?.phase == .ready, let id = adjust.renderID else { return nil }
+                    return { adjust.type($0, for: control, on: id) }
+                }),
+            style: style, help: control.help, typingScope: adjust.renderID, onEditing: onEditingChanged)
+            .font(.subheadline)
+            .accessibilityIdentifier(control.identifier)
     }
 }
 

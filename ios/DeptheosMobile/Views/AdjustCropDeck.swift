@@ -23,32 +23,27 @@ struct AdjustCropDeck: View {
                     ForEach(cropAspects(), id: \.self) { choice in
                         // A ratio shows the way it is turned now.
                         let turned = aspect == cropAspectTurned(aspect: choice)
-                        Button { pick(choice, reframe: reframe) } label: { Self.name(turned ? aspect : choice) }
-                            .buttonStyle(.bordered)
-                            .tint(aspect == choice || turned ? .accentFill : .secondary)
-                            .controlSize(.small)
+                        KitChip(title: .app(Self.name(turned ? aspect : choice)), value: nil, on: aspect == choice || turned, edited: false) {
+                            pick(choice, reframe: reframe)
+                        }
                     }
                     customButton
                     if cropAspectSwaps(aspect: aspect) {
-                        Button {
-                            pick(cropAspectTurned(aspect: aspect), reframe: reframe)
-                        } label: {
-                            Label(
-                                LocalizedStringResource("Swap Width and Height", comment: "Adjust's Crop tool: turns the crop's shape, 4:5 to 5:4."),
-                                systemImage: "arrow.left.arrow.right")
-                                .labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .keyboardShortcut("x", modifiers: [])
+                        KitIconButton(
+                            LocalizedStringResource("Swap Width and Height", comment: "Adjust's Crop tool: turns the crop's shape, 4:5 to 5:4."),
+                            symbol: "arrow.left.arrow.right"
+                        ) { pick(cropAspectTurned(aspect: aspect), reframe: reframe) }
+                            .keyboardShortcut("x", modifiers: [])
                     }
                 }
+                .padding(.trailing, 12)
             }
             .scrollIndicators(.hidden)
+            .kitScrollFade()
             if let angle = adjust.panel?.angle, let value = adjust.value {
-                AdjustSliderRow(control: .angle(angle), value: value)
+                AdjustSliderRow(control: .angle(angle), value: value, style: .ruler)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 button(
                     LocalizedStringResource("Turn Left", comment: "Adjust's Crop tool: a quarter turn counterclockwise."),
                     symbol: "rotate.left", id: "adjust-turn-left"
@@ -69,14 +64,15 @@ struct AdjustCropDeck: View {
                 ) { change(reframe, to: reframeFlipped(reframe: reframe, vertical: true)) }
                 guideMenu
                 Spacer(minLength: 0)
-                Button(LocalizedStringResource("Reset Crop", comment: "Adjust's Crop tool: the whole photo, unstraightened, unturned and unflipped.")) {
+                button(
+                    LocalizedStringResource("Reset Crop", comment: "Adjust's Crop tool: the whole photo, unstraightened, unturned and unflipped."),
+                    symbol: "arrow.counterclockwise", id: "adjust-reset-crop"
+                ) {
                     aspect = .original
                     change(reframe, to: whole)
                 }
                 .disabled(reframe == whole)
-                .accessibilityIdentifier("adjust-reset-crop")
             }
-            .buttonStyle(.bordered)
         }
         .alert(
             Text("Custom Ratio", comment: "Title of the alert that takes a typed shape for Adjust's crop."),
@@ -99,19 +95,12 @@ struct AdjustCropDeck: View {
     /// Takes a typed ratio; shows it while it is the crop's.
     private var customButton: some View {
         let sides = isCustom ? cropAspectSides(aspect: aspect) : nil
-        return Button {
+        let title: UserText = sides.map { .verbatim("\($0.width):\($0.height)") }
+            ?? .app(LocalizedStringResource("Custom…", comment: "Adjust's Crop tool: opens an alert that takes a typed shape, such as 2.39:1."))
+        return KitChip(title: title, value: nil, on: isCustom, edited: false) {
             typed = cropAspectSides(aspect: aspect).map { "\($0.width):\($0.height)" } ?? ""
             typing = true
-        } label: {
-            if let sides {
-                Text(verbatim: "\(sides.width):\(sides.height)")
-            } else {
-                Text("Custom…", comment: "Adjust's Crop tool: opens an alert that takes a typed shape, such as 2.39:1.")
-            }
         }
-        .buttonStyle(.bordered)
-        .tint(isCustom ? .accentFill : .secondary)
-        .controlSize(.small)
         .accessibilityIdentifier("adjust-aspect-custom")
     }
 
@@ -132,34 +121,35 @@ struct AdjustCropDeck: View {
                 }
             }
         } label: {
-            Label(
-                LocalizedStringResource("Guide", comment: "Adjust's Crop tool: the menu of the lines drawn over the crop, such as Thirds."),
-                systemImage: "grid")
-                .labelStyle(.iconOnly)
+            Image(systemName: "grid")
+                .font(.body.weight(.medium))
+                .frame(width: Kit.control, height: Kit.control)
+                .background(Kit.fill, in: Circle())
+                .contentShape(Circle())
         }
+        .buttonStyle(KitPress())
+        .accessibilityLabel(LocalizedStringResource("Guide", comment: "Adjust's Crop tool: the menu of the lines drawn over the crop, such as Thirds."))
         .accessibilityIdentifier("adjust-crop-guide")
     }
 
     /// "Original", "Free", "4:5".
-    static func name(_ aspect: CropAspect) -> Text {
+    static func name(_ aspect: CropAspect) -> LocalizedStringResource {
         if let sides = cropAspectSides(aspect: aspect) {
-            return Text(
+            return LocalizedStringResource(
                 "\(sides.width):\(sides.height)",
                 comment: "Adjust's Crop tool: a crop shape. The placeholders are its sides, as in 4:5.")
         }
         return aspect == .free
-            ? Text("Free", comment: "Adjust's Crop tool: the crop takes any shape.")
-            : Text("Original", comment: "Adjust's Crop tool: the crop keeps the photo's own shape.")
+            ? LocalizedStringResource("Free", comment: "Adjust's Crop tool: the crop takes any shape.")
+            : LocalizedStringResource("Original", comment: "Adjust's Crop tool: the crop keeps the photo's own shape.")
     }
 
     private func button(
         _ title: LocalizedStringResource, symbol: String, id: String, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol).labelStyle(.iconOnly)
-        }
-        .help(title)
-        .accessibilityIdentifier(id)
+        KitIconButton(title, symbol: symbol, action: action)
+            .help(title)
+            .accessibilityIdentifier(id)
     }
 
     /// A quarter turn as shown, the shape turned with the picture.

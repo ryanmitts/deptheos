@@ -12,7 +12,6 @@ enum Kit {
     static let panelRadius: CGFloat = 22
     /// The widest a panel over the photo grows.
     static let panelWidth: CGFloat = 560
-    static let label = Font.subheadline
     static let value = Font.subheadline.monospacedDigit()
     static let strong = Font.subheadline.weight(.semibold)
     /// A control at rest, selected, its border selected, and the active tab.

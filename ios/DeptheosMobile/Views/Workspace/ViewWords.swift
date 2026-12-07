@@ -15,8 +15,6 @@ enum ViewWords {
     static let compareLabel = LocalizedStringResource(
         "Compare",
         comment: "View menu item: lays the result out with a frame or another render, in the layout used last; off, the result alone.")
-    /// A part kept whole, the rest faded.
-    static let contributionSymbol = "circle.dashed.inset.filled"
     static let depthMapSymbol = "mountain.2"
     static let flipLabel = LocalizedStringResource(
         "Flip", comment: "Button in the View panel in Flicker: switches between the result and what it is compared with.")

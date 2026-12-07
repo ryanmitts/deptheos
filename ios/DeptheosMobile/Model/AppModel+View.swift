@@ -65,15 +65,6 @@ extension AppModel {
         }
     }
 
-    var frameOverlay: Overlay? {
-        switch viewState {
-        case .frame(let overlay): overlay
-        case .compare:
-            if case .frame(_, let overlay)? = compareWith, comparing { overlay } else { nil }
-        case .result, .map: nil
-        }
-    }
-
     /// The view says the frame in view supplied part of the result.
     var canShowContribution: Bool {
         contributionToggle?.canChange == true && stacking == nil && viewing

@@ -1038,17 +1038,11 @@
     "Adjust picks up where it was when you're back" : {
       "comment" : "Over Adjust's sliders while the app is away and Adjust has let go of the GPU."
     },
-    "Adjust the result's light, color, crop and turn" : {
-      "comment" : "Pointer tooltip of the Adjust button."
-    },
     "Adjusting" : {
       "comment" : "The title in Adjust, when the render's number isn't known."
     },
     "Adjusting #%u" : {
       "comment" : "The title in Adjust. The placeholder is the number of the render being adjusted."
-    },
-    "Advanced" : {
-      "comment" : "Settings, for Depth: the row that opens its Radius and Blend Range sliders.\nTitle of the page with Depth's Radius and Blend Range sliders."
     },
     "Align frames" : {
       "comment" : "Settings switch: line the frames up before stacking."
@@ -1075,9 +1069,6 @@
     },
     "Alignment" : {
       "comment" : "Settings: the page on Grid search's limits and exposure compensation, its row and title.\nSettings: the section header over the alignment settings.\nTitle of the iPhone page with the alignment settings.\niPhone Settings: the row that opens the alignment settings."
-    },
-    "All detail" : {
-      "comment" : "Settings: under the Denoise slider's low end."
     },
     "All Stacks" : {
       "comment" : "Library filter (iPhone picker): every stack.\niPad Library: title and sidebar row of the filter showing every stack."
@@ -1165,9 +1156,6 @@
     "Burst Rate" : {
       "comment" : "The camera screen's menu of how many frames a second a sweep takes."
     },
-    "Calm, softer" : {
-      "comment" : "Settings: under the Smoothness slider's high end."
-    },
     "Camera access is off. Turn it on for Deptheos in Settings." : {
       "comment" : "Shown on the camera screen when Deptheos isn't allowed to use the camera."
     },
@@ -1230,9 +1218,6 @@
     },
     "Compare" : {
       "comment" : "View menu item: lays the result out with a frame or another render, in the layout used last; off, the result alone."
-    },
-    "Compare the result with a frame or another render, show what it took from a frame, or show the depth map" : {
-      "comment" : "Pointer tooltip of the view button under the photo."
     },
     "Compare With" : {
       "comment" : "Submenu of the view menu under the photo: the frame on the rail and the stack's other renders, one of which the result is compared with."
@@ -1430,9 +1415,6 @@
     },
     "Couldn't Add Frames" : {
       "comment" : "Add Frames sheet: the heading when adding frames picked in Files failed, over the sentence saying why."
-    },
-    "Crisp, more noise" : {
-      "comment" : "Settings: under the Smoothness slider's low end."
     },
     "Crop" : {
       "comment" : "Adjust's tool picker: crop, turn and flip."
@@ -1685,9 +1667,6 @@
     },
     "Eraser" : {
       "comment" : "Retouch tray tab when Eraser is selected.\nRetouch's inline brush tray: the eraser tool."
-    },
-    "Even backgrounds" : {
-      "comment" : "Settings: under the Smoothing slider's high end."
     },
     "Every painted pixel goes back to the stacked result, and the undo history is cleared. This can't be undone." : {
       "comment" : "Text of the Reset the retouching? dialog."
@@ -2027,9 +2006,6 @@
     "Hide Controls" : {
       "comment" : "Menu bar View item: hides every control over the photo. A tap on the photo also hides them and shows them again."
     },
-    "Hide Sliders" : {
-      "comment" : "Adjust portrait drawer: collapses the sliders to show more of the photo."
-    },
     "Hides clipping on the photo" : {
       "comment" : "VoiceOver hint on a clipping light while the clipping overlay is on."
     },
@@ -2117,9 +2093,6 @@
     "Lens" : {
       "comment" : "The camera screen's menu of the back cameras (0.5×, 1×, 3×)."
     },
-    "Less noise" : {
-      "comment" : "Settings: under the Denoise slider's high end."
-    },
     "Library" : {
       "comment" : "Back button at the leading edge of the Stacking screen's bar: back to the Library.\nMenu bar item: goes back to the Library from a stack.\nSettings ▸ Storage: the header of the section with Delete Library….\nTitle of the Library, the home screen with every stack."
     },
@@ -2153,9 +2126,6 @@
     "Meter the Whole Picture" : {
       "comment" : "In the camera screen's Exposure menu after a tap metered a point: meters the whole picture again."
     },
-    "Method" : {
-      "comment" : "Settings: the heading over the stacking method's picker.\nSettings: the picker of the stacking method."
-    },
     "Missing" : {
       "comment" : "Settings ▸ Storage ▸ Folders: under a folder that isn't where it was, though what it is on is there.\nUnder a frame's name in the list: its file isn't where the list says."
     },
@@ -2176,9 +2146,6 @@
     },
     "Name" : {
       "comment" : "Rename Render alert: placeholder of the name field.\nRename Stack alert: placeholder of the name field."
-    },
-    "Narrow outlines" : {
-      "comment" : "Settings: under the Smoothing slider's low end."
     },
     "New" : {
       "comment" : "iPhone Library's + menu: New Stack, Take Burst, New Batch… and Try a Sample Stack."
@@ -2221,9 +2188,6 @@
     },
     "No Frames" : {
       "comment" : "Frames list empty-state title.\nViewer empty-state title: the stack has no frames."
-    },
-    "No Other Renders" : {
-      "comment" : "Retouch's Renders list empty-state title: the stack has no render but the one retouched."
     },
     "No Renders" : {
       "comment" : "The Renders list's empty-state title: the stack was never stacked."
@@ -2404,14 +2368,8 @@
     "Paint From" : {
       "comment" : "Title of the iPad column in paint mode: the frames and renders the brush can paint from.\nVoiceOver label and pointer tooltip of the Paint From menu under the photo in Retouch: the frames, the renders and the original the brush can paint from. Its value is what is painted from."
     },
-    "Paint over the result from a frame or another render" : {
-      "comment" : "Pointer tooltip of the Retouch button."
-    },
     "Painted" : {
       "comment" : "Retouch: the label over the painted result beside or under its source, and the layout menu's item for the painted result alone."
-    },
-    "Painted from" : {
-      "comment" : "Marks a frame or render the result has paint from, in the Paint From list."
     },
     "Paints the render back as stacked" : {
       "comment" : "Under Original, the last item of the Paint From menu under the photo in Retouch."
@@ -2445,9 +2403,6 @@
     },
     "Radius" : {
       "comment" : "Settings, Depth's Advanced: a slider, a name."
-    },
-    "Radius, blend range, confidence edges" : {
-      "comment" : "Settings, for Depth: beside Advanced, what it holds."
     },
     "Range" : {
 
@@ -2692,15 +2647,6 @@
     "Show Histogram" : {
       "comment" : "Adjust menu toggle: the histogram over the photo's corner, when the sliders are under the photo."
     },
-    "Show or hide the frames and renders" : {
-      "comment" : "Pointer tooltip of the iPhone's Frames button: opens or closes the sheet on the frames and renders."
-    },
-    "Show or hide the method, its sliders and alignment" : {
-      "comment" : "Pointer tooltip of the Stack Settings button: opens the Stack Settings popover.\nPointer tooltip of the iPhone's Stack Settings button: opens or closes the sheet on Stack Settings."
-    },
-    "Show the result alone" : {
-      "comment" : "Pointer tooltip of the render shown, under the photo."
-    },
     "Show the source" : {
       "comment" : "VoiceOver label of the eye under the photo in Retouch: shows what the brush paints from in place of the painted result."
     },
@@ -2727,9 +2673,6 @@
     },
     "Shows every stack" : {
       "comment" : "VoiceOver hint of the back button to the Library."
-    },
-    "Shows the result alone." : {
-      "comment" : "VoiceOver hint of the render shown, under the photo: a tap shows the result alone."
     },
     "Shows the stack in the viewer" : {
       "comment" : "VoiceOver hint of the iPhone bar with a batch's progress."
@@ -2784,9 +2727,6 @@
     },
     "Stack" : {
       "comment" : "Menu bar: the menu of what is done with the stack on screen.\nThe Stack button: makes a render from the working version."
-    },
-    "Stack again with other settings to have another render to paint from." : {
-      "comment" : "Retouch's Renders list empty-state text."
     },
     "Stack and render names" : {
       "comment" : "Placeholder of the Library's search field: what it searches."

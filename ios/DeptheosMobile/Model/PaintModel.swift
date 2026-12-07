@@ -317,11 +317,6 @@ final class PaintModel {
         Set((status?.paintedFrom ?? []).compactMap { if case .frame(let path) = $0 { path } else { nil } })
     }
 
-    /// The renders painted pixels came from in this retouch.
-    var paintedFromRenders: Set<String> {
-        Set((status?.paintedFrom ?? []).compactMap { if case .render(let id) = $0 { id } else { nil } })
-    }
-
     /// The source the worker delivered last, with tiles at the render's
     /// full size: what the pane, Split and the peek show.
     var sourcePane: PanePicture? {

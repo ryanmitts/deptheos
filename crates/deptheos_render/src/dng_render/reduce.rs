@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use deptheos_core::pipelines::COLOR_MODULE;
 use deptheos_core::upload::ImageUploader;
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::{
@@ -44,7 +45,11 @@ pub(super) struct Reduce {
 
 impl Reduce {
     pub(super) fn new(ctx: &GpuContext) -> Self {
-        let module = ctx.create_shader_module_composed(include_str!("reduce.wgsl"), "reduce", &[]);
+        let module = ctx.create_shader_module_composed(
+            include_str!("reduce.wgsl"),
+            "reduce",
+            &[COLOR_MODULE],
+        );
         Self { pipeline: create_compute_pipeline(&ctx.device, &module, "reduce") }
     }
 }

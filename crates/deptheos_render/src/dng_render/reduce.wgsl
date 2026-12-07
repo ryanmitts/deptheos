@@ -6,6 +6,8 @@
 // camera's white shows. A standard stack's codes are decoded through its
 // curves first. A copy of planes takes the plain mean of all four channels.
 
+#import deptheos::color::{linear_to_srgb3, srgb_to_linear3}
+
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var reduced: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(2) var<storage, read> decode: array<f32>;
@@ -30,18 +32,6 @@ fn linear(v: vec3f) -> vec3f {
     }
     let code = vec3u(round(clamp(v, vec3f(0.0), vec3f(1.0)) * 65535.0));
     return vec3f(decode[code.r], decode[CODES + code.g], decode[2u * CODES + code.b]);
-}
-
-fn srgb_encode(v: vec3f) -> vec3f {
-    let low = v * 12.92;
-    let high = 1.055 * pow(max(v, vec3f(0.0031308)), vec3f(1.0 / 2.4)) - 0.055;
-    return select(high, low, v <= vec3f(0.0031308));
-}
-
-fn srgb_decode(e: vec3f) -> vec3f {
-    let low = e / 12.92;
-    let high = pow((max(e, vec3f(0.04045)) + 0.055) / 1.055, vec3f(2.4));
-    return select(high, low, e <= vec3f(0.04045));
 }
 
 // How level `x` (0 black, 1 the camera's white) shows, past white along
@@ -87,14 +77,14 @@ fn encoded(v: vec3f) -> vec3f {
         let x = v / sizes.white.xyz;
         return vec3f(shown(x.r), shown(x.g), shown(x.b));
     }
-    return srgb_encode(v);
+    return linear_to_srgb3(v);
 }
 
 fn decoded(e: vec3f) -> vec3f {
     if (sizes.flags.y == 2u) {
         return vec3f(level(e.r), level(e.g), level(e.b)) * sizes.white.xyz;
     }
-    return srgb_decode(e);
+    return srgb_to_linear3(e);
 }
 
 @compute @workgroup_size(16, 16)

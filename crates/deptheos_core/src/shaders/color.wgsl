@@ -20,18 +20,16 @@ fn srgb_to_linear_channel(c: f32) -> f32 {
     return pow((c + 0.055) / 1.055, 2.4);
 }
 
+// The same curves on three channels at once, branch-free: each value as
+// its channel's function gives it.
 fn linear_to_srgb3(c: vec3f) -> vec3f {
-    return vec3f(
-        linear_to_srgb_channel(c.r),
-        linear_to_srgb_channel(c.g),
-        linear_to_srgb_channel(c.b),
-    );
+    let low = c * 12.92;
+    let high = 1.055 * pow(max(c, vec3f(0.0031308)), vec3f(1.0 / 2.4)) - 0.055;
+    return select(high, low, c <= vec3f(0.0031308));
 }
 
 fn srgb_to_linear3(c: vec3f) -> vec3f {
-    return vec3f(
-        srgb_to_linear_channel(c.r),
-        srgb_to_linear_channel(c.g),
-        srgb_to_linear_channel(c.b),
-    );
+    let low = c / 12.92;
+    let high = pow((max(c, vec3f(0.04045)) + 0.055) / 1.055, vec3f(2.4));
+    return select(high, low, c <= vec3f(0.04045));
 }

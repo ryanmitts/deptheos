@@ -207,6 +207,12 @@ var<workgroup> fw_focus: array<f32, 484>; // FW_TILE², the unblurred metric
 var<workgroup> fw_rows: array<f32, 352>; // FW_TILE rows × FW_GROUP columns, blurred along x
 var<workgroup> fw_pool_rows: array<f32, 352>; // the same, pooled for the winner record
 var<workgroup> fw_lap: array<vec4f, 256>; // FW_GROUP², the outputs' Laplacians
+// The tap weights, taps −FW_HALO…FW_HALO: the focus blur's from FW_BLUR,
+// the pooling's from FW_POOL, made once per group by `load_weights`.
+var<workgroup> fw_weights: array<f32, 14>;
+const FW_TAPS: u32 = 7u; // 2 · FW_HALO + 1
+const FW_BLUR: u32 = 0u;
+const FW_POOL: u32 = 7u;
 
 struct FrameParams {
     // The frame's plane (`FramePlane`), written to the winner record.
@@ -266,6 +272,21 @@ fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
     }
 }
 
+// The blur's and the pooling's tap weights into `fw_weights`, before the
+// barrier after `load_tile`.
+fn load_weights(li: u32) {
+    if (li < 2u * FW_TAPS) {
+        let pool = li >= FW_TAPS;
+        let offset = f32(i32(li % FW_TAPS) - i32(FW_HALO));
+        fw_weights[li] = gaussian_weight(offset, select(fw_blur.sigma, FW_POOL_SIGMA, pool));
+    }
+}
+
+// Tap `i`'s weight in the `weights` half of `fw_weights` (FW_BLUR, FW_POOL).
+fn tap_weight(weights: u32, i: i32) -> f32 {
+    return fw_weights[weights + u32(i + i32(FW_HALO))];
+}
+
 // Where row-blur output `k` (tile row k / FW_GROUP, group column
 // k % FW_GROUP) is centered in `fw_focus`.
 fn row_center(k: u32) -> u32 {
@@ -273,11 +294,11 @@ fn row_center(k: u32) -> u32 {
 }
 
 // Normalized Gaussian blur of `fw_focus` along x, taps −r…r.
-fn row_blur(center: u32, r: i32, sigma: f32) -> f32 {
+fn row_blur(center: u32, r: i32, weights: u32) -> f32 {
     var sum = 0.0;
     var weight_sum = 0.0;
     for (var i: i32 = -r; i <= r; i++) {
-        let wt = gaussian_weight(f32(i), sigma);
+        let wt = tap_weight(weights, i);
         sum += fw_focus[u32(i32(center) + i)] * wt;
         weight_sum += wt;
     }
@@ -292,22 +313,22 @@ fn column_tap(lid: vec2u, j: i32) -> u32 {
 
 // Normalized Gaussian blurs along y, one per row-blurred array, since naga
 // takes no pointer to workgroup memory as an argument.
-fn column_blur_rows(lid: vec2u, r: i32, sigma: f32) -> f32 {
+fn column_blur_rows(lid: vec2u, r: i32) -> f32 {
     var sum = 0.0;
     var weight_sum = 0.0;
     for (var j: i32 = -r; j <= r; j++) {
-        let wt = gaussian_weight(f32(j), sigma);
+        let wt = tap_weight(FW_BLUR, j);
         sum += fw_rows[column_tap(lid, j)] * wt;
         weight_sum += wt;
     }
     return sum / weight_sum;
 }
 
-fn column_blur_pool(lid: vec2u, r: i32, sigma: f32) -> f32 {
+fn column_blur_pool(lid: vec2u, r: i32) -> f32 {
     var sum = 0.0;
     var weight_sum = 0.0;
     for (var j: i32 = -r; j <= r; j++) {
-        let wt = gaussian_weight(f32(j), sigma);
+        let wt = tap_weight(FW_POOL, j);
         sum += fw_pool_rows[column_tap(lid, j)] * wt;
         weight_sum += wt;
     }
@@ -368,16 +389,17 @@ fn focus_wta(
     let record = level_records(fw_level);
 
     load_tile(li, vec2i(wg.xy * FW_GROUP + vec2u(0u, band.first_row)) - i32(FW_HALO), vec2i(dims) - 1, r, record);
+    load_weights(li);
     workgroupBarrier();
 
     // Blur every tile row along x, for the focus blur and the record's pooling.
     if (r > 0 || record) {
         for (var k = li; k < FW_TILE * FW_GROUP; k += FW_GROUP * FW_GROUP) {
             if (r > 0) {
-                fw_rows[k] = row_blur(row_center(k), r, fw_blur.sigma);
+                fw_rows[k] = row_blur(row_center(k), r, FW_BLUR);
             }
             if (record) {
-                fw_pool_rows[k] = row_blur(row_center(k), pool_r, FW_POOL_SIGMA);
+                fw_pool_rows[k] = row_blur(row_center(k), pool_r, FW_POOL);
             }
         }
         // Every thread, in range or not, must reach the barriers.
@@ -391,7 +413,7 @@ fn focus_wta(
     // Blur along y at this pixel (or the raw metric when the blur is off).
     var raw_focus: f32;
     if (r > 0) {
-        raw_focus = column_blur_rows(lid.xy, r, fw_blur.sigma);
+        raw_focus = column_blur_rows(lid.xy, r);
     } else {
         raw_focus = fw_focus[(lid.y + FW_HALO) * FW_TILE + lid.x + FW_HALO];
     }
@@ -401,7 +423,7 @@ fn focus_wta(
     // The pooled metric: the winner record's score and the frame's prior.
     var pooled = 0.0;
     if (record) {
-        pooled = column_blur_pool(lid.xy, pool_r, FW_POOL_SIGMA);
+        pooled = column_blur_pool(lid.xy, pool_r);
         textureStore(fw_prior_out, pixel, vec4f(max(pooled, 0.0), 0.0, 0.0, 0.0));
     }
 

@@ -61,87 +61,67 @@ struct OnlyPencilToggle: View {
     }
 }
 
-/// Size, hardness, opacity and flow, each with its value: rows in a list,
-/// or stacked.
-struct BrushSliders: View {
+/// The brush settings' names, and their sliders' values (`ParamValue`).
+enum BrushWords {
     static let size = LocalizedStringResource("Size", comment: "Brush slider, a name: the brush's size.")
-
-    @Bindable var paint: PaintModel
-
-    var body: some View {
-        let ranges = paint.ranges
-        BrushSetting(name: BrushSliders.size, value: .app(paint.radiusLabel)) {
-            BrushSizeSlider(paint: paint)
-        }
-        BrushSetting(
-            name: LocalizedStringResource("Hardness", comment: "Brush slider, a name: how sharp the brush's edge is."),
-            value: .verbatim(paint.hardness.formatted(.number.precision(.fractionLength(2))))) {
-            Slider(value: $paint.hardness, in: ranges.hardness.min...ranges.hardness.max)
-        }
-        BrushSetting(
-            name: LocalizedStringResource("Opacity", comment: "Brush slider, a name: how much one stroke paints at most."),
-            value: percent(paint.opacity)) {
-            Slider(value: $paint.opacity, in: ranges.opacity.min...ranges.opacity.max)
-        }
-        BrushSetting(
-            name: LocalizedStringResource("Flow", comment: "Brush slider, a name: how much each dab of a stroke paints."),
-            value: percent(paint.flow)) {
-            Slider(value: $paint.flow, in: ranges.flow.min...ranges.flow.max)
-        }
-    }
-}
-
-/// How close the source's colors must be to the result's for the brush to
-/// paint.
-struct ToleranceSlider: View {
+    static let hardness = LocalizedStringResource("Hardness", comment: "Brush slider, a name: how sharp the brush's edge is.")
+    static let opacity = LocalizedStringResource("Opacity", comment: "Brush slider, a name: how much one stroke paints at most.")
+    static let flow = LocalizedStringResource("Flow", comment: "Brush slider, a name: how much each dab of a stroke paints.")
+    static let within = LocalizedStringResource(
+        "Within", comment: "Brush slider, a name, under Only where colors match: how close the colors must be.")
     static let onlyWhereColorsMatch = LocalizedStringResource(
         "Only where colors match", comment: "Brush switch: paint only where the source's colors are close to the result's.")
-
-    @Bindable var paint: PaintModel
-
-    var body: some View {
-        let range = paint.ranges.tolerance
-        BrushSetting(
-            name: LocalizedStringResource(
-                "Within", comment: "Brush slider, a name, under Only where colors match: how close the colors must be."),
-            value: percent(paint.tolerance)) {
-            Slider(value: $paint.tolerance, in: range.min...range.max)
-        }
-    }
 }
 
-/// On a log scale: a drag changes it by the same ratio at any size.
-struct BrushSizeSlider: View {
-    @Bindable var paint: PaintModel
-
-    var body: some View {
-        let range = paint.ranges.radius
-        Slider(
-            value: Binding(get: { log2(paint.radius) }, set: { paint.radius = exp2($0) }),
-            in: log2(range.min)...log2(range.max))
-    }
-}
-
-private struct BrushSetting<Control: View>: View {
-    let name: LocalizedStringResource
-    let value: UserText
-    @ViewBuilder let slider: () -> Control
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(name)
-                Spacer()
-                Text(value).monospacedDigit().foregroundStyle(.secondary)
+extension PaintModel {
+    /// Size on a log scale: a drag changes it by the same ratio at any size.
+    var sizeValue: ParamValue {
+        let range = ranges.radius
+        var value = ParamValue.linear(
+            Binding(get: { Double(log2(self.radius)) }, set: { self.radius = exp2(Float($0)) }),
+            in: Double(log2(range.min))...Double(log2(range.max)), step: 0,
+            defaultValue: Double(log2(range.defaultValue)), text: String(localized: radiusLabel))
+        value.step = 0.25
+        // Typed in pixels.
+        value.beginTyping = { [self] in
+            { text in
+                if let typed = ParamValue.number(text) {
+                    self.radius = min(max(Float(typed), range.min), range.max)
+                }
             }
-            slider()
         }
+        return value
     }
-}
 
-/// "40%", in the user's locale.
-private func percent(_ value: Float) -> UserText {
-    .verbatim(value.formatted(.percent.precision(.fractionLength(0))))
+    var hardnessValue: ParamValue {
+        ParamValue.linear(
+            Binding(get: { self.hardness }, set: { self.hardness = $0 }),
+            in: ranges.hardness.min...ranges.hardness.max, step: 0.01, defaultValue: ranges.hardness.defaultValue,
+            text: hardness.formatted(.number.precision(.fractionLength(2))))
+    }
+
+    var opacityValue: ParamValue {
+        percentValue(Binding(get: { self.opacity }, set: { self.opacity = $0 }), ranges.opacity)
+    }
+
+    var flowValue: ParamValue {
+        percentValue(Binding(get: { self.flow }, set: { self.flow = $0 }), ranges.flow)
+    }
+
+    var toleranceValue: ParamValue {
+        percentValue(Binding(get: { self.tolerance }, set: { self.tolerance = $0 }), ranges.tolerance)
+    }
+
+    private func percentValue(_ binding: Binding<Float>, _ range: BrushRange) -> ParamValue {
+        ParamValue.linear(
+            binding, in: range.min...range.max, step: 0.01, defaultValue: range.defaultValue,
+            text: Self.percent(binding.wrappedValue), parse: ParamValue.percent)
+    }
+
+    /// "40%", in the user's locale.
+    static func percent(_ value: Float) -> String {
+        value.formatted(.percent.precision(.fractionLength(0)))
+    }
 }
 
 /// Dedicated full-screen Photos-Edit–style Retouch session overlaid over
@@ -217,6 +197,10 @@ struct RetouchSessionView: View {
         }
         .environment(\.colorScheme, .dark)
         .modifier(VerticalBarEdgeReader())
+        // Automation: `-RetouchTab brush` or `view` opens that tab.
+        .automation(Automation.string("RetouchTab") != nil, after: .seconds(1)) {
+            if let named = Automation.string("RetouchTab").flatMap(RetouchTab.init(rawValue:)) { tab = named }
+        }
     }
 
     private static let space = "retouch-session"

@@ -51,13 +51,11 @@ struct RetouchDeck: View {
     var railRole: RailRole = .full
 
     @State private var brushParam: BrushParameter = .size
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Bumped per Paint From pick, for its haptic.
     @State private var pickTaps = 0
     /// Over the deck for a moment as a render opens.
     @State private var hintShown = false
-    /// Whether the source showed when the hold began, so a tap toggles and a
-    /// hold shows it only while held.
-    @State private var eyeHeld: (wasPeeking: Bool, since: Date)?
     /// Sliding accent capsule inside the mode switcher.
     @Namespace private var tabFill
 
@@ -175,143 +173,80 @@ struct RetouchDeck: View {
     // MARK: Inline Brush Tray
 
     private var brushCard: some View {
-        VStack(spacing: 10) {
+        let ranges = paint.ranges
+        return VStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    brushEraserPill
+                    brushEraserTabs
                     Divider().frame(height: 18).opacity(0.4)
-                    paramChip(.size, title: BrushSliders.size, value: .app(paint.radiusLabel))
-                    paramChip(
-                        .hardness,
-                        title: LocalizedStringResource("Hardness", comment: "Brush slider, a name: how sharp the brush's edge is."),
-                        value: .verbatim(paint.hardness.formatted(.number.precision(.fractionLength(2)))))
-                    paramChip(
-                        .opacity,
-                        title: LocalizedStringResource("Opacity", comment: "Brush slider, a name: how much one stroke paints at most."),
-                        value: .verbatim(paint.opacity.formatted(.percent.precision(.fractionLength(0)))))
-                    paramChip(
-                        .flow,
-                        title: LocalizedStringResource("Flow", comment: "Brush slider, a name: how much each dab of a stroke paints."),
-                        value: .verbatim(paint.flow.formatted(.percent.precision(.fractionLength(0)))))
-                    paramChip(
-                        .tolerance,
-                        title: LocalizedStringResource("Color Match", comment: "Compact chip in Retouch's inline brush tray for Only where colors match."),
+                    paramChip(.size, title: BrushWords.size, value: paint.sizeValue)
+                    paramChip(.hardness, title: BrushWords.hardness, value: paint.hardnessValue)
+                    paramChip(.opacity, title: BrushWords.opacity, value: paint.opacityValue)
+                    paramChip(.flow, title: BrushWords.flow, value: paint.flowValue)
+                    KitChip(
+                        LocalizedStringResource("Color Match", comment: "Compact chip in Retouch's inline brush tray for Only where colors match."),
                         value: paint.toleranceOn
-                            ? .verbatim(paint.tolerance.formatted(.percent.precision(.fractionLength(0))))
-                            : .app(LocalizedStringResource("Off", comment: "Value shown on Color Match chip when disabled.")))
+                            ? PaintModel.percent(paint.tolerance)
+                            : String(localized: LocalizedStringResource("Off", comment: "Value shown on Color Match chip when disabled.")),
+                        on: brushParam == .tolerance,
+                        edited: paint.toleranceOn && paint.tolerance != ranges.tolerance.defaultValue
+                    ) { pickParam(.tolerance) }
                 }
-                .padding(.horizontal, 2)
+                .padding(.trailing, 12)
             }
+            .kitScrollFade()
             activeBrushSlider
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22))
+        .padding(.vertical, 8)
+        .kitPanel()
     }
 
-    private var brushEraserPill: some View {
-        HStack(spacing: 2) {
-            miniToolButton(
-                LocalizedStringResource("Brush", comment: "Retouch's inline brush tray: the brush tool."),
-                systemImage: "paintbrush.pointed",
-                selected: !paint.erasing
-            ) { paint.useBrush() }
-            miniToolButton(
-                LocalizedStringResource("Eraser", comment: "Retouch's inline brush tray: the eraser tool."),
-                systemImage: "eraser",
-                selected: paint.erasing
-            ) { paint.useEraser() }
-        }
-        .padding(3)
-        .background(.white.opacity(0.08), in: Capsule())
+    /// Brush or Eraser.
+    private var brushEraserTabs: some View {
+        KitTabs(
+            tabs: [
+                KitTab(false, title: LocalizedStringResource("Brush", comment: "Retouch's inline brush tray: the brush tool."), symbol: "paintbrush.pointed"),
+                KitTab(true, title: LocalizedStringResource("Eraser", comment: "Retouch's inline brush tray: the eraser tool."), symbol: "eraser"),
+            ],
+            selection: Binding(
+                get: { paint.erasing },
+                set: { $0 ? paint.useEraser() : paint.useBrush() }),
+            equal: false, iconsOnly: true)
+            .fixedSize()
     }
 
-    private func miniToolButton(
-        _ title: LocalizedStringResource, systemImage: String, selected: Bool, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(selected ? .white : .primary)
-                .frame(width: 30, height: 26)
-                .background {
-                    if selected { Capsule().fill(Color.accentColor) }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    private func paramChip(_ param: BrushParameter, title: LocalizedStringResource, value: ParamValue) -> some View {
+        KitChip(title, value: value.text, on: brushParam == param, edited: !value.isDefault) { pickParam(param) }
     }
 
-    private func paramChip(
-        _ param: BrushParameter, title: LocalizedStringResource, value: UserText
-    ) -> some View {
-        let selected = brushParam == param
-        return Button {
-            withAnimation(.snappy(duration: 0.18)) { brushParam = param }
-        } label: {
-            HStack(spacing: 4) {
-                Text(title)
-                Text(value)
-                    .monospacedDigit()
-                    .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
-            }
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .foregroundStyle(selected ? .white : .primary)
-            .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.white.opacity(0.1)), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    private func pickParam(_ param: BrushParameter) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { brushParam = param }
     }
 
+    /// The chosen setting's native track; Size and Hardness show the brush
+    /// ring on the photo while dragged.
     @ViewBuilder
     private var activeBrushSlider: some View {
         @Bindable var paint = model.paint
-        let ranges = paint.ranges
         switch brushParam {
         case .size:
-            HStack(spacing: 10) {
-                Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(.secondary)
-                Slider(
-                    value: Binding(get: { log2(paint.radius) }, set: { paint.radius = exp2($0) }),
-                    in: log2(ranges.radius.min)...log2(ranges.radius.max),
-                    onEditingChanged: { editing in onPreviewBrush(editing) })
-                Image(systemName: "circle.fill").font(.system(size: 14)).foregroundStyle(.secondary)
-            }
-            .accessibilityLabel(BrushSliders.size)
-            .accessibilityValue(Text(paint.radiusLabel))
+            ParamSlider(BrushWords.size, value: paint.sizeValue, onEditing: onPreviewBrush)
         case .hardness:
-            HStack(spacing: 10) {
-                Text("Soft", comment: "Low end of inline Hardness slider in Retouch.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                Slider(
-                    value: $paint.hardness,
-                    in: ranges.hardness.min...ranges.hardness.max,
-                    onEditingChanged: { editing in onPreviewBrush(editing) })
-                Text("Hard", comment: "High end of inline Hardness slider in Retouch.")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
-            .accessibilityLabel(LocalizedStringResource("Hardness", comment: "Brush slider, a name: how sharp the brush's edge is."))
+            ParamSlider(BrushWords.hardness, value: paint.hardnessValue, onEditing: onPreviewBrush)
         case .opacity:
-            Slider(value: $paint.opacity, in: ranges.opacity.min...ranges.opacity.max)
-                .accessibilityLabel(LocalizedStringResource("Opacity", comment: "Brush slider, a name: how much one stroke paints at most."))
+            ParamSlider(BrushWords.opacity, value: paint.opacityValue)
         case .flow:
-            Slider(value: $paint.flow, in: ranges.flow.min...ranges.flow.max)
-                .accessibilityLabel(LocalizedStringResource("Flow", comment: "Brush slider, a name: how much each dab of a stroke paints."))
+            ParamSlider(BrushWords.flow, value: paint.flowValue)
         case .tolerance:
             HStack(spacing: 10) {
-                Toggle(ToleranceSlider.onlyWhereColorsMatch, isOn: $paint.toleranceOn)
+                Toggle(BrushWords.onlyWhereColorsMatch, isOn: $paint.toleranceOn)
                     .labelsHidden()
                     .tint(.accentColor)
-                Slider(value: $paint.tolerance, in: ranges.tolerance.min...ranges.tolerance.max)
+                ParamSlider(BrushWords.within, value: paint.toleranceValue)
                     .disabled(!paint.toleranceOn)
                     .opacity(paint.toleranceOn ? 1 : 0.4)
             }
-            .accessibilityElement(children: .contain)
         }
     }
 
@@ -554,56 +489,22 @@ struct RetouchDeck: View {
     // MARK: Eye & Eyedropper
 
     private var eye: some View {
-        Image(systemName: paint.peeking ? "eye.fill" : "eye")
-            .font(.callout.weight(.medium))
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-            .glassEffect(
-                paint.peeking ? .regular.tint(.accentColor).interactive() : .regular.interactive(), in: .circle)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard eyeHeld == nil else { return }
-                        eyeHeld = (paint.peeking, .now)
-                        paint.setPeeking(true)
-                    }
-                    .onEnded { _ in
-                        guard let held = eyeHeld else { return }
-                        eyeHeld = nil
-                        let tapped = Date.now.timeIntervalSince(held.since) < 0.3
-                        paint.setPeeking(tapped ? !held.wasPeeking : held.wasPeeking)
-                    })
-            .accessibilityElement()
-            .accessibilityLabel(Self.showSource)
-            .accessibilityAddTraits(paint.peeking ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { paint.togglePeek() }
-            .accessibilityShowsLargeContentViewer {
-                Label(Self.showSource, systemImage: "eye")
-            }
-            .help(hint)
+        KitHold(Self.showSource, symbol: "eye", onSymbol: "eye.fill", on: paint.peeking, latches: true) {
+            paint.setPeeking($0)
+        }
+        .help(hint)
     }
 
     static let showSource = LocalizedStringResource(
         "Show the source", comment: "VoiceOver label of the eye under the photo in Retouch: shows what the brush paints from in place of the painted result.")
 
     private var picker: some View {
-        let on = paint.touch == .picksFrame
-        return Button {
+        KitIconButton(Self.sharpestFrame, symbol: "eyedropper", on: paint.touch == .picksFrame, accent: true) {
             paint.toggleFramePicker()
-        } label: {
-            Image(systemName: "eyedropper")
-                .font(.callout.weight(.medium))
-                .frame(width: ViewerDeck.symbolSide, height: ViewerDeck.symbolSide)
         }
-        .deckGlass(lit: on)
-        .buttonBorderShape(.circle)
         .disabled(!paint.canPickAtPoint)
-        .accessibilityLabel(Self.sharpestFrame)
-        .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
+        .accessibilityAddTraits(.isToggle)
         .accessibilityHint(Self.pickHint)
-        .accessibilityShowsLargeContentViewer {
-            Label(Self.sharpestFrame, systemImage: "eyedropper")
-        }
         .help(Self.pickHint)
     }
 

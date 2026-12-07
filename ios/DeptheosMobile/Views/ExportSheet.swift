@@ -106,16 +106,12 @@ struct ExportSheet: View {
                     .accessibilityIdentifier("export-format")
                     switch format {
                     case .jpeg:
-                        VStack(alignment: .leading) {
-                            Text(
-                                "Quality \(Int(quality))",
-                                comment: "Export sheet: the JPEG quality slider's label. The placeholder is the quality, from 1 to 100.")
-                                // The slider says it.
-                                .accessibilityHidden(true)
-                            Slider(value: $quality, in: qualityRange, step: 1)
-                                .accessibilityLabel(Text(verbatim: AppWords.words.preferenceLabel(preference: .jpegQuality)))
-                                .accessibilityValue(Text(Int(quality), format: .number))
-                        }
+                        ParamSlider(
+                            verbatim: AppWords.words.preferenceLabel(preference: .jpegQuality),
+                            value: .linear(
+                                $quality, in: qualityRange, step: 1,
+                                defaultValue: Double(defaultPreferences().export.jpegQuality),
+                                text: Int(quality).formatted()))
                     case .png, .tiff:
                         Toggle(
                             LocalizedStringResource(

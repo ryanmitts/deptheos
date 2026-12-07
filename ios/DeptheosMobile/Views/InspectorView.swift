@@ -559,7 +559,7 @@ private struct SettingName: View {
 }
 
 /// A slider with its name and value; with `old`, a dot once moved from the
-/// base's value; with `tick`, a tick at the render shown's value; with
+/// base's value; with `tick`, a mark at the render shown's value; with
 /// `ends`, what each end does.
 struct SettingSlider: View {
     let name: LocalizedStringResource
@@ -570,34 +570,14 @@ struct SettingSlider: View {
     var ends: (LocalizedStringResource, LocalizedStringResource)?
 
     var body: some View {
-        let changed = old.map { abs($0 - value) > 0.0001 } ?? false
-        let ticked = tick.flatMap { abs($0 - value) > 0.0001 ? $0 : nil }
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                SettingName(text: name, edited: changed)
-                Spacer()
-                Text(value, format: .number.precision(.fractionLength(range.step < 1 ? 1 : 0)))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            Slider(value: $value, in: range.min...range.max, step: range.step)
-                .overlay(alignment: .leading) {
-                    if let ticked {
-                        GeometryReader { geometry in
-                            let fraction = CGFloat((ticked - range.min) / max(range.max - range.min, 0.0001))
-                            // Not the edited color: it marks the render shown.
-                            Rectangle()
-                                .fill(.secondary)
-                                .frame(width: 2, height: 10)
-                                // The track runs between the thumb's centers.
-                                .position(
-                                    x: 14 + (geometry.size.width - 28) * fraction,
-                                    y: geometry.size.height / 2)
-                        }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                }
+            ParamSlider(
+                name,
+                value: .linear(
+                    $value, in: range.min...range.max, step: range.step, defaultValue: range.defaultValue,
+                    text: value.formatted(.number.precision(.fractionLength(range.step < 1 ? 1 : 0)))),
+                changed: old.map { abs($0 - value) > 0.0001 } ?? false,
+                mark: tick.map { Double($0) })
             if let ends {
                 HStack {
                     Text(ends.0)
@@ -608,7 +588,6 @@ struct SettingSlider: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .accessibilityValue(changed ? EditedDot.changed : .empty)
     }
 }
 

@@ -2018,9 +2018,6 @@
     "Guide" : {
       "comment" : "Adjust's Crop tool: the menu of the lines drawn over the crop, such as Thirds."
     },
-    "Hard" : {
-      "comment" : "High end of inline Hardness slider in Retouch."
-    },
     "Hardness" : {
       "comment" : "Brush slider, a name: how sharp the brush's edge is."
     },
@@ -2446,9 +2443,6 @@
     "Pyramid" : {
       "comment" : "The name of a stacking method, Pyramid."
     },
-    "Quality %lld" : {
-      "comment" : "Export sheet: the JPEG quality slider's label. The placeholder is the quality, from 1 to 100."
-    },
     "Radius" : {
       "comment" : "Settings, Depth's Advanced: a slider, a name."
     },
@@ -2760,9 +2754,6 @@
     },
     "Smoothness" : {
       "comment" : "Settings: the Pyramid method's slider, a name."
-    },
-    "Soft" : {
-      "comment" : "Low end of inline Hardness slider in Retouch."
     },
     "Sort" : {
       "comment" : "Frames list's ••• menu: the choice between Sort by Name and Sort by Capture Time."

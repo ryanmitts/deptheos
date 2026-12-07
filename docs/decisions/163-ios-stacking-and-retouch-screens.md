@@ -57,7 +57,7 @@ Separate control layouts duplicate the UI without letting the user compare sourc
 
 ## Code
 
-- `ios/DeptheosMobile/Views/StackingView.swift`, `ios/DeptheosMobile/Views/StackingColumns.swift`, `ios/DeptheosMobile/Views/ViewerView.swift`, `ios/DeptheosMobile/Views/ViewerDeck.swift`, `ios/DeptheosMobile/Views/ReservedAreas.swift`, `ios/DeptheosMobile/Views/ContentView.swift`.
+- `ios/DeptheosMobile/Views/Workspace/WorkspaceView.swift` (the shell: bar, tray, landscape column, side bar, sheets), `ios/DeptheosMobile/Views/Workspace/WorkspaceBar.swift`, `ios/DeptheosMobile/Views/Workspace/StackPanel.swift`, `ios/DeptheosMobile/Views/Workspace/ViewPanel.swift`, `ios/DeptheosMobile/Views/ViewerView.swift`, `ios/DeptheosMobile/Views/ReservedAreas.swift`, `ios/DeptheosMobile/Views/ContentView.swift`.
 - `ios/DeptheosMobile/Views/SourcesSidebar.swift`, `ios/DeptheosMobile/Views/RendersList.swift`, `ios/DeptheosMobile/Views/FramesList.swift`, `ios/DeptheosMobile/Views/InspectorView.swift`, `ios/DeptheosMobile/Model/FileSource.swift`.
-- `ios/DeptheosMobile/Model/Panel.swift`, `ios/DeptheosMobile/Model/AppModel.swift`, `ios/DeptheosMobile/Model/AppModel+Mode.swift`, `ios/DeptheosMobile/Model/AppModel+Opening.swift`, `ios/DeptheosMobile/Model/PaintModel.swift`, `ios/DeptheosMobile/Model/AppModel+Retouch.swift`.
-- `ios/DeptheosMobile/Views/RetouchDeck.swift`, `ios/DeptheosMobile/Views/RetouchPanes.swift`, `ios/DeptheosMobile/Views/PaintControls.swift`, `ios/DeptheosMobile/Views/PaintCanvas.swift`, `crates/deptheos_ffi/src/paint.rs`.
+- `ios/DeptheosMobile/Model/Panel.swift`, `ios/DeptheosMobile/Model/AppModel+Tabs.swift` (the tabs over `RenderMode` and `ViewingTab`), `ios/DeptheosMobile/Model/AppModel.swift`, `ios/DeptheosMobile/Model/AppModel+Mode.swift`, `ios/DeptheosMobile/Model/AppModel+Opening.swift`, `ios/DeptheosMobile/Model/PaintModel.swift`, `ios/DeptheosMobile/Model/AppModel+Retouch.swift`.
+- `ios/DeptheosMobile/Views/Workspace/RetouchPanel.swift`, `ios/DeptheosMobile/Views/RetouchPanes.swift`, `ios/DeptheosMobile/Views/PaintControls.swift`, `ios/DeptheosMobile/Views/PaintCanvas.swift`, `crates/deptheos_ffi/src/paint.rs`.

@@ -80,7 +80,7 @@ Only a frame map answers which frame supplied each pixel — what the apps call 
 - `crates/deptheos_gpui/src/app/chrome.rs`
 - `crates/deptheos_gpui/src/paint.rs`
 - `crates/deptheos_gpui/src/adjust.rs`
-- `ios/DeptheosMobile/Views/ViewerDeck.swift`
+- `ios/DeptheosMobile/Views/Workspace/ViewPanel.swift`
 - `ios/DeptheosMobile/Views/FocusRail.swift`
 - `ios/DeptheosMobile/Views/ViewerView.swift`
 - `ios/DeptheosMobile/Model/AppModel+View.swift`

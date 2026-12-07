@@ -4,25 +4,25 @@ Which user-facing features each front end has, and where each one starts. Each c
 
 | Feature | Desktop | iOS | Android | CLI | Website |
 |---|---|---|---|---|---|
-| Stack with Pyramid | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/pyramid/` |
-| Stack with Depth Map | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/depth-map/` |
-| Stack with Wavelet | `gpui/src/params.rs` | `Views/InspectorView.swift` | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/wavelet/` |
+| Stack with Pyramid | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/pyramid/` |
+| Stack with Depth Map | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/depth-map/` |
+| Stack with Wavelet | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/wavelet/` |
 | Batch | `gpui/src/batch_dialog.rs` | `Views/BatchSheet.swift` | `ui/BatchSheet.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
 | Align frames without stacking | none | none | none | `cli/src/align.rs` | `web/src/pages/docs/alignment/` |
 | Grow and turntable sequences | `gpui/src/app/sequence.rs` | none | none | `cli/src/sequence/` | — |
 | Library and a stack's renders | `gpui/src/renders/library.rs` | `Views/LibraryView.swift` | `ui/LibraryScreen.kt` | ADR-103 | `web/src/pages/docs/library/` |
 | Render Info | `gpui/src/renders/info.rs` | `Views/RenderInfoView.swift` | `ui/Inspector.kt` | ADR-103 | — |
 | Recently Deleted | `gpui/src/renders/library_deleted.rs` | `Views/RecentlyDeletedView.swift` | `ui/RecentlyDeletedScreen.kt` | ADR-103 | — |
-| Retouch | `gpui/src/app/retouch.rs` | `Views/RetouchDeck.swift` | `ui/retouch/RetouchPanel.kt` (no depth map to pick a frame on) | ADR-103 | `web/src/pages/docs/retouching/` |
-| Adjust | `gpui/src/adjust.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
-| A slider's typed value | `gpui/src/adjust.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| Retouch | `gpui/src/app/retouch.rs` | `Views/Workspace/RetouchPanel.swift` | `ui/retouch/RetouchPanel.kt` (no depth map to pick a frame on) | ADR-103 | `web/src/pages/docs/retouching/` |
+| Adjust | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| A slider's typed value | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's number dragged | `gpui/src/adjust.rs` | none | none | none | `web/src/pages/docs/adjust/` |
-| Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/AdjustSessionView.swift` | `ui/adjust/AdjustPanel.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
+| Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
 | Crop, turn and flip | `gpui/src/app/cropping.rs` | `Views/AdjustCropDeck.swift` | `ui/adjust/AdjustCropDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | Straighten | `gpui/src/adjust.rs`, `gpui/src/app/cropping.rs` (a drag outside the Crop) | `Views/AdjustCropDeck.swift`, `Views/CropOverlay.swift` (the drag) | `ui/adjust/AdjustCropDeck.kt`, `ui/adjust/AdjustPhoto.kt` (the drag) | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | Export: format, quality, bit depth, color space | `gpui/src/export_dialog.rs` | `Views/ExportSheet.swift` | `ui/ExportSheet.kt` | `cli/src/args.rs` | `web/src/pages/docs/export/` |
-| Compare: split, side by side, flicker | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewPanel.kt` | ADR-103 | `web/src/pages/docs/compare/` |
-| Contribution and the depth map | `gpui/src/app/view_bar.rs` | `Views/ViewerDeck.swift` | `ui/viewer/ViewPanel.kt` | ADR-103 | `web/src/pages/docs/depth-map/` |
+| Compare: split, side by side, flicker | `gpui/src/app/view_bar.rs` | `Views/Workspace/ViewPanel.swift` | `ui/viewer/ViewPanel.kt` | ADR-103 | `web/src/pages/docs/compare/` |
+| Contribution and the depth map | `gpui/src/app/view_bar.rs` | `Views/Workspace/ViewPanel.swift` | `ui/viewer/ViewPanel.kt` | ADR-103 | `web/src/pages/docs/depth-map/` |
 | Camera: Live Stack (ADR-176) | none | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Camera: Take Burst | none (`tools/stackrig/` drives a camera from a Mac, ADR-167) | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Add frames and folders | `gpui/src/app/list.rs` | `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |

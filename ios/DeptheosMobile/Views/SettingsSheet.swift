@@ -35,6 +35,9 @@ struct SettingsSheet: View {
                     row(.diagnostics)
                     row(.about)
                 }
+                #if DEBUG
+                Section { DesignGalleryRow() }
+                #endif
             }
             .navigationDestination(for: SettingsPage.self) { page in
                 destination(page)

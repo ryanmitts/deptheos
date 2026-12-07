@@ -39,11 +39,11 @@ class ZoomToFit(
     fitInsets: Edges,
     private val panMargins: Edges,
 ) {
-    /** `fitInsets`, or none when the clear rect would leave the photo under 52% of the pane. */
+    /** `fitInsets`, or none when the clear rect would leave the photo under 52% of the pane's width or 35% of its height. */
     private val insets: Edges = run {
         val w = view.width - fitInsets.left - fitInsets.right
         val h = view.height - fitInsets.top - fitInsets.bottom
-        if (view.width <= 0f || view.height <= 0f || w < view.width * 0.52f || h < view.height * 0.52f) {
+        if (view.width <= 0f || view.height <= 0f || w < view.width * 0.52f || h < view.height * 0.35f) {
             Edges.Zero
         } else {
             fitInsets

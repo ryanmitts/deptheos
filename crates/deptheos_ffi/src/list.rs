@@ -143,7 +143,7 @@ pub async fn list_expand(
     paths: Vec<PathBuf>,
     words: Arc<Words>,
 ) -> Result<Listed> {
-    let english = AppWords::english(crate::PLATFORM);
+    let told = words.words.clone();
     let read = move || {
         let w = &words.words;
         let expanded = List::expand(paths);
@@ -155,7 +155,7 @@ pub async fn list_expand(
         let unreadable = unreadable.collect();
         Ok(Listed { files: expanded.files, unreadable })
     };
-    on_pool(&english, &request, Lane::Interactive, Ask::Own("list-expand"), read).await
+    on_pool(&told, &request, Lane::Interactive, Ask::Own("list-expand"), read).await
 }
 
 /// What adding `files`, listed for stack `into`, comes to with stack
@@ -362,6 +362,7 @@ pub async fn stack_problem(
     raw_decoder: RawBackend,
     words: Arc<Words>,
 ) -> Result<Option<String>> {
+    let told = words.words.clone();
     let check = move || {
         let problem = deptheos_app::frames::list::stack_problem(
             listed as usize,
@@ -371,8 +372,7 @@ pub async fn stack_problem(
         );
         Ok(problem.map(|problem| problem.text(&words.words)))
     };
-    let english = AppWords::english(crate::PLATFORM);
-    on_pool(&english, &request, Lane::Interactive, Ask::Own("stack-problem"), check).await
+    on_pool(&told, &request, Lane::Interactive, Ask::Own("stack-problem"), check).await
 }
 
 /// Whether `paths` have a decoder to choose: camera RAW or a mosaic DNG

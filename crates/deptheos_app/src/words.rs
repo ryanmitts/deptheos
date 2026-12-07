@@ -2,8 +2,9 @@
 //!
 //! A [`Words`] holds one language's embedded messages
 //! (`i18n/<language>/deptheos_app.ftl`), English behind any it lacks. Each
-//! front end makes one at start and passes it down; nothing is global, so
-//! the functions that take one stay pure.
+//! front end makes one at start and passes it down; nothing is global but
+//! the English messages, parsed once and never changed, so the functions
+//! that take one stay pure.
 //!
 //! A sentence is one message worded through `fl!`, which checks its id and
 //! arguments against the English file at build time. Numbers and units
@@ -13,7 +14,7 @@ pub mod explain;
 pub mod ios;
 pub mod units;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use i18n_embed::LanguageLoader;
 use i18n_embed::fluent::{FluentLanguageLoader, fluent_language_loader};
@@ -63,11 +64,15 @@ impl Words {
         Self::new(&requested, platform)
     }
 
-    /// English, for tests and wherever no language was asked for.
+    /// English, for tests and wherever no language was asked for. The
+    /// messages are parsed on the first call and shared after it.
     pub fn english(platform: Platform) -> Self {
-        let loader = fluent_language_loader!();
-        Self::load_english(&loader);
-        Self::finish(loader, platform)
+        static ENGLISH: LazyLock<Arc<FluentLanguageLoader>> = LazyLock::new(|| {
+            let loader = fluent_language_loader!();
+            Words::load_english(&loader);
+            Words::shared(loader)
+        });
+        Self { loader: ENGLISH.clone(), platform }
     }
 
     fn load_english(loader: &FluentLanguageLoader) {
@@ -78,9 +83,13 @@ impl Words {
     }
 
     fn finish(loader: FluentLanguageLoader, platform: Platform) -> Self {
+        Self { loader: Self::shared(loader), platform }
+    }
+
+    fn shared(loader: FluentLanguageLoader) -> Arc<FluentLanguageLoader> {
         // No direction marks: sentences also go to logs and terminals.
         loader.set_use_isolating(false);
-        Self { loader: Arc::new(loader), platform }
+        Arc::new(loader)
     }
 
     /// Which front end the words are for, where advice differs.

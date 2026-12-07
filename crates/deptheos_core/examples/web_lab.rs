@@ -163,7 +163,7 @@ fn merged(quality: u8, cuts: &[(Rect, PathBuf)], frames: &[PathBuf]) {
         println!("wavelet: took frame {} of {total}", k + 1);
     }
     stacker.end_pass_one().expect("end pass one");
-    let target = stacker.merged_target().expect("the merged target after pass one");
+    let (target, _) = stacker.merged_target().expect("the merged target after pass one");
     for (r, out) in cuts {
         let luma = download(&ctx, target, *r);
         let gray = image::RgbImage::from_fn(r.w, r.h, |x, y| {

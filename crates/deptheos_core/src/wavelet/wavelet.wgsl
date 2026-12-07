@@ -570,19 +570,6 @@ fn inverse_horizontal_real(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(ihr_dst, gid.xy, vec4f(ih_sample(gid.xy).x, 0.0, 0.0, 0.0));
 }
 
-// The merged target: the reconstruction cropped to the frame.
-@group(0) @binding(0) var er_src: texture_2d<f32>;
-@group(0) @binding(1) var er_dst: texture_storage_2d<r32float, write>;
-
-@compute @workgroup_size(16, 16)
-fn extract_real(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(er_dst);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
-        return;
-    }
-    textureStore(er_dst, gid.xy, vec4f(textureLoad(er_src, gid.xy, 0).r, 0.0, 0.0, 0.0));
-}
-
 // =============================================================================
 // REASSIGN — each pixel keeps the color of the frame whose luma is closest
 // to the merged target: (r, g, b, key) in `pick`, the plane in `plane`. A
@@ -606,9 +593,10 @@ fn reassign_init(@builtin(global_invocation_id) gid: vec3u) {
     ri_plane[i] = 0.0;
 }
 
+// The frame's size; `cr_merged` is padded past it.
 struct ReassignParams {
-    src_w: f32,
-    src_h: f32,
+    width: u32,
+    height: u32,
 }
 
 @group(0) @binding(0) var cr_src: texture_2d<f32>;
@@ -620,13 +608,13 @@ struct ReassignParams {
 
 @compute @workgroup_size(16, 16)
 fn reassign(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(cr_merged);
+    let dims = vec2u(cr_params.width, cr_params.height);
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
     let rgb = sample_frame(cr_src, cr_warp, gid.xy);
     let target_luma = textureLoad(cr_merged, gid.xy, 0).r;
-    let inside = on_frame(cr_warp, vec2f(gid.xy), vec2f(cr_params.src_w, cr_params.src_h));
+    let inside = on_frame(cr_warp, vec2f(gid.xy), vec2f(dims));
     let key = abs(frame_luma(rgb, cr_warp.apply_srgb) - target_luma) + select(OUTSIDE, 0.0, inside);
     // Ties go to the earlier frame, so feed order doesn't matter.
     let i = gid.y * dims.x + gid.x;

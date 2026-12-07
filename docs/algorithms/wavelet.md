@@ -137,9 +137,9 @@ are in `wavelet/`.
 
    Vertically `(LL, LH)` give `A` and `(HL, HH)` give `B`; horizontally
    `(A, B)` give the next finer band. Level 0 keeps only the real part
-   (`inverse_horizontal_real`, into the padded luma), and `extract_real`
-   crops it to the frame as the merged target (r32float,
-   not clamped or quantized).
+   (`inverse_horizontal_real`, into the padded luma), which is the merged
+   target (r32float, not clamped or quantized); pass 2 reads its top left,
+   the frame's size.
 10. **Color reassignment** (pass 2, `mod.rs:blend_frame`,
     `wavelet.wgsl:reassign`). `reassign_init` sets each pixel's key to
     `EMPTY` (1e30). For each frame, at each pixel: sample `rgb` as in step 2

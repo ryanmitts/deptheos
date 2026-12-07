@@ -151,8 +151,8 @@ mod params {
 
     #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct ReassignParams {
-        pub(super) src_w: f32,
-        pub(super) src_h: f32,
+        pub(super) width: u32,
+        pub(super) height: u32,
     }
 }
 use params::*;
@@ -434,15 +434,12 @@ impl WaveletStacker {
         Ok(())
     }
 
-    /// The merged target and reassign state from `r` and its `merged`
-    /// submission, waiting for each drop to be freed before the next
-    /// allocation.
+    /// The reassign state from `r` and its `merged` submission: the padded
+    /// luma the inverse wrote is the merged target.
     fn reassign_from(&mut self, r: AccumResources, merged: wgpu::SubmissionIndex) -> Result<()> {
         self.ctx.check()?;
         let (width, height, source, padded_luma, live) = r.into_merge_inputs();
-        let (merged, extracted) = self.extract_merged(&padded_luma, width, height, merged)?;
-        drop(padded_luma);
-        self.begin_reassign(width, height, source, merged, live, extracted)?;
+        self.begin_reassign(width, height, source, padded_luma, live, merged)?;
         Ok(self.ctx.check()?)
     }
 
@@ -455,43 +452,6 @@ impl WaveletStacker {
         self.encode_filters(&mut encoder, r);
         self.encode_inverse(&mut encoder, r);
         self.ctx.submit(encoder)
-    }
-
-    /// The merged luma (r32float, frame size) and its submission, made once
-    /// the winners are freed.
-    fn extract_merged(
-        &self,
-        padded_luma: &Texture,
-        width: u32,
-        height: u32,
-        merged: wgpu::SubmissionIndex,
-    ) -> Result<(Texture, wgpu::SubmissionIndex)> {
-        // wgpu frees a dropped buffer only once its work is done.
-        self.ctx.wait_for(merged)?;
-        // Copied from by `merged_target`'s callers.
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC;
-        let merged = self.ctx.create_texture(
-            width,
-            height,
-            wgpu::TextureFormat::R32Float,
-            usage,
-            "wavelet_merged",
-        );
-        let mut encoder = self.ctx.encoder("wavelet_extract");
-        dispatch_compute_textures(
-            &mut encoder,
-            &self.ctx.device,
-            &self.pipelines.extract_real,
-            "extract_real",
-            &[padded_luma, &merged],
-            &[],
-            width,
-            height,
-        );
-        let extracted = self.ctx.submit(encoder);
-        Ok((merged, extracted))
     }
 
     fn encode_filters(&self, encoder: &mut wgpu::CommandEncoder, r: &AccumResources) {
@@ -623,7 +583,8 @@ impl WaveletStacker {
         }
     }
 
-    /// Set up the reassign pass on `merged` once `extracted` is done.
+    /// Set up the reassign pass on `merged` (padded; the frame is its top
+    /// left `width`×`height`) once the `merged_at` submission is done.
     /// Accumulating → Reassigning.
     fn begin_reassign(
         &mut self,
@@ -632,20 +593,20 @@ impl WaveletStacker {
         source: Source,
         merged: Texture,
         live: Texture,
-        extracted: wgpu::SubmissionIndex,
+        merged_at: wgpu::SubmissionIndex,
     ) -> Result<()> {
         let p = &self.pipelines;
         let device = &self.ctx.device;
-        // Wait, or the reassign state (20 B/px) lands on top of the padded
-        // luma, which wgpu frees only once its work is done.
-        self.ctx.wait_for(extracted)?;
+        // Wait, or the reassign state (20 B/px) lands on top of the winners
+        // and the forward scratch, which wgpu frees only once the merge is done.
+        self.ctx.wait_for(merged_at)?;
 
         let pixels = u64::from(width) * u64::from(height);
         let pick = storage_buffer(&self.ctx, pixels * ENTRY, "wavelet_reassign_pick");
         let plane = storage_buffer(&self.ctx, pixels * 4, "wavelet_reassign_plane");
         let warp_buffer =
             self.ctx.create_uniform_buffer(&WarpParams::identity(false), "wavelet_reassign_warp");
-        let params = ReassignParams { src_w: width as f32, src_h: height as f32 };
+        let params = ReassignParams { width, height };
         let params_buffer = self.ctx.create_uniform_buffer(&params, "wavelet_reassign_params");
         let bg = {
             let views = [source.texture(), &merged].map(|t| t.create_view(&Default::default()));
@@ -851,11 +812,13 @@ impl WaveletStacker {
         );
     }
 
-    /// The merged gray target (r32float, frame size, luma 0..1), from
-    /// [`Self::end_pass_one`] until [`Self::finalize`].
-    pub fn merged_target(&self) -> Option<&Texture> {
+    /// The merged gray target (r32float, luma 0..1) and the frame's size,
+    /// the part of it that holds the frame (from its top left; the rest is
+    /// the transform's padding), from [`Self::end_pass_one`] until
+    /// [`Self::finalize`].
+    pub fn merged_target(&self) -> Option<(&Texture, [u32; 2])> {
         match &self.state {
-            State::Reassigning(r) => Some(&r.merged),
+            State::Reassigning(r) => Some((&r.merged, [r.width, r.height])),
             _ => None,
         }
     }
@@ -880,11 +843,12 @@ impl WaveletStacker {
 
         let source = Source::new(&self.ctx, width, height, depth, "wavelet_source");
         let scratch = Scratch {
+            // Then the merged target, copied from by `merged_target`'s callers.
             padded_luma: self.ctx.create_texture(
                 pw,
                 ph,
                 wgpu::TextureFormat::R32Float,
-                usage,
+                usage | wgpu::TextureUsages::COPY_SRC,
                 "wavelet_padded_luma",
             ),
             temp_low: rg(pw / 2, ph, "wavelet_temp_low"),
@@ -1181,9 +1145,8 @@ mod tests {
             stacker.accumulate(frame, alignment.as_ref()).unwrap();
         }
         stacker.end_pass_one().unwrap();
-        let merged = stacker.merged_target().unwrap();
+        let (merged, size) = stacker.merged_target().unwrap();
         let mut target = Vec::new();
-        let size = [merged.width(), merged.height()];
         deptheos_gpu::gpu_utils::download_texture_with(ctx, merged, [0, 0], size, |row| {
             target.extend_from_slice(bytemuck::cast_slice(row))
         })

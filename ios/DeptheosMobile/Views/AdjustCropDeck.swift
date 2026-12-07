@@ -43,7 +43,7 @@ struct AdjustCropDeck: View {
             if let angle = adjust.panel?.angle, let value = adjust.value {
                 AdjustSliderRow(control: .angle(angle), value: value, style: .ruler)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 button(
                     LocalizedStringResource("Turn Left", comment: "Adjust's Crop tool: a quarter turn counterclockwise."),
                     symbol: "rotate.left", id: "adjust-turn-left"

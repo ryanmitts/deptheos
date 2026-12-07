@@ -52,19 +52,22 @@ struct StackPanel: View {
                 strip
             }
         }
-        HStack(spacing: Kit.gap) {
-            counts
-            Spacer(minLength: 0)
-            allFrames
-            KitIconButton(Self.settingsTitle, symbol: "gearshape", on: settingsOpen) {
-                withAnimation(.snappy(duration: 0.22)) { settingsOpen.toggle() }
+        // Stack on the counts' row where it fits whole, else under it.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Kit.gap) {
+                counts.fixedSize()
+                Spacer(minLength: 0)
+                frameButtons
+                StackPill().fixedSize()
             }
-            .accessibilityValue(settingsOpen ? Self.shown : Self.hidden)
-            .accessibilityIdentifier("stack-settings")
-            .help(LocalizedStringResource(
-                "Show or hide the alignment, the RAW decoder and the method's other settings",
-                comment: "Pointer tooltip of the Stack panel's settings button."))
-            StackPill()
+            VStack(alignment: .trailing, spacing: Kit.gap) {
+                HStack(spacing: Kit.gap) {
+                    counts
+                    Spacer(minLength: 0)
+                    frameButtons
+                }
+                StackPill().fixedSize()
+            }
         }
         if settingsOpen {
             StackSettingsList()
@@ -72,6 +75,20 @@ struct StackPanel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .transition(.opacity)
         }
+    }
+
+    /// All Frames and the settings' button.
+    @ViewBuilder
+    private var frameButtons: some View {
+        allFrames
+        KitIconButton(Self.settingsTitle, symbol: "gearshape", on: settingsOpen) {
+            withAnimation(.snappy(duration: 0.22)) { settingsOpen.toggle() }
+        }
+        .accessibilityValue(settingsOpen ? Self.shown : Self.hidden)
+        .accessibilityIdentifier("stack-settings")
+        .help(LocalizedStringResource(
+            "Show or hide the alignment, the RAW decoder and the method's other settings",
+            comment: "Pointer tooltip of the Stack panel's settings button."))
     }
 
     static let settingsTitle = LocalizedStringResource(

@@ -68,11 +68,10 @@ struct RetouchPanel: View {
 
     @ViewBuilder
     private var controls: some View {
-        HStack(spacing: Kit.gap) {
-            brushEraser
-            Spacer(minLength: 0)
-            eye
-            picker
+        // Brush and Eraser as symbols where their names don't fit.
+        ViewThatFits(in: .horizontal) {
+            toolRow(iconsOnly: false)
+            toolRow(iconsOnly: true)
         }
         chips
         control
@@ -80,7 +79,16 @@ struct RetouchPanel: View {
     }
 
     /// Brush or Eraser.
-    private var brushEraser: some View {
+    private func toolRow(iconsOnly: Bool) -> some View {
+        HStack(spacing: Kit.gap) {
+            brushEraser(iconsOnly: iconsOnly)
+            Spacer(minLength: 0)
+            eye
+            picker
+        }
+    }
+
+    private func brushEraser(iconsOnly: Bool) -> some View {
         KitTabs(
             tabs: [
                 KitTab(false, title: Self.brush, symbol: "paintbrush.pointed"),
@@ -89,7 +97,7 @@ struct RetouchPanel: View {
             selection: Binding(
                 get: { paint.erasing },
                 set: { $0 ? paint.useEraser() : paint.useBrush() }),
-            equal: false)
+            equal: false, iconsOnly: iconsOnly)
             .fixedSize()
             .accessibilityIdentifier("retouch-brush-eraser")
     }

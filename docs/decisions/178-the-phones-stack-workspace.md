@@ -24,7 +24,7 @@ The photo is the work. Height under it is the scarcest room on a phone held upri
 - **A slim bar**: Back to the Library, the stack's name with its menu over the render's line, Undo and Redo in Retouch and Adjust only (each scoped to that tool's session, with a short notice that is also announced), a More menu for the tool's less frequent commands, and Export.
 - **The tray** is the chosen tool's panel over the tabs, at most 560 points or dp wide and centered. Tapping the chosen tab again, or the grabber, or swiping down folds the panel to the tabs alone.
 - **A phone on its side** (wider than tall and under 560 high) puts the panel and tabs in a column beside a full-height photo, never a tray over half of it.
-- **A wide window** (900 points on iOS, 840 dp on Android, and not short) adds the frames and renders as a 300-wide side bar; elsewhere the same list is the All Frames sheet.
+- **A wide window** (900 points on iOS, 840 dp on Android, and not short) adds the frames and renders as a 300-wide side bar while viewing, put away in Retouch and Adjust so a frame or render can't be changed under them; elsewhere the same list is the All Frames sheet.
 - **The keyboard never changes the shape.** The shape is read from the window, not the area the keyboard leaves, so typing a value never flips the layout or closes its prompt.
 - **Export stays a sheet** opened from the bar, so the tabs never show a tool behind it.
 - **Library, Settings, sheets, dialogs and menus stay native.** The kit is for what sits over the photo.

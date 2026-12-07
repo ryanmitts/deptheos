@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -200,6 +201,8 @@ private fun PhotoArea(
     val direction = LocalLayoutDirection.current
     val sides = ChromeInsets.only(WindowInsetsSides.Horizontal).asPaddingValues()
     val foot = ChromeInsets.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
+    // The home swipe's strip, which stays with the bars hidden.
+    val swipe = WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     val beside = shape.roomy && model.sidebar != null
     val barHeight = with(density) { bar.toDp() }
     val trayHeight = if (shape.short) foot else with(density) { tray.toDp() }
@@ -241,7 +244,7 @@ private fun PhotoArea(
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = (if (controls) trayHeight else foot) + 8.dp),
+                .padding(bottom = (if (controls) trayHeight else maxOf(foot, swipe)) + 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

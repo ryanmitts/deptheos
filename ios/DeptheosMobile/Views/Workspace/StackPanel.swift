@@ -230,6 +230,11 @@ struct StackPanel: View {
 
     // MARK: While a run
 
+    /// Under a running stack's progress.
+    static let background = LocalizedStringResource(
+        "The stack goes on in the background while iOS allows it. Where iOS doesn't, leaving the app stops the stack.",
+        comment: "Under a running stack's progress in the Stack panel.")
+
     @ViewBuilder
     private func running(_ stacking: StackingState) -> some View {
         // The live map's key, unless a frame is shown alone.
@@ -241,7 +246,7 @@ struct StackPanel: View {
         StackProgressRow(stacking: stacking, spacing: 12)
             .buttonStyle(.bordered)
             .controlSize(.large)
-        Text(StackStatusSection.background)
+        Text(Self.background)
             .font(.caption2)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)

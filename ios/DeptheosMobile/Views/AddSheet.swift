@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Add from Files as a sheet, from the Frames column at regular width (at
-/// compact width `AddFrames` is pushed onto the Frames sheet).
+/// Frames picked in Files, asked about as a sheet beside the side bar (the
+/// All Frames sheet pushes `AddFrames` instead).
 struct AddSheet: View {
     var body: some View {
         NavigationStack {

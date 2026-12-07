@@ -1,9 +1,9 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// Whether a finger paints, on iPad: in Retouch's options menu and
-/// Settings ▸ Retouch. It starts as the system's Only Draw with Apple
-/// Pencil, so it is shown where painting happens.
+/// Whether a finger paints, on iPad, in Settings ▸ Retouch (Retouch's More
+/// menu has its own). It starts as the system's Only Draw with Apple
+/// Pencil.
 struct OnlyPencilToggle: View {
     @Bindable var paint: PaintModel
 
@@ -13,19 +13,8 @@ struct OnlyPencilToggle: View {
         Toggle(
             LocalizedStringResource(
                 "Only Pencil paints",
-                comment: "Switch in Retouch's Brush panel and Settings ▸ Retouch (iPad): a finger pans and zooms rather than paints."),
+                comment: "Switch in Settings ▸ Retouch (iPad): a finger pans and zooms rather than paints."),
             isOn: $paint.onlyPencilPaints)
-    }
-
-    /// What a finger does, as the switch is set.
-    static func footer(_ on: Bool) -> LocalizedStringResource {
-        on
-            ? LocalizedStringResource(
-                "Fingers pan and zoom; touch and hold shows the source. Starts as Only Draw with Apple Pencil in the iPad's Settings.",
-                comment: "Retouch's Brush panel (iPad): under Only Pencil paints, on. Only Draw with Apple Pencil is the system setting's name in Settings ▸ Apple Pencil.")
-            : LocalizedStringResource(
-                "A finger paints too; two fingers pan and zoom.",
-                comment: "Retouch's Brush panel (iPad): under Only Pencil paints, off.")
     }
 }
 

@@ -460,7 +460,7 @@ struct StorageBadge: View {
     }
 }
 
-// MARK: Retouch
+// MARK: Locate
 
 extension View {
     /// Locate…: while `shown`, the folder picker for where the first missing

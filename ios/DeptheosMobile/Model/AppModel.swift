@@ -205,7 +205,7 @@ final class AppModel {
     var litMap = MapLighting.whole
     /// Bumped to fit the photo to the view again.
     var fitRequest = 0
-    /// Bumped to turn the Frames column (regular width) to its frames.
+    /// Bumped to show the frames in the side bar (a wide window).
     var framesRequest = 0
     /// A text field is being edited: the menu bar's single-key shortcuts
     /// are off.
@@ -229,7 +229,7 @@ final class AppModel {
     ///     shown(r) ──Revert to #s──▶ shown(s), now the base
     ///     any ──Stack finishes──▶ shown(the new render)
     ///     shown(r) ──r deleted──▶ shown(base), or none
-    ///     shown(r) ──Retouch's paint, Done──▶ shown(r), with its paint
+    ///     shown(r) ──Retouch left──▶ shown(r), with its paint
     ///     any ──another stack, frames removed before a first Stack, its stack deleted──▶ none
     private(set) var result: ShownResult?
 

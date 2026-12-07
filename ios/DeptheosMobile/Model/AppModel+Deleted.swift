@@ -72,11 +72,6 @@ extension AppModel {
         }
     }
 
-    /// A tap on the notice.
-    func dismissUndo() {
-        if case .offered = deleteUndo { setDeleteUndo(.none) }
-    }
-
     func undoDelete() async {
         guard case .offered(let offer) = deleteUndo else { return }
         setDeleteUndo(.restoring(offer))

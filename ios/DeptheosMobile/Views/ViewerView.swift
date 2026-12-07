@@ -405,13 +405,6 @@ extension View {
             .background(Color.hud, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.hudBorder, lineWidth: 1))
     }
-
-    /// For a panel of text and buttons over the photo.
-    func hudPanel() -> some View {
-        foregroundStyle(Color.hudText)
-            .background(Color.hud, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hudBorder, lineWidth: 1))
-    }
 }
 
 extension View {

@@ -1,43 +1,24 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// The sheet's first section, only with something to say: a run's progress
-/// and Cancel, or a paused batch's; else the change line with Revert and
-/// why Stack is off.
+/// The Stack panel's settings list's first section, only with something to
+/// say: the change line with Revert, and why Stack is off. A run shows
+/// its progress in the panel instead.
 struct StackStatusSection: View {
     @Environment(AppModel.self) private var model
 
-    /// Under a running stack's progress.
-    static let background = LocalizedStringResource(
-        "The stack goes on in the background while iOS allows it. Where iOS doesn't, leaving the app stops the stack.",
-        comment: "Under a running stack's progress in Settings.")
-
     var body: some View {
-        if let stacking = model.stacking {
+        let changed = model.showing.changeLine != nil
+        let hint = model.stackHint
+        if changed || hint != nil {
             Section {
-                StackProgressRow(stacking: stacking)
-                    .buttonStyle(.bordered)
-            } footer: {
-                Text(Self.background)
-            }
-        } else if let run = model.batchRun {
-            Section {
-                PausedBatchRow(run: run)
-                    .buttonStyle(.bordered)
-            }
-        } else {
-            let changed = model.showing.changeLine != nil
-            let hint = model.stackHint
-            if changed || hint != nil {
-                Section {
-                    if changed {
-                        ChangeLine(asRow: true)
-                    }
-                    if let hint {
-                        Text(hint)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                if changed {
+                    ChangeLine(asRow: true)
+                }
+                if let hint {
+                    Text(hint)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

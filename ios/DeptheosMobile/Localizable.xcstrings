@@ -841,35 +841,6 @@
     "%lld px" : {
       "comment" : "The brush's size, beside the Size slider and in the iPhone's brush bar. The placeholder is its radius in pixels."
     },
-    "%lld renders" : {
-      "comment" : "A count of renders: over the strip of the stack's renders, in a Library tile's accessibility label. The placeholder is how many; zero reads 'No renders'.",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld render"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld renders"
-                }
-              },
-              "zero" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "No renders"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld seconds" : {
       "comment" : "A choice in the bracket's Delay menu. The placeholder is the seconds waited (2 or 5)."
     },
@@ -983,9 +954,6 @@
     },
     "A burst is already running." : {
       "comment" : "Error when the shutter is pressed while a burst is still running."
-    },
-    "A finger paints too; two fingers pan and zoom." : {
-      "comment" : "Retouch's Brush panel (iPad): under Only Pencil paints, off."
     },
     "A finger paints too; two fingers pan and zoom. Pencil pressure sets how much each stroke paints." : {
       "comment" : "Settings ▸ Retouch: footer under the Apple Pencil options, Only Pencil paints off."
@@ -1763,9 +1731,6 @@
     "Fingers pan and zoom; touch and hold shows the source. Pencil pressure sets how much each stroke paints." : {
       "comment" : "Settings ▸ Retouch: footer under the Apple Pencil options, Only Pencil paints on."
     },
-    "Fingers pan and zoom; touch and hold shows the source. Starts as Only Draw with Apple Pencil in the iPad's Settings." : {
-      "comment" : "Retouch's Brush panel (iPad): under Only Pencil paints, on. Only Draw with Apple Pencil is the system setting's name in Settings ▸ Apple Pencil."
-    },
     "Finishing" : {
       "comment" : "Stack progress: the stack is almost done."
     },
@@ -1790,7 +1755,7 @@
       "comment" : "VoiceOver label of the bracket's slider for where its first frame focuses."
     },
     "Flicker" : {
-      "comment" : "Compare layout: Flip switches between the result and what it is compared with, in place. In the view menu under the photo and the View menu."
+      "comment" : "Compare layout: Flip switches between the result and what it is compared with, in place. In the View panel and the View menu."
     },
     "Flip" : {
       "comment" : "Button in the View panel in Flicker: switches between the result and what it is compared with."
@@ -2357,7 +2322,7 @@
       "comment" : "Pointer tooltip of the Pencil Only label in Retouch on iPad."
     },
     "Only Pencil paints" : {
-      "comment" : "Switch in Retouch's Brush panel and Settings ▸ Retouch (iPad): a finger pans and zooms rather than paints.\nSwitch in Retouch's More menu (iPad): a finger pans and zooms rather than paints.\nVoiceOver label of the Pencil Only label in Retouch on iPad."
+      "comment" : "Switch in Retouch's More menu (iPad): a finger pans and zooms rather than paints.\nVoiceOver label of the Pencil Only label in Retouch on iPad.\nSwitch in Settings ▸ Retouch (iPad): a finger pans and zooms rather than paints."
     },
     "Only These" : {
       "comment" : "Bar while selecting frames: includes the frames selected and excludes the rest."
@@ -2720,7 +2685,7 @@
       "comment" : "VoiceOver label of the camera screen's shutter button."
     },
     "Side by Side" : {
-      "comment" : "Compare layout: the result beside what it is compared with. In the view menu under the photo and the View menu."
+      "comment" : "Compare layout: the result beside what it is compared with. In the View panel and the View menu."
     },
     "Size" : {
       "comment" : "Brush slider, a name: the brush's size."
@@ -2759,7 +2724,7 @@
       "comment" : "About Deptheos: the link to the app's source code on GitHub."
     },
     "Split" : {
-      "comment" : "Compare layout: the result and what it is compared with, split by a divider. In the view menu under the photo and the View menu."
+      "comment" : "Compare layout: the result and what it is compared with, split by a divider. In the View panel and the View menu."
     },
     "Squeeze" : {
       "comment" : "Settings ▸ Retouch: the picker of what squeezing Apple Pencil Pro does."
@@ -2992,7 +2957,7 @@
       "comment" : "Alert title when a stack fails; the text says why."
     },
     "The stack goes on in the background while iOS allows it. Where iOS doesn't, leaving the app stops the stack." : {
-      "comment" : "Under a running stack's progress in Settings."
+      "comment" : "Under a running stack's progress in the Stack panel."
     },
     "The stack stopped when you left Deptheos, and iOS gave it no time to finish in the background." : {
       "comment" : "Alert text: a stack stopped because the app went to the background."
@@ -3056,7 +3021,7 @@
       "comment" : "Library, the heading over the stacks made today."
     },
     "Top and Bottom" : {
-      "comment" : "Compare layout: the result below what it is compared with. In the view menu under the photo and the View menu."
+      "comment" : "Compare layout: the result below what it is compared with. In the View panel and the View menu."
     },
     "Touch and hold the eye to see the source" : {
       "comment" : "Retouch: the eye's pointer tooltip, when a finger paints too."

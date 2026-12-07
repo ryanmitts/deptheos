@@ -171,13 +171,6 @@ nonisolated func stacksCount(_ count: Int) -> LocalizedStringResource {
         comment: "A count of stacks: beside a day's heading, over Not Stacked Yet, on a batch card, under a folder in Settings ▸ Storage ▸ Folders. The placeholder is how many.")
 }
 
-/// "68 renders".
-nonisolated func rendersCount(_ count: Int) -> LocalizedStringResource {
-    LocalizedStringResource(
-        "\(count) renders",
-        comment: "A count of renders: over the strip of the stack's renders, in a Library tile's accessibility label. The placeholder is how many; zero reads 'No renders'.")
-}
-
 // MARK: Tiles
 
 /// A Library tile: a stack with the renders the filter and search let

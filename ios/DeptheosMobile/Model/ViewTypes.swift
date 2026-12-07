@@ -677,13 +677,13 @@ extension CompareLayout {
         var label: LocalizedStringResource {
             switch self {
             case .split:
-                LocalizedStringResource("Split", comment: "Compare layout: the result and what it is compared with, split by a divider. In the view menu under the photo and the View menu.")
+                LocalizedStringResource("Split", comment: "Compare layout: the result and what it is compared with, split by a divider. In the View panel and the View menu.")
             case .sideBySide:
-                LocalizedStringResource("Side by Side", comment: "Compare layout: the result beside what it is compared with. In the view menu under the photo and the View menu.")
+                LocalizedStringResource("Side by Side", comment: "Compare layout: the result beside what it is compared with. In the View panel and the View menu.")
             case .topBottom:
-                LocalizedStringResource("Top and Bottom", comment: "Compare layout: the result below what it is compared with. In the view menu under the photo and the View menu.")
+                LocalizedStringResource("Top and Bottom", comment: "Compare layout: the result below what it is compared with. In the View panel and the View menu.")
             case .flicker:
-                LocalizedStringResource("Flicker", comment: "Compare layout: Flip switches between the result and what it is compared with, in place. In the view menu under the photo and the View menu.")
+                LocalizedStringResource("Flicker", comment: "Compare layout: Flip switches between the result and what it is compared with, in place. In the View panel and the View menu.")
             }
         }
 

@@ -209,8 +209,8 @@ struct LibraryView: View {
                     .keptVisible()
                 }
             }
-            // A batch's progress shows in Stacking's viewer: the bar keeps it
-            // in view and goes there.
+            // A batch's progress shows in the workspace: the bar keeps it in
+            // view and goes there.
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
                     // What was just deleted, with Undo.

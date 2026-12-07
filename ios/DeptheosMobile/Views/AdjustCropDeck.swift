@@ -34,6 +34,7 @@ struct AdjustCropDeck: View {
                             symbol: "arrow.left.arrow.right"
                         ) { pick(cropAspectTurned(aspect: aspect), reframe: reframe) }
                             .keyboardShortcut("x", modifiers: [])
+                            .disabled(model.editingText)
                     }
                 }
                 .padding(.trailing, 12)

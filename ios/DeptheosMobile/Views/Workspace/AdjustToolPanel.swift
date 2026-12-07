@@ -83,6 +83,8 @@ struct AdjustKeys: View {
             }
             .keyboardShortcut("w", modifiers: [])
         }
+        // A key typed into a field is text.
+        .disabled(model.editingText)
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)

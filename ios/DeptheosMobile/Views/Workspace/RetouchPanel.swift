@@ -330,6 +330,8 @@ struct RetouchKeys: View {
             Button { if paint.canPickAtPoint { paint.toggleFramePicker() } } label: { EmptyView() }
                 .keyboardShortcut("k", modifiers: [])
         }
+        // A key typed into a field is text.
+        .disabled(model.editingText)
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

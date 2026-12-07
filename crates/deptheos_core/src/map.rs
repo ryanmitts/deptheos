@@ -117,6 +117,23 @@ impl MapPipelines {
         &self,
         ctx: &GpuContext,
         map: &Texture,
+        blocks: (u32, u32, u32),
+        max_side: Option<u32>,
+        format: wgpu::TextureFormat,
+    ) -> Result<(Texture, u32, u32)> {
+        let mut encoder = ctx.encoder("map_u8");
+        let rendered = self.encode_blocks(ctx, &mut encoder, map, blocks, max_side, format)?;
+        ctx.submit(encoder);
+        Ok(rendered)
+    }
+
+    /// [`Self::render_blocks`] into `encoder`, for the caller to submit
+    /// with the work that writes `map`.
+    pub fn encode_blocks(
+        &self,
+        ctx: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        map: &Texture,
         (width, height, shift): (u32, u32, u32),
         max_side: Option<u32>,
         format: wgpu::TextureFormat,
@@ -138,9 +155,7 @@ impl MapPipelines {
             (map.create_view(&Default::default()), output.create_view(&Default::default()));
         let resources = [tex(&view), tex(&output_view), params.as_entire_binding()];
         let bind_group = create_bind_group(&ctx.device, pipeline, 0, "map_u8", &resources);
-        let mut encoder = ctx.encoder("map_u8");
-        dispatch_compute(&mut encoder, pipeline, &bind_group, "map_u8", width, height);
-        ctx.submit(encoder);
+        dispatch_compute(encoder, pipeline, &bind_group, "map_u8", width, height);
         Ok((output, width, height))
     }
 }

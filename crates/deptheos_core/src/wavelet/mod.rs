@@ -190,7 +190,7 @@ struct AccumResources {
     warp_buffer: wgpu::Buffer,
     ingest_bg: wgpu::BindGroup,
     ll_bg: wgpu::BindGroup,
-    /// The live picture ([`WaveletStacker::live_planes`]), r32float, half
+    /// The live picture ([`WaveletStacker::encode_live_planes`]), r32float, half
     /// the frame's size; pass 2 shows it as pass 1 ended.
     live: Texture,
     live_bg: wgpu::BindGroup,
@@ -416,8 +416,6 @@ impl WaveletStacker {
         };
         // A frame's failure is reported before the merge.
         self.ctx.check()?;
-        // Pass 2's picture, before the merge changes the winners.
-        self.live_planes(r);
         let merged = self.encode_merge(r);
 
         let State::Accumulating(r) = std::mem::replace(&mut self.state, State::Uninitialized)
@@ -452,6 +450,8 @@ impl WaveletStacker {
     /// into the padded luma.
     fn encode_merge(&self, r: &AccumResources) -> wgpu::SubmissionIndex {
         let mut encoder = self.ctx.encoder("wavelet_merge");
+        // Pass 2's picture, before the merge changes the winners.
+        self.encode_live_planes(&mut encoder, r);
         self.encode_filters(&mut encoder, r);
         self.encode_inverse(&mut encoder, r);
         self.ctx.submit(encoder)
@@ -808,7 +808,7 @@ impl WaveletStacker {
 
     /// The picture while the stack runs (8-bit, in `format`, its longest
     /// side capped at `max_side`): pass 1's estimate of the frame map
-    /// ([`Self::live_planes`]), then the frame map once finalized. Valid
+    /// ([`Self::encode_live_planes`]), then the frame map once finalized. Valid
     /// from the first accumulated frame.
     pub fn render_live(&self, max_side: u32, format: wgpu::TextureFormat) -> Result<Texture> {
         let render = |planes: &Texture| {
@@ -818,8 +818,20 @@ impl WaveletStacker {
         };
         match &self.state {
             State::Accumulating(r) if self.intake.frames.stacked_count() > 0 => {
-                self.live_planes(r);
-                render(&r.live)
+                let mut encoder = self.ctx.encoder("wavelet_live");
+                self.encode_live_planes(&mut encoder, r);
+                let map = &self.pipelines.live_map;
+                let size = (r.live.width(), r.live.height(), 0);
+                let (live, _, _) = map.encode_blocks(
+                    &self.ctx,
+                    &mut encoder,
+                    &r.live,
+                    size,
+                    Some(max_side),
+                    format,
+                )?;
+                self.ctx.submit(encoder);
+                Ok(live)
             }
             State::Reassigning(r) => render(&r.live),
             State::Finalized { planes, .. } => render(planes),
@@ -828,17 +840,15 @@ impl WaveletStacker {
     }
 
     /// Write the finest level's strongest winners as planes into `r.live`.
-    fn live_planes(&self, r: &AccumResources) {
-        let mut encoder = self.ctx.encoder("wavelet_live_planes");
+    fn encode_live_planes(&self, encoder: &mut wgpu::CommandEncoder, r: &AccumResources) {
         dispatch_compute(
-            &mut encoder,
+            encoder,
             &self.pipelines.live_planes,
             &r.live_bg,
             "live_planes",
             r.live.width(),
             r.live.height(),
         );
-        self.ctx.submit(encoder);
     }
 
     /// The merged gray target (r32float, frame size, luma 0..1), from

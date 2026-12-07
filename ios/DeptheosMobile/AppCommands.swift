@@ -32,7 +32,9 @@ struct AppCommands: Commands {
                 if let id = model.result?.renderID { model.present(.renderInfo(id)) }
             }
             .keyboardShortcut("i")
-            .disabled(!onStacking || model.shownRender == nil)
+            // As the title menu and More: a narrow window pushes it onto
+            // the sources, which Retouch and Adjust don't show.
+            .disabled(!onStacking || model.shownRender == nil || !model.viewing)
             Button(LocalizedStringResource("Export…", comment: "Toolbar button: opens the Export sheet for the result shown.")) {
                 model.present(.export)
             }

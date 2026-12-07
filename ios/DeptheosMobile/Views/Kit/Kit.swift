@@ -253,7 +253,8 @@ struct KitTabs<ID: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
+        let layout = equal ? AnyLayout(EqualTabsLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        layout {
             ForEach(tabs) { tab in
                 let on = tab.id == selection
                 Button {
@@ -306,6 +307,50 @@ struct KitTabs<ID: Hashable>: View {
         .padding(4)
         .background(Kit.fill, in: Capsule())
         .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// Tabs of equal width, but for any whose content needs more (the chosen
+/// one with its chevron), which takes what it needs from the rest.
+struct EqualTabsLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let widths = widths(proposal.width, subviews)
+        let height = zip(subviews, widths)
+            .map { $0.sizeThatFits(ProposedViewSize(width: $1, height: proposal.height)).height }
+            .max() ?? 0
+        return CGSize(width: widths.reduce(0, +) + spacing * CGFloat(max(subviews.count - 1, 0)), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths(bounds.width, subviews)) {
+            subview.place(
+                at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
+    }
+
+    private func widths(_ total: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        guard let total, !subviews.isEmpty else { return ideals.map { _ in ideals.max() ?? 0 } }
+        let room = max(total - spacing * CGFloat(subviews.count - 1), 0)
+        var wide = Set<Int>()
+        while true {
+            let left = subviews.indices.filter { !wide.contains($0) }
+            guard !left.isEmpty else { break }
+            let share = (room - wide.map { ideals[$0] }.reduce(0, +)) / CGFloat(left.count)
+            let over = left.filter { ideals[$0] > share }
+            if over.isEmpty {
+                return ideals.indices.map { wide.contains($0) ? ideals[$0] : share }
+            }
+            wide.formUnion(over)
+        }
+        // Nothing fits: each in proportion to what it needs.
+        let sum = max(ideals.reduce(0, +), 1)
+        return ideals.map { $0 * room / sum }
     }
 }
 

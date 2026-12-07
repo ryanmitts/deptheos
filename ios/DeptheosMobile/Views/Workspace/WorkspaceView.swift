@@ -27,8 +27,9 @@ nonisolated struct WindowShape: Equatable, Sendable {
 
     var short: Bool { size.width > size.height && size.height < 560 }
     var wide: Bool { size.width >= 900 && !short }
-    /// The landscape column: two fifths of the width, within reason.
-    var columnWidth: CGFloat { min(330, max(280, (size.width * 0.4).rounded())) }
+    /// The landscape column: two fifths of the width, within reason, and
+    /// wide enough for the crop's row of buttons.
+    var columnWidth: CGFloat { min(340, max(316, (size.width * 0.4).rounded())) }
 }
 
 /// The workspace on one stack (ADR-163): the photo full bleed, a slim bar
@@ -309,8 +310,11 @@ struct WorkspaceView: View {
                         .frame(width: 132, height: 48)
                 }
                 Spacer(minLength: 0)
-                AdjustBeforeButton()
-                    .disabled(model.adjust.status?.phase != .ready)
+                // On a phone on its side it would cover Crop's corner.
+                if !(shape.short && cropping) {
+                    AdjustBeforeButton()
+                        .disabled(model.adjust.status?.phase != .ready)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, Kit.gap)

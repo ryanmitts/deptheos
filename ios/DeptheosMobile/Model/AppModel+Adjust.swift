@@ -21,14 +21,27 @@ extension AppModel {
             setResult(shown.showing(image, picture: .made(picture), renderID: id, canvas: canvas))
         }
         adjust.onClosed = { [weak self] id, redraw in
-            guard let self, let shown = result, shown.renderID == id, viewing else { return }
+            guard let self, let shown = result, shown.renderID == id else { return }
             // Its pictures come under the reframe they were made with: one
             // changed, or a screen behind its saved value, is read again.
             let saved = shown.stack.reframe()
             let reframed = adjust.lastReframe.map { $0 != saved } ?? false
             guard redraw || reframed else { return }
-            stateLog.debug("adjust: closed, the render read again (redraw \(redraw ? "yes" : "no", privacy: .public), reframed \(reframed ? "yes" : "no", privacy: .public))")
-            Task { await self.showResult(of: id) }
+            // The Retouch tab chosen before this landed opened Retouch on
+            // the render as it was read: it opens again once read again.
+            let reopen = paint.renderID == id
+            guard viewing || reopen else { return }
+            stateLog.debug("adjust: closed, the render read again (redraw \(redraw ? "yes" : "no", privacy: .public), reframed \(reframed ? "yes" : "no", privacy: .public), Retouch reopened \(reopen ? "yes" : "no", privacy: .public))")
+            if reopen { stopPainting() }
+            Task {
+                let before = self.viewGeneration
+                await self.showResult(of: id)
+                // Only while nothing else was asked for meanwhile.
+                guard reopen, self.viewGeneration == before + 1, self.viewing, self.tab == .view,
+                      self.result?.renderID == id
+                else { return }
+                self.startPainting()
+            }
         }
         adjust.onRewritten = { [weak self] id in self?.history.thumbnailRewritten(id) }
         adjust.onNotice = { [weak self] text in self?.showBriefNotice(text) }

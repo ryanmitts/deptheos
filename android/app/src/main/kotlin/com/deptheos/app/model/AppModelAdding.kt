@@ -308,7 +308,7 @@ fun AppModel.takeSplitOffer() {
     followSplitOffer()
     val offer = frames.splitting.offer ?: return
     frames.dropAdded()
-    setPanel(Panel.Closed)
+    closeSources()
     present(Presented.Batch(BatchSheetModel(this, offer.folder)))
 }
 

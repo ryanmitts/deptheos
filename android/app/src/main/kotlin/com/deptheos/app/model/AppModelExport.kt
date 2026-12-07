@@ -101,7 +101,7 @@ class ExportModel internal constructor(private val model: AppModel) {
     fun exportShown() {
         val shown = model.photo.shown ?: return
         if (!canExport) return
-        model.setPanel(Panel.Closed)
+        model.closeSources()
         present(ExportTarget(shown.result, shown.render, owned = false))
     }
 

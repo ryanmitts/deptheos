@@ -1,6 +1,5 @@
 package com.deptheos.app.ui.retouch
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,49 +11,30 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +42,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -75,173 +52,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.model.PaintCanvasState
 import com.deptheos.app.model.PaintLayout
 import com.deptheos.app.model.PaintTouch
 import com.deptheos.app.model.PaintView
 import com.deptheos.app.model.RetouchOpen
-import com.deptheos.app.model.RetouchStage
-import com.deptheos.app.model.canRetouch
 import com.deptheos.app.model.paintSourceTitle
-import com.deptheos.app.model.retouchTitle
-import com.deptheos.app.model.strokesText
-import com.deptheos.app.ui.DeptheosDarkTheme
-import com.deptheos.app.ui.HudBackground
-import com.deptheos.app.ui.ViewerBackground
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
 import kotlinx.coroutines.delay
 
 /**
- * Retouch over Stacking, as iOS's `RetouchSessionView` (ADR-163): the
- * canvas full bleed on dark with the source beside it as `PaintView`
- * says (`RetouchPanes`), the bar with Undo, Redo, More (Export… among it) and Done,
- * and under the photo the deck (`RetouchDeck`). Paint is saved as each
- * stroke ends, so there is nothing to cancel: Done and Back leave with
- * it, and Reset Retouching… takes the render back to as stacked.
+ * Retouch's photo in the workspace (ADR-163): the canvas full bleed on
+ * dark with the source beside it as `PaintView` says (`RetouchPanes`),
+ * and at its top Sharpest Frame's hint or the source shown. Paint is saved as each stroke ends, so there is nothing
+ * to cancel: leaving keeps it, and Reset Retouching… (the bar's More)
+ * takes the render back to as stacked. `clear` is what the bar and the
+ * tray cover.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RetouchScreen(model: AppModel, open: RetouchOpen) {
-    val paint = model.paint
-    BackHandler { paint.done() }
-    var confirmReset by rememberSaveable { mutableStateOf(false) }
-    DeptheosDarkTheme {
-        Box(Modifier.fillMaxSize().background(ViewerBackground)) {
-            // What the bars cover: the canvas fits between them, and zoomed in drags clear of them.
-            var topBar by remember { mutableIntStateOf(0) }
-            var bottomBar by remember { mutableIntStateOf(0) }
-            var previewing by remember { mutableStateOf(false) }
-            val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
-            val direction = LocalLayoutDirection.current
-            val clear = with(LocalDensity.current) {
-                PaddingValues(
-                    start = sides.calculateStartPadding(direction),
-                    top = topBar.toDp(),
-                    end = sides.calculateEndPadding(direction),
-                    bottom = bottomBar.toDp(),
-                )
-            }
-            RetouchPanes(model, open, clear, previewing)
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(model.retouchTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            model.strokesText,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    val painting = open.stage == RetouchStage.Painting
-                    IconButton(onClick = { paint.undo() }, enabled = painting && paint.undoCount > 0) {
-                        Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.retouch_undo))
-                    }
-                    IconButton(onClick = { paint.redo() }, enabled = painting && paint.redoCount > 0) {
-                        Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.retouch_redo))
-                    }
-                    MoreMenu(model, enabled = painting) { confirmReset = true }
-                    if (painting) {
-                        Button(onClick = { paint.done() }, Modifier.padding(start = 4.dp, end = 8.dp)) {
-                            Text(stringResource(R.string.retouch_done))
-                        }
-                    } else {
-                        // The paint's display on its way: the photo shows it once in.
-                        CircularProgressIndicator(Modifier.padding(horizontal = 24.dp).size(24.dp), strokeWidth = 2.dp)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.4f)),
-                modifier = Modifier.onSizeChanged { topBar = it.height },
-            )
-            TopLabel(model, open, clear)
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Notices(model, open)
-                Surface(Modifier.fillMaxWidth().onSizeChanged { bottomBar = it.height }, color = HudBackground) {
-                    Box(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        RetouchDeck(model, open, onPreviewBrush = { previewing = it })
-                    }
-                }
-            }
-            (open.canvas as? PaintCanvasState.Failed)?.let { failed ->
-                OpenFailedCard(failed.reason, retry = { paint.retry() }, done = { paint.done() }, Modifier.align(Alignment.Center))
-            }
-        }
-        if (confirmReset) {
-            AlertDialog(
-                onDismissRequest = { confirmReset = false },
-                title = { Text(stringResource(R.string.retouch_reset_title)) },
-                text = { Text(stringResource(R.string.retouch_reset_text)) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmReset = false
-                        paint.reset()
-                    }) { Text(stringResource(R.string.retouch_reset_confirm), color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.cancel)) } },
-            )
-        }
-    }
-}
-
-/** Stacking's bar: Retouch the result shown. */
-@Composable
-fun RetouchButton(model: AppModel) {
-    IconButton(onClick = { model.paint.start() }, enabled = model.canRetouch, modifier = Modifier.testTag("retouch")) {
-        Icon(painterResource(R.drawable.ic_brush), stringResource(R.string.retouch))
-    }
-}
-
-/** Zoom to Fit, Export… and Reset Retouching…. */
-@Composable
-private fun MoreMenu(model: AppModel, enabled: Boolean, askReset: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    Box {
-        IconButton(onClick = { open = true }, Modifier.testTag("retouch-more")) {
-            Icon(painterResource(R.drawable.ic_more), stringResource(R.string.retouch_more))
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.retouch_zoom_to_fit)) },
-                onClick = {
-                    open = false
-                    model.viewerZoom.fitAnimated(scope)
-                },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_fit_screen), null) },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.export_button)) },
-                onClick = {
-                    open = false
-                    model.exports.exportShown()
-                },
-                enabled = model.exports.canExport,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_upload), null) },
-                modifier = Modifier.testTag("export"),
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.retouch_reset)) },
-                onClick = {
-                    open = false
-                    askReset()
-                },
-                enabled = enabled && model.paint.painted,
-                leadingIcon = { Icon(painterResource(R.drawable.ic_restore), null) },
-            )
-        }
+fun RetouchPhoto(model: AppModel, open: RetouchOpen, clear: PaddingValues, previewing: Boolean) {
+    Box(Modifier.fillMaxSize()) {
+        RetouchPanes(model, open, clear, previewing)
+        TopLabel(model, open, clear)
     }
 }
 
@@ -397,11 +234,10 @@ private fun SplitDivider(x: Dp, top: Dp, bottom: Dp, fraction: Float, onDrag: (F
 private fun Modifier.pointerInputDrag(onDrag: (Float) -> Unit): Modifier =
     pointerInput(Unit) { detectHorizontalDragGestures { change, dx -> change.consume(); onDrag(dx) } }
 
-/** At the top of the photo, under the bar: the open on its way, Sharpest Frame's hint, or the source shown. */
+/** At the top of the photo, under the bar: Sharpest Frame's hint, or the source shown. */
 @Composable
 private fun TopLabel(model: AppModel, open: RetouchOpen, clear: PaddingValues) {
     val text = when {
-        open.canvas is PaintCanvasState.Opening -> stringResource(R.string.retouch_opening)
         open.touch == PaintTouch.PICKS_FRAME -> stringResource(R.string.retouch_pick_hint)
         open.view is PaintView.Peeking -> model.paintSourceTitle
         else -> return
@@ -416,12 +252,12 @@ private fun TopLabel(model: AppModel, open: RetouchOpen, clear: PaddingValues) {
 }
 
 /**
- * Above the deck: that nothing painted can be saved, while the session
+ * Above the tray: that nothing painted can be saved, while the session
  * says so; the notice, which a tap hides; and, for a moment as a render
  * opens, how to see the source.
  */
 @Composable
-private fun Notices(model: AppModel, open: RetouchOpen) {
+fun RetouchNotices(model: AppModel, open: RetouchOpen) {
     val paint = model.paint
     var hint by remember(open.renderId) { mutableStateOf(true) }
     LaunchedEffect(open.renderId) {
@@ -457,24 +293,6 @@ private fun Notices(model: AppModel, open: RetouchOpen) {
                 )
             }
             hint && open.view is PaintView.Layout && open.touch == PaintTouch.PAINTS -> PhotoLabel(stringResource(R.string.retouch_hint))
-        }
-    }
-}
-
-/** Retouch's canvas couldn't open: why (the engine's sentences), Retry, and Done, which leaves Retouch. */
-@Composable
-private fun OpenFailedCard(reason: String, retry: () -> Unit, done: () -> Unit, modifier: Modifier) {
-    Surface(
-        modifier.padding(24.dp).widthIn(max = 360.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(reason, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = done) { Text(stringResource(R.string.retouch_done)) }
-                FilledTonalButton(onClick = retry) { Text(stringResource(R.string.retouch_retry)) }
-            }
         }
     }
 }

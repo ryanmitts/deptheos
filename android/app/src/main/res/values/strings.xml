@@ -31,6 +31,8 @@
 
     <!-- The button that stacks the working version's frames. -->
     <string name="stack">Stack</string>
+    <!-- The Stack panel's button once the stack has a render: stack it again with the settings as they are. -->
+    <string name="stack_again">Stack Again</string>
     <!-- The button that stops a running stack. -->
     <string name="cancel">Cancel</string>
     <!-- Back to the Library from Stacking. -->

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The workspace over one stack: its bar, tray and tabs, as the iOS
+     app's. Wording follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- Said for a moment when a tab can't be chosen yet, before anything is stacked. -->
+    <string name="workspace_blocked_no_result">Stack the frames first</string>
+    <!-- Said for a moment when a tab can't be chosen while a stack runs. -->
+    <string name="workspace_blocked_running">Available once the stack is done</string>
+    <!-- Said for a moment when a tab can't be chosen for another reason, such as a render on its way. -->
+    <string name="workspace_blocked">Not available right now</string>
+    <!-- The bar's button with the tab's other commands. -->
+    <string name="workspace_more">More</string>
+    <!-- Button and More item that show every frame of the stack, in a sheet or a side bar. -->
+    <string name="workspace_all_frames">All Frames</string>
+    <!-- More item that shows the stack's renders, in a sheet or a side bar. -->
+    <string name="workspace_renders">Renders</string>
+    <!-- More item that hides every control over the photo; a tap on the photo shows them again. -->
+    <string name="workspace_hide_controls">Hide Controls</string>
+    <!-- Button over the photo while its controls are hidden. -->
+    <string name="workspace_show_controls">Show Controls</string>
+    <!-- TalkBack action of the grabber at the tray's panel's head. -->
+    <string name="workspace_fold_panel">Fold Panel</string>
+    <!-- TalkBack action of the stack's name in the bar, which opens Rename Stack… and Render Info. -->
+    <string name="workspace_stack_menu">Stack Commands</string>
+    <!-- Under the stack's name while retouching. %1$s: "Retouching #4"; %2$s: "12 strokes". -->
+    <string name="workspace_subtitle">%1$s · %2$s</string>
+    <!-- Said for a moment after Undo in Retouch. -->
+    <string name="workspace_undid_stroke">Undid Brush Stroke</string>
+    <!-- Said for a moment after Redo in Retouch. -->
+    <string name="workspace_redid_stroke">Redid Brush Stroke</string>
+    <!-- Said for a moment after Undo in Adjust. -->
+    <string name="workspace_undid_adjustment">Undid Adjustment</string>
+    <!-- Said for a moment after Redo in Adjust. -->
+    <string name="workspace_redid_adjustment">Redid Adjustment</string>
+</resources>

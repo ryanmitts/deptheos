@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -29,14 +30,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.model.PaintLayout
+import com.deptheos.app.model.PaintCanvasState
 import com.deptheos.app.model.PaintTouch
 import com.deptheos.app.model.RetouchOpen
 import com.deptheos.app.model.RetouchStage
@@ -44,6 +44,7 @@ import com.deptheos.app.model.numberLabel
 import com.deptheos.app.model.paintRenders
 import com.deptheos.app.model.paintSourceLabel
 import com.deptheos.app.model.railFrames
+import com.deptheos.app.ui.HudText
 import com.deptheos.app.ui.kit.Kit
 import com.deptheos.app.ui.kit.KitChip
 import com.deptheos.app.ui.kit.KitHold
@@ -62,63 +63,108 @@ import kotlin.math.roundToInt
 import uniffi.deptheos_ffi.BrushRange
 import uniffi.deptheos_ffi.SourceKind
 
-/** The deck's tabs: what to paint from, the brush, and the layout. */
-private enum class RetouchTab { SOURCE, BRUSH, VIEW }
-
-/** Which brush setting the Brush tab's slider sets. */
-private enum class BrushSetting { SIZE, HARDNESS, OPACITY, FLOW, COLOR_MATCH }
+/** What the chips under the tools pick: the source, or one of the brush's settings. */
+private enum class RetouchSetting { SOURCE, SIZE, HARDNESS, OPACITY, FLOW, COLOR_MATCH }
 
 /**
- * Retouch's deck under the photo, as iOS's `Views/RetouchDeck.swift`
- * (ADR-163): a row for the tab chosen above the tabs, the eye and
- * Sharpest Frame. Source is Paint From joined to the focus rail, which
- * scrubs the frame painted from; Brush is the brush or the eraser with
- * each setting's chip and the slider of the one chosen; View the
- * layouts. Every control sends the paint session an event through
- * `PaintModel`; what shows is its answer.
+ * The Retouch panel, as iOS's (ADR-163): Brush or Eraser, the eye that
+ * shows the source and Sharpest Frame; a chip for the source and each of
+ * the brush's settings with its value; and under them the one chosen:
+ * Paint From and the rail through the render's frames, which shows the
+ * source while scrubbed, or the setting's slider. Opening and a failed
+ * open (with Retry) say so at its head. Every control sends the paint
+ * session an event through `PaintModel`; what shows is its answer.
  */
 @Composable
-fun RetouchDeck(model: AppModel, open: RetouchOpen, onPreviewBrush: (Boolean) -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(RetouchTab.SOURCE) }
-    LaunchedEffect(tab) { if (tab != RetouchTab.BRUSH) onPreviewBrush(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(Kit.gap)) {
-        when (tab) {
-            RetouchTab.SOURCE -> SourceRow(model, open)
-            RetouchTab.BRUSH -> BrushCard(model, onPreviewBrush)
-            RetouchTab.VIEW -> ViewStrip(model, open)
-        }
+fun RetouchPanel(model: AppModel, open: RetouchOpen, short: Boolean, onPreviewBrush: (Boolean) -> Unit) {
+    val paint = model.paint
+    var setting by rememberSaveable { mutableStateOf(RetouchSetting.SOURCE) }
+    LaunchedEffect(setting) { if (setting != RetouchSetting.SIZE && setting != RetouchSetting.HARDNESS) onPreviewBrush(false) }
+    val painting = open.stage == RetouchStage.Painting
+    Column(verticalArrangement = Arrangement.spacedBy(if (short) Kit.gap else Kit.pad)) {
+        OpenLine(model, open)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
-            Tabs(model, tab, Modifier.weight(1f)) { tab = it }
+            KitTabs(
+                listOf(
+                    KitTab(false, stringResource(R.string.retouch_brush_tool), R.drawable.ic_brush, enabled = painting),
+                    KitTab(true, stringResource(R.string.retouch_eraser), R.drawable.ic_eraser, enabled = painting),
+                ),
+                selection = paint.erasing,
+                onSelect = { erase -> if (erase) paint.useEraser() else paint.useBrush() },
+                equal = false,
+            )
+            Spacer(Modifier.weight(1f))
             Eye(model)
             KitIconButton(
                 R.drawable.ic_colorize,
                 stringResource(R.string.retouch_sharpest_frame),
-                onClick = { model.paint.toggleFramePicker() },
+                onClick = { paint.toggleFramePicker() },
                 checked = open.touch == PaintTouch.PICKS_FRAME,
-                enabled = open.hasFrameMap && open.stage == RetouchStage.Painting,
+                enabled = open.hasFrameMap && painting,
             )
+        }
+        Chips(model, setting) { setting = it }
+        when (setting) {
+            RetouchSetting.SOURCE -> SourceRow(model, open)
+            else -> BrushSetting(model, setting, onPreviewBrush)
         }
     }
 }
 
-/** Source, Brush (Eraser while erasing) and View, one chosen. */
+/** Opening for Retouch, or why it couldn't open with Retry. */
 @Composable
-private fun Tabs(model: AppModel, tab: RetouchTab, modifier: Modifier, choose: (RetouchTab) -> Unit) {
-    val erasing = model.paint.erasing
-    KitTabs(
-        listOf(
-            KitTab(RetouchTab.SOURCE, stringResource(R.string.retouch_tab_source), R.drawable.ic_photo_library),
-            KitTab(
-                RetouchTab.BRUSH,
-                stringResource(if (erasing) R.string.retouch_eraser else R.string.retouch_tab_brush),
-                if (erasing) R.drawable.ic_eraser else R.drawable.ic_brush,
-            ),
-            KitTab(RetouchTab.VIEW, stringResource(R.string.retouch_tab_view), R.drawable.ic_view_split),
-        ),
-        selection = tab,
-        onSelect = choose,
-        modifier = modifier,
-    )
+private fun OpenLine(model: AppModel, open: RetouchOpen) {
+    val style = MaterialTheme.typography.bodySmall
+    val color = HudText.copy(alpha = 0.75f)
+    when (val canvas = open.canvas) {
+        is PaintCanvasState.Opening -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(stringResource(R.string.retouch_opening), style = style, color = color)
+        }
+        // The engine's sentences.
+        is PaintCanvasState.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
+            Text(canvas.reason, Modifier.weight(1f), style = style, color = color)
+            KitPill(stringResource(R.string.retouch_retry), onClick = { model.paint.retry() })
+        }
+        is PaintCanvasState.Ready -> Unit
+    }
+}
+
+/** Source and the brush's settings, each with its value. */
+@Composable
+private fun Chips(model: AppModel, setting: RetouchSetting, choose: (RetouchSetting) -> Unit) {
+    val paint = model.paint
+    val brush = paint.brush
+    val percent = remember { NumberFormat.getPercentInstance() }
+    val hardnessFormat = remember { NumberFormat.getNumberInstance().apply { minimumFractionDigits = 2; maximumFractionDigits = 2 } }
+    val scroll = rememberScrollState()
+    Row(
+        Modifier.fillMaxWidth().kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KitChip(stringResource(R.string.retouch_tab_source), value = model.paintSourceLabel(paint.selection), on = setting == RetouchSetting.SOURCE) {
+            choose(RetouchSetting.SOURCE)
+        }
+        SettingChip(R.string.retouch_size, stringResource(R.string.retouch_size_value, brush.radius.roundToInt()), setting == RetouchSetting.SIZE) {
+            choose(RetouchSetting.SIZE)
+        }
+        SettingChip(R.string.retouch_hardness, hardnessFormat.format(brush.hardness.toDouble()), setting == RetouchSetting.HARDNESS) {
+            choose(RetouchSetting.HARDNESS)
+        }
+        SettingChip(R.string.retouch_opacity, percent.format(brush.opacity.toDouble()), setting == RetouchSetting.OPACITY) {
+            choose(RetouchSetting.OPACITY)
+        }
+        SettingChip(R.string.retouch_flow, percent.format(brush.flow.toDouble()), setting == RetouchSetting.FLOW) {
+            choose(RetouchSetting.FLOW)
+        }
+        SettingChip(
+            R.string.retouch_color_match,
+            if (brush.toleranceOn) percent.format(brush.tolerance.toDouble()) else stringResource(R.string.retouch_off),
+            setting == RetouchSetting.COLOR_MATCH,
+        ) { choose(RetouchSetting.COLOR_MATCH) }
+        Spacer(Modifier.size(Kit.fadeWidth))
+    }
 }
 
 /**
@@ -138,23 +184,32 @@ private fun Eye(model: AppModel) {
     )
 }
 
-/** Paint From, joined to the rail through the render's frames. */
+/** Paint From, and the rail through the render's frames: scrubbed, it shows the source in the canvas's place. */
 @Composable
 private fun SourceRow(model: AppModel, open: RetouchOpen) {
     val paint = model.paint
     val frames = model.railFrames
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Kit.gap)) {
         PaintFrom(model, open)
         if (frames.isNotEmpty()) {
             val selection = paint.sourceFrame?.let { file -> frames.indexOfFirst { it.path == file }.takeIf { it >= 0 } }
+            // The eye as it was before the finger landed, put back as it lifts.
+            var before by remember { mutableStateOf(false) }
             FocusRail(
                 frames,
                 selection = selection,
                 onSelect = { index -> if (index != null && index in frames.indices) paint.scrub(frames[index].path) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.retouch_paint_from),
+                onTouch = { touching ->
+                    if (touching) {
+                        before = paint.peeking
+                        if (!before) paint.setPeeking(true)
+                    } else if (!before && paint.peeking) {
+                        paint.setPeeking(false)
+                    }
+                },
             )
-        } else {
-            Spacer(Modifier.weight(1f))
         }
     }
 }
@@ -253,79 +308,47 @@ private fun Check(on: Boolean) {
 }
 
 /**
- * The brush or the eraser, a chip per setting with its value, and the
- * slider of the one chosen. Dragging Size or Hardness shows the brush's
- * ring in the photo's middle.
+ * The slider of the brush's setting chosen. Dragging Size or Hardness
+ * shows the brush's ring in the photo's middle.
  */
 @Composable
-private fun BrushCard(model: AppModel, onPreviewBrush: (Boolean) -> Unit) {
-    val paint = model.paint
-    val brush = paint.brush
+private fun BrushSetting(model: AppModel, setting: RetouchSetting, onPreviewBrush: (Boolean) -> Unit) {
+    val brush = model.paint.brush
     val ranges = brush.ranges
-    var setting by rememberSaveable { mutableStateOf(BrushSetting.SIZE) }
     val percent = remember { NumberFormat.getPercentInstance() }
     val hardnessFormat = remember { NumberFormat.getNumberInstance().apply { minimumFractionDigits = 2; maximumFractionDigits = 2 } }
     val sizeText = stringResource(R.string.retouch_size_value, brush.radius.roundToInt())
-    val hardnessText = hardnessFormat.format(brush.hardness.toDouble())
-    val opacityText = percent.format(brush.opacity.toDouble())
-    val flowText = percent.format(brush.flow.toDouble())
-    val toleranceText = percent.format(brush.tolerance.toDouble())
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val scroll = rememberScrollState()
-        Row(
-            Modifier.fillMaxWidth().kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KitTabs(
-                listOf(
-                    KitTab(false, stringResource(R.string.retouch_brush_tool), R.drawable.ic_brush),
-                    KitTab(true, stringResource(R.string.retouch_eraser), R.drawable.ic_eraser),
-                ),
-                selection = paint.erasing,
-                onSelect = { erase -> if (erase) paint.useEraser() else paint.useBrush() },
-                equal = false,
-            )
-            Spacer(Modifier.size(2.dp))
-            SettingChip(R.string.retouch_size, sizeText, setting == BrushSetting.SIZE) { setting = BrushSetting.SIZE }
-            SettingChip(R.string.retouch_hardness, hardnessText, setting == BrushSetting.HARDNESS) { setting = BrushSetting.HARDNESS }
-            SettingChip(R.string.retouch_opacity, opacityText, setting == BrushSetting.OPACITY) { setting = BrushSetting.OPACITY }
-            SettingChip(R.string.retouch_flow, flowText, setting == BrushSetting.FLOW) { setting = BrushSetting.FLOW }
-            SettingChip(
-                R.string.retouch_color_match,
-                if (brush.toleranceOn) toleranceText else stringResource(R.string.retouch_off),
-                setting == BrushSetting.COLOR_MATCH,
-            ) { setting = BrushSetting.COLOR_MATCH }
-            Spacer(Modifier.size(Kit.fadeWidth))
-        }
-        when (setting) {
-            // On a log scale: a drag changes it by the same ratio at any size.
-            BrushSetting.SIZE -> BrushSlider(
-                stringResource(R.string.retouch_size), brush.radius, sizeText, ranges.radius, scale = LogScale(ranges.radius),
-                percent = false, onPreview = onPreviewBrush,
-            ) { brush.radius = it }
-            BrushSetting.HARDNESS -> BrushSlider(
-                stringResource(R.string.retouch_hardness), brush.hardness, hardnessText, ranges.hardness,
-                ends = stringResource(R.string.retouch_soft) to stringResource(R.string.retouch_hard),
-                percent = false, onPreview = onPreviewBrush,
-            ) { brush.hardness = it }
-            BrushSetting.OPACITY -> BrushSlider(stringResource(R.string.retouch_opacity), brush.opacity, opacityText, ranges.opacity) {
+    when (setting) {
+        // On a log scale: a drag changes it by the same ratio at any size.
+        RetouchSetting.SIZE -> BrushSlider(
+            stringResource(R.string.retouch_size), brush.radius, sizeText, ranges.radius, scale = LogScale(ranges.radius),
+            percent = false, onPreview = onPreviewBrush,
+        ) { brush.radius = it }
+        RetouchSetting.HARDNESS -> BrushSlider(
+            stringResource(R.string.retouch_hardness), brush.hardness, hardnessFormat.format(brush.hardness.toDouble()), ranges.hardness,
+            ends = stringResource(R.string.retouch_soft) to stringResource(R.string.retouch_hard),
+            percent = false, onPreview = onPreviewBrush,
+        ) { brush.hardness = it }
+        RetouchSetting.OPACITY ->
+            BrushSlider(stringResource(R.string.retouch_opacity), brush.opacity, percent.format(brush.opacity.toDouble()), ranges.opacity) {
                 brush.opacity = it
             }
-            BrushSetting.FLOW -> BrushSlider(stringResource(R.string.retouch_flow), brush.flow, flowText, ranges.flow) { brush.flow = it }
-            BrushSetting.COLOR_MATCH -> Row(verticalAlignment = Alignment.CenterVertically) {
-                val switchLabel = stringResource(R.string.retouch_only_where_colors_match)
-                Switch(
-                    checked = brush.toleranceOn,
-                    onCheckedChange = { brush.toleranceOn = it },
-                    modifier = Modifier.semantics { contentDescription = switchLabel },
-                )
-                BrushSlider(
-                    stringResource(R.string.retouch_color_match), brush.tolerance, toleranceText, ranges.tolerance,
-                    enabled = brush.toleranceOn, modifier = Modifier.weight(1f).padding(start = 10.dp),
-                ) { brush.tolerance = it }
-            }
+        RetouchSetting.FLOW -> BrushSlider(stringResource(R.string.retouch_flow), brush.flow, percent.format(brush.flow.toDouble()), ranges.flow) {
+            brush.flow = it
         }
+        RetouchSetting.COLOR_MATCH -> Row(verticalAlignment = Alignment.CenterVertically) {
+            val switchLabel = stringResource(R.string.retouch_only_where_colors_match)
+            Switch(
+                checked = brush.toleranceOn,
+                onCheckedChange = { brush.toleranceOn = it },
+                modifier = Modifier.semantics { contentDescription = switchLabel },
+            )
+            BrushSlider(
+                stringResource(R.string.retouch_color_match), brush.tolerance, percent.format(brush.tolerance.toDouble()), ranges.tolerance,
+                enabled = brush.toleranceOn, modifier = Modifier.weight(1f).padding(start = 10.dp),
+            ) { brush.tolerance = it }
+        }
+        RetouchSetting.SOURCE -> Unit
     }
 }
 
@@ -387,27 +410,3 @@ private fun isFraction(range: BrushRange) = range.max <= 1f
 /** "50 %", "12 px", "0,5": the number in it, or null. */
 private fun typedNumber(text: String): Double? =
     text.trim().trimEnd('%', ' ', ' ').removeSuffix("px").trim().replace(',', '.').toDoubleOrNull()
-
-/** Painted, Split, Side by Side and Top and Bottom, the one on screen lit. */
-@Composable
-private fun ViewStrip(model: AppModel, open: RetouchOpen) {
-    val layouts = listOf(
-        Triple(PaintLayout.CANVAS, R.string.retouch_painted, R.drawable.ic_view_result),
-        Triple(PaintLayout.SPLIT, R.string.viewer_split, R.drawable.ic_view_split),
-        Triple(PaintLayout.SIDE_BY_SIDE, R.string.viewer_side_by_side, R.drawable.ic_view_side_by_side),
-        Triple(PaintLayout.TOP_AND_BOTTOM, R.string.viewer_top_and_bottom, R.drawable.ic_view_top_bottom),
-    )
-    val scroll = rememberScrollState()
-    Row(
-        Modifier.fillMaxWidth().kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for ((layout, label, icon) in layouts) {
-            KitChip(stringResource(label), icon = icon, on = open.view.layout == layout, role = Role.RadioButton) {
-                model.paint.setLayout(layout)
-            }
-        }
-        Spacer(Modifier.size(Kit.fadeWidth))
-    }
-}

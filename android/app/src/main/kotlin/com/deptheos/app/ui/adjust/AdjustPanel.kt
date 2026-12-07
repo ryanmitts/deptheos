@@ -12,23 +12,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,8 +36,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -51,11 +50,11 @@ import com.deptheos.app.ui.kit.Kit
 import com.deptheos.app.ui.kit.KitChip
 import com.deptheos.app.ui.kit.KitHold
 import com.deptheos.app.ui.kit.KitIconButton
-import com.deptheos.app.ui.kit.KitPanel
 import com.deptheos.app.ui.kit.ParamScale
 import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.ui.kit.ParamStyle
 import com.deptheos.app.ui.kit.kitScrollFade
+import kotlinx.coroutines.delay
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustPhase
@@ -68,79 +67,61 @@ import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
 
 /**
- * Adjust's controls in a column beside the photo: the tool, Before, status,
- * histogram, and every heading's sliders on Material's track.
+ * The Adjust panel (ADR-171): a chip for each group of sliders and Crop,
+ * each dotted once edited, with a fade where more scroll; under them the
+ * chosen group's sliders as chips over one ruler, or Crop's controls.
+ * While the ruler is dragged the chips fade, so the photo shows. Opening
+ * and a failed open (with Try Again) say so at its head.
  */
 @Composable
-internal fun AdjustDeck(model: AppModel) {
-    val adjust = model.adjust
-    val phase = adjust.status?.phase
-    val ready = phase == AdjustPhase.Ready
-    val panel = adjust.open?.panel
-    val scroll = rememberScrollState()
-    Column(
-        Modifier
-            .verticalScroll(scroll)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ToolPicker(model, enabled = ready, Modifier.weight(1f))
-            BeforeButton(model, enabled = ready)
-        }
-        if (phase != null && !ready) PhaseLine(model, phase)
-        val value = adjust.value
-        if (model.viewer.adjustView?.tool is Tool.Crop) {
-            AdjustCropDeck(model, enabled = ready, style = ParamStyle.Track)
-        } else if (panel != null && value != null) {
-            adjust.open?.histogram?.let { AdjustHistogram(model, it, Modifier.fillMaxWidth().height(80.dp)) }
-            for (info in panel.groups) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(info.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, ready)
-                }
-                for (each in info.sliders) ControlSlider(model, AdjustControl.OfSlider(each), value, ready)
-            }
-        }
-    }
-}
-
-/**
- * The portrait panel over the photo, above the group chips: the chosen
- * group's sliders as chips, the one picked on the ruler (or Crop's
- * controls). While the ruler is dragged the chips fade, so the photo
- * shows.
- */
-@Composable
-internal fun AdjustCompactDrawer(
-    model: AppModel,
-    group: Group,
-    draggingSlider: Slider?,
-    onDragging: (Slider?) -> Unit,
-    onCollapse: () -> Unit,
-) {
+internal fun AdjustPanel(model: AppModel, short: Boolean) {
     val adjust = model.adjust
     val phase = adjust.status?.phase
     val ready = phase == AdjustPhase.Ready
     val panel = adjust.open?.panel
     val value = adjust.value
-    val holdingBefore = model.viewer.adjustView?.before == true
-    val drawerAlpha by animateFloatAsState(
-        targetValue = if (holdingBefore) 0f else 1f,
-        animationSpec = tween(durationMillis = 120),
-        label = "adjustDrawerBeforeAlpha",
-    )
-    KitPanel(Modifier.graphicsLayer { alpha = drawerAlpha }) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = Kit.pad, vertical = Kit.gap),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (phase != null && !ready) PhaseLine(model, phase)
-            if (model.viewer.adjustView?.tool is Tool.Crop) {
+    val tool = model.viewer.adjustView?.tool ?: Tool.Sliders
+    var group by rememberSaveable { mutableStateOf(Group.TONE) }
+    var dragging by remember { mutableStateOf<Slider?>(null) }
+    val groups = panel?.groups?.map { it.group }
+    LaunchedEffect(groups) {
+        if (groups != null && group !in groups) groups.firstOrNull()?.let { group = it }
+    }
+    val chipsAlpha by animateFloatAsState(if (dragging != null) 0.15f else 1f, tween(150), label = "adjustChipsAlpha")
+    Column(verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else Kit.gap)) {
+        if (phase != null && !ready) PhaseLine(model, phase)
+        if (panel != null && value != null) {
+            val scroll = rememberScrollState()
+            Row(
+                Modifier.fillMaxWidth().graphicsLayer { alpha = chipsAlpha }.kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (info in panel.groups) {
+                    KitChip(
+                        title = info.label,
+                        on = tool == Tool.Sliders && group == info.group,
+                        edited = info.sliders.any { !value.isDefault(it.slider) },
+                        enabled = ready,
+                    ) {
+                        if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
+                        group = info.group
+                    }
+                }
+                val reframe = value.reframe()
+                KitChip(
+                    title = stringResource(R.string.adjust_tool_crop),
+                    on = tool is Tool.Crop,
+                    edited = reframe.angle != 0.0 || reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE,
+                    enabled = ready,
+                ) { if (tool !is Tool.Crop) adjust.openCrop() }
+                Spacer(Modifier.size(Kit.fadeWidth))
+            }
+            if (tool is Tool.Crop) {
                 AdjustCropDeck(model, enabled = ready, style = ParamStyle.Ruler)
-            } else if (panel != null && value != null) {
+            } else {
                 val info = panel.groups.firstOrNull { it.group == group } ?: panel.groups.firstOrNull()
-                if (info != null) GroupRuler(model, info, value, ready, draggingSlider, onDragging, onCollapse)
+                if (info != null) GroupRuler(model, info, value, ready, dragging, chipsAlpha) { dragging = it }
             }
         }
     }
@@ -153,17 +134,12 @@ private fun GroupRuler(
     info: AdjustGroupInfo,
     value: AdjustValue,
     enabled: Boolean,
-    draggingSlider: Slider?,
+    dragging: Slider?,
+    chipsAlpha: Float,
     onDragging: (Slider?) -> Unit,
-    onCollapse: () -> Unit,
 ) {
     var picked by rememberSaveable(info.group) { mutableStateOf<Slider?>(null) }
     val shown = info.sliders.firstOrNull { it.slider == picked } ?: info.sliders.firstOrNull() ?: return
-    val chipsAlpha by animateFloatAsState(
-        targetValue = if (draggingSlider != null) 0.15f else 1f,
-        animationSpec = tween(durationMillis = 150),
-        label = "adjustChipsAlpha",
-    )
     Row(Modifier.graphicsLayer { alpha = chipsAlpha }, verticalAlignment = Alignment.CenterVertically) {
         val scroll = rememberScrollState()
         Row(
@@ -184,7 +160,6 @@ private fun GroupRuler(
             Spacer(Modifier.size(Kit.fadeWidth))
         }
         if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, enabled)
-        KitIconButton(R.drawable.ic_expand_more, stringResource(R.string.adjust_hide_sliders), onCollapse, enabled = enabled)
     }
     ControlSlider(
         model,
@@ -195,110 +170,21 @@ private fun GroupRuler(
         onDragging = { editing ->
             if (editing) {
                 onDragging(shown.slider)
-            } else if (draggingSlider == shown.slider) {
+            } else if (dragging == shown.slider) {
                 onDragging(null)
             }
         },
     )
 }
 
-/**
- * The portrait bar: a chip for each group of sliders and Crop, each with
- * a dot once edited, and Before. Tapping the chosen chip folds or opens
- * the panel above.
- */
-@Composable
-internal fun AdjustCompactDock(
-    model: AppModel,
-    group: Group,
-    drawerOpen: Boolean,
-    enabled: Boolean,
-    onPickGroup: (Group) -> Unit,
-    onToggleCrop: () -> Unit,
-) {
-    val adjust = model.adjust
-    val ready = enabled && adjust.status?.phase == AdjustPhase.Ready
-    val panel = adjust.open?.panel
-    val value = adjust.value
-    val tool = model.viewer.adjustView?.tool ?: Tool.Sliders
-    KitPanel(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-        Row(
-            Modifier.padding(horizontal = Kit.gap, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Kit.gap),
-        ) {
-            if (panel != null && value != null) {
-                val scroll = rememberScrollState()
-                Row(
-                    Modifier.weight(1f).kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (info in panel.groups) {
-                        KitChip(
-                            title = info.label,
-                            on = tool == Tool.Sliders && group == info.group && drawerOpen,
-                            edited = info.sliders.any { !value.isDefault(it.slider) },
-                            enabled = ready,
-                        ) {
-                            if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
-                            onPickGroup(info.group)
-                        }
-                    }
-                    val reframe = value.reframe()
-                    val cropping = tool is Tool.Crop
-                    KitChip(
-                        title = stringResource(R.string.adjust_tool_crop),
-                        on = cropping && drawerOpen,
-                        edited = reframe.angle != 0.0 || reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE,
-                        enabled = ready,
-                    ) {
-                        if (!cropping) adjust.openCrop()
-                        onToggleCrop()
-                    }
-                    Spacer(Modifier.size(Kit.fadeWidth))
-                }
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            BeforeButton(model, enabled = ready)
-        }
-    }
-}
-
-/** Adjust or Crop, the engine's view's tool. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = Modifier) {
-    val cropping = model.viewer.adjustView?.tool is Tool.Crop
-    val tools = listOf(false to R.string.adjust_tool_sliders, true to R.string.adjust_tool_crop)
-    SingleChoiceSegmentedButtonRow(modifier) {
-        tools.forEachIndexed { i, (crop, label) ->
-            SegmentedButton(
-                selected = cropping == crop,
-                onClick = {
-                    when {
-                        crop == cropping -> {}
-                        crop -> model.adjust.openCrop()
-                        else -> model.viewer.on(ViewEvent.Tool(Tool.Sliders))
-                    }
-                },
-                shape = SegmentedButtonDefaults.itemShape(i, tools.size),
-                enabled = enabled,
-                // The fill says which; a check would crowd the words in a column.
-                icon = {},
-            ) { Text(stringResource(label), maxLines = 1) }
-        }
-    }
-}
-
 /** Held: the render without its adjustments. TalkBack toggles it on tap. */
 @Composable
-private fun BeforeButton(model: AppModel, enabled: Boolean) {
+internal fun BeforeButton(model: AppModel, enabled: Boolean, modifier: Modifier = Modifier) {
     KitHold(
         label = stringResource(R.string.adjust_before),
         on = model.viewer.adjustView?.before == true,
         onChange = { model.viewer.on(ViewEvent.HoldBefore(it)) },
+        modifier = modifier,
         enabled = enabled,
     )
 }
@@ -329,6 +215,22 @@ private fun EyedropperButton(model: AppModel, enabled: Boolean) {
         enabled = enabled,
     )
 }
+
+/** The session's notice (the eyedropper's refusal) for a few seconds, else the eyedropper's hint while it is on. */
+@Composable
+internal fun AdjustNotices(model: AppModel, modifier: Modifier) {
+    val adjust = model.adjust
+    val notice = adjust.notice
+    LaunchedEffect(notice) {
+        if (notice == null) return@LaunchedEffect
+        delay(NOTICE_MS)
+        if (adjust.notice == notice) adjust.notice = null
+    }
+    val text = notice ?: if (adjust.eyedropping) stringResource(R.string.adjust_eyedropper_tap) else null
+    if (text != null) Snackbar(modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(text) }
+}
+
+private const val NOTICE_MS = 4000L
 
 /** `control`'s track in the engine's positions (the kelvin track's bend is its). */
 private class ControlScale(private val control: AdjustControl, private val value: AdjustValue) : ParamScale {

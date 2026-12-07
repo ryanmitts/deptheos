@@ -5,7 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +79,8 @@ private val stateLog = AppLog("state")
  * finger, and near either end then pans. With `homeBeforeFirst` a drag
  * before the first frame selects `null`, and with `reselectClears` so
  * does a tap on the selection. What a selection does is `onSelect`'s.
+ * With `label`, the name and the readout head the rail, as the panels
+ * over the photo show it; `onTouch` hears a finger land and lift.
  */
 @Composable
 fun FocusRail(
@@ -85,6 +90,8 @@ fun FocusRail(
     modifier: Modifier = Modifier,
     homeBeforeFirst: Boolean = false,
     reselectClears: Boolean = false,
+    label: String? = null,
+    onTouch: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -114,16 +121,25 @@ fun FocusRail(
     val forward = stringResource(R.string.rail_forward_ten)
     val back = stringResource(R.string.rail_back_ten)
 
+    val touching = touch !is RailTouch.Idle
+    val touchNow by rememberUpdatedState(onTouch)
+    LaunchedEffect(touching) { touchNow(touching) }
+    val readout = if (selection == null) {
+        stringResource(R.string.rail_readout_none, frames.size)
+    } else {
+        stringResource(R.string.rail_readout, selection + 1, frames.size)
+    }
+
     fun step(by: Int) {
         if (framesNow.isEmpty()) return
         val next = selectionNow?.let { it + by } ?: if (by > 0) by - 1 else framesNow.size + by
         select(next.coerceIn(0, framesNow.size - 1))
     }
 
-    Row(
+    Column(
         modifier
             .heightIn(min = 44.dp)
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = if (label == null) 12.dp else 0.dp)
             .clearAndSetSemantics {
                 contentDescription = railLabel
                 stateDescription = spoken
@@ -143,72 +159,89 @@ fun FocusRail(
                     )
                 }
             },
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(Modifier.weight(1f).height(DRAWN_HEIGHT.dp)) {
-            Canvas(
-                Modifier
-                    .fillMaxWidth()
-                    .height(DRAWN_HEIGHT.dp)
-                    .onSizeChanged { width = it.width.toFloat() }
-                    .pointerInput(Unit) {
-                        val slop = HOLD_SLOP.dp.toPx()
-                        val panEdge = PAN_EDGE.dp.toPx()
-                        val homeSlack = HOME_SLACK.dp.toPx()
-                        awaitEachGestureOnRail(
-                            frames = { framesNow.size },
-                            width = { size.width.toFloat() },
-                            selection = { selectionNow },
-                            homeBeforeFirst = { home },
-                            reselectClears = { clears },
-                            zoomSlot = zoomSlot,
-                            slop = slop,
-                            panEdge = panEdge,
-                            homeSlack = homeSlack,
-                            select = { select(it) },
-                            setTouch = ::setTouch,
-                            crossed = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                            magnified = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                        )
-                    },
-            ) {
-                drawRail(frames, selection, offset, slot, accent, ink)
+        if (label != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    label,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = ink,
+                    maxLines = 1,
+                )
+                Text(
+                    readout,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = ink.copy(alpha = 0.7f),
+                    maxLines = 1,
+                )
             }
-            val shown = when (val t = touch) {
-                is RailTouch.Scrubbing -> t.frame
-                is RailTouch.Zoomed -> t.frame
-                RailTouch.Idle -> null
-            }
-            if (shown != null && shown in frames.indices) {
-                val center = lens.center(shown)
-                val loupeWidth = with(density) { LOUPE_HALF.dp.toPx() }
-                val x = center.coerceIn(loupeWidth, max(width - loupeWidth, loupeWidth)) - loupeWidth
-                Popup(
-                    offset = IntOffset(x.roundToInt(), with(density) { -40.dp.roundToPx() }),
-                    properties = PopupProperties(focusable = false, clippingEnabled = false),
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(DRAWN_HEIGHT.dp)) {
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(DRAWN_HEIGHT.dp)
+                        .onSizeChanged { width = it.width.toFloat() }
+                        .pointerInput(Unit) {
+                            val slop = HOLD_SLOP.dp.toPx()
+                            val panEdge = PAN_EDGE.dp.toPx()
+                            val homeSlack = HOME_SLACK.dp.toPx()
+                            awaitEachGestureOnRail(
+                                frames = { framesNow.size },
+                                width = { size.width.toFloat() },
+                                selection = { selectionNow },
+                                homeBeforeFirst = { home },
+                                reselectClears = { clears },
+                                zoomSlot = zoomSlot,
+                                slop = slop,
+                                panEdge = panEdge,
+                                homeSlack = homeSlack,
+                                select = { select(it) },
+                                setTouch = ::setTouch,
+                                crossed = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                                magnified = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            )
+                        },
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        Text(
-                            loupeText(frames[shown], shown + 1),
-                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
+                    drawRail(frames, selection, offset, slot, accent, ink)
+                }
+                val shown = when (val t = touch) {
+                    is RailTouch.Scrubbing -> t.frame
+                    is RailTouch.Zoomed -> t.frame
+                    RailTouch.Idle -> null
+                }
+                if (shown != null && shown in frames.indices) {
+                    val center = lens.center(shown)
+                    val loupeWidth = with(density) { LOUPE_HALF.dp.toPx() }
+                    val x = center.coerceIn(loupeWidth, max(width - loupeWidth, loupeWidth)) - loupeWidth
+                    Popup(
+                        offset = IntOffset(x.roundToInt(), with(density) { -40.dp.roundToPx() }),
+                        properties = PopupProperties(focusable = false, clippingEnabled = false),
+                    ) {
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Text(
+                                loupeText(frames[shown], shown + 1),
+                                Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
+            if (label == null) {
+                Text(
+                    readout,
+                    Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
-        Text(
-            if (selection == null) {
-                stringResource(R.string.rail_readout_none, frames.size)
-            } else {
-                stringResource(R.string.rail_readout, selection + 1, frames.size)
-            },
-            Modifier.padding(start = 8.dp),
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
 

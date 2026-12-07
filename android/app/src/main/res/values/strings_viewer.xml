@@ -61,8 +61,8 @@
     <string name="viewer_view">View</string>
     <!-- TalkBack label of the divider between the result and what it is compared with, in Split. -->
     <string name="viewer_divider">Divider</string>
-    <!-- TalkBack label of the home control under the photo: a tap shows the result alone. -->
-    <string name="viewer_show_result_alone">Show the result alone</string>
+    <!-- TalkBack action of the label over a frame shown alone: back to the result. -->
+    <string name="viewer_back_to_result">Back to Result</string>
     <!-- Alert text: what the result was to be compared with couldn't be loaded. -->
     <string name="viewer_compare_failed">The frame or render you picked couldn\'t be loaded to compare with this result.</string>
 

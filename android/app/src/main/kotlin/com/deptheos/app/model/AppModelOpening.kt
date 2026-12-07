@@ -97,7 +97,7 @@ internal fun AppModel.endOpening(generation: Int) {
  * opens after (`slideIn`). The stack running can be gone back to.
  */
 fun AppModel.openStack(stack: String) {
-    if (stack == working.stack && running !is Running.Idle) return slideIn(Panel.Closed)
+    if (stack == working.stack && running !is Running.Idle) return slideIn(Panel.Open)
     if (busy) return
     launch { openStackNow(stack) }
 }
@@ -155,18 +155,19 @@ private suspend fun AppModel.land(base: String, request: Int) {
 }
 
 /**
- * Stacking comes in over the Library, and `panel` opens once it is in:
- * only if the stack is still on screen and no sheet was opened nor
- * controls hidden meanwhile.
+ * The workspace comes in over the Library on its landing tab, and `panel`
+ * opens once it is in: only if the stack is still on screen and nothing
+ * else was opened nor the controls hidden meanwhile.
  */
 internal fun AppModel.slideIn(panel: Panel) {
-    setPanel(Panel.Closed)
+    setPanel(Panel.Open)
+    setViewingTab(landingTab)
     val stack = working.stack
     setScreen(Screen.Stacking)
-    if (panel == Panel.Closed) return
+    if (panel == Panel.Open) return
     launch {
         delay(SLIDE_MS)
-        if (screen == Screen.Stacking && working.stack == stack && this@slideIn.panel == Panel.Closed) setPanel(panel)
+        if (screen == Screen.Stacking && working.stack == stack && this@slideIn.panel == Panel.Open) setPanel(panel)
     }
 }
 

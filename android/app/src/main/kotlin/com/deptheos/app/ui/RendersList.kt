@@ -54,6 +54,7 @@ import com.deptheos.app.model.deleteRenders
 import com.deptheos.app.model.editedBaseLine
 import com.deptheos.app.model.othersOf
 import com.deptheos.app.model.renderLoading
+import com.deptheos.app.model.showRenderInfo
 import com.deptheos.app.model.showStackRender
 import com.deptheos.app.model.showing
 import com.deptheos.app.model.shownRender
@@ -67,9 +68,10 @@ import uniffi.deptheos_ffi.Words
  * · R8 S5 B3", and for an edited base Edited and the engine's count ("2
  * changes"). A tap shows that render, nothing else, the sheet dropping
  * low; the one shown has the ring, and one on its way shows progress. A
- * long press or the row's button opens its menu. The notice after a
- * delete, with Undo, is at the head, since the sheet's foot is off screen
- * at its low height (ADR-140, ADR-142).
+ * long press or the row's button opens its menu (`RenderMenu`, the View
+ * panel's strip's too). The notice after a delete, with Undo, is at the
+ * head, since the sheet's foot is off screen at its low height (ADR-140,
+ * ADR-142).
  */
 @Composable
 fun RendersList(model: AppModel) {
@@ -166,11 +168,11 @@ private fun Lines(lines: List<String>) {
  * once into Recently Deleted with Undo.
  */
 @Composable
-private fun RenderMenu(model: AppModel, render: RenderInfo, open: Boolean, close: () -> Unit) {
+internal fun RenderMenu(model: AppModel, render: RenderInfo, open: Boolean, close: () -> Unit) {
     DropdownMenu(expanded = open, onDismissRequest = close) {
         MenuItem(R.string.render_info, R.drawable.ic_info) {
             close()
-            model.present(Presented.RenderInfo(render.id))
+            model.showRenderInfo(render.id)
         }
         if (model.photo.shown != null && model.shownRender != render.id) {
             MenuItem(R.string.render_compare_with_result, R.drawable.ic_view_split, enabled = !model.busy) {

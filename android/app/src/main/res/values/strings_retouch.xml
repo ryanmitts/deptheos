@@ -20,10 +20,6 @@
     <string name="retouch_undo">Undo</string>
     <!-- Retouch's bar: does the stroke taken back again. -->
     <string name="retouch_redo">Redo</string>
-    <!-- Retouch's bar, and the card over a canvas that couldn't be opened: leaves Retouch, the paint kept. -->
-    <string name="retouch_done">Done</string>
-    <!-- TalkBack label of Retouch's menu of Zoom to Fit and Reset Retouching. -->
-    <string name="retouch_more">More</string>
     <!-- Item of Retouch's menu: the photo back to fit. -->
     <string name="retouch_zoom_to_fit">Zoom to Fit</string>
     <!-- Item of Retouch's menu: asks, then takes the result back to as stacked. -->
@@ -41,12 +37,8 @@
 
     <!-- Tab of the controls under the photo in Retouch: what to paint from, the frame or render. -->
     <string name="retouch_tab_source">Source</string>
-    <!-- Tab of the controls under the photo in Retouch: the brush's size, hardness, opacity, flow and color match. -->
-    <string name="retouch_tab_brush">Brush</string>
     <!-- Tab of the controls under the photo in Retouch, and its Brush tab's name while the eraser is on: the eraser, which paints the original back. -->
     <string name="retouch_eraser">Eraser</string>
-    <!-- Tab of the controls under the photo in Retouch: Painted, Split, Side by Side or Top and Bottom. -->
-    <string name="retouch_tab_view">View</string>
     <!-- In the Brush tab: the brush, as against the eraser. -->
     <string name="retouch_brush_tool">Brush</string>
 

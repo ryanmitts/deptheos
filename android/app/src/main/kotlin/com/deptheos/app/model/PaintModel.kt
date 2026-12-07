@@ -281,7 +281,7 @@ class PaintModel(private val app: AppModel) {
             app.report(e)
             return
         }
-        app.setPanel(Panel.Closed)
+        app.closeSources()
         val opened = RetouchOpen(
             renderId = photo.render,
             result = photo.result,

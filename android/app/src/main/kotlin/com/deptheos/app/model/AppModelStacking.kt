@@ -54,7 +54,7 @@ fun AppModel.trySample(sample: SampleStack) {
         listed ?: return@launch
         val fresh = WorkingInfo(newStackId(), null, listed, working.settings)
         switchStack(fresh.stack, Opening.Target.Sample(fresh.stack), fresh) {
-            slideIn(Panel.Closed)
+            slideIn(Panel.Open)
             showFirstFrame()
         }
     }
@@ -75,7 +75,7 @@ fun AppModel.stack() {
     val base = working.base
     val request = Request.lasting()
     val news = StackNews()
-    setPanel(Panel.Closed)
+    runStarted()
     setRunning(Running.Stacking(StackingState(request, StackingState.Stage.Stacking(StackingState.starting(stacked.size)))))
     notice = null
     // Kept as it is stacked, so the render and the working version agree.
@@ -163,6 +163,8 @@ internal suspend fun AppModel.keep(made: StackResult, listed: List<String>, stac
         val picture = picture(made)
         if (picture != null) {
             setPhoto(Latest.Loaded(Photo(photoLoads.ticket(), render.id, made, picture)))
+            // The run lands on View.
+            setViewingTab(ViewingTab.VIEW)
         } else {
             made.destroy()
         }
@@ -183,7 +185,7 @@ internal suspend fun AppModel.keep(made: StackResult, listed: List<String>, stac
  */
 internal suspend fun AppModel.keepLiveStack(made: StackResult) {
     chooseMethod(Method.PYRAMID)
-    setPanel(Panel.Closed)
+    runStarted()
     notice = null
     keepWorking()
     setRunning(Running.Stacking(StackingState(Request.lasting(), StackingState.Stage.Saving(made))))

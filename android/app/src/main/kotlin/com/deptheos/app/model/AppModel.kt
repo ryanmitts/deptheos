@@ -116,9 +116,20 @@ class AppModel(internal val context: Context) {
     val screen: Screen get() = screenState.value
     private val presentedState = mutableStateOf<Presented>(Presented.None)
     val presented: Presented get() = presentedState.value
-    private val panelState = mutableStateOf<Panel>(Panel.Closed)
-    /** Stacking's sheet over the photo. */
+    private val panelState = mutableStateOf<Panel>(Panel.Open)
+    /** What is over the workspace's photo. */
     val panel: Panel get() = panelState.value
+    private val viewingTabState = mutableStateOf(ViewingTab.STACK)
+    /** Stack or View, while viewing (`workTab`). */
+    val viewingTab: ViewingTab get() = viewingTabState.value
+    private val sidebarState = mutableStateOf<SourcesTab?>(SourcesTab.FRAMES)
+    /** The frames or renders beside the photo in a window with room for them; `null` while put away. */
+    val sidebar: SourcesTab? get() = sidebarState.value
+    private val roomyState = mutableStateOf(false)
+    /** The window has room for the sources beside the photo: wide, and not short. Set by the workspace. */
+    val roomy: Boolean get() = roomyState.value
+    /** The tab asked for while the tool open leaves (`selectTab`). */
+    internal var tabSwitch: Job? = null
     private val modeState = mutableStateOf<RenderMode>(RenderMode.Viewing)
     val mode: RenderMode get() = modeState.value
     private val runningState = mutableStateOf<Running>(Running.Idle)
@@ -310,39 +321,48 @@ class AppModel(internal val context: Context) {
         }
     }
 
-    // ------------------------------------------------------------ Stacking's sheet
+    // ------------------------------------------------------------ over the photo
 
-    /** The bar's Frames or Stack Settings: closes its sheet if open, else shows it. */
-    fun togglePanel(side: Panel.Side) {
-        if (panel.side == side) setPanel(Panel.Closed) else setPanel(Panel.open(side, panel.height ?: Panel.Height.LOW))
+    /** The grabber, or the chosen tab tapped again: the tray's panel folds or opens. */
+    fun toggleTray() {
+        when (panel) {
+            Panel.Open -> setPanel(Panel.Folded)
+            Panel.Folded -> setPanel(Panel.Open)
+            is Panel.Sources, Panel.PhotoOnly -> Unit
+        }
     }
 
-    /** A tap on the photo hides or shows its controls; never with a sheet open. */
+    /**
+     * A tap on the photo hides or shows its controls: never with a sheet
+     * open, nor while painting, splitting, cropping or with TalkBack on.
+     */
     fun toggleControls() {
         when (panel) {
-            Panel.Closed -> setPanel(Panel.PhotoOnly)
-            Panel.PhotoOnly -> setPanel(Panel.Closed)
-            is Panel.Sources, is Panel.Settings -> Unit
+            Panel.Open, Panel.Folded -> if (tapHidesControls) setPanel(Panel.PhotoOnly)
+            Panel.PhotoOnly -> setPanel(Panel.Open)
+            is Panel.Sources -> Unit
         }
     }
 
     /** The controls over the photo show again, if a tap hid them. */
     fun showControls() {
-        if (panel == Panel.PhotoOnly) setPanel(Panel.Closed)
+        if (panel == Panel.PhotoOnly) setPanel(Panel.Open)
+    }
+
+    /** The sources sheet closes, if open. */
+    fun closeSources() {
+        if (panel is Panel.Sources) setPanel(Panel.Open)
     }
 
     /** Something to look at was picked: a tall sheet drops low. */
     fun revealViewer() {
-        if (panel.height == Panel.Height.TALL) setPanel(panel.at(Panel.Height.LOW))
+        val sources = panel as? Panel.Sources ?: return
+        if (sources.height == Panel.Height.TALL) setPanel(sources.copy(height = Panel.Height.LOW))
     }
 
-    /** The sheet a stack opens with: its frames until first stacked (tall while there are none), else none. */
+    /** What a stack opens with: an empty one's frames, to add some; else the tray. */
     val landingPanel: Panel
-        get() = if (working.base != null) {
-            Panel.Closed
-        } else {
-            Panel.Sources(SourcesTab.FRAMES, if (rows.isEmpty()) Panel.Height.TALL else Panel.Height.LOW)
-        }
+        get() = if (working.base == null && rows.isEmpty()) Panel.Sources(SourcesTab.FRAMES, Panel.Height.TALL) else Panel.Open
 
     // ------------------------------------------------------------ transitions
 
@@ -351,11 +371,11 @@ class AppModel(internal val context: Context) {
         engineStateState.value = state
     }
 
-    /** The one place `screen` changes. The Library closes Stacking's sheet. */
+    /** The one place `screen` changes. The Library closes the sources sheet. */
     fun setScreen(to: Screen) {
         if (screen != to) stateLog.debug { "screen: $screen → $to" }
         screenState.value = to
-        if (to != Screen.Stacking) setPanel(Panel.Closed)
+        if (to != Screen.Stacking) setPanel(Panel.Open)
     }
 
     /** The one place `presented` changes. */
@@ -370,12 +390,42 @@ class AppModel(internal val context: Context) {
         if (presented == shown) present(Presented.None)
     }
 
-    /** The one place `panel` changes. */
+    /** The one place `panel` changes. With room, the sources open beside the photo, the tray open. */
     fun setPanel(to: Panel) {
-        if (to == panel) return
-        stateLog.debug { "panel: $panel → $to" }
-        panelState.value = to
-        sheetChanged(to)
+        val now = if (roomy && to is Panel.Sources) {
+            setSidebar(to.tab)
+            Panel.Open
+        } else {
+            to
+        }
+        if (now == panel) return
+        stateLog.debug { "panel: $panel → $now" }
+        panelState.value = now
+        sourcesChanged()
+    }
+
+    /** The one place `viewingTab` changes. */
+    fun setViewingTab(to: ViewingTab) {
+        if (to == viewingTab) return
+        stateLog.debug { "viewing tab: $viewingTab → $to" }
+        viewingTabState.value = to
+    }
+
+    /** The one place `sidebar` changes. */
+    fun setSidebar(to: SourcesTab?) {
+        if (to == sidebar) return
+        stateLog.debug { "sidebar: $sidebar → $to" }
+        sidebarState.value = to
+        sourcesChanged()
+    }
+
+    /** The workspace's window has room for the sources beside the photo, or not: a sheet up moves there. */
+    fun setRoomy(to: Boolean) {
+        if (to == roomy) return
+        stateLog.debug { "roomy: $roomy → $to" }
+        roomyState.value = to
+        (panel as? Panel.Sources)?.let { if (to) setPanel(it) }
+        sourcesChanged()
     }
 
     /** The one place `mode` changes; a change inside a mode isn't logged here. */
@@ -428,13 +478,13 @@ class AppModel(internal val context: Context) {
         openingState.value = to
     }
 
-    /** The one place `adding` changes. The Add Frames page is in the sources sheet, which opens on the frames for it. */
+    /** The one place `adding` changes. The Add Frames page is in the sources, which open on the frames for it. */
     internal fun setAdding(to: Adding) {
         if (adding.name != to.name) stateLog.debug { "adding: ${adding.name} → ${to.name}" }
         addingState.value = to
-        val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES
+        val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES || (roomy && sidebar == SourcesTab.FRAMES)
         if (to.showsSheet && screen == Screen.Stacking && !onFrames) {
-            setPanel(Panel.Sources(SourcesTab.FRAMES, panel.height ?: Panel.Height.LOW))
+            setPanel(Panel.Sources(SourcesTab.FRAMES, (panel as? Panel.Sources)?.height ?: Panel.Height.LOW))
         }
     }
 

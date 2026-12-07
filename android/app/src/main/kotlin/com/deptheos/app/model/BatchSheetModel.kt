@@ -178,7 +178,7 @@ class BatchSheetModel internal constructor(private val model: AppModel, folder: 
         val plan = (planning as? Planning.Planned)?.plan ?: return
         if (!canStart) return
         close()
-        model.setPanel(Panel.Closed)
+        model.closeSources()
         model.startBatch(plan)
     }
 

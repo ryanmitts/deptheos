@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -54,10 +55,11 @@ private val stateLog = AppLog("state")
  * dragged, and the picture turned by a drag outside it (ADR-171). Each
  * picture lies where the angle it was drawn at puts it, on the canvas laid
  * out, which stays while a drag lasts. Every crop rule is the engine's
- * (`CropFrame`); this only draws its answer.
+ * (`CropFrame`); this only draws its answer. `insets` is what the bar
+ * and the tray cover; a tap the picture doesn't take is `onTap`'s.
  */
 @Composable
-internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
+internal fun AdjustPhoto(model: AppModel, modifier: Modifier, insets: PaddingValues, onTap: () -> Unit) {
     val adjust = model.adjust
     val view = model.viewer.adjustView
     val holding = view?.before == true
@@ -105,7 +107,9 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier) {
             picture,
             model.viewerZoom,
             Modifier.fillMaxSize().semantics { contentDescription = title },
+            fitInsets = insets,
             fitsNewPicture = false,
+            onTap = onTap,
             onImageTap = if (adjust.eyedropping && !holding && layout != null) {
                 { at -> adjust.eyedrop(at, picture, layout.framing, overlay) }
             } else {

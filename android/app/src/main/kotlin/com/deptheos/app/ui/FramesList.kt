@@ -69,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
@@ -108,11 +109,7 @@ import uniffi.deptheos_ffi.Source
 @Composable
 fun FramesList(model: AppModel, pickers: FramePickers) {
     val rows = model.rows
-    // Locate…: the folder picker for where the first missing frame's folder is now.
-    val locate = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
-        val old = model.frames.firstMissingFolder
-        if (picked != null && old != null) model.launch { model.relocate(old, picked) }
-    }
+    val locate = rememberLocate(model)
     Column(Modifier.fillMaxWidth()) {
         FramesHead(model, pickers)
         if (rows.isEmpty() && !model.adding.inList) return@Column EmptyFrames(model, pickers)
@@ -122,7 +119,7 @@ fun FramesList(model: AppModel, pickers: FramePickers) {
             }
             val missing = model.frames.missing
             if (missing.isNotEmpty() && model.frames.offlinePlace == null) {
-                item(key = "missing") { MissingBanner(model, missing.size) { locate.launch(null) } }
+                item(key = "missing") { MissingBanner(model, missing.size, locate) }
             }
             val warning = model.orderWarning
             if (warning != null) item(key = "order") { OrderBanner(model, warning) }
@@ -131,6 +128,16 @@ fun FramesList(model: AppModel, pickers: FramePickers) {
             if (model.adding.inList) item(key = "reading") { ReadingRow() }
         }
     }
+}
+
+/** Locate…: the folder picker for where the first missing frame's folder is now. */
+@Composable
+internal fun rememberLocate(model: AppModel): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+        val old = model.frames.firstMissingFolder
+        if (picked != null && old != null) model.launch { model.relocate(old, picked) }
+    }
+    return { launcher.launch(null) }
 }
 
 /** "12 of 14 included", where the frames are, Add, and the list's other commands. */
@@ -381,7 +388,7 @@ private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
             )
-            Thumbnail(model, row.file, Modifier.padding(horizontal = 10.dp).alpha(if (row.included) 1f else 0.4f))
+            FrameThumbnail(model, row.file, Modifier.padding(horizontal = 10.dp).alpha(if (row.included) 1f else 0.4f))
             Column(Modifier.weight(1f)) {
                 Text(
                     name,
@@ -404,32 +411,38 @@ private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
                 )
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        FrameMenu(model, row, menu) { menu = false }
+    }
+}
+
+/** A frame's commands: include or exclude it, only it, those before or after it, or remove it. */
+@Composable
+internal fun FrameMenu(model: AppModel, row: ListRow, open: Boolean, close: () -> Unit) {
+    DropdownMenu(expanded = open, onDismissRequest = close) {
+        DropdownMenuItem(
+            text = { Text(stringResource(if (row.included) R.string.frames_exclude else R.string.frames_include)) },
+            onClick = {
+                close()
+                model.toggleIncluded(row)
+            },
+        )
+        for ((choice, label) in rowChoices) {
             DropdownMenuItem(
-                text = { Text(stringResource(if (row.included) R.string.frames_exclude else R.string.frames_include)) },
+                text = { Text(stringResource(label)) },
+                enabled = open && model.canChoose(choice, row.files),
                 onClick = {
-                    menu = false
-                    model.toggleIncluded(row)
-                },
-            )
-            for ((choice, label) in rowChoices) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(label)) },
-                    enabled = menu && model.canChoose(choice, row.files),
-                    onClick = {
-                        menu = false
-                        model.choose(choice, row.files)
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.frames_remove), color = MaterialTheme.colorScheme.error) },
-                onClick = {
-                    menu = false
-                    model.remove(row.files)
+                    close()
+                    model.choose(choice, row.files)
                 },
             )
         }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.frames_remove), color = MaterialTheme.colorScheme.error) },
+            onClick = {
+                close()
+                model.remove(row.files)
+            },
+        )
     }
 }
 
@@ -446,7 +459,7 @@ private fun StateLine(text: String) {
 
 /** The frame's thumbnail, or a placeholder until it loads. */
 @Composable
-private fun Thumbnail(model: AppModel, file: String, modifier: Modifier) {
+internal fun FrameThumbnail(model: AppModel, file: String, modifier: Modifier, side: Dp = 36.dp) {
     // Read while its row is drawn.
     DisposableEffect(file) {
         model.frames.thumbnailAppeared(file)
@@ -458,11 +471,11 @@ private fun Thumbnail(model: AppModel, file: String, modifier: Modifier) {
         Image(
             bitmap.asImageBitmap(),
             contentDescription = null,
-            modifier = modifier.size(36.dp).clip(shape),
+            modifier = modifier.size(side).clip(shape),
             contentScale = ContentScale.Crop,
         )
     } else {
-        Surface(modifier.size(36.dp), shape = shape, color = MaterialTheme.colorScheme.surfaceVariant) {
+        Surface(modifier.size(side), shape = shape, color = MaterialTheme.colorScheme.surfaceVariant) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     painterResource(R.drawable.ic_image),
@@ -478,7 +491,7 @@ private fun Thumbnail(model: AppModel, file: String, modifier: Modifier) {
 /** Use RAW | Use JPEG, for the shots that have both. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PairsSwitch(model: AppModel) {
+internal fun PairsSwitch(model: AppModel) {
     val sources = listOf(Source.RAW to R.string.frames_use_raw, Source.STANDARD to R.string.frames_use_jpeg)
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         sources.forEachIndexed { index, (source, label) ->
@@ -505,7 +518,7 @@ private fun ReadingRow() {
 
 /** Frames not where the list says, or whose folder Deptheos may no longer read, with Locate…. */
 @Composable
-private fun MissingBanner(model: AppModel, count: Int, locate: () -> Unit) {
+internal fun MissingBanner(model: AppModel, count: Int, locate: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = WarningColor)

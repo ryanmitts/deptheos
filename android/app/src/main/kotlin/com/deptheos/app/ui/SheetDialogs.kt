@@ -32,8 +32,8 @@ import com.deptheos.app.model.renameRender
 import com.deptheos.app.model.revert
 
 /**
- * What Stacking's sheet presents over itself: Rename Render and Revert's
- * question. Closing the sheet closes them (`sheetChanged`).
+ * Rename Render and Revert's question, drawn by the workspace, or by its
+ * sources sheet while that is up so they show over it.
  */
 @Composable
 fun SheetPresentations(model: AppModel) {

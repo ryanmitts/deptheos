@@ -89,5 +89,5 @@ Only a frame map answers which frame supplied each pixel — what the apps call 
 - `android/app/src/main/kotlin/com/deptheos/app/model/ViewerTypes.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/model/AppModelView.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/ui/viewer/ViewerPanes.kt`
-- `android/app/src/main/kotlin/com/deptheos/app/ui/viewer/ViewerDeck.kt`
+- `android/app/src/main/kotlin/com/deptheos/app/ui/viewer/ViewPanel.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/ui/viewer/FocusRail.kt`

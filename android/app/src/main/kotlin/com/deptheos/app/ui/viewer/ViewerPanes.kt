@@ -127,7 +127,16 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                         )
                     }
                     val file = lined?.source?.framePath ?: own?.path
-                    if (labels && file != null && stacking == null) TopLabel(clear) { PhotoLabel(model.frameLabel(file)) }
+                    if (labels && file != null && stacking == null) {
+                        TopLabel(clear) {
+                            // Over a result, the frame alone goes back to it.
+                            if (result != null) {
+                                ClosingLabel(model.frameLabel(file), stringResource(R.string.viewer_back_to_result), close = { viewer.showResultAlone() })
+                            } else {
+                                PhotoLabel(model.frameLabel(file))
+                            }
+                        }
+                    }
                     if (picture == null) Waiting(model)
                 }
                 ViewState.Result ->
@@ -183,8 +192,9 @@ fun Viewer(model: AppModel, clear: PaddingValues, labels: Boolean) {
                     }
                     if (labels && stacking == null) {
                         TopLabel(clear) {
-                            DepthMapLabel(
+                            ClosingLabel(
                                 model.depthMapLabel(model.shownLitFile),
+                                stringResource(R.string.viewer_close_depth_map),
                                 close = { viewer.toggleDepthMap() },
                                 wholeMap = if (state.light is ViewLight.Whole) null else ({ viewer.unlight() }),
                             )
@@ -415,13 +425,13 @@ fun PhotoLabel(text: String) {
 }
 
 /**
- * The label over the depth map: "Depth Map ✕", or "Depth Map · Frame 18
- * ✕". A tap leaves the map; with `wholeMap`, TalkBack can put the light
- * out from it, since it can't aim a tap on the map.
+ * A label with ✕ over the photo: over the depth map "Depth Map ✕" or
+ * "Depth Map · Frame 18 ✕", over a frame alone "Frame 23 · name ✕". A tap
+ * leaves it (`closeLabel`); with `wholeMap`, TalkBack can put the map's
+ * light out from it, since it can't aim a tap on the map.
  */
 @Composable
-private fun DepthMapLabel(text: String, close: () -> Unit, wholeMap: (() -> Unit)?) {
-    val closeLabel = stringResource(R.string.viewer_close_depth_map)
+private fun ClosingLabel(text: String, closeLabel: String, close: () -> Unit, wholeMap: (() -> Unit)? = null) {
     val whole = stringResource(R.string.viewer_show_whole_map)
     val press = remember { MutableInteractionSource() }
     TouchTarget(

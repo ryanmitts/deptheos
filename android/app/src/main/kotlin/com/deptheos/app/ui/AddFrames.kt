@@ -63,13 +63,14 @@ import com.deptheos.app.model.confirmAdding
 import com.deptheos.app.model.setCopyFolders
 import com.deptheos.app.model.sizeText
 import com.deptheos.app.model.useFolder
+import com.deptheos.app.ui.kit.KitPill
 
 /**
  * The three ways frames come in, each the system's own picker: the Photo
  * Picker (copied into Imports), the file picker for single frames
  * (copied unless a folder Deptheos reads holds them) and the folder
  * picker (read where it is, ADR-173). Registered where they stay composed
- * while their picker is up: Stacking's sheet and the empty Library.
+ * while their picker is up: the workspace and the empty Library.
  */
 class FramePickers(val photos: () -> Unit, val files: () -> Unit, val folder: () -> Unit)
 
@@ -96,13 +97,21 @@ fun rememberFramePickers(model: AppModel, into: PickedInto): FramePickers {
     }
 }
 
-/** The Frames list's + menu: Add from Photos…, Add from Files…, Add Folder…, Take Burst. */
+/**
+ * Add's menu: Add from Photos…, Add from Files…, Add Folder…, Take Burst.
+ * The Frames list's + button, or with `pill` the Stack panel's Add.
+ */
 @Composable
-fun AddMenu(model: AppModel, pickers: FramePickers) {
+fun AddMenu(model: AppModel, pickers: FramePickers, pill: Boolean = false) {
     var open by remember { mutableStateOf(false) }
+    val enabled = !model.held && !model.adding.isActive
     Box {
-        IconButton(onClick = { open = true }, enabled = !model.held && !model.adding.isActive) {
-            Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_menu))
+        if (pill) {
+            KitPill(stringResource(R.string.add_menu), onClick = { open = true }, icon = R.drawable.ic_add, enabled = enabled)
+        } else {
+            IconButton(onClick = { open = true }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_menu))
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             AddItem(R.string.add_from_photos, R.drawable.ic_photo_library) {

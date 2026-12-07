@@ -645,7 +645,7 @@ val AppModel.canTakeBurst: Boolean
 
 fun AppModel.openCamera() {
     if (presented != Presented.None || engine == null || held || !canTakeBurst) return
-    setPanel(Panel.Closed)
+    closeSources()
     val camera = CameraModel(this)
     present(Presented.Camera(camera))
     camera.open()
@@ -703,7 +703,7 @@ internal suspend fun AppModel.openCapture(folder: File): CaptureOpen {
     val fresh = WorkingInfo(newStackId(), null, captured, working.settings)
     val switched = switchStack(fresh.stack, Opening.Target.NewStack(fresh.stack), fresh) {
         setScreen(Screen.Stacking)
-        setPanel(Panel.Closed)
+        setPanel(Panel.Open)
         showFirstFrame()
     }
     captureLog.info { "burst of ${listRows(captured).size} frames ${if (switched) "opened as a new stack" else "not opened"}" }

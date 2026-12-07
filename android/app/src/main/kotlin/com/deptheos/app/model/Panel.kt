@@ -24,29 +24,29 @@ sealed interface Screen {
 /**
  * What is presented over the screen, one at a time, each modal.
  *
- * Those of a render are drawn in Stacking's sheet, over it; Render Info
- * goes into the sheet in place of the renders, as nothing is over a
- * sheet (ADR-163).
+ * Rename Render and Revert's question are drawn by the workspace, or by
+ * its sources sheet while that is up; Render Info goes into the sources
+ * in place of the renders.
  *
  * Lifecycle: none, renaming a stack (its id and the name it starts with),
  * renaming a render (likewise), Render Info (the render's id), asking
  * to revert (the engine's question), exporting (the Export sheet's
- * model), New Batch (its sheet's model) or the camera (its model). Changed only by `AppModel.present` and `AppModel.dismiss`, and
- * for the sheet's by `AppModel.setPanel` (`sheetChanged`).
+ * model), New Batch (its sheet's model) or the camera (its model).
+ * Changed only by `AppModel.present` and `AppModel.dismiss`, and Render
+ * Info by `sourcesChanged`.
  *
- *     none ──Rename Stack… (a tile's menu)──▶ renameStack(stack)
+ *     none ──Rename Stack… (a tile's menu, the workspace's title)──▶ renameStack(stack)
  *     none ──Rename Render… (a render's menu)──▶ renameRender(render)
- *     none ──Render Info (a render's menu)──▶ renderInfo(render)
+ *     none ──Render Info (a render's menu, the workspace's title)──▶ renderInfo(render), the sources on the renders
  *     none ──Revert that would lose changes──▶ confirmRevert(revert)
- *     none ──Export… (Stacking's bar, a tile's menu once its render loads)──▶ export(sheet), Stacking's sheet closed
+ *     none ──Export (the workspace's bar, a tile's menu once its render loads)──▶ export(sheet), the sources sheet closed
  *     none ──New Batch… (the Library's menu)──▶ batch(sheet)
- *     none ──Split into N Stacks (the added notice)──▶ batch(sheet), Stacking's sheet closed
- *     none ──Take Burst (the Library, the Frames list)──▶ camera(model), Stacking's sheet closed
+ *     none ──Split into N Stacks (the added notice)──▶ batch(sheet), the sources sheet closed
+ *     none ──Take Burst (the Library, the Frames list, Add)──▶ camera(model), the sources sheet closed
  *     camera ──closed, or its burst opened as a stack──▶ none
  *     any ──its buttons, Back, dismissed──▶ none
  *     export ──the file saved──▶ none
- *     renameRender, confirmRevert ──the sheet closed──▶ none
- *     renderInfo ──the sheet off the renders──▶ none
+ *     renderInfo ──the sources off the renders──▶ none
  */
 sealed interface Presented {
     data object None : Presented
@@ -73,67 +73,57 @@ sealed interface Presented {
 }
 
 /**
- * What is over Stacking's photo: its controls, nothing (a tap hid them),
- * or the sheet. The sheet is one `ModalBottomSheet` whose content
- * changes, so nothing is ever over another sheet (ADR-163).
+ * What is over the workspace's photo: the tray, its panel open or folded
+ * to its tabs; the stack's frames and renders in a sheet; or nothing, a
+ * tap or Hide Controls having hidden it all. A window with room shows the
+ * frames and renders beside the photo instead (`AppModel.sidebar`), so a
+ * sheet asked for there opens them there and leaves the tray open.
  *
- * Lifecycle: closed, sources (`SourcesTab`) or settings, each with its
- * `Height`, or photoOnly. Changed only by `AppModel.setPanel` and its kin
- * (`togglePanel`, `toggleControls`, `showControls`, `revealViewer`).
+ * Lifecycle: open, folded, sources (`SourcesTab`, `Height`) or
+ * photoOnly. Changed only by `AppModel.setPanel` and its kin
+ * (`toggleTray`, `toggleControls`, `showControls`, `revealViewer`,
+ * `closeSources`).
  *
- *     closed ──Frames, a stack never stacked opened──▶ sources(frames)
- *     closed ──Stack Settings──▶ settings
- *     sources, settings ──their own button──▶ closed
- *     sources(frames) ◀──the sources' switch──▶ sources(renders)
- *     sources, settings ──the other's button (same height)──▶ that one
- *     any sheet ──dragged down, Back, Stack, the Library──▶ closed
- *     low ◀──dragged · a render tapped (tall → low)──▶ tall
- *     closed ──a tap on the photo──▶ photoOnly
- *     photoOnly ──a tap, a sheet opened, another stack──▶ closed, or a sheet
+ *     open ◀──the grabber tapped or swiped down, the chosen tab tapped again──▶ folded
+ *     open, folded ──All Frames, Add Frames' page, left-out frames' Show, Render Info──▶ sources(tab, height)
+ *     sources(frames) ◀──the sheet's switch──▶ sources(renders)
+ *     low ◀──dragged · a frame or render tapped (tall → low)──▶ tall
+ *     sources ──dragged down, Back, Stack, Retouch, Adjust, Export, the Library──▶ open
+ *     open, folded ──a tap on the photo, Hide Controls──▶ photoOnly
+ *     photoOnly ──a tap, Back, Show Controls, a sheet opened, another stack──▶ open, or the sheet
  */
 sealed interface Panel {
-    data object Closed : Panel
+    data object Open : Panel
+    data object Folded : Panel
     /** The stack's frames or renders, as the switch at their head shows. */
-    data class Sources(val tab: SourcesTab, override val height: Height) : Panel
-    /** Stack Settings, with Stack in its bar. */
-    data class Settings(override val height: Height) : Panel
+    data class Sources(val tab: SourcesTab, val height: Height) : Panel
     /** Every control over the photo hidden. */
     data object PhotoOnly : Panel
-
-    /** By the button that opens it. */
-    enum class Side { SOURCES, SETTINGS }
 
     /** How much of the screen the sheet takes: partly or fully expanded. */
     enum class Height { LOW, TALL }
 
-    val height: Height? get() = null
-
-    val isOpen: Boolean get() = height != null
-
-    val side: Side?
-        get() = when (this) {
-            Closed, PhotoOnly -> null
-            is Sources -> Side.SOURCES
-            is Settings -> Side.SETTINGS
-        }
-
-    fun at(height: Height): Panel = when (this) {
-        Closed, PhotoOnly -> this
-        is Sources -> copy(height = height)
-        is Settings -> Settings(height)
-    }
-
-    companion object {
-        /** The sources on their frames. */
-        fun open(side: Side, height: Height): Panel = when (side) {
-            Side.SOURCES -> Sources(SourcesTab.FRAMES, height)
-            Side.SETTINGS -> Settings(height)
-        }
-    }
+    /** The bar and tray show. */
+    val controls: Boolean get() = this != PhotoOnly
 }
 
-/** Frames or renders, as the switch heading the sources sheet picks. */
+/** Frames or renders, as the switch heading the sources picks. */
 enum class SourcesTab { FRAMES, RENDERS }
+
+/** The workspace's tabs: Retouch and Adjust are `RenderMode`'s, Stack and View `ViewingTab`'s. */
+enum class WorkTab { STACK, VIEW, RETOUCH, ADJUST }
+
+/**
+ * Which of Stack and View the workspace shows while viewing; Retouch and
+ * Adjust are `RenderMode`'s own.
+ *
+ * Lifecycle: stack or view. Changed only by `AppModel.setViewingTab`.
+ *
+ *     stack ◀──the tabs──▶ view
+ *     any ──a stack opened──▶ view with a render shown, else stack
+ *     view ──Stack (the run starts)──▶ stack ──its render kept and shown──▶ view
+ */
+enum class ViewingTab { STACK, VIEW }
 
 /**
  * What is being done to the render shown (ADR-163, ADR-171).
@@ -144,10 +134,11 @@ enum class SourcesTab { FRAMES, RENDERS }
  * Adjust only `AdjustModel` changes anything, through
  * `AppModel.whileAdjusting`, and inside Retouch only `PaintModel`,
  * through `AppModel.whileRetouching`. One mode never opens over the
- * other: each opens only from viewing.
+ * other: each opens only from viewing, the workspace's tabs leaving the
+ * one open first (`AppModel.selectTab`).
  *
- *     viewing ──Adjust──▶ adjusting ──Done, Back, or its render no longer shown──▶ viewing
- *     viewing ──Retouch──▶ retouching ──Done, Back, or the photo replaced──▶ viewing
+ *     viewing ──the Adjust tab──▶ adjusting ──another tab, Back, or its render no longer shown──▶ viewing
+ *     viewing ──the Retouch tab──▶ retouching ──another tab, Back, or the photo replaced──▶ viewing
  */
 sealed interface RenderMode {
     data object Viewing : RenderMode

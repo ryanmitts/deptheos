@@ -26,7 +26,7 @@ fun AppModel.startAdjusting() {
         stateLog.debug { "adjust: not opened: ${if (shown == null) "no result" else "busy"}" }
         return
     }
-    setPanel(Panel.Closed)
+    closeSources()
     adjust.open(shown.result, shown.render)
     if (adjusting) viewer.on(ViewEvent.Adjust(true))
 }

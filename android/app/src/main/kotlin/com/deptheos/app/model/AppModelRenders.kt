@@ -2,7 +2,7 @@ package com.deptheos.app.model
 
 import uniffi.deptheos_ffi.RenderInfo
 
-// The stack's renders as the sources sheet lists them: a tap shows one,
+// The stack's renders as the sources and the View panel list them: a tap shows one,
 // nothing else; its menu has Render Info, Revert, Rename, the star and
 // the deletes, which go into Recently Deleted with Undo (ADR-140, ADR-142).
 
@@ -51,15 +51,17 @@ val AppModel.renderInfoRender: RenderInfo?
         return history.renders.firstOrNull { it.id == id }
     }
 
-/**
- * The sheet is now `to`: what only it presents closes with it, and
- * Render Info once the sheet holds something other than the renders.
- */
-internal fun AppModel.sheetChanged(to: Panel) {
-    val closes = when (presented) {
-        is Presented.RenameRender, is Presented.ConfirmRevert -> !to.isOpen
-        is Presented.RenderInfo -> (to as? Panel.Sources)?.tab != SourcesTab.RENDERS
-        Presented.None, is Presented.RenameStack, is Presented.Export, is Presented.Batch, is Presented.Camera -> false
-    }
-    if (closes) present(Presented.None)
+/** The renders are shown, in the sheet or beside the photo. */
+val AppModel.rendersShown: Boolean
+    get() = (panel as? Panel.Sources)?.tab == SourcesTab.RENDERS || (roomy && sidebar == SourcesTab.RENDERS)
+
+/** Render Info of `id`, in the sources in place of the renders. */
+fun AppModel.showRenderInfo(id: String) {
+    if (!rendersShown) setPanel(Panel.Sources(SourcesTab.RENDERS, Panel.Height.TALL))
+    present(Presented.RenderInfo(id))
+}
+
+/** The sources changed: Render Info closes once the renders are no longer shown. */
+internal fun AppModel.sourcesChanged() {
+    if (presented is Presented.RenderInfo && !rendersShown) present(Presented.None)
 }

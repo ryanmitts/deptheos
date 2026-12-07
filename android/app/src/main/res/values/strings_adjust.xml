@@ -13,12 +13,6 @@
     <string name="adjust_undo">Undo</string>
     <!-- Adjust's bar: puts back the adjustment taken back. -->
     <string name="adjust_redo">Redo</string>
-    <!-- Adjust's bar: the menu of Zoom to Fit, Export, Copy and Paste Adjustments and Reset All. -->
-    <string name="adjust_more">More</string>
-    <!-- Adjust's bar: leaves Adjust, its adjustments kept. -->
-    <string name="adjust_done">Done</string>
-    <!-- Adjust's menu: the photo back to fit. -->
-    <string name="adjust_zoom_to_fit">Zoom to Fit</string>
     <!-- Adjust's menu: copies the adjustments of the render adjusted, to paste onto another. -->
     <string name="adjust_copy">Copy Adjustments</string>
     <!-- Adjust's menu: sets the copied sliders on the render adjusted, its crop kept. -->
@@ -28,8 +22,6 @@
     <!-- Adjust's menu: every slider back to its start, as one undoable change. -->
     <string name="adjust_reset_all">Reset All</string>
 
-    <!-- Adjust's tool switch: the sliders. -->
-    <string name="adjust_tool_sliders">Adjust</string>
     <!-- Adjust's tool switch: crop, turn and flip. -->
     <string name="adjust_tool_crop">Crop</string>
     <!-- Adjust: held, the photo shows without its adjustments. -->
@@ -40,8 +32,6 @@
     <string name="adjust_away">Adjust picks up where it was when you\'re back</string>
     <!-- Adjust: opens the render again after a failure. -->
     <string name="adjust_try_again">Try Again</string>
-    <!-- Adjust's panel over the photo: folds it away to show more of the photo. -->
-    <string name="adjust_hide_sliders">Hide Sliders</string>
     <!-- Adjust: a tap on something neutral gray in the photo then sets the white balance. -->
     <string name="adjust_eyedropper">White Balance Eyedropper</string>
     <!-- Over the photo while the eyedropper is on. -->

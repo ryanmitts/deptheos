@@ -45,6 +45,7 @@ import com.deptheos.app.model.Screen
 import com.deptheos.app.model.renameStack
 import com.deptheos.app.settings.SettingsScreen
 import com.deptheos.app.ui.camera.CameraScreen
+import com.deptheos.app.ui.workspace.Workspace
 
 /** The window: the engine's start, then the screen up, what is presented over it, and the error alert. */
 @Composable
@@ -55,7 +56,7 @@ fun AppRoot(model: AppModel) {
             is EngineState.Failed -> EngineFailed(state.why)
             is EngineState.Ready -> AnimatedContent(
                 targetState = model.screen,
-                // Stacking fades in over the Library, never slides (ADR-163).
+                // The workspace fades in over the Library, never slides (ADR-163).
                 transitionSpec = { fadeIn(tween(SLIDE_MS.toInt())) togetherWith fadeOut(tween(SLIDE_MS.toInt())) },
                 label = "screen",
             ) { screen ->
@@ -63,7 +64,7 @@ fun AppRoot(model: AppModel) {
                     Screen.Library -> LibraryScreen(model)
                     Screen.RecentlyDeleted -> RecentlyDeletedScreen(model)
                     Screen.Settings -> SettingsScreen(model)
-                    Screen.Stacking -> StackingScreen(model)
+                    Screen.Stacking -> Workspace(model)
                 }
             }
         }
@@ -74,7 +75,7 @@ fun AppRoot(model: AppModel) {
         is Presented.Export -> ExportSheet(model, presented.sheet)
         is Presented.Batch -> BatchSheet(model, presented.sheet)
         is Presented.Camera -> CameraScreen(model, presented.camera)
-        // In Stacking's sheet (`StackingSheet`).
+        // In the workspace (`ui/workspace/Workspace.kt`).
         is Presented.RenameRender, is Presented.RenderInfo, is Presented.ConfirmRevert -> Unit
     }
     ErrorAlert(model)

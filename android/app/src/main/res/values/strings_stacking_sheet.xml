@@ -6,8 +6,6 @@
     <string name="sheet_frames">Frames</string>
     <!-- The sources switch's side for the stack's renders. -->
     <string name="sheet_renders">Renders</string>
-    <!-- Button that shows or hides the stack's settings, and its sheet's title. -->
-    <string name="sheet_stack_settings">Stack Settings</string>
     <!-- A frame row in the sources sheet: the frame is excluded from the stack. -->
     <string name="sheet_excluded">Excluded</string>
     <!-- The sources sheet's renders side, for a stack with none yet. -->

@@ -9,19 +9,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,11 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -44,8 +36,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
-import com.deptheos.app.ui.kit.ParamScale
-import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Method
 import com.deptheos.app.model.RenderMode
@@ -54,12 +44,17 @@ import com.deptheos.app.model.askRevert
 import com.deptheos.app.model.baseRender
 import com.deptheos.app.model.changeSettings
 import com.deptheos.app.model.chooseMethod
+import com.deptheos.app.model.hasPairs
 import com.deptheos.app.model.leftOutRows
 import com.deptheos.app.model.resetSettings
 import com.deptheos.app.model.showLeftOut
 import com.deptheos.app.model.showing
 import com.deptheos.app.model.shownRender
 import com.deptheos.app.model.stackHint
+import com.deptheos.app.ui.kit.KitTab
+import com.deptheos.app.ui.kit.KitTabs
+import com.deptheos.app.ui.kit.ParamScale
+import com.deptheos.app.ui.kit.ParamSlider
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -71,44 +66,28 @@ import uniffi.deptheos_ffi.StackSettings
 import uniffi.deptheos_ffi.Words
 
 /**
- * Stack Settings, always the working version's (ADR-142): its title with
- * what Stack stacks and Stack, then a run's progress and Cancel, or the
- * change line with Revert and why Stack is off; the method, its main
- * slider with Depth's others under Advanced, the frames the result shown
- * left out, alignment, and Reset Settings. A setting changed since the
- * base has a dot, a slider a tick at the render shown's value; the lines
- * under each say what moving it does, in the engine's words. The ranges
- * and defaults are the engine's (ADR-150). Nothing changes while the
- * stack is held.
+ * The rest of the stack's settings, under the Stack panel's disclosure,
+ * always the working version's (ADR-142): the change line with Revert and
+ * why Stack is off, Depth's other sliders, what the method is good for,
+ * the frames the result shown left out, alignment, RAW+JPEG pairs, a
+ * missing folder's Locate…, and Reset Settings. The method and its main
+ * slider are the panel's own (`MethodTabs`, `PrimarySetting`). A setting
+ * changed since the base has a dot, a slider a tick at the render
+ * shown's value; the lines under each say what moving it does, in the
+ * engine's words. The ranges and defaults are the engine's (ADR-150).
+ * Nothing changes while the stack is held.
  */
 @Composable
-fun StackSettings(model: AppModel) {
+fun StackSettingsMore(model: AppModel, locate: () -> Unit) {
     val words = model.words ?: return
-    val stacking = model.running.stack
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.sheet_stack_settings), style = MaterialTheme.typography.titleLarge)
-            Text(
-                stackedFrames(model),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (stacking == null) StackButton(model)
-    }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-        if (stacking != null) {
-            Box(Modifier.padding(16.dp)) { StackProgressRow(model, stacking) }
-        } else {
-            StatusLines(model)
-        }
-        MethodSection(model, words)
+    Column(Modifier.fillMaxWidth()) {
+        StatusLines(model)
+        MethodMore(model, words)
         LeftOutLine(model, words)
         AlignmentSection(model, words)
+        if (model.hasPairs) PairsSwitch(model)
+        val missing = model.frames.missing
+        if (missing.isNotEmpty() && model.frames.offlinePlace == null) MissingBanner(model, missing.size, locate)
         HorizontalDivider(Modifier.padding(top = 8.dp))
         TextButton(
             onClick = { model.resetSettings() },
@@ -122,7 +101,7 @@ fun StackSettings(model: AppModel) {
 
 /** "62 of 66 frames": what Stack stacks. */
 @Composable
-private fun stackedFrames(model: AppModel): String {
+internal fun stackedFrames(model: AppModel): String {
     val rows = model.rows
     val included = rows.count { it.included }
     return if (rows.size == 1 && included == 1) {
@@ -174,37 +153,30 @@ private fun compared(model: AppModel): Compared {
     return Compared(base, shown)
 }
 
-/** The method's switch and its sliders, its description and what the sliders do. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Pyramid, Depth and Wavelet. */
 @Composable
-private fun MethodSection(model: AppModel, words: Words) {
-    val settings = model.settings
-    val algorithm = settings.algorithm
-    val method = Method.of(algorithm)
+internal fun MethodTabs(model: AppModel, modifier: Modifier = Modifier) {
+    KitTabs(
+        listOf(
+            KitTab(Method.PYRAMID, stringResource(R.string.method_pyramid), enabled = !model.held),
+            KitTab(Method.DEPTH, stringResource(R.string.method_depth), enabled = !model.held),
+            KitTab(Method.WAVELET, stringResource(R.string.method_wavelet), enabled = !model.held),
+        ),
+        selection = Method.of(model.settings.algorithm),
+        onSelect = { model.chooseMethod(it) },
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+/** The method's main slider: Smoothness, Smoothing or Denoise. */
+@Composable
+internal fun PrimarySetting(model: AppModel, modifier: Modifier = Modifier) {
+    val algorithm = model.settings.algorithm
     val compared = compared(model)
     val base = compared.base?.algorithm
     val shown = compared.shown?.algorithm
     val ranges = model.methodValues.ranges
     val enabled = !model.held
-    var advanced by rememberSaveable { mutableStateOf(false) }
-    SectionHeader(stringResource(R.string.stack_method), edited = base != null && Method.of(base) != method)
-    val methods = listOf(
-        Method.PYRAMID to R.string.method_pyramid,
-        Method.DEPTH to R.string.method_depth,
-        Method.WAVELET to R.string.method_wavelet,
-    )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        methods.forEachIndexed { index, (kind, label) ->
-            SegmentedButton(
-                selected = method == kind,
-                onClick = { model.chooseMethod(kind) },
-                shape = SegmentedButtonDefaults.itemShape(index, methods.size),
-                enabled = enabled,
-            ) {
-                Text(stringResource(label))
-            }
-        }
-    }
     val change = { to: Algorithm -> model.changeSettings { it.copy(algorithm = to) } }
     when (algorithm) {
         is Algorithm.Pyramid -> SettingSlider(
@@ -215,52 +187,18 @@ private fun MethodSection(model: AppModel, words: Words) {
             tick = (shown as? Algorithm.Pyramid)?.smoothness,
             ends = R.string.setting_smoothness_low to R.string.setting_smoothness_high,
             enabled = enabled,
+            modifier = modifier,
         ) { change(algorithm.copy(smoothness = it)) }
-        is Algorithm.Depth -> {
-            val was = base as? Algorithm.Depth
-            val ticks = shown as? Algorithm.Depth
-            SettingSlider(
-                name = stringResource(R.string.setting_smoothing),
-                value = algorithm.smoothing,
-                range = ranges.smoothing,
-                old = was?.smoothing,
-                tick = ticks?.smoothing,
-                ends = R.string.setting_smoothing_low to R.string.setting_smoothing_high,
-                enabled = enabled,
-            ) { change(algorithm.copy(smoothing = it)) }
-            AdvancedRow(
-                open = advanced,
-                edited = changed(was?.radius, algorithm.radius) ||
-                    changed(was?.blendRange, algorithm.blendRange) ||
-                    (was != null && was.confidenceEdges != algorithm.confidenceEdges),
-            ) { advanced = !advanced }
-            if (advanced) {
-                SettingSlider(
-                    name = stringResource(R.string.setting_radius),
-                    value = algorithm.radius,
-                    range = ranges.radius,
-                    old = was?.radius,
-                    tick = ticks?.radius,
-                    ends = R.string.setting_radius_low to R.string.setting_radius_high,
-                    enabled = enabled,
-                ) { change(algorithm.copy(radius = it)) }
-                SettingSlider(
-                    name = stringResource(R.string.setting_blend_range),
-                    value = algorithm.blendRange,
-                    range = ranges.blendRange,
-                    old = was?.blendRange,
-                    tick = ticks?.blendRange,
-                    ends = R.string.setting_blend_range_low to R.string.setting_blend_range_high,
-                    enabled = enabled,
-                ) { change(algorithm.copy(blendRange = it)) }
-                SwitchRow(
-                    stringResource(R.string.setting_confidence_edges),
-                    edited = was != null && was.confidenceEdges != algorithm.confidenceEdges,
-                    checked = algorithm.confidenceEdges,
-                    enabled = enabled,
-                ) { on -> change(algorithm.copy(confidenceEdges = on)) }
-            }
-        }
+        is Algorithm.Depth -> SettingSlider(
+            name = stringResource(R.string.setting_smoothing),
+            value = algorithm.smoothing,
+            range = ranges.smoothing,
+            old = (base as? Algorithm.Depth)?.smoothing,
+            tick = (shown as? Algorithm.Depth)?.smoothing,
+            ends = R.string.setting_smoothing_low to R.string.setting_smoothing_high,
+            enabled = enabled,
+            modifier = modifier,
+        ) { change(algorithm.copy(smoothing = it)) }
         // The consistency filter stays as it is: set from the command line only.
         is Algorithm.Wavelet -> SettingSlider(
             name = stringResource(R.string.setting_denoise),
@@ -270,40 +208,63 @@ private fun MethodSection(model: AppModel, words: Words) {
             tick = (shown as? Algorithm.Wavelet)?.denoise,
             ends = R.string.setting_denoise_low to R.string.setting_denoise_high,
             enabled = enabled,
+            modifier = modifier,
         ) { change(algorithm.copy(denoise = it)) }
+    }
+}
+
+/** Depth's Radius, Blend Range and edges switch; what the method is good for and what its sliders do. */
+@Composable
+private fun MethodMore(model: AppModel, words: Words) {
+    val algorithm = model.settings.algorithm
+    val method = Method.of(algorithm)
+    val compared = compared(model)
+    val enabled = !model.held
+    val ranges = model.methodValues.ranges
+    val change = { to: Algorithm -> model.changeSettings { it.copy(algorithm = to) } }
+    if (algorithm is Algorithm.Depth) {
+        val was = compared.base?.algorithm as? Algorithm.Depth
+        val ticks = compared.shown?.algorithm as? Algorithm.Depth
+        SectionHeader(
+            stringResource(R.string.setting_advanced),
+            edited = changed(was?.radius, algorithm.radius) ||
+                changed(was?.blendRange, algorithm.blendRange) ||
+                (was != null && was.confidenceEdges != algorithm.confidenceEdges),
+        )
+        SettingSlider(
+            name = stringResource(R.string.setting_radius),
+            value = algorithm.radius,
+            range = ranges.radius,
+            old = was?.radius,
+            tick = ticks?.radius,
+            ends = R.string.setting_radius_low to R.string.setting_radius_high,
+            enabled = enabled,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) { change(algorithm.copy(radius = it)) }
+        SettingSlider(
+            name = stringResource(R.string.setting_blend_range),
+            value = algorithm.blendRange,
+            range = ranges.blendRange,
+            old = was?.blendRange,
+            tick = ticks?.blendRange,
+            ends = R.string.setting_blend_range_low to R.string.setting_blend_range_high,
+            enabled = enabled,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) { change(algorithm.copy(blendRange = it)) }
+        SwitchRow(
+            stringResource(R.string.setting_confidence_edges),
+            edited = was != null && was.confidenceEdges != algorithm.confidenceEdges,
+            checked = algorithm.confidenceEdges,
+            enabled = enabled,
+        ) { on -> change(algorithm.copy(confidenceEdges = on)) }
     }
     val helps = when (method) {
         Method.PYRAMID -> listOf(SettingHelp.SMOOTHNESS)
-        Method.DEPTH -> if (advanced) listOf(SettingHelp.SMOOTHING, SettingHelp.RADIUS, SettingHelp.BLEND_RANGE, SettingHelp.CONFIDENCE_EDGES) else listOf(SettingHelp.SMOOTHING)
+        Method.DEPTH -> listOf(SettingHelp.SMOOTHING, SettingHelp.RADIUS, SettingHelp.BLEND_RANGE, SettingHelp.CONFIDENCE_EDGES)
         Method.WAVELET -> listOf(SettingHelp.DENOISE)
     }
-    // The engine's words: what the method is good for, and what moving the sliders shown does.
+    // The engine's words: what the method is good for, and what moving its sliders does.
     Footer(words.algorithmDescription(algorithm) + "\n" + help(words, helps))
-}
-
-/** Depth's Radius, Blend Range and edges switch, shown or hidden in place. */
-@Composable
-private fun AdvancedRow(open: Boolean, edited: Boolean, toggle: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = toggle)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingName(stringResource(R.string.setting_advanced), edited, Modifier.weight(1f))
-        Text(
-            stringResource(R.string.setting_advanced_holds),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Icon(
-            painterResource(R.drawable.ic_expand_more),
-            contentDescription = null,
-            modifier = Modifier.padding(start = 4.dp).rotate(if (open) 180f else 0f),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }
 
 /** "2 frames left out · Show": Show shows the first in the frames. */
@@ -472,6 +433,7 @@ private fun SettingSlider(
     tick: Float?,
     ends: Pair<Int, Int>,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     onChange: (Float) -> Unit,
 ) {
     fun set(to: Double) = onChange(stepped(to.toFloat().coerceIn(range.min, range.max), range))
@@ -481,7 +443,7 @@ private fun SettingSlider(
         text = shown(value, range),
         scale = ParamScale.linear(range.min.toDouble(), range.max.toDouble(), range.step.toDouble()),
         onChange = ::set,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier,
         isDefault = abs(value - range.defaultValue) < 0.0001f,
         edited = changed(old, value),
         enabled = enabled,

@@ -14,7 +14,7 @@
 //   crates/deptheos_gpui/themes/deptheos.json         gpui-kit light and dark themes
 //   crates/deptheos_gpui/themes/deptheos-p3.json      the same in Display P3, for a wide-gamut screen
 //   crates/deptheos_gpui/src/brand.rs                 colors the desktop app paints itself, in both spaces
-//   android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt  the photo backdrop and chrome over the photo on Android
+//   android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt  the photo backdrop, chrome over the photo and the edited dot on Android
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -263,6 +263,9 @@ internal val ViewerBackground = Color(${argb(c.viewer.dark)})
 internal val HudBackground = Color(${argb(c.hud.dark)})
 internal val HudBorder = Color(${argb(c["hud-border"].dark)})
 internal val HudText = Color(${argb(c["hud-text"].dark)})
+
+/** The dot that marks something edited, as Stacking's dark chrome shows it. */
+internal val Edited = Color(${argb(c.edited.dark)})
 `;
 
   // ---- Write or check ----

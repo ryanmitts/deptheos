@@ -45,7 +45,7 @@ A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (the chrome over th
 | `ios/DeptheosMobile/Assets.xcassets/Hud*.colorset` | iOS | Chrome over the photo (`Color.hud`, `Color.hudBorder`, `Color.hudText`). |
 | `crates/deptheos_gpui/themes/deptheos.json` | Desktop | gpui-kit light and dark themes, loaded at startup. The generator maps each token to gpui-kit's keys. |
 | `crates/deptheos_gpui/src/brand.rs` | Desktop | Colors the app paints itself (viewer backdrop, marks and chrome over the photo). |
-| `android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt` | Android | The photo backdrop (`ViewerBackground`) and chrome over the photo (`HudBackground`, `HudBorder`, `HudText`); the rest of its chrome takes the system's dynamic colors. |
+| `android/app/src/main/kotlin/com/deptheos/app/ui/Brand.kt` | Android | The photo backdrop (`ViewerBackground`) and chrome over the photo (`HudBackground`, `HudBorder`, `HudText`) and the edited dot (`Edited`); the rest of its chrome takes the system's dynamic colors. |
 
 ## Tokens
 

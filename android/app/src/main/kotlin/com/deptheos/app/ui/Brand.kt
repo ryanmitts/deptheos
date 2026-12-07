@@ -10,3 +10,6 @@ internal val ViewerBackground = Color(0xFF1A1A1A)
 internal val HudBackground = Color(0xD9121418)
 internal val HudBorder = Color(0x26FFFFFF)
 internal val HudText = Color(0xFFF3F5F7)
+
+/** The dot that marks something edited, as Stacking's dark chrome shows it. */
+internal val Edited = Color(0xFFC3C8CF)

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import com.sun.jna.Pointer
 import java.io.File
 import java.io.FilterInputStream
@@ -54,23 +53,27 @@ class AndroidFrameDecoder : FrameDecoder {
 }
 
 /**
- * Where `BitmapFactory` reads a frame from, opened through `FrameFiles`
- * for each decode: the file, or for a 10-bit HEIF its bytes with the
- * major brand `heix` read as `heic`, which the platform's HEIF reader
- * refuses while its HEVC decoder reads the image.
+ * How `BitmapFactory` reads a frame: the file, or for a 10-bit HEIF its
+ * bytes with the major brand `heix` read as `heic`, which the platform's
+ * HEIF reader refuses while its HEVC decoder reads the image.
  */
 private sealed interface Source {
-    fun decode(options: BitmapFactory.Options): Bitmap?
+    /** From the start of `input`, which stays open. */
+    fun decode(input: FrameInput, options: BitmapFactory.Options): Bitmap?
 
-    class Path(private val file: File) : Source {
-        override fun decode(options: BitmapFactory.Options): Bitmap? =
-            FrameFiles.open(file.path).use { BitmapFactory.decodeFileDescriptor(it.fileDescriptor, null, options) }
+    /** Through a descriptor of its own, opened through `FrameFiles` for this decode. */
+    fun decode(file: File, options: BitmapFactory.Options): Bitmap? =
+        FrameFiles.input(file.path).use { decode(it, options) }
+
+    object Path : Source {
+        override fun decode(input: FrameInput, options: BitmapFactory.Options): Bitmap? =
+            BitmapFactory.decodeFileDescriptor(input.descriptorAtStart(), null, options)
     }
 
-    class Rebranded(private val file: File) : Source {
-        override fun decode(options: BitmapFactory.Options): Bitmap? =
-            BrandStream(ParcelFileDescriptor.AutoCloseInputStream(FrameFiles.open(file.path)).buffered())
-                .use { BitmapFactory.decodeStream(it, null, options) }
+    object Rebranded : Source {
+        // Not closed: closing the stream would close `input`.
+        override fun decode(input: FrameInput, options: BitmapFactory.Options): Bitmap? =
+            BitmapFactory.decodeStream(BrandStream(input.stream(0).buffered()), null, options)
     }
 
     /** `from` with the bytes of the major brand read as `heic`. */
@@ -103,8 +106,8 @@ private sealed interface Source {
         const val BRAND_AT = 8L
         val HEIC = "heic".toByteArray(Charsets.ISO_8859_1)
 
-        fun of(file: File, facts: FileFacts): Source =
-            if (facts.format == FileFacts.Format.HEIF && facts.brand == "heix") Rebranded(file) else Path(file)
+        fun of(facts: FileFacts): Source =
+            if (facts.format == FileFacts.Format.HEIF && facts.brand == "heix") Rebranded else Path
     }
 }
 
@@ -127,7 +130,7 @@ private class StandardFrame(
             inPreferredColorSpace = preferred
         }
         val bitmap = try {
-            source.decode(options)
+            source.decode(file, options)
         } catch (_: OutOfMemoryError) {
             throw EngineException.Failed("$name: not enough memory to decode it")
         } ?: throw EngineException.Failed("$name: could not be read")
@@ -157,22 +160,26 @@ private class StandardFrame(
     }
 
     companion object {
-        fun open(file: File): StandardFrame {
+        /** Its header, through one descriptor: an open of a picked document can be a call to its provider. */
+        fun open(file: File): StandardFrame = FrameFiles.input(file.path).use { open(file, it) }
+
+        private fun open(file: File, input: FrameInput): StandardFrame {
             val name = file.name
-            val facts = FileFacts.read(file)
+            val facts = FileFacts.read(input)
             when {
                 facts.format == FileFacts.Format.OTHER ->
                     throw EngineException.Failed("$name: neither HEIF nor WebP by its content")
                 facts.truncated -> throw EngineException.Failed("$name: ends before its picture does")
             }
             // High precision decodes to half floats; everything else to 8 bits.
-            val source = Source.of(file, facts)
-            var platform = bounds(source, null, null) ?: throw EngineException.Failed("$name: could not be read")
+            val source = Source.of(facts)
+            val bounds = { config: Bitmap.Config?, space: ColorSpace? -> bounds(source, input, config, space) }
+            var platform = bounds(null, null) ?: throw EngineException.Failed("$name: could not be read")
             val config = when (platform.outConfig) {
                 Bitmap.Config.RGBA_F16, Bitmap.Config.RGBA_1010102 -> Bitmap.Config.RGBA_F16
                 else -> Bitmap.Config.ARGB_8888
             }
-            if (platform.outConfig != config) platform = bounds(source, config, null) ?: platform
+            if (platform.outConfig != config) platform = bounds(config, null) ?: platform
             var preferred: ColorSpace? = null
             var space = platform.outColorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB)
             val icc = facts.icc?.let(IccProfile::of)
@@ -181,7 +188,7 @@ private class StandardFrame(
             if (refused == null && (space as? ColorSpace.Rgb)?.transferParameters == null) {
                 // A space no profile can be written for: decoded into Display P3.
                 preferred = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
-                space = bounds(source, config, preferred)?.outColorSpace ?: preferred
+                space = bounds(config, preferred)?.outColorSpace ?: preferred
             }
             val color = refused ?: color(facts, icc, space as ColorSpace.Rgb, depth)
                 ?: throw EngineException.Failed("$name: is in a color space with no profile")
@@ -201,13 +208,13 @@ private class StandardFrame(
         }
 
         /** The platform's header, as a decode with these preferences would make. */
-        private fun bounds(source: Source, config: Bitmap.Config?, space: ColorSpace?): BitmapFactory.Options? {
+        private fun bounds(source: Source, input: FrameInput, config: Bitmap.Config?, space: ColorSpace?): BitmapFactory.Options? {
             val options = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
                 config?.let { inPreferredConfig = it }
                 inPreferredColorSpace = space
             }
-            source.decode(options)
+            source.decode(input, options)
             return options.takeIf { it.outWidth > 0 && it.outHeight > 0 }
         }
 

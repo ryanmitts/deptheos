@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import java.io.Closeable
 import java.io.EOFException
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -96,7 +97,7 @@ object FrameFiles {
  * `RandomAccessFile` reads a path: big-endian numbers, `filePointer`
  * moved by each read.
  */
-class FrameInput(descriptor: ParcelFileDescriptor) : Closeable {
+class FrameInput(private val descriptor: ParcelFileDescriptor) : Closeable {
     private val channel = ParcelFileDescriptor.AutoCloseInputStream(descriptor).channel
 
     var filePointer = 0L
@@ -132,8 +133,14 @@ class FrameInput(descriptor: ParcelFileDescriptor) : Closeable {
 
     fun readLong(): Long = number(8).long
 
-    /** The bytes from `at` on, sharing this input's descriptor. */
+    /** The bytes from `at` on, sharing this input's descriptor; closing it closes this input. */
     fun stream(at: Long): InputStream = Channels.newInputStream(channel.position(at))
+
+    /** The descriptor at its start, for a platform decoder that reads from its offset; still this input's. */
+    fun descriptorAtStart(): FileDescriptor {
+        channel.position(0)
+        return descriptor.fileDescriptor
+    }
 
     override fun close() = channel.close()
 

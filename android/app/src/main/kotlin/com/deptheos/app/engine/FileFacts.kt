@@ -1,7 +1,6 @@
 package com.deptheos.app.engine
 
 import java.io.EOFException
-import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -31,12 +30,12 @@ class FileFacts(
     enum class Format { WEBP, HEIF, OTHER }
 
     companion object {
-        /** Read `file`'s container. Throws on I/O errors. */
-        fun read(file: File): FileFacts = FrameFiles.input(file.path).use { input ->
+        /** Read the container `input` holds, leaving it open. Throws on I/O errors. */
+        fun read(input: FrameInput): FileFacts {
             val magic = ByteArray(12)
             val got = input.read(magic)
             input.seek(0)
-            when {
+            return when {
                 got >= 12 && ascii(magic, 0) == "RIFF" && ascii(magic, 8) == "WEBP" -> webp(input)
                 got >= 12 && ascii(magic, 4) == "ftyp" -> heif(input, ascii(magic, 8))
                 else -> FileFacts(Format.OTHER)

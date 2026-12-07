@@ -28,7 +28,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -41,11 +40,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
+import com.deptheos.app.ui.kit.ParamScale
+import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.ExportDestination
 import com.deptheos.app.model.ExportModel
@@ -178,25 +176,25 @@ private fun Options(sheet: ExportSheetModel, words: Words) {
     SectionFooter(stringResource(R.string.export_size, number.format(width.toLong()), number.format(height.toLong())))
 }
 
-/** "Quality 90" over its slider, in the engine's range. */
+/** JPEG quality on a track in the engine's range: a double tap on its name resets it, a tap on its value types one. */
 @Composable
 private fun Quality(sheet: ExportSheetModel, words: Words) {
     val range = preferenceRange(Preference.JPEG_QUALITY)
-    val low = range?.min ?: 1f
-    val high = range?.max ?: 100f
-    val label = words.preferenceLabel(Preference.JPEG_QUALITY)
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(stringResource(R.string.export_quality, sheet.quality), style = MaterialTheme.typography.bodyLarge)
-        Slider(
-            value = sheet.quality.toFloat().coerceIn(low, high),
-            onValueChange = { sheet.pickQuality(it.roundToInt()) },
-            valueRange = low..high,
-            modifier = Modifier.semantics {
-                contentDescription = label
-                stateDescription = sheet.quality.toString()
-            },
-        )
-    }
+    val low = (range?.min ?: 1f).toDouble()
+    val high = (range?.max ?: 100f).toDouble()
+    val start = range?.defaultValue?.roundToInt()
+    fun pick(to: Double) = sheet.pickQuality(to.coerceIn(low, high).roundToInt())
+    ParamSlider(
+        label = words.preferenceLabel(Preference.JPEG_QUALITY),
+        value = sheet.quality.toDouble(),
+        text = sheet.quality.toString(),
+        scale = ParamScale.linear(low, high, 1.0),
+        onChange = ::pick,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        isDefault = sheet.quality == start,
+        onReset = start?.let { { sheet.pickQuality(it) } },
+        onType = { typed -> typed.trim().toDoubleOrNull()?.let(::pick) },
+    )
 }
 
 /** A destination's row; its icon turns to a spinner while writing or sending for it, and the others wait. */

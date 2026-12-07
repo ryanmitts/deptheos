@@ -92,6 +92,7 @@ import com.deptheos.app.model.paintSourceTitle
 import com.deptheos.app.model.retouchTitle
 import com.deptheos.app.model.strokesText
 import com.deptheos.app.ui.DeptheosDarkTheme
+import com.deptheos.app.ui.HudBackground
 import com.deptheos.app.ui.ViewerBackground
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
@@ -168,7 +169,7 @@ fun RetouchScreen(model: AppModel, open: RetouchOpen) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Notices(model, open)
-                Surface(Modifier.fillMaxWidth().onSizeChanged { bottomBar = it.height }, color = Color.Black.copy(alpha = 0.6f)) {
+                Surface(Modifier.fillMaxWidth().onSizeChanged { bottomBar = it.height }, color = HudBackground) {
                     Box(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
                         RetouchDeck(model, open, onPreviewBrush = { previewing = it })
                     }

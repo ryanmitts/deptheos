@@ -14,8 +14,6 @@
     <string name="export_title">Export</string>
     <!-- Export sheet: the picker of the file format. -->
     <string name="export_format">Format</string>
-    <!-- Export sheet: the JPEG quality slider's label. %1$d: the quality, from 1 to 100. -->
-    <string name="export_quality">Quality %1$d</string>
     <!-- Export sheet: the note shown when DNG is the format. -->
     <string name="export_dng_note">DNG keeps the linear camera data, with the frames\' camera profile, for your RAW editor to develop.</string>
     <!-- Export sheet: the picker of the color space a RAW render is written in. -->

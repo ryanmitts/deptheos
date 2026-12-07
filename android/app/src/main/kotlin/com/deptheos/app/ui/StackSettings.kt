@@ -4,15 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -26,14 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,9 +42,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
+import com.deptheos.app.ui.kit.ParamScale
+import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Method
 import com.deptheos.app.model.RenderMode
@@ -76,9 +69,6 @@ import uniffi.deptheos_ffi.SettingHelp
 import uniffi.deptheos_ffi.SettingRange
 import uniffi.deptheos_ffi.StackSettings
 import uniffi.deptheos_ffi.Words
-
-/** A change since the base: the dot on a setting, a row of Render Info, the base's thumbnail. */
-internal val EditedColor = Color(0xFFC3C8CF)
 
 /**
  * Stack Settings, always the working version's (ADR-142): its title with
@@ -461,7 +451,7 @@ internal fun EditedDot(modifier: Modifier = Modifier, spoken: Boolean = true) {
     Box(
         modifier
             .size(6.dp)
-            .background(EditedColor, CircleShape)
+            .background(Edited, CircleShape)
             .then(if (spoken) Modifier.semantics { contentDescription = changed } else Modifier.clearAndSetSemantics { }),
     )
 }
@@ -469,9 +459,10 @@ internal fun EditedDot(modifier: Modifier = Modifier, spoken: Boolean = true) {
 /**
  * A slider with its name and value in the engine's range, on its step;
  * with `old`, a dot once moved from the base's value; with `tick`, a tick
- * at the render shown's value; under it, what each end does.
+ * at the render shown's value; under it, what each end does. A double
+ * tap on the name puts the engine's default back, a tap on the value
+ * types one.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingSlider(
     name: String,
@@ -483,59 +474,22 @@ private fun SettingSlider(
     enabled: Boolean,
     onChange: (Float) -> Unit,
 ) {
-    val changed = changed(old, value)
-    val ticked = tick?.takeIf { abs(it - value) > 0.0001f }
-    val shown = shown(value, range)
-    val changedWord = stringResource(R.string.edited_changed)
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SettingName(name, changed, Modifier.weight(1f), enabled)
-            Text(shown, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val at = value.coerceIn(range.min, range.max)
-        val state = remember(range) { SliderState(at, 0, range.min..range.max) }
-        // The working version's value is the one shown.
-        SideEffect { state.value = at }
-        Slider(
-            state = state,
-            onValueChange = { onChange(stepped(it, range)) },
-            enabled = enabled,
-            modifier = Modifier.semantics {
-                contentDescription = name
-                stateDescription = if (changed) "$shown, $changedWord" else shown
-            },
-            track = { state ->
-                // The track is laid out between the thumb's ends, so its width is the range's.
-                BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
-                    SliderDefaults.Track(sliderState = state, enabled = enabled)
-                    if (ticked != null) {
-                        val fraction = ((ticked - range.min) / maxOf(range.max - range.min, 0.0001f)).coerceIn(0f, 1f)
-                        // Not the edited color: it marks the render shown.
-                        Box(
-                            Modifier
-                                .offset(x = maxWidth * fraction - 1.dp)
-                                .width(2.dp)
-                                .height(12.dp)
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant),
-                        )
-                    }
-                }
-            },
-        )
-        Row {
-            Text(
-                stringResource(ends.first),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                stringResource(ends.second),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    fun set(to: Double) = onChange(stepped(to.toFloat().coerceIn(range.min, range.max), range))
+    ParamSlider(
+        label = name,
+        value = value.coerceIn(range.min, range.max).toDouble(),
+        text = shown(value, range),
+        scale = ParamScale.linear(range.min.toDouble(), range.max.toDouble(), range.step.toDouble()),
+        onChange = ::set,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        isDefault = abs(value - range.defaultValue) < 0.0001f,
+        edited = changed(old, value),
+        enabled = enabled,
+        mark = tick?.toDouble(),
+        ends = stringResource(ends.first) to stringResource(ends.second),
+        onReset = { onChange(range.defaultValue) },
+        onType = { typed -> typed.trim().replace(',', '.').toDoubleOrNull()?.let(::set) },
+    )
 }
 
 private fun changed(old: Float?, value: Float): Boolean = old?.let { abs(it - value) > 0.0001f } ?: false

@@ -212,7 +212,7 @@ private struct RenderStrip: View {
             }
             .scrollIndicators(.hidden)
             .kitScrollFade()
-            .frame(height: 58)
+            .frame(height: Kit.control)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onChange(of: model.result?.renderID) { _, id in
                 guard let id else { return }
@@ -222,40 +222,48 @@ private struct RenderStrip: View {
         .disabled(model.held)
     }
 
+    /// A thumbnail with its number on it, as tall as the star beside.
     private func cell(_ render: RenderInfo) -> some View {
         let shown = model.result?.renderID == render.id
         let loading = model.opening?.target.render == render.id
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return Button {
             Task { await model.open(render) }
         } label: {
-            VStack(spacing: 3) {
-                Group {
-                    if let image = model.history.thumbnails[render.id] {
-                        Image(decorative: image, scale: 1).resizable().scaledToFill()
-                    } else {
-                        Color.white.opacity(0.08)
-                    }
+            Group {
+                if let image = model.history.thumbnails[render.id] {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                } else {
+                    Color.white.opacity(0.08)
                 }
-                .frame(width: 62, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(alignment: .topTrailing) {
-                    if render.picked {
-                        Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow)
-                            .padding(3).shadow(color: .black, radius: 1)
-                    }
-                }
-                .overlay {
-                    if shown {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Kit.on, lineWidth: 2.5)
-                    }
-                    if loading { ProgressView().controlSize(.small) }
-                }
-                Text(render.numberLabel)
-                    .font(.caption2.weight(shown ? .semibold : .regular))
-                    .monospacedDigit()
-                    .foregroundStyle(shown ? .primary : .secondary)
-                    .lineLimit(1)
             }
+            .frame(width: 56, height: 38)
+            .clipShape(shape)
+            .overlay(alignment: .bottomLeading) {
+                Text(render.numberLabel)
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(3)
+            }
+            .overlay(alignment: .topTrailing) {
+                if render.picked {
+                    Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow)
+                        .padding(3).shadow(color: .black, radius: 1)
+                }
+            }
+            .overlay {
+                if shown {
+                    shape.strokeBorder(Kit.on, lineWidth: 2.5)
+                }
+                if loading { ProgressView().controlSize(.small) }
+            }
+            .frame(height: Kit.control)
+            .contentShape(Rectangle())
         }
         .buttonStyle(KitPress())
         .showsThumbnail(of: render.id)

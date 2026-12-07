@@ -4,9 +4,9 @@ Which user-facing features each front end has, and where each one starts. Each c
 
 | Feature | Desktop | iOS | Android | CLI | Website |
 |---|---|---|---|---|---|
-| Stack with Pyramid | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/pyramid/` |
-| Stack with Depth Map | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/depth-map/` |
-| Stack with Wavelet | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/StackSettings.kt` | `cli/src/stacking.rs` | `web/src/pages/docs/wavelet/` |
+| Stack with Pyramid | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/workspace/StackPanel.kt`, `ui/StackSettings.kt` (the other settings) | `cli/src/stacking.rs` | `web/src/pages/docs/pyramid/` |
+| Stack with Depth Map | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/workspace/StackPanel.kt`, `ui/StackSettings.kt` (the other settings) | `cli/src/stacking.rs` | `web/src/pages/docs/depth-map/` |
+| Stack with Wavelet | `gpui/src/params.rs` | `Views/Workspace/StackPanel.swift`, `Views/InspectorView.swift` (the other settings) | `ui/workspace/StackPanel.kt`, `ui/StackSettings.kt` (the other settings) | `cli/src/stacking.rs` | `web/src/pages/docs/wavelet/` |
 | Batch | `gpui/src/batch_dialog.rs` | `Views/BatchSheet.swift` | `ui/BatchSheet.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
 | Align frames without stacking | none | none | none | `cli/src/align.rs` | `web/src/pages/docs/alignment/` |
 | Grow and turntable sequences | `gpui/src/app/sequence.rs` | none | none | `cli/src/sequence/` | — |
@@ -17,7 +17,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Adjust | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's typed value | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's number dragged | `gpui/src/adjust.rs` | none | none | none | `web/src/pages/docs/adjust/` |
-| Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
+| Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/workspace/WorkspaceBar.kt` (Show Histogram), `ui/adjust/AdjustPanel.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
 | Crop, turn and flip | `gpui/src/app/cropping.rs` | `Views/AdjustCropDeck.swift` | `ui/adjust/AdjustCropDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | Straighten | `gpui/src/adjust.rs`, `gpui/src/app/cropping.rs` (a drag outside the Crop) | `Views/AdjustCropDeck.swift`, `Views/CropOverlay.swift` (the drag) | `ui/adjust/AdjustCropDeck.kt`, `ui/adjust/AdjustPhoto.kt` (the drag) | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | Export: format, quality, bit depth, color space | `gpui/src/export_dialog.rs` | `Views/ExportSheet.swift` | `ui/ExportSheet.kt` | `cli/src/args.rs` | `web/src/pages/docs/export/` |

@@ -87,14 +87,25 @@ internal fun AppModel.adjustSettled(render: String, picture: PanePicture) {
 /**
  * Adjust left `render`, its last write in. Its pictures came under the
  * reframe they were made with: one changed, or a screen behind its saved
- * value (`redraw`), is read again.
+ * value (`redraw`), is read again, while the photo still shows it, viewed
+ * or retouched (the Retouch tab chosen straight from Adjust), which then
+ * reopens on it (`PaintModel.photoChanged`).
  */
 internal fun AppModel.adjustClosed(render: String, redraw: Boolean) {
     val shown = photo.shown ?: return
-    if (shown.render != render || mode != RenderMode.Viewing) return
+    if (shown.render != render) return
+    val retouching = (mode as? RenderMode.Retouching)?.open
+    val current = when {
+        mode == RenderMode.Viewing -> true
+        retouching != null -> retouching.renderId == render && retouching.stage == RetouchStage.Painting
+        else -> false
+    }
+    if (!current) return
     val reframed = adjust.lastReframe?.let { it != shown.result.reframe() } ?: false
     if (!redraw && !reframed) return
-    stateLog.debug { "adjust: closed, the render read again (redraw ${if (redraw) "yes" else "no"}, reframed ${if (reframed) "yes" else "no"})" }
+    stateLog.debug {
+        "adjust: closed, the render read again (redraw ${if (redraw) "yes" else "no"}, reframed ${if (reframed) "yes" else "no"}, ${mode.logName})"
+    }
     launch { showPhoto(render) }
 }
 

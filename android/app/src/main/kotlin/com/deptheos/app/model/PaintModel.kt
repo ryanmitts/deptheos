@@ -384,14 +384,15 @@ class PaintModel(private val app: AppModel) {
             paintLog.debug { "the photo changed under Retouch: left" }
             close(open)
             if (open.edits > 0) rewriteThumbnail(open.renderId)
-        } else if (open != null && now != null && now.result !== open.result) {
+        } else if (open != null && now != null && now.result !== open.result && open.stage == RetouchStage.Painting) {
             reopen(open, now)
         }
         askPaint(now, again = false)
     }
 
     /**
-     * The render retouched loaded again (its frames moved, `AppModel.relinked`):
+     * The render retouched loaded again (its frames moved, `AppModel.relinked`,
+     * or Adjust's reframe written, `AppModel.adjustClosed`), while painting:
      * the session opens the new result, its undo kept, from the same frame
      * where it is now, on the photo's picture until the tiles come.
      */

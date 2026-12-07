@@ -165,11 +165,12 @@ struct WorkspaceView: View {
     /// or the column beside.
     private var depths: ChromeDepths {
         guard !hidden else { return ChromeDepths(hidden: true) }
-        let side: CGFloat = sidebarOn ? Self.sidebarWidth : 0
-        let column: CGFloat = shape.short ? shape.columnWidth + Kit.gap : 0
-        // On its side the photo runs the full height, under the bar.
+        // Crop's handles stay clear of the screen's edges and their swipes.
+        let margin: CGFloat = cropping ? Self.cropMargin : 0
+        let side: CGFloat = (sidebarOn ? Self.sidebarWidth : 0) + margin
+        let column: CGFloat = (shape.short ? shape.columnWidth + Kit.gap : 0) + margin
         let extra = UIEdgeInsets(
-            top: shape.short ? 0 : barDepth, left: rtl ? column : side, bottom: 0, right: rtl ? side : column)
+            top: shape.short ? shortTop : barDepth, left: rtl ? column : side, bottom: 0, right: rtl ? side : column)
         let below: Below
         if !shape.wide, !shape.short, model.panel.height == .low, shape.size.height > 0 {
             below = .sheet(depth: (shape.size.height + safeArea.top + safeArea.bottom) / 2)
@@ -177,6 +178,26 @@ struct WorkspaceView: View {
             below = .row(shape.short ? 0 : trayDepth)
         }
         return ChromeDepths(below: below, extra: extra)
+    }
+
+    /// Crop is open in Adjust.
+    private var cropping: Bool { model.adjusting && model.adjustView?.tool.isCrop == true }
+
+    /// How far Crop's photo stays in from each side.
+    private static let cropMargin: CGFloat = 24
+
+    /// On its side the photo may run the full height, under the bar: it
+    /// moves below the bar as far as the height it doesn't fill allows.
+    private var shortTop: CGFloat {
+        guard let size = (model.resultPicture ?? model.sourcePreview?.pane)?.size,
+              size.width > 0, size.height > 0
+        else { return 0 }
+        // The window's size is within the safe area.
+        let width = shape.size.width - shape.columnWidth - Kit.gap - (cropping ? 2 * Self.cropMargin : 0)
+        let height = shape.size.height
+        guard width > 0, height > 0 else { return 0 }
+        let fitted = min(height, width * size.height / size.width)
+        return min(barDepth, max(height - fitted, 0))
     }
 
     /// The safe area with the chrome over it, for the labels and Split's
@@ -415,12 +436,14 @@ struct WorkspaceView: View {
         .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 
+    /// In the landscape column, symbols only: the titles don't fit.
     private func tabs(collapsible: Bool) -> some View {
         KitTabs(
             tabs: WorkspaceTab.allCases.map {
                 KitTab($0, title: $0.label, symbol: $0.symbol, enabled: model.tabEnabled($0))
             },
             selection: Binding(get: { model.tab }, set: { model.selectTab($0) }),
+            iconsOnly: !collapsible,
             collapsible: collapsible,
             collapsed: model.panel == .folded,
             onReselect: { if collapsible { model.toggleTray() } },

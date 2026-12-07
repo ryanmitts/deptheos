@@ -300,6 +300,7 @@ struct KitTabs<ID: Hashable>: View {
                 .opacity(tab.enabled ? 1 : 0.35)
                 .accessibilityLabel(Text(tab.title))
                 .accessibilityAddTraits(on ? .isSelected : [])
+                .help(Text(tab.title))
             }
         }
         .padding(4)

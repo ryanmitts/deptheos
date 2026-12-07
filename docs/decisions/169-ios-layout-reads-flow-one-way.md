@@ -10,7 +10,7 @@ The viewer floats its controls over a full-bleed photo and keeps them clear of t
 
 ## Decision
 
-- **Measure only a view whose size its parent alone decides,** and place what the reading moves in an `.overlay` of it, which is offered its size and can't change it. The viewer's backdrop and photo are that view (`ViewerView.swift`); its controls, Retouch's (`PaintOverlay`), the hold label and every pane's label are overlays. The camera's controls take exactly the screen (`CameraView.swift`).
+- **Measure only a view whose size its parent alone decides,** and place what the reading moves in an `.overlay` of it, which is offered its size and can't change it. The workspace's photo is that view, and its bar, tray, column and side bar are an overlay of a clear view over it, placed clear of a fold and the inner camera from the workspace's own reading (`WorkspaceView.swift`); the viewer's hold label and every pane's label are overlays too. The camera's controls take exactly the screen (`CameraView.swift`).
 - **A reserved region is a rectangle, not an inset.** `ReservedAreas.occludedInsets(within:)` gives each edge the occlusions lying along it (longer than deep against it) that start within a band of it, capped at the band; controls on that edge move in by it.
 - **The photo's scroll view reads its own safe area** (`TiledZoomView.margins`, from `safeAreaInsets` and `safeAreaInsetsDidChange`), so a zoomed photo's insets follow the bars inside UIKit. SwiftUI sends it only what UIKit can't know: the bottom row's height, or a low sheet's depth (`Below`).
 - **Readings are whole points** (`ReservedAreas.read`, `CameraView.Shape.rounded`), so a reading a fraction off isn't a change.
@@ -32,6 +32,6 @@ It places children in one pass without state, but it can't read reserved regions
 
 ## Code
 
-- `ios/DeptheosMobile/Views/ViewerView.swift`, `PaintControls.swift`, `RetouchPanes.swift`, `ReservedAreas.swift`.
+- `ios/DeptheosMobile/Views/Workspace/WorkspaceView.swift`, `ios/DeptheosMobile/Views/ViewerView.swift`, `RetouchPanes.swift`, `ReservedAreas.swift`.
 - `ios/DeptheosMobile/Views/TiledZoomView.swift`, `ZoomToFit.swift`, `PaintCanvas.swift`.
 - `ios/DeptheosMobile/Camera/CameraView.swift`, `CameraLayout.swift`.

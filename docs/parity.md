@@ -15,7 +15,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Recently Deleted | `gpui/src/renders/library_deleted.rs` | `Views/RecentlyDeletedView.swift` | `ui/RecentlyDeletedScreen.kt` | ADR-103 | — |
 | Retouch | `gpui/src/app/retouch.rs` | `Views/Workspace/RetouchPanel.swift` | `ui/retouch/RetouchPanel.kt` (no depth map to pick a frame on) | ADR-103 | `web/src/pages/docs/retouching/` |
 | Adjust | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
-| A slider's typed value | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
+| A slider's typed value | `gpui/src/adjust.rs` | `Views/Kit/ParamSlider.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's number dragged | `gpui/src/adjust.rs` | none | none | none | `web/src/pages/docs/adjust/` |
 | Clipping overlay | `gpui/src/app/adjusting.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/workspace/WorkspaceBar.kt` (Show Histogram), `ui/adjust/AdjustPanel.kt` | ADR-103 | `web/src/pages/docs/adjust/` |
 | Crop, turn and flip | `gpui/src/app/cropping.rs` | `Views/AdjustCropDeck.swift` | `ui/adjust/AdjustCropDeck.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
@@ -25,7 +25,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Contribution and the depth map | `gpui/src/app/view_bar.rs` | `Views/Workspace/ViewPanel.swift` | `ui/viewer/ViewPanel.kt` | ADR-103 | `web/src/pages/docs/depth-map/` |
 | Camera: Live Stack (ADR-176) | none | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
 | Camera: Take Burst | none (`tools/stackrig/` drives a camera from a Mac, ADR-167) | `Camera/CameraView.swift` | `ui/camera/CameraScreen.kt` | none | — |
-| Add frames and folders | `gpui/src/app/list.rs` | `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
+| Add frames and folders | `gpui/src/app/list.rs` | `Views/Workspace/StackPanel.swift` (the + menu), `Views/AddSheet.swift` | `ui/AddFrames.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |
 | Split a folder added into stacks | `gpui/src/app/list.rs` | `Model/AppModel+Adding.swift` | `model/AppModelAdding.kt` | `cli/src/batch.rs` | `web/src/pages/docs/batch/` |
 | Include only some frames, exclude those before or after, keep every Nth | `gpui/src/files.rs` | `Views/FramesList.swift`, `Views/SourcesSidebar.swift` (Keep Every Nth on the whole list) | `ui/FramesList.kt` (one frame at a time; Keep Every Nth on the whole list) | none | `web/src/pages/docs/getting-started/` |
 | Sort by name or capture time, and the order warning | `gpui/src/files.rs`, `gpui/src/app/sidebar.rs` (the warning) | `Views/SourcesSidebar.swift`, `Views/FramesList.swift` (the warning) | `ui/FramesList.kt` | `cli/src/args.rs` | `web/src/pages/docs/getting-started/` |

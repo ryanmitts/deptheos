@@ -70,6 +70,9 @@ struct WorkspaceBar: View {
             } label: {
                 titleLabel(chevron: true)
             }
+            // Plain: a menu's label otherwise takes the tint, so the title
+            // reads the same with a menu as without.
+            .buttonStyle(.plain)
             .tint(.primary)
             .accessibilityIdentifier("stack-title")
         } else {
@@ -90,9 +93,13 @@ struct WorkspaceBar: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            subtitle
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            // The longest subtitle that fits, so it never runs under the
+            // buttons.
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(subtitles.enumerated()), id: \.offset) { _, line in
+                    line.font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .lineLimit(1)
         .foregroundStyle(.primary)
@@ -107,13 +114,18 @@ struct WorkspaceBar: View {
 
     /// The run's stage, the render shown and its state ("#4 · Edited");
     /// in Retouch and Adjust the render worked on ("Retouching #4 · 3
-    /// strokes").
-    private var subtitle: Text {
-        if let stacking = model.stacking, model.viewing { return Text(stacking.label) }
+    /// strokes"). Longest first: the bar shows the first that fits.
+    private var subtitles: [Text] {
+        if let stacking = model.stacking, model.viewing { return [Text(stacking.label)] }
         switch model.mode {
-        case .viewing: return Text(model.viewerSubtitle(full: wide))
-        case .retouching: return Text(UserText.line([.app(model.retouchTitle), .app(model.strokesText)]))
-        case .adjusting: return Text(model.adjustTitle)
+        case .viewing:
+            return wide
+                ? [Text(model.viewerSubtitle(full: true)), Text(model.viewerSubtitle())]
+                : [Text(model.viewerSubtitle())]
+        case .retouching:
+            return [Text(UserText.line([.app(model.retouchTitle), .app(model.strokesText)])), Text(model.retouchTitle)]
+        case .adjusting:
+            return [Text(model.adjustTitle)]
         }
     }
 
@@ -185,6 +197,7 @@ struct WorkspaceBar: View {
                 .background(Kit.fill, in: Circle())
                 .contentShape(Circle())
         }
+        .buttonStyle(.plain)
         .tint(.primary)
         .accessibilityLabel(Self.moreLabel)
         .accessibilityIdentifier("workspace-more")

@@ -1,6 +1,6 @@
 import XCTest
 
-/// The viewer's controls hide, the photo zooms, and a tap brings the
+/// The workspace's controls hide, the photo zooms, and a tap brings the
 /// controls back, with an inner camera faked (`-FakeOcclusion`) at the
 /// viewer's top and down either side, as an iPad Pro reports it in
 /// landscape. A layout that feeds its own reading never settles, and the
@@ -49,17 +49,17 @@ final class LayoutTests: XCTestCase {
             _ = launch(["-FakeOcclusion", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))"])
         }
         let app = XCUIApplication()
-        let rail = app.descendants(matching: .any)["focus-rail"].firstMatch
-        XCTAssert(rail.waitForExistence(timeout: 30), "the focus rail")
+        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        XCTAssert(tabs.waitForExistence(timeout: 30), "the tabs")
         let photo = try photo(in: app)
         let tap = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
 
         tap.tap()
-        XCTAssert(rail.waitForNonExistence(timeout: 5), "the controls hide")
+        XCTAssert(tabs.waitForNonExistence(timeout: 5), "the controls hide")
         photo.pinch(withScale: 3, velocity: 3)
         photo.pinch(withScale: 3, velocity: 3)
         tap.tap()
-        XCTAssert(rail.waitForExistence(timeout: 5), "the controls come back")
+        XCTAssert(tabs.waitForExistence(timeout: 5), "the controls come back")
         XCTAssertEqual(try self.photo(in: app).frame, viewer ?? photo.frame, "the viewer kept its place")
     }
 
@@ -74,15 +74,15 @@ final class LayoutTests: XCTestCase {
         return app
     }
 
-    /// The photo's scroll view: the widest under the full window.
+    /// The photo's scroll view: the largest, which runs under the bar and
+    /// the tray, so its center is clear of the tray.
     @MainActor
     private func photo(in app: XCUIApplication) throws -> XCUIElement {
-        let rail = app.descendants(matching: .any)["focus-rail"].firstMatch
-        XCTAssert(rail.waitForExistence(timeout: 30), "the focus rail")
-        let window = app.windows.firstMatch.frame
+        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        XCTAssert(tabs.waitForExistence(timeout: 30), "the tabs")
         let photo = app.scrollViews.allElementsBoundByIndex
-            .filter { $0.frame.width < window.width && $0.frame.contains(CGPoint(x: rail.frame.midX, y: rail.frame.midY)) }
-            .max { $0.frame.width < $1.frame.width }
+            .filter { $0.frame.contains(CGPoint(x: tabs.frame.midX, y: tabs.frame.midY)) }
+            .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
         return try XCTUnwrap(photo, "the photo")
     }
 }

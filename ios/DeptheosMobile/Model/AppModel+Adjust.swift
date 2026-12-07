@@ -46,7 +46,6 @@ extension AppModel {
             return
         }
         stopPainting()
-        setPanel(.closed)
         adjust.open(result.stack, renderID: result.renderID)
         guard adjusting else { return }
         view(.adjust(on: true))

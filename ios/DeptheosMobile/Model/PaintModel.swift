@@ -58,9 +58,6 @@ final class PaintModel {
         /// What the brush paints from, the frame painted from last, the
         /// light, undo and redo.
         var status: PaintStatus?
-        /// The column's side at regular width: the frames as each opening
-        /// starts, or the stack's other renders.
-        var sourcesTab = SourcesTab.frames
         /// The last source the worker delivered, lined up with the render,
         /// held while the next loads.
         var loadedSource: (source: SourceKind, image: CGImage, picture: Picture?)?
@@ -117,16 +114,6 @@ final class PaintModel {
         LocalizedStringResource(
             "\(Int(radius.rounded())) px",
             comment: "The brush's size, beside the Size slider and in the iPhone's brush bar. The placeholder is its radius in pixels.")
-    }
-
-    /// The frames while closed.
-    var sourcesTab: SourcesTab {
-        get { painting?.sourcesTab ?? .frames }
-        set {
-            guard newValue != painting?.sourcesTab else { return }
-            whileOpen { $0.sourcesTab = newValue }
-            stateLog.debug("paint: sources \(String(describing: newValue), privacy: .public)")
-        }
     }
 
     /// `nil` while closed.

@@ -110,9 +110,12 @@ final class AppModel {
     /// What is being done to the render shown (`RenderMode`), changed only
     /// by `setMode` and its kin, below (`RenderMode`, `AppModel+Mode.swift`).
     private(set) var mode = RenderMode.viewing
-    /// The compact window's sheet over the photo, changed only by
+    /// What is over the workspace's photo (`Panel`), changed only by
     /// `setPanel` and its kin.
-    private(set) var panel = Panel.closed
+    private(set) var panel = Panel.open
+    /// Stack or View, the tab while viewing (`ViewingTab`), changed only by
+    /// `setViewingTab`.
+    private(set) var viewingTab = ViewingTab.stack
     /// Which screen (`AppScreen`), changed only by `setScreen`.
     private(set) var screen = AppScreen.library
     /// Changed only by `present` and `dismiss`.
@@ -746,12 +749,12 @@ struct ErrorMessage: Equatable {
     }
 }
 
-/// The compact window's sheet over the photo.
+/// What is over the workspace's photo.
 extension AppModel {
     /// New Stack, from the Library or the menu bar.
     func startNewStack() async {
         await newStack()
-        slideIn(then: landingPanel)
+        slideIn()
     }
 
     /// Add Folder…, Add from Photos… or Add from Files… in the empty
@@ -780,8 +783,6 @@ extension AppModel {
         frameSelecting = new
     }
 
-    /// Open, change or close the compact window's sheet. A sheet opened
-    /// shows the controls again (`photoOnly` is a state of its own).
     /// The one place `mode`'s case changes, logged. The mode left must
     /// have closed its session first (`PaintModel.close`,
     /// `AdjustModel.close`).
@@ -804,9 +805,17 @@ extension AppModel {
         mode = .adjusting(open)
     }
 
+    /// The one place `panel` changes, logged.
+    /// The one place `viewingTab` changes, logged.
+    func setViewingTab(_ new: ViewingTab) {
+        guard new != viewingTab else { return }
+        stateLog.debug("viewing tab: \(String(describing: self.viewingTab), privacy: .public) → \(String(describing: new), privacy: .public)")
+        viewingTab = new
+    }
+
     func setPanel(_ panel: Panel) {
         guard panel != self.panel else { return }
-        appLog.debug("panel: \(String(describing: panel), privacy: .public)")
+        stateLog.debug("panel: \(String(describing: self.panel), privacy: .public) → \(String(describing: panel), privacy: .public)")
         self.panel = panel
     }
 
@@ -827,11 +836,12 @@ extension AppModel {
         fitPictures()
     }
 
-    /// The one place `screen` changes. The Library closes the sheet.
+    /// The one place `screen` changes. The Library closes the sheet and
+    /// leaves the tray open for the next stack.
     func setScreen(_ new: AppScreen) {
         if screen != new { appLog.debug("screen: \(String(describing: new), privacy: .public)") }
         screen = new
-        if new == .library { setPanel(.closed) }
+        if new == .library { setPanel(.open) }
     }
 
     /// The one place `opening` changes, logged.
@@ -879,14 +889,14 @@ extension AppModel {
     }
 
     /// The one place `presented` changes. Export, New Batch and the camera
-    /// close the sheet first; Render Info at compact width is pushed onto it
-    /// instead (`StackingView`).
+    /// close the sources' sheet first; Render Info in a narrow window is
+    /// pushed onto it instead (`WorkspaceView`).
     func present(_ new: Presented) {
         guard new != presented else { return }
         stateLog.debug("presented: \(self.presented.name, privacy: .public) → \(new.name, privacy: .public)")
         presented = new
         switch new {
-        case .export, .batch, .camera: setPanel(.closed)
+        case .export, .batch, .camera: closeSheet()
         case .none, .renderInfo, .revert: break
         }
     }
@@ -896,41 +906,47 @@ extension AppModel {
         if presented == shown { present(.none) }
     }
 
-    /// The bar's Frames, Stack Settings or Brush button: closes its sheet
-    /// if open, else shows it, at the open sheet's height if any.
-    func togglePanel(_ side: Panel.Side) {
-        if panel.side == side {
-            setPanel(.closed)
-        } else {
-            setPanel(.open(side, at: panel.height ?? .low))
-        }
+    /// The chosen tab tapped again, or the grabber: the tool's panel folds
+    /// away or opens; anything else over the photo gives way to the tray.
+    func toggleTray() {
+        setPanel(panel == .open ? .folded : .open)
+    }
+
+    /// The tray open, whatever was over the photo: a stack starting, a
+    /// tab chosen, a stack opened.
+    func showTray() {
+        setPanel(.open)
+    }
+
+    /// The sources' sheet closed, the tray left as it was under it.
+    func closeSheet() {
+        if panel.isSheet { setPanel(.open) }
+    }
+
+    /// The stack's frames or renders: the sheet in a narrow window, which a
+    /// wide one turns into its side bar (`WorkspaceView`).
+    func showSources(_ tab: SourcesTab, at height: Panel.Height = .low) {
+        setPanel(.sources(tab, height))
     }
 
     /// A tap on the photo hides or shows its controls; never under
     /// VoiceOver, which would leave nothing to find, or with a sheet open.
     func toggleControls(voiceOver: Bool) {
         switch panel {
-        case .closed where !voiceOver: setPanel(.photoOnly)
-        case .photoOnly: setPanel(.closed)
-        case .closed, .sources, .settings: break
+        case .open where !voiceOver, .folded where !voiceOver: setPanel(.photoOnly)
+        case .photoOnly: setPanel(.open)
+        case .open, .folded, .sources: break
         }
     }
 
     /// The controls over the photo show again, if a tap hid them.
     func showControls() {
-        if panel == .photoOnly { setPanel(.closed) }
+        if panel == .photoOnly { setPanel(.open) }
     }
 
     /// Something to look at was picked: a tall sheet drops low.
     func revealViewer() {
         if panel.height == .tall { setPanel(panel.at(.low)) }
-    }
-
-    /// The sheet a stack opens with on iPhone: its frames until first
-    /// stacked (the whole screen while there are none), else none.
-    var landingPanel: Panel {
-        if baseRender != nil { return .closed }
-        return .sources(.frames, rows.isEmpty ? .tall : .low)
     }
 }
 

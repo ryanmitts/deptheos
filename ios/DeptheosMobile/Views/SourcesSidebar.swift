@@ -6,16 +6,15 @@ import UniformTypeIdentifiers
 /// Each lifecycle transition, one line.
 private let stateLog = AppLog(category: "state")
 
-/// The stack's sources under a "Frames | Renders" switch: Stacking's left
-/// column, the iPhone's Frames sheet, and Retouch's source column. In
-/// Stacking the frames are the working version's list (`ListScreen`) and a
-/// render tapped is shown; in Retouch both pick what the brush paints
-/// from. ADR-163.
+/// The stack's sources under a "Frames | Renders" switch: the working
+/// version's frames (`ListScreen`) and its renders, a tap showing one. The
+/// All Frames sheet in a narrow window, the side bar in a wide one.
+/// ADR-163.
 struct SourcesSidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.phoneLayout) private var phoneLayout
-    /// Kept by whoever shows the sources: `Panel.sources`, Stacking's
-    /// column, or paint mode's open state.
+    /// Kept by whoever shows the sources: `Panel.sources`, or the
+    /// workspace's side bar.
     @Binding var tab: SourcesTab
 
     var body: some View {
@@ -32,7 +31,7 @@ struct SourcesSidebar: View {
                 .padding(.bottom, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .modifier(StackingCommands(active: !model.paint.active, tab: tab, showFrames: { tab = .frames }))
+        .modifier(StackingCommands(tab: tab, showFrames: { tab = .frames }))
         // In the compact sheet, what would be a sheet over it is pushed:
         // Render Info on the renders, Files' questions on the frames.
         .navigationDestination(isPresented: pushed(tab == .renders && model.renderInfoRender != nil) {
@@ -53,23 +52,16 @@ struct SourcesSidebar: View {
         Binding(get: { phoneLayout && shown }, set: { if !$0 { back() } })
     }
 
-    /// Retouch's title, the switch, and in Stacking how many frames are
-    /// included and where they are.
+    /// The switch, and how many frames are included and where they are.
     private var head: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if model.paint.active, !phoneLayout {
-                Text(Self.paintFrom)
-                    .font(.title2.bold())
-                    .padding(.top, 4)
-                    .accessibilityAddTraits(.isHeader)
-            }
             Picker(Self.switchLabel, selection: tabBinding) {
                 Text(ListScreen.frames).tag(SourcesTab.frames)
                 Text(RendersList.title).tag(SourcesTab.renders)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            if tab == .frames, !model.paint.active, !model.rows.isEmpty {
+            if tab == .frames, !model.rows.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(LocalizedStringResource(
                         "\(model.includedRows.count) of \(model.rows.count) included",
@@ -103,9 +95,6 @@ struct SourcesSidebar: View {
                 tab = new
             })
     }
-
-    static let paintFrom = LocalizedStringResource(
-        "Paint From", comment: "Title of the iPad column in paint mode: the frames and renders the brush can paint from.")
 
     static let switchLabel = LocalizedStringResource(
         "Show", comment: "VoiceOver label of the Frames | Renders switch at the head of the stack's sources.")
@@ -222,18 +211,17 @@ private struct FramePickerSheets: ViewModifier {
 }
 
 extension EnvironmentValues {
-    /// While the bar's + menu has them (Stacking, not Retouch).
+    /// While the sources' + menu has them.
     @Entry var framePickers: FramePickers? = nil
 }
 
-/// Stacking's frame commands in the column's or sheet's bar: Take Burst
-/// (iPad), Add, and the rest in the overflow menu, with their pickers and
+/// The frame commands in the side bar's or sheet's bar: Take Burst (side
+/// bar), Add, and the rest in the overflow menu, with their pickers and
 /// dialogs. `showFrames` turns the sources to their frames for a list
 /// command.
 private struct StackingCommands: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.phoneLayout) private var phoneLayout
-    let active: Bool
     let tab: SourcesTab
     let showFrames: () -> Void
     @State private var picker: FramePicker?
@@ -241,16 +229,12 @@ private struct StackingCommands: ViewModifier {
     @State private var askingNth = false
 
     func body(content: Content) -> some View {
-        if active {
-            commands(
-                content
-                    // The empty list's buttons open the same pickers.
-                    .environment(\.framePickers, FramePickers(
-                        photos: { picker = .photos }, files: { picker = .images },
-                        folder: { picker = .folder })))
-        } else {
+        commands(
             content
-        }
+                // The empty list's buttons open the same pickers.
+                .environment(\.framePickers, FramePickers(
+                    photos: { picker = .photos }, files: { picker = .images },
+                    folder: { picker = .folder })))
     }
 
     private func commands(_ content: some View) -> some View {
@@ -261,11 +245,10 @@ private struct StackingCommands: ViewModifier {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .toolbar {
-            // The way back to the Library leads the viewer's bar; the
-            // iPhone's sheet closes.
+            // The sheet closes.
             if phoneLayout {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { model.setPanel(.closed) }
+                    Button(role: .close) { model.closeSheet() }
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
@@ -287,20 +270,20 @@ private struct StackingCommands: ViewModifier {
                 }
             }
         }
-        // On iPhone the viewer, with a batch's progress, is under the sheet:
-        // the bar keeps it in view and closes the sheet.
+        // In a narrow window the photo, with a batch's progress, is under
+        // the sheet: the bar keeps it in view and closes the sheet.
         .safeAreaBar(edge: .bottom) {
             if phoneLayout, let run = model.batchRun {
                 BatchProgressBar(run: run, stacking: model.stacking) {
-                    model.setPanel(.closed)
+                    model.closeSheet()
                 }
             }
         }
         .framePickers($picker, into: .stackOnScreen)
         .keepEveryNthAlert($askingNth, files: [])
-        // At regular width; the compact window's sheet pushes it.
+        // In the side bar; the narrow window's sheet pushes it.
         .sheet(isPresented: .constant(model.adding.showsSheet && !phoneLayout)) {
-            // Dark as Stacking is: a sheet is a presentation of its own.
+            // Dark as the workspace is: a sheet is a presentation of its own.
             AddSheet()
                 .preferredColorScheme(.dark)
                 .errorAlert()
@@ -478,120 +461,6 @@ struct StorageBadge: View {
 }
 
 // MARK: Retouch
-
-/// The render's frames, a dot on each painted from; a tap paints from it.
-private struct PaintFrames: View {
-    @Environment(AppModel.self) private var model
-
-    private var paint: PaintModel { model.paint }
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(Array(paint.frames.enumerated()), id: \.element) { index, frame in
-                    Button {
-                        paint.pick(frame)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(index + 1, format: .number.grouping(.never))
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 22, alignment: .trailing)
-                            Thumbnail(image: model.frameThumbnail(frame), side: 36)
-                            Text(verbatim: (frame as NSString).lastPathComponent)
-                                .font(.callout)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            if paint.paintedFrom.contains(frame) {
-                                PaintedDot()
-                            }
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(
-                        paint.sourceFrame == frame ? Color.accentColor.opacity(0.25) : nil)
-                    .accessibilityAddTraits(paint.sourceFrame == frame ? .isSelected : [])
-                }
-            } footer: {
-                PaintedFooter()
-            }
-        }
-        .listStyle(.insetGrouped)
-    }
-}
-
-/// The stack's other renders, newest first; a tap paints from one.
-private struct PaintRenders: View {
-    @Environment(AppModel.self) private var model
-
-    private var paint: PaintModel { model.paint }
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(model.paintRenders, id: \.id) { render in
-                    Button {
-                        model.paintFrom(render: render.id)
-                    } label: {
-                        RenderCard(
-                            render: render, selected: paint.sourceRender == render.id,
-                            // The engine's words.
-                            lines: [AppWords.words.algorithmSummary(algorithm: render.settings.algorithm)]
-                        ) {
-                            if paint.paintedFromRenders.contains(render.id) {
-                                PaintedDot()
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: render.spokenLabel))
-                    .accessibilityAddTraits(paint.sourceRender == render.id ? .isSelected : [])
-                }
-            } footer: {
-                PaintedFooter()
-            }
-        }
-        .listStyle(.insetGrouped)
-        .overlay {
-            if model.paintRenders.isEmpty {
-                ContentUnavailableView {
-                    Label(
-                        LocalizedStringResource(
-                            "No Other Renders", comment: "Retouch's Renders list empty-state title: the stack has no render but the one retouched."),
-                        systemImage: RenderInfo.symbol)
-                } description: {
-                    Text(
-                        "Stack again with other settings to have another render to paint from.",
-                        comment: "Retouch's Renders list empty-state text.")
-                }
-            }
-        }
-    }
-}
-
-/// "• Painted from", under Retouch's lists once something is.
-private struct PaintedFooter: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if !model.paint.paintedFrom.isEmpty || !model.paint.paintedFromRenders.isEmpty {
-            HStack(spacing: 4) {
-                PaintedDot()
-                Text(LocalizedStringResource("Painted from", comment: "Marks a frame or render the result has paint from, in the Paint From list."))
-            }
-        }
-    }
-}
-
-private struct PaintedDot: View {
-    var body: some View {
-        Circle().fill(Color.edited).frame(width: 6, height: 6)
-            .accessibilityLabel(LocalizedStringResource("Painted from", comment: "Marks a frame or render the result has paint from, in the Paint From list."))
-    }
-}
 
 extension View {
     /// Locate…: while `shown`, the folder picker for where the first missing

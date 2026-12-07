@@ -16,14 +16,6 @@ extension AppModel {
         paint.pickRender(id)
     }
 
-    /// The side of Retouch's sources, as Paint From picks: paint mode's
-    /// column and the compact sheet both, so they never disagree.
-    func showPaintSources(_ tab: SourcesTab) {
-        guard paint.active else { return }
-        paint.sourcesTab = tab
-        if case .sources(let shown, let height) = panel, shown != tab { setPanel(.sources(tab, height)) }
-    }
-
     /// ← and →: from a render, the render `step` places on (newest first);
     /// from a frame, the frame; from the original, the first or last frame.
     func stepPaintSource(by step: Int) async {
@@ -51,12 +43,6 @@ extension AppModel {
             try? await Task.sleep(for: .seconds(4))
             if self?.notice == text { self?.notice = nil }
         }
-    }
-
-    /// "canon1 · 12 strokes".
-    var retouchLine: UserText {
-        guard let name = stackName else { return .app(strokesText) }
-        return .line([.verbatim(name), .app(strokesText)])
     }
 
     /// "12 strokes".
@@ -116,7 +102,6 @@ extension AppModel {
     func startPainting() {
         guard canPaint, let result else { return }
         stopAdjusting()
-        setPanel(.closed)
         paint.open(
             result.stack, renderID: result.renderID, frame: selectedFile, standIn: result.levelDisplay,
             lease: result.lease)

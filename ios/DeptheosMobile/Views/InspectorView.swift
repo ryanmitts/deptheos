@@ -1,31 +1,6 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// The Stack Settings, always the working version's: presented in a
-/// `NavigationStack` both as the iPad's anchored popover and the iPhone's
-/// sheet, with `StackStatusSection` at the head and `Stack` in the bar.
-struct InspectorView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            List {
-                StackStatusSection()
-                SettingsSection(pages: true)
-                #if DEBUG
-                Color.clear.frame(height: 1).id("end").listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                #endif
-            }
-            // `-ScrollInspector YES` scrolls the settings to their end.
-            .automation(Automation.flag("ScrollInspector"), after: .seconds(4)) {
-                withAnimation { proxy.scrollTo("end", anchor: .bottom) }
-            }
-        }
-        .listStyle(.insetGrouped)
-    }
-}
-
 /// The sheet's first section, only with something to say: a run's progress
 /// and Cancel, or a paused batch's; else the change line with Revert and
 /// why Stack is off.
@@ -190,91 +165,63 @@ struct LeftOutSection: View {
     }
 }
 
-/// The method and what it's good for, its main slider with the rest under
-/// Advanced, and alignment. A setting changed since the base has a dot,
-/// a slider a tick at the render shown's value. Footers say what moving
-/// each does, in the engine's words.
+/// The settings beyond the method and its main slider, which the Stack
+/// panel shows itself: what the method is good for and, for Depth, its
+/// other sliders; the RAW decoder, alignment, RAW + JPEG pairs and Reset.
+/// A setting changed since the base has a dot, a slider a tick at the
+/// render shown's value. Footers say what moving each does, in the
+/// engine's words.
 struct SettingsSection: View {
     @Environment(AppModel.self) private var model
-    /// As rows opening pages (the iPhone's sheet).
-    var pages = false
-    /// Where it opens in place.
-    @State private var advancedOpen = false
 
     var body: some View {
         @Bindable var settings = model.stackSettings
         let was = model.baseRender?.settings
         let old = OldValues(was, shown: model.shownRender?.settings)
         Section {
-            Picker(LocalizedStringResource("Method", comment: "Settings: the picker of the stacking method."), selection: $settings.algorithm) {
-                ForEach(AlgorithmKind.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            if pages {
-                // The iPhone's sheet is half the screen: the slider sits under
-                // the picker, in view with the photo.
-                methodControls(settings, old: old)
-            } else {
-                methodDescription(settings)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            methodDescription(settings)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if settings.algorithm == .depth {
+                depthAdvanced(settings, old: old)
             }
         } header: {
             SettingName(
-                text: LocalizedStringResource("Method", comment: "Settings: the heading over the stacking method's picker."),
+                text: settings.algorithm.label,
                 edited: was != nil && old.algorithm != settings.algorithm)
         } footer: {
-            if pages {
-                VStack(alignment: .leading, spacing: 6) {
-                    methodDescription(settings)
-                    methodHelp(settings)
-                }
-            }
+            methodHelp(settings)
         }
         .disabled(model.held)
         LeftOutSection()
         Group {
-            if !pages {
-                Section {
-                    methodControls(settings, old: old)
-                } footer: {
-                    methodHelp(settings)
-                }
-            }
             if model.offersRawDecoder {
                 rawDecoder(settings, was: was)
             }
-            if pages {
+            Section {
+                alignment(settings, was: was)
+            } header: {
+                Text("Alignment", comment: "Settings: the section header over the alignment settings.")
+            } footer: {
+                Help(settings: [.aligner, .crop])
+            }
+            if model.hasPairs {
                 Section {
-                    NavigationLink {
-                        List {
-                            Section {
-                                alignment(settings, was: was)
-                            } footer: {
-                                Help(settings: [.aligner, .crop])
-                            }
-                        }
-                        .navigationTitle(LocalizedStringResource(
-                            "Alignment", comment: "Title of the iPhone page with the alignment settings."))
-                        .disabled(model.held)
-                    } label: {
-                        HStack {
-                            Text("Alignment", comment: "iPhone Settings: the row that opens the alignment settings.")
-                            if let was, was.align != settings.align || was.alignMethod != settings.alignMethod || was.crop != settings.crop {
-                                EditedDot()
-                            }
-                            Spacer()
-                            Text(alignmentSummary(settings)).foregroundStyle(.secondary)
-                        }
+                    Picker(
+                        LocalizedStringResource(
+                            "RAW + JPEG pairs", comment: "Frames list: the picker for shots that have both a RAW and a JPEG file."),
+                        selection: Binding(
+                            get: { model.list.source },
+                            set: { source in Task { await model.setPairSource(source) } })
+                    ) {
+                        Text("Use RAW", comment: "Pairs picker: stack the RAW file of each shot that has both.").tag(Source.raw)
+                        Text("Use JPEG", comment: "Pairs picker: stack the JPEG file of each shot that has both.").tag(Source.standard)
                     }
                 }
-            } else {
+            }
+            if model.framesPlace != nil || model.offlinePlace != nil {
                 Section {
-                    alignment(settings, was: was)
-                } header: {
-                    Text("Alignment", comment: "Settings: the section header over the alignment settings.")
-                } footer: {
-                    Help(settings: [.aligner, .crop])
+                    StorageBadge()
                 }
             }
             Section {
@@ -289,75 +236,12 @@ struct SettingsSection: View {
         Text(verbatim: AppWords.words.algorithmDescription(algorithm: settings.settings.algorithm))
     }
 
-    /// For Depth, the rest under Advanced.
-    @ViewBuilder
-    private func methodControls(_ settings: StackSettingsModel, old: OldValues) -> some View {
-        @Bindable var settings = settings
-        switch settings.algorithm {
-        case .pyramid:
-            SettingSlider(
-                name: LocalizedStringResource("Smoothness", comment: "Settings: the Pyramid method's slider, a name."),
-                value: $settings.smoothness, range: settings.ranges.smoothness,
-                old: old.smoothness, tick: old.shown.smoothness, ends: (Self.crisp, Self.calm))
-        case .depth:
-            SettingSlider(
-                name: LocalizedStringResource("Smoothing", comment: "Settings: the Depth method's main slider, a name."),
-                value: $settings.smoothing, range: settings.ranges.smoothing,
-                old: old.smoothing, tick: old.shown.smoothing,
-                ends: (
-                    LocalizedStringResource("Narrow outlines", comment: "Settings: under the Smoothing slider's low end."),
-                    LocalizedStringResource("Even backgrounds", comment: "Settings: under the Smoothing slider's high end.")))
-            let advanced = HStack {
-                Text("Advanced", comment: "Settings, for Depth: the row that opens its Radius and Blend Range sliders.")
-                if changed(old.radius, settings.radius) || changed(old.blendRange, settings.blendRange)
-                    || old.confidenceEdges.map({ $0 != settings.confidenceEdges }) ?? false {
-                    EditedDot()
-                }
-                Spacer()
-                Text(
-                    "Radius, blend range, confidence edges",
-                    comment: "Settings, for Depth: beside Advanced, what it holds."
-                ).foregroundStyle(.secondary)
-            }
-            if pages {
-                NavigationLink {
-                    List {
-                        Section {
-                            depthAdvanced(settings, old: old)
-                        } footer: {
-                            Help(settings: [.radius, .blendRange, .confidenceEdges])
-                        }
-                    }
-                    .navigationTitle(LocalizedStringResource(
-                        "Advanced", comment: "Title of the page with Depth's Radius and Blend Range sliders."))
-                    .disabled(model.held)
-                } label: {
-                    advanced
-                }
-            } else {
-                DisclosureGroup(isExpanded: $advancedOpen) {
-                    depthAdvanced(settings, old: old)
-                } label: {
-                    advanced
-                }
-            }
-        case .wavelet:
-            SettingSlider(
-                name: LocalizedStringResource("Denoise", comment: "Settings: the Wavelet method's slider, a name."),
-                value: $settings.denoise, range: settings.ranges.denoise,
-                old: old.denoise, tick: old.shown.denoise,
-                ends: (
-                    LocalizedStringResource("All detail", comment: "Settings: under the Denoise slider's low end."),
-                    LocalizedStringResource("Less noise", comment: "Settings: under the Denoise slider's high end.")))
-        }
-    }
-
     /// What moving the sliders shown does.
     @ViewBuilder
     private func methodHelp(_ settings: StackSettingsModel) -> some View {
         switch settings.algorithm {
         case .pyramid: Help(settings: [.smoothness])
-        case .depth: Help(settings: !pages && advancedOpen ? [.smoothing, .radius, .blendRange, .confidenceEdges] : [.smoothing])
+        case .depth: Help(settings: [.smoothing, .radius, .blendRange, .confidenceEdges])
         case .wavelet: Help(settings: [.denoise])
         }
     }
@@ -446,31 +330,6 @@ struct SettingsSection: View {
             }
         }
     }
-
-    /// "ECC (affine) · cropped", "Grid search (similarity) · uncropped",
-    /// "Off".
-    private func alignmentSummary(_ settings: StackSettingsModel) -> UserText {
-        guard settings.align else {
-            return .app(LocalizedStringResource("Off", comment: "iPhone Settings, beside Alignment: frames aren't aligned."))
-        }
-        // The engine's name for the aligner.
-        let method = UserText.verbatim(AppWords.words.alignMethodLabel(method: settings.alignMethod))
-        return .line([
-            method,
-            settings.crop
-                ? .app(LocalizedStringResource(
-                    "cropped", comment: "iPhone Settings, beside Alignment, after the aligner's name: the result is cropped to the area every frame covers."))
-                : .app(LocalizedStringResource(
-                    "uncropped", comment: "iPhone Settings, beside Alignment, after the aligner's name: the result isn't cropped.")),
-        ])
-    }
-
-    /// The low end of Smoothness.
-    private static let crisp = LocalizedStringResource(
-        "Crisp, more noise", comment: "Settings: under the Smoothness slider's low end.")
-    /// Smoothness's high end.
-    private static let calm = LocalizedStringResource(
-        "Calm, softer", comment: "Settings: under the Smoothness slider's high end.")
 
     private func changed(_ old: Float?, _ value: Float) -> Bool {
         old.map { abs($0 - value) > 0.0001 } ?? false

@@ -218,7 +218,7 @@ struct LibraryView: View {
                     if let run = model.batchRun {
                         BatchProgressBar(run: run, stacking: model.stacking) {
                             model.setScreen(.stacking)
-                            model.setPanel(.closed)
+                            model.showTray()
                         }
                     }
                 }

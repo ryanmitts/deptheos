@@ -52,7 +52,7 @@ struct Opening {
             }
         }
 
-        /// The render shown once this lands, if known: what the deck and
+        /// The render shown once this lands, if known: what the panel and
         /// title name meanwhile.
         var lands: String? {
             switch self {
@@ -103,8 +103,9 @@ extension AppModel {
             fallback: failureWorking(failure: failure)
         ) { _ in
             history.shownFailure = failure.id
+            setViewingTab(.stack)
             setScreen(.stacking)
-            setPanel(.sources(.frames, .low))
+            showSources(.frames)
             await loadSourcePreview()
         }
     }
@@ -117,20 +118,20 @@ extension AppModel {
     /// stack it replaces, and the open is one request until the base's
     /// picture lands, so the controls go from waiting to ready once.
     /// Stacking slides in at once on the base's stand-in (`Opening.Landing`);
-    /// the sheet of a never-stacked stack opens after the slide (`slideIn`).
+    /// a never-stacked stack lands on the Stack tab (`slideIn`).
     func openStack(_ stack: String) async {
         guard !busy else { return }
         guard stack != stackID else {
             // On screen already: its base, whatever was shown. Its result
             // loads when first asked for, not at launch.
             guard let base = baseRender?.id, result?.renderID != base else {
-                slideIn(then: landingPanel)
+                slideIn()
                 return
             }
             guard result == nil else {
                 // Another of its renders stays on screen until the base
                 // lands.
-                slideIn(then: landingPanel)
+                slideIn()
                 await showResult(of: base)
                 return
             }
@@ -148,7 +149,7 @@ extension AppModel {
                 await land(on: base, request: request)
             } else {
                 // Never stacked: its frames are what to look at.
-                slideIn(then: landingPanel)
+                slideIn()
                 await showOwnResult(continuing: request)
             }
         }
@@ -163,24 +164,18 @@ extension AppModel {
     /// its frame shown.
     private func land(on base: String, request: Int) async {
         if opening?.standIn != nil { showStandIn() }
-        slideIn(then: landingPanel)
+        slideIn()
         await showResult(of: base, continuing: request)
         if viewGeneration == request, result == nil { showPlainFrame() }
     }
 
-    /// Stacking slides over the Library, and `panel` opens once the slide
-    /// is over, never in the same transaction: only if the stack is still
-    /// on screen and no sheet was opened nor controls hidden meanwhile.
-    func slideIn(then panel: Panel) {
-        setPanel(.closed)
-        let stack = stackID
-        withAnimation(.snappy(duration: 0.3), completionCriteria: .logicallyComplete) {
+    /// The workspace slides over the Library on the tab the stack lands on
+    /// (`landOnTab`), the tray open.
+    func slideIn() {
+        landOnTab()
+        showTray()
+        withAnimation(.snappy(duration: 0.3)) {
             setScreen(.stacking)
-        } completion: { [weak self] in
-            guard let self, panel != .closed, screen == .stacking, stackID == stack,
-                  self.panel == .closed
-            else { return }
-            setPanel(panel)
         }
     }
 

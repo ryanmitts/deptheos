@@ -351,7 +351,7 @@ struct BatchSheet: View {
     private func start() {
         guard case .planned(let plan) = planning else { return }
         dismiss()
-        model.setPanel(.closed)
+        model.closeSheet()
         Task { await model.startBatch(plan) }
     }
 }

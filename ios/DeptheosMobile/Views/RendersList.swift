@@ -45,24 +45,19 @@ struct RendersList: View {
     }
 }
 
-/// With its menu: Render Info, Compare with Result, Revert to #n, the
-/// star, and deletes, at once into Recently Deleted with Undo (ADR-140).
+/// A render's row, with its menu (`renderMenu`).
 private struct RenderRow: View {
     @Environment(AppModel.self) private var model
     let render: RenderInfo
     /// The edited base's count ("2 changes") and "• Edited"; `nil` for any
     /// other row.
     let edits: String?
-    /// Asking to be confirmed.
-    @State private var asking: RevertInfo?
-    @State private var renaming = false
-    @State private var draftName = ""
 
     var body: some View {
         let shown = model.result?.renderID == render.id
         Button {
-            // On iPhone the list is in the Frames sheet: the photo shows
-            // above it.
+            // In a narrow window the list is a sheet: the photo shows above
+            // it.
             model.revealViewer()
             Task { await model.open(render) }
         } label: {
@@ -79,6 +74,30 @@ private struct RenderRow: View {
         .accessibilityLabel(Text(verbatim: render.spokenLabel))
         .accessibilityValue(edits != nil ? AppModel.editedLabel : .empty)
         .accessibilityAddTraits(shown ? .isSelected : [])
+        .renderMenu(render)
+    }
+}
+
+extension View {
+    /// A render's menu, as the desktop's: Render Info, Compare with
+    /// Result, Revert to #n, Rename, the star, then the deletes, at once
+    /// into Recently Deleted with Undo (ADR-140).
+    func renderMenu(_ render: RenderInfo) -> some View {
+        modifier(RenderMenu(render: render))
+    }
+}
+
+private struct RenderMenu: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let render: RenderInfo
+    /// Asking to be confirmed.
+    @State private var asking: RevertInfo?
+    @State private var renaming = false
+    @State private var draftName = ""
+
+    func body(content: Content) -> some View {
+        let shown = model.result?.renderID == render.id
+        content
         // As the desktop's: what to look at and Revert, the star, then
         // what deletes.
         .contextMenu {

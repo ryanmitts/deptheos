@@ -257,7 +257,7 @@ private struct OrderBanner: View {
 }
 
 /// Exclude Frames Before and After `files`, one frame or those selected.
-private struct ExcludeAround: View {
+struct ExcludeAround: View {
     @Environment(AppModel.self) private var model
     let files: [String]
 
@@ -497,7 +497,7 @@ struct FrameActions: View {
                     ) {
                         let files = selection
                         model.setFrameSelecting(.off)
-                        model.setPanel(.closed)
+                        model.showTray()
                         Task { await model.stack(selected: files) }
                     }
                     .disabled(stackable.count < 2 || model.engine == nil || model.sorting.isRunning)

@@ -143,7 +143,7 @@ extension AppModel {
         let working = newWorking(listed.files, settings: settings)
         // The photo and its Stack button, no sheet over them.
         await switchStack(to: working.stack, opening: .sample(working.stack), fallback: working) { _ in
-            slideIn(then: .closed)
+            slideIn()
             await loadSourcePreview()
         }
     }

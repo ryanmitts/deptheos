@@ -49,6 +49,14 @@ enum Automation {
     /// release build.
     static func run(_ model: AppModel) async {
         #if DEBUG
+        // `-Landscape YES`: the window turned on its side, as the
+        // Simulator's rotate would.
+        if Automation.flag("Landscape"),
+           let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
+                automationLog.debug("automation: landscape refused: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         // `-CrashOnPurpose <kind>` (panic, thread-panic, abort or fault):
         // as Settings ▸ Diagnostics ▸ Crash on Purpose (docs/crash-testing.md).
         if let name = Automation.string("CrashOnPurpose") {
@@ -80,7 +88,7 @@ enum Automation {
         // `-OpenRender <n>`: open the nth render, newest first.
         if let index = Automation.integer("OpenRender"),
            model.history.renders.indices.contains(index) {
-            model.setPanel(.closed)
+            model.setViewingTab(.view)
             model.setScreen(.stacking)
             automationLog.debug("automation: opening render \(index)")
             await model.open(model.history.renders.reversed()[index])
@@ -180,7 +188,7 @@ enum Automation {
             await model.openStack(model.stackID)
         }
         // `-FakeResult YES`: a result from the first frame's preview
-        // (`AutomationStackResult`), to see the deck without stacking, the
+        // (`AutomationStackResult`), to see the View panel without stacking, the
         // second frame selected. `-FakeFrameCount 150`: that many frames,
         // with made-up names, to see a long stack's rail.
         if Automation.flag("FakeResult"), let first = model.rows.first {
@@ -194,6 +202,7 @@ enum Automation {
                     }
                 }
                 model.setResult(AutomationStackResult.shownResult(image, frames: files))
+                model.setViewingTab(.view)
                 if model.rows.count > 1 { await model.select(model.rows[1].file) }
                 model.backToResult()
             }
@@ -227,7 +236,6 @@ enum Automation {
         // `-RetouchCanvas opening`: the canvas as it opens; `failed`: its
         // failure, with Retry and Done.
         if Automation.flag("FakeRetouch"), let result = model.result {
-            model.setPanel(.closed)
             let canvas: PaintCanvasState = switch Automation.string("RetouchCanvas") {
             case "opening": .opening(standIn: result.display)
             case "failed":
@@ -299,27 +307,30 @@ extension View {
 }
 
 extension View {
-    /// Stacking's automation once its view appears: `columnTab` is the
-    /// Frames column's side, `compact` whether the window is compact as each
-    /// runs. Nothing in a release build.
-    func stackingAutomation(
-        _ model: AppModel, compact: @escaping @autoclosure () -> Bool, columnTab: Binding<SourcesTab>
+    /// The workspace's automation once it appears: `wide` whether the
+    /// window has a side bar as each runs, `sidebarTab` its side. Nothing
+    /// in a release build.
+    func workspaceAutomation(
+        _ model: AppModel, wide: @escaping @autoclosure () -> Bool, sidebarTab: Binding<SourcesTab>
     ) -> some View {
-        // `-ShowPanel Settings`, `Frames` (`FramesTall`: the whole screen),
-        // `Renders`, `Brush` (in Retouch) open that compact sheet;
-        // `-ShowPanel Closed` closes the one a never-stacked stack opens.
-        automation(Automation.string("ShowPanel") != nil, after: .seconds(1)) {
-            // At regular width, `Renders` turns the Frames column to them.
-            guard compact() else {
-                if Automation.string("ShowPanel") == "Renders" { columnTab.wrappedValue = .renders }
-                return
-            }
+        // `-Tool stack`, `view`, `retouch` or `adjust`: that tab, once the
+        // stack is on screen.
+        automation(Automation.string("Tool") != nil, after: .seconds(2)) {
+            if let tab = Automation.string("Tool").flatMap(WorkspaceTab.init(rawValue:)) { model.selectTab(tab) }
+        }
+        // With `-Tool adjust`, `-AdjustCrop YES` then opens Crop.
+        .automation(Automation.flag("AdjustCrop"), after: .seconds(4)) {
+            if model.adjusting { model.openCrop() }
+        }
+        // `-ShowPanel Frames` (`FramesTall`: the whole screen) or `Renders`
+        // opens the sources; `Folded` folds the tray.
+        .automation(Automation.string("ShowPanel") != nil, after: .seconds(1)) {
             switch Automation.string("ShowPanel") {
-            case "Settings": model.setPanel(.settings(.low))
-            case "Frames": model.setPanel(.sources(.frames, .low))
-            case "FramesTall": model.setPanel(.sources(.frames, .tall))
-            case "Renders": model.setPanel(.sources(.renders, .low))
-            case "Closed": model.setPanel(.closed)
+            case "Frames": model.showSources(.frames)
+            case "FramesTall": model.showSources(.frames, at: .tall)
+            case "Renders":
+                if wide() { sidebarTab.wrappedValue = .renders } else { model.showSources(.renders) }
+            case "Folded": model.setPanel(.folded)
             default: break
             }
         }
@@ -328,11 +339,11 @@ extension View {
             if let id = model.result?.renderID { model.present(.renderInfo(id)) }
         }
         // `-HideControls YES`: as a tap on the photo.
-        .automation(Automation.flag("HideControls"), after: .seconds(2)) {
+        .automation(Automation.flag("HideControls"), after: .seconds(3)) {
             model.toggleControls(voiceOver: false)
         }
-        // Automation: `-ShowExport YES` opens the Export sheet.
-        .automation(Automation.flag("ShowExport"), after: .seconds(2)) {
+        // `-ShowExport YES` opens the Export sheet.
+        .automation(Automation.flag("ShowExport"), after: .seconds(3)) {
             if model.result != nil { model.present(.export) }
         }
     }
@@ -362,7 +373,7 @@ nonisolated final class AutomationPicture: Picture, @unchecked Sendable {
 }
 
 /// Automation only, compiled out of release builds: a result from a
-/// frame's preview, to see the deck's states at once (`-FakeResult YES`).
+/// frame's preview, to see the View panel's states at once (`-FakeResult YES`).
 /// It has no pixels in the engine: a compare shows the frame unaligned,
 /// and Retouch, Export and anything else reaching the engine must not be
 /// used with it.

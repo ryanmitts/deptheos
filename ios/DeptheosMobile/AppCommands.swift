@@ -22,8 +22,7 @@ struct AppCommands: Commands {
         }
         CommandMenu(LocalizedStringResource("Stack", comment: "Menu bar: the menu of what is done with the stack on screen.")) {
             Button(LocalizedStringResource("Stack", comment: "The Stack button: makes a render from the working version.")) {
-                // The live map and the progress are in the viewer.
-                model.setPanel(.closed)
+                // The live map over the photo, the progress in the Stack tab.
                 Task { await model.stack() }
             }
             .keyboardShortcut(.return)
@@ -33,7 +32,7 @@ struct AppCommands: Commands {
                 if let id = model.result?.renderID { model.present(.renderInfo(id)) }
             }
             .keyboardShortcut("i")
-            .disabled(!onStacking || model.shownRender == nil || !model.viewing)
+            .disabled(!onStacking || model.shownRender == nil)
             Button(LocalizedStringResource("Export…", comment: "Toolbar button: opens the Export sheet for the result shown.")) {
                 model.present(.export)
             }
@@ -41,12 +40,19 @@ struct AppCommands: Commands {
             .disabled(!onStacking || !model.canExport || model.showExport)
             Divider()
             Button(model.adjusting
-                   ? LocalizedStringResource("Done Adjusting", comment: "Menu bar item in Adjust: leaves it (key A).")
+                   ? LocalizedStringResource("Done Adjusting", comment: "Menu bar item in Adjust: leaves it for the View tab (key A).")
                    : LocalizedStringResource("Adjust", comment: "Menu bar item: opens Adjust on the result (key A).")) {
-                if model.adjusting { model.stopAdjusting() } else { model.startAdjusting() }
+                model.selectTab(model.adjusting ? .view : .adjust)
             }
             .keyboardShortcut("a", modifiers: [])
-            .disabled(!onStacking || model.retouching || !(model.adjusting || model.canAdjust))
+            .disabled(!onStacking || typing || !model.tabEnabled(.adjust))
+            Button(model.retouching
+                   ? LocalizedStringResource("Done Retouching", comment: "Menu bar item in Retouch: leaves it for the View tab (key P).")
+                   : LocalizedStringResource("Retouch", comment: "Menu bar item: opens Retouch on the result (key P).")) {
+                model.selectTab(model.retouching ? .view : .retouch)
+            }
+            .keyboardShortcut("p", modifiers: [])
+            .disabled(!onStacking || typing || !model.tabEnabled(.retouch))
             Button(AdjustCommands.copy) {
                 Task { await model.copyAdjustments() }
             }
@@ -59,10 +65,10 @@ struct AppCommands: Commands {
             .disabled(!onStacking || model.retouching || model.copiedAdjustments == nil || model.busy)
             Divider()
             Button(LocalizedStringResource("Library", comment: "Menu bar item: goes back to the Library from a stack.")) {
-                model.setScreen(.library)
+                model.leaveWorkspace()
             }
             .keyboardShortcut("l")
-            .disabled(!onStacking || !model.viewing)
+            .disabled(!onStacking)
         }
         // In the system's View menu, with the desktop's keys: here, not on
         // the view bar's buttons, which a menu or narrow bar hides.
@@ -103,26 +109,26 @@ struct AppCommands: Commands {
             .keyboardShortcut(layout.key, modifiers: [])
             .disabled(!canCompare || typing)
         }
-        checked(ViewerDeck.compareLabel, on: compare != nil) {
+        checked(ViewWords.compareLabel, on: compare != nil) {
             model.toggleCompare()
         }
         .disabled(!canCompare)
         Divider()
         // In Retouch, over the canvas, lit for the frame painted from.
         let paint = model.paint
-        checked(ViewerDeck.depthMap, on: retouching ? paint.showsDepthMap : model.showsDepthMap) {
+        checked(ViewWords.depthMap, on: retouching ? paint.showsDepthMap : model.showsDepthMap) {
             if retouching { paint.toggleDepthMap() } else { model.toggleDepthMap() }
         }
         .keyboardShortcut("m", modifiers: [])
         .disabled(!(canView || retouching) || model.result?.map == nil || typing)
         // Not in Retouch, whose source shows the frame painted from as is.
-        checked(ViewerDeck.contributionLabel, on: !retouching && model.contributionChosen) {
+        checked(ViewWords.contributionLabel, on: !retouching && model.contributionChosen) {
             model.toggleContribution()
         }
         .keyboardShortcut("c", modifiers: [])
         .disabled(retouching || !model.canShowContribution || !onStacking || typing)
         Divider()
-        Button(ViewerDeck.zoomToFit) {
+        Button(ViewWords.zoomToFit) {
             model.fitRequest += 1
         }
         .keyboardShortcut("f", modifiers: [])
@@ -134,7 +140,7 @@ struct AppCommands: Commands {
                 model.toggleControls(voiceOver: UIAccessibility.isVoiceOverRunning)
             }
         }
-        .disabled(!onStacking || !model.viewing || model.panel.isOpen || UIAccessibility.isVoiceOverRunning)
+        .disabled(!onStacking || !model.viewing || model.panel.isSheet || UIAccessibility.isVoiceOverRunning)
         Divider()
         Button(Self.stepTitle(-1, renders: model.stepsRenders)) {
             Task { await model.retouching ? model.stepPaintSource(by: -1) : model.step(by: -1) }

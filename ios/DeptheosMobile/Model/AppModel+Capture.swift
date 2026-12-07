@@ -49,8 +49,9 @@ extension AppModel {
         }
         let burst = newWorking(captured.files, settings: settings)
         let switched = await switchStack(to: burst.stack, opening: .capture(burst.stack), fallback: burst) { _ in
+            setViewingTab(.stack)
             setScreen(.stacking)
-            setPanel(.closed)
+            showTray()
             await loadSourcePreview()
         }
         return switched ? .opened : .failed
@@ -104,7 +105,7 @@ extension AppModel {
     /// which is said.
     func keepLiveStack(_ made: StackResult) async -> Bool {
         stackSettings.algorithm = .pyramid
-        setPanel(.closed)
+        showTray()
         saveList()
         viewGeneration += 1
         let listed = rows.flatMap(\.files)
@@ -119,6 +120,7 @@ extension AppModel {
             return false
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if viewing { setViewingTab(.view) }
         return true
     }
 

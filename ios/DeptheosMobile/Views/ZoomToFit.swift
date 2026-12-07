@@ -9,7 +9,7 @@ import UIKit
 /// centered. Fit is the range's minimum times that (`fitZoomScale`).
 ///
 /// What the controls cover at a scroll view's bottom that its safe area
-/// doesn't: the bottom row's height over the safe area, or a low sheet's
+/// doesn't: the tray's height over the safe area, or a low sheet's
 /// depth from the view's lower edge.
 enum Below: Equatable {
     case row(CGFloat)
@@ -17,14 +17,13 @@ enum Below: Equatable {
 }
 
 extension UIScrollView {
-    /// Returns `raw` when the inset clear rect still leaves comfortable room
-    /// for the photo (>= 52% of bounds along both axes); otherwise falls back
-    /// to `.zero` (full-bleed fit) on very short screens like Duo outer display
-    /// or compact landscape.
+    /// `raw` while the clear rect leaves the photo room (40% of the width,
+    /// beside a phone's column on its side; 35% of the height, under its open
+    /// tray); else `.zero`, a fit to the whole screen under the chrome.
     func effectiveFitInsets(_ raw: UIEdgeInsets) -> UIEdgeInsets {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
         let clear = bounds.inset(by: raw)
-        guard clear.width >= bounds.width * 0.52, clear.height >= bounds.height * 0.52 else {
+        guard clear.width >= bounds.width * 0.4, clear.height >= bounds.height * 0.35 else {
             return .zero
         }
         return raw

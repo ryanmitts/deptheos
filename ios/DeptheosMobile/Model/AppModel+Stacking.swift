@@ -240,7 +240,6 @@ extension AppModel {
         stackSettings.algorithm = algorithm
         let started = Date.now
         let memory = memoryReading()
-        setPanel(.closed)
         guard await stack() else { return }
         let took = Date.now.timeIntervalSince(started)
         captureLog.info("capture stacked (\(algorithm.rawValue, privacy: .public)) in \(took, format: .fixed(precision: 1)) s; \(memory, privacy: .public) at the start")
@@ -268,13 +267,20 @@ extension AppModel {
         }
         notice = nil
         dropAdded()
+        // The run's progress is the Stack tab's, over the live map.
+        leaveMode()
+        setViewingTab(.stack)
+        showTray()
         saveList()
         // Both files of a pair, so the render's list brings the pair back.
         let listed = considered.flatMap(\.files)
         switch await stack(
             paths: stacked.map(\.file), listed: listed, order: list.order, settings: settings)
         {
-        case .saved: return true
+        case .saved:
+            // A finished run lands on its render.
+            if viewing { setViewingTab(.view) }
+            return true
         case .canceled: return false
         case .failed(let message):
             // The error is over the photo: its controls come back.

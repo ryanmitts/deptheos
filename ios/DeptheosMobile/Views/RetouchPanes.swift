@@ -10,16 +10,17 @@ import UIKit
 /// (`PaintModel.zoom`). ADR-163.
 struct RetouchPhoto: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.layoutDirection) private var layoutDirection
     /// What the controls cover at the bottom past the safe area, which a
     /// zoomed canvas or pane drags clear of (`ZoomToFit.swift`).
     let below: Below
-    /// Extra chrome insets past safeArea (e.g., landscape side rails).
+    /// The bar and the side column past the safe area.
     var extraChromeInsets: UIEdgeInsets = .zero
-    /// Shows the live brush ring centered in the clear rect while scrubbing
-    /// Size or Hardness in the Retouch tray.
+    /// The brush ring in the middle of the photo, while Size or Hardness
+    /// is dragged.
     var previewingBrush = false
-    /// The bars and the deck over them. Labels and Split's divider keep
-    /// inside it; a low sheet covers them, moving neither.
+    /// The safe area with the bar, the tray and the side column over it.
+    /// Labels and Split's divider keep inside it.
     let chrome: UIEdgeInsets
     /// The safe area's insets on the edges the photo runs under.
     let labelInsets: EdgeInsets
@@ -54,14 +55,6 @@ struct RetouchPhoto: View {
                             }
                         }
                         .clipped()
-                    // A failed open: why, with Retry and Done, on the canvas
-                    // rather than in an alert.
-                    .overlay {
-                        if let reason = paint.canvasState?.failure {
-                            OpenFailedCard(reason: reason, retry: { paint.retryOpen() }, done: { model.stopPainting() })
-                                .padding(clear(leading: true, bottom: true, trailing: true))
-                        }
-                    }
                 }
                 if case .split(let divider) = layout {
                     dividerView(at: divider, in: geometry.size)
@@ -104,7 +97,7 @@ struct RetouchPhoto: View {
                 if let picture = paint.sourcePane {
                     ZoomableImage(
                         picture: picture, sync: sync,
-                        // Above, the deck is over the other pane.
+                        // Above, the tray is over the other pane.
                         below: layout == .sideBySide ? below : .row(0),
                         extraChromeInsets: extraChromeInsets)
                         .accessibilityPhoto(.app(sourceLabel))
@@ -139,13 +132,14 @@ struct RetouchPhoto: View {
         }
     }
 
-    /// 12 points in, plus the bars' depth on the edges named (the deck's
-    /// too at the bottom).
+    /// 12 points in, plus the chrome's depth on the edges named (the
+    /// tray's too at the bottom).
     private func clear(leading: Bool = false, bottom: Bool = false, trailing: Bool = false) -> EdgeInsets {
-        EdgeInsets(
-            top: 12, leading: 12 + (leading ? labelInsets.leading : 0),
+        let rtl = layoutDirection == .rightToLeft
+        return EdgeInsets(
+            top: 12, leading: 12 + (leading ? (rtl ? chrome.right : chrome.left) : 0),
             bottom: bottom ? max(chrome.bottom, labelInsets.bottom) + 8 : 12,
-            trailing: 12 + (trailing ? labelInsets.trailing : 0))
+            trailing: 12 + (trailing ? (rtl ? chrome.left : chrome.right) : 0))
     }
 
     /// For VoiceOver, in its labels' words: the source while peeking, the
@@ -172,7 +166,7 @@ struct RetouchPhoto: View {
     static let paintedLabel = LocalizedStringResource(
         "Painted", comment: "Retouch: the label over the painted result beside or under its source, and the layout menu's item for the painted result alone.")
 
-    /// Spans the photo between the bars and the deck.
+    /// Spans the photo between the bar and the tray.
     private func dividerView(at fraction: CGFloat, in size: CGSize) -> some View {
         let top = chrome.top + 8
         let height = max(size.height - top - chrome.bottom - 8, 44)
@@ -187,41 +181,6 @@ struct RetouchPhoto: View {
             .accessibilityAdjustableAction { direction in
                 paint.setDivider(fraction + (direction == .increment ? 0.05 : -0.05))
             }
-    }
-}
-
-/// Retouch's canvas couldn't open: why (the engine's sentences), Retry, and
-/// Done, which leaves Retouch.
-struct OpenFailedCard: View {
-    let reason: UserText
-    let retry: () -> Void
-    let done: () -> Void
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Text(reason)
-                .font(.callout)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
-                Button(action: done) {
-                    Text(LocalizedStringResource(
-                        "Done", comment: "Retouch: the button on the card over a canvas that couldn't be opened; leaves paint mode."))
-                        .frame(minWidth: 72)
-                }
-                .buttonStyle(.glass)
-                Button(action: retry) {
-                    Text(LocalizedStringResource(
-                        "Retry", comment: "Retouch: the button on the card over a canvas that couldn't be opened; opens the render for retouching again."))
-                        .frame(minWidth: 72)
-                }
-                .buttonStyle(.glassProminent)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: 360)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
-        .accessibilityElement(children: .contain)
     }
 }
 

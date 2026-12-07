@@ -1,15 +1,15 @@
 import Foundation
 @preconcurrency import DeptheosEngine
 
-/// The app's two screens: the Library, home; and Stacking, one stack over
-/// it with a way back.
+/// The app's two screens: the Library, home; and the workspace, one stack
+/// over it with a way back (`WorkspaceView`).
 ///
 /// Lifecycle: library or stacking. Changed only by `setScreen`
 /// (`Model/AppModel.swift`).
 ///
 /// `library` → `stacking`: a tile opened, New Stack, a burst taken, a
 /// failed stack tried again, a batch's progress tapped.
-/// `stacking` → `library`: Library, at the leading edge of Stacking's
+/// `stacking` → `library`: Back, at the leading edge of the workspace's
 /// bar; a batch finishing.
 enum AppScreen: Hashable {
     case library
@@ -17,23 +17,23 @@ enum AppScreen: Hashable {
 }
 
 /// What is presented over the screen, one at a time, each modal: Export,
-/// Render Info (a sheet at regular width, pushed onto the renders at
-/// compact width), the menu bar's Revert confirmation, New Batch on a folder
+/// Render Info (a sheet in a wide window, pushed onto the sources' renders
+/// in a narrow one), the menu bar's Revert confirmation, New Batch on a folder
 /// just added (the Library presents its own), or the camera. Export, New
-/// Batch and the camera close the compact sheet first.
+/// Batch and the camera close the sources' sheet first.
 ///
 /// Lifecycle: none, export, renderInfo (its render), revert (what it
 /// reverts to), batch (its folder) or camera. Changed only by `present` and
 /// `dismiss`.
 ///
-///     none ──Export… (bar, ⌘E)──▶ export, the sheet closed
-///     none ──Render Info (title menu, a render's menu, ⌘I)──▶ renderInfo(id)
-///     none ──Stack ▸ Revert to #n, when it would lose changes──▶ revert
+///     none ──Export (bar, ⌘E)──▶ export, the sheet closed
+///     none ──Render Info (title menu, More, a render's menu, ⌘I)──▶ renderInfo(id)
+///     none ──Stack ▸ Revert to #n, More, when it would lose changes──▶ revert
 ///     none ──Split into N Stacks (the added notice)──▶ batch(folder), the sheet closed
-///     none ──Take Burst (Library, sources, ⇧⌘N)──▶ camera, the sheet closed
+///     none ──Take Burst (Library, Add, sources, ⇧⌘N)──▶ camera, the sheet closed
 ///     any ──another of these, from the menu bar──▶ that one
 ///     export ──Done, dragged down──▶ none
-///     renderInfo ──Close, its way back, the compact sheet closed or turned off the sources──▶ none
+///     renderInfo ──Close, its way back, the sources' sheet closed or turned to the frames──▶ none
 ///     revert ──Revert, Cancel──▶ none
 ///     batch ──Start, Cancel, dragged down──▶ none
 ///     camera ──closed, a burst taken──▶ none
@@ -63,42 +63,36 @@ struct BatchFolder: Identifiable, Equatable {
     var id: String { path }
 }
 
-/// What is over Stacking's photo: its controls, nothing (a tap hid them),
-/// or one of the compact window's sheets. A sheet covers without rescaling
-/// the photo; a low sheet's depth only limits how far a zoomed photo drags
-/// clear. At regular width the sheets are columns (`StackingColumns`).
-/// The sheets are one presentation whose content changes, so nothing is
-/// ever over another sheet (ADR-163).
+/// What is over the workspace's photo besides its top bar: the tray (the
+/// tool's panel over the tabs, or the tabs alone, folded), the stack's
+/// sources as a sheet in a window too narrow for a side bar (All Frames),
+/// or nothing (a tap hid every control). The sheet covers without
+/// rescaling the photo; a low one's depth only limits how far a zoomed
+/// photo drags clear. A wide window shows the sources in a side bar
+/// instead (`WorkspaceView`), so it never holds `sources` for long.
 ///
-/// Lifecycle: closed, sources (`SourcesTab`) or settings, each with its
-/// `Height`, or photoOnly. Changed only by `setPanel`,
-/// `togglePanel`, `revealViewer`, `toggleControls` and `showControls`
-/// (`Model/AppModel.swift`).
+/// Lifecycle: open, folded, sources (`SourcesTab`, with its `Height`) or
+/// photoOnly. Changed only by `setPanel` and its kin in
+/// `Model/AppModel.swift` (`toggleTray`, `showTray`, `closeSheet`,
+/// `revealViewer`, `toggleControls`, `showControls`):
 ///
-///     closed ──Frames, a stack never stacked opened, Show (frames left out)──▶ sources(frames)
-///     closed ──Stack Settings──▶ settings
-///     sources, settings ──their own button──▶ closed
+///     open ──the chosen tab again, the grabber tapped or swiped down──▶ folded
+///     folded ──a tab, the grabber──▶ open
+///     open, folded ──All Frames, No Frames' Add Frames, Show (frames left out), Render Info or Files' questions in a narrow window──▶ sources
 ///     sources(frames) ◀──the sources' switch──▶ sources(renders)
-///     sources, settings ──another's button (same height)──▶ that one
-///     closed, settings ──Render Info (title menu, ⌘I)──▶ sources(renders), it pushed
-///     any sheet ──Close, dragged down, Stack, the camera, the Library, Retouch opened or left, the size class──▶ closed
+///     sources ──Close, dragged down, Stack, the camera, Export, the Library, a wide window──▶ open
 ///     low ◀──dragged · a frame or render tapped (tall → low)──▶ tall
-///     closed ──a tap on the photo, View ▸ Hide Controls (not while VoiceOver runs)──▶ photoOnly
-///     photoOnly ──a tap, View ▸ Show Controls, VoiceOver, another stack, a sheet opened, a failed stack, a notice──▶ closed, or a sheet
+///     open, folded ──a tap on the photo, View ▸ Hide Controls (not while VoiceOver runs)──▶ photoOnly
+///     photoOnly ──a tap, View ▸ Show Controls, VoiceOver, another stack, a notice, a tab──▶ open
 enum Panel: Equatable {
-    case closed
+    /// The tray with its tool's panel over the tabs.
+    case open
+    /// The tabs alone.
+    case folded
     /// The stack's frames or renders, as the switch at their head shows.
     case sources(SourcesTab, Height)
-    /// Stack Settings, with Stack in its bar.
-    case settings(Height)
-    /// Every control over the photo hidden: bars, bottom row and labels.
+    /// Every control over the photo hidden: bar, tray and labels.
     case photoOnly
-
-    /// By the button that opens it.
-    enum Side: Equatable {
-        case sources
-        case settings
-    }
 
     /// How much of the screen the sheet takes.
     enum Height: Equatable {
@@ -107,44 +101,21 @@ enum Panel: Equatable {
         case tall
     }
 
-    var isOpen: Bool { height != nil }
+    var isSheet: Bool { height != nil }
 
     var hidesControls: Bool { self == .photoOnly }
 
     var height: Height? {
-        switch self {
-        case .closed, .photoOnly: nil
-        case .sources(_, let height), .settings(let height): height
-        }
-    }
-
-    var side: Side? {
-        switch self {
-        case .closed, .photoOnly: nil
-        case .sources: .sources
-        case .settings: .settings
-        }
-    }
-
-    /// The sources on their frames.
-    static func open(_ side: Side, at height: Height) -> Panel {
-        switch side {
-        case .sources: .sources(.frames, height)
-        case .settings: .settings(height)
-        }
+        if case .sources(_, let height) = self { height } else { nil }
     }
 
     func at(_ height: Height) -> Panel {
-        switch self {
-        case .closed, .photoOnly: self
-        case .sources(let tab, _): .sources(tab, height)
-        case .settings: .settings(height)
-        }
+        if case .sources(let tab, _) = self { .sources(tab, height) } else { self }
     }
 }
 
-/// Frames or renders, as the switch heading the Frames column, the
-/// iPhone's sheet and Retouch's source column picks.
+/// Frames or renders, as the switch heading the sources picks, in the
+/// side bar or the All Frames sheet.
 enum SourcesTab: Equatable {
     case frames
     case renders

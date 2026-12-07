@@ -22,9 +22,9 @@ extension AppModel {
     /// Select the first frame the result on screen left out.
     func showLeftOut() async {
         guard let first = leftOutRows.first else { return }
-        // The sheet's frames, or the column's at regular width, where the
+        // The sheet's frames, or the side bar's in a wide window, where the
         // reason is under its name.
-        if panel.isOpen { setPanel(.sources(.frames, .low)) }
+        if panel.isSheet { showSources(.frames) }
         framesRequest += 1
         await select(first.file)
     }
@@ -694,9 +694,9 @@ extension AppModel {
     /// "Depth Map", or "Depth Map · Frame 18": the label over the map.
     func depthMapLabel(lit file: String?) -> UserText {
         if let number = frameNumber(of: file) {
-            .line([.app(ViewerDeck.depthMap), .app(frameLabel(number))])
+            .line([.app(ViewWords.depthMap), .app(frameLabel(number))])
         } else {
-            .app(ViewerDeck.depthMap)
+            .app(ViewWords.depthMap)
         }
     }
 

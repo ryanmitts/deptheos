@@ -199,8 +199,8 @@ nonisolated struct ShowingsKey: Equatable {
 }
 
 extension AppModel {
-    /// "62 of 66 frames": what Stack stacks, under the inspector's Stack
-    /// and in the Stack Settings sheet.
+    /// "62 of 66 frames": what Stack stacks, beside Stack in the Stack
+    /// panel.
     var stackedFrames: LocalizedStringResource {
         let included = rows.filter(\.included).count
         return rows.count == 1 && included == 1 ? framesCount(1) : framesIncluded(included, of: rows.count)
@@ -218,7 +218,7 @@ nonisolated func framesCount(_ count: Int) -> LocalizedStringResource {
 nonisolated func framesIncluded(_ included: Int, of count: Int) -> LocalizedStringResource {
     LocalizedStringResource(
         "\(included) of \(count) frames",
-        comment: "How many frames are included, of how many in the list: under a stack's name, under the Stack button, the Stack Settings sheet's subtitle, on a Library tile. The placeholders are the two counts.")
+        comment: "How many frames are included, of how many in the list: under a stack's name, beside Stack in the Stack panel, on a Library tile. The placeholders are the two counts.")
 }
 
 extension AppModel {

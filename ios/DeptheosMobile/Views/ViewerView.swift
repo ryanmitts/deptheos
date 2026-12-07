@@ -9,29 +9,23 @@ private let viewerLog = AppLog(category: "viewer")
 /// progress. While a stack opens, its base's thumbnail stands in
 /// (`AppModel.standIn`).
 ///
-/// The photo runs full bleed under the bars and the controls float over it
-/// inside the safe area, hidden by a tap (`Panel`). A sheet never rescales
-/// the photo: a low sheet only limits how far a zoomed photo drags clear
-/// (`below`). ADR-163.
+/// The photo runs full bleed under the workspace's bar and tray, which
+/// float over it (`WorkspaceView`) and hide with a tap (`Panel`); their
+/// depth (`chrome`) only sets what the photo fits inside and drags clear
+/// of, and where the labels sit. ADR-163, ADR-169.
 struct ViewerView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.verticalBarEdge) private var verticalBarEdge
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.layoutDirection) private var layoutDirection
-    /// Compact width: the photo runs across, and a compared frame's label
-    /// is its number alone.
+    /// The bar, the tray and the side column past the safe area.
+    let chrome: ChromeDepths
+    /// A narrow window: a compared frame's label is its number alone.
     var phone = false
-    /// The sources column is beside the photo (regular width), so the
-    /// photo doesn't run under a leading side bar.
+    /// The sources side bar is beside the photo, which says what an empty
+    /// stack lacks.
     var sidebarShown = false
     /// Held, the result gives way to the frame selected until let go.
     @State private var holding = false
     @State private var safeArea = EdgeInsets()
-    /// The photo's height under the bars.
-    @State private var bleedHeight: CGFloat = 0
-    /// With its padding.
-    @State private var bottomRow: CGFloat = 0
     /// The fold and inner camera where they cross the controls (iOS 27.1).
     @State private var reserved = ReservedAreas()
     /// A finger scrubs the rail: the panes' labels give way to its loupe.
@@ -48,7 +42,7 @@ struct ViewerView: View {
             Color.viewer.ignoresSafeArea()
             photo
                 .scrollEdgeEffectHidden(true, for: .all)
-                .ignoresSafeArea(.container, edges: photoEdges)
+                .ignoresSafeArea(.container, edges: .all)
         }
         .overlay {
             ZStack {
@@ -62,7 +56,7 @@ struct ViewerView: View {
                 if holding {
                     VStack {
                         PhotoLabel(text: .app(compareLabel))
-                            .padding(.top, 12 + occluded.top)
+                            .padding(.top, 12 + chrome.extra.top + occluded.top)
                         Spacer()
                     }
                     .allowsHitTesting(false)
@@ -75,10 +69,9 @@ struct ViewerView: View {
             // whole points. The photo reads its own (`TiledZoomView`).
             Color.clear
                 .measure("viewer safe area", for: Bleed.self) { [space = Self.space, rtl = layoutDirection == .rightToLeft] in Bleed($0, viewer: space, rtl: rtl) } action: {
-                    bleedHeight = $0.height
                     setSafeArea($0.insets)
                 }
-                .ignoresSafeArea(.container, edges: photoEdges)
+                .ignoresSafeArea(.container, edges: .all)
         }
         .coordinateSpace(.named(Self.space))
         .measure("viewer reserved areas", for: ReservedAreas.self) { ReservedAreas.read($0) } action: { areas in
@@ -88,13 +81,6 @@ struct ViewerView: View {
         }
         // Light text and controls on the dark backdrop in either mode.
         .environment(\.colorScheme, .dark)
-        .environment(\.viewerTap, ViewerTapAction {
-            withAnimation(.easeInOut(duration: 0.2)) { model.toggleControls(voiceOver: voiceOver) }
-        })
-        // VoiceOver needs the controls to find.
-        .onChange(of: voiceOver, initial: true) { _, on in
-            if on { model.showControls() }
-        }
         .sensoryFeedback(.selection, trigger: holding) { _, new in new }
         // The compare loads whenever comparing begins, however it does.
         .onChange(of: model.comparing, initial: true) { _, comparing in
@@ -110,14 +96,12 @@ struct ViewerView: View {
 
     private static let space = "viewer"
 
-    /// The photo's height and the insets it runs under: the viewer's
-    /// bounds read from the photo's, in whole points.
+    /// The insets the photo runs under: the viewer's bounds read from the
+    /// photo's, in whole points.
     nonisolated private struct Bleed: Equatable, Sendable {
-        var height: CGFloat
         var insets: EdgeInsets
 
         init(_ proxy: GeometryProxy, viewer space: String, rtl: Bool) {
-            height = proxy.size.height
             guard let inner = proxy.bounds(of: .named(space)) else {
                 insets = EdgeInsets()
                 return
@@ -137,53 +121,16 @@ struct ViewerView: View {
         viewerLog.debug("viewer safe area: \(String(describing: insets), privacy: .public)")
     }
 
-    /// Top and bottom always; across at compact width; at regular width the
-    /// side bar's edge while no column is there.
-    private var photoEdges: Edge.Set {
-        if phone { return .all }
-        var edges: Edge.Set = [.top, .bottom]
-        switch verticalBarEdge {
-        case .leading? where !sidebarShown: edges.insert(.leading)
-        case .trailing?: edges.insert(.trailing)
-        default: break
-        }
-        return edges
-    }
-
-    /// The chrome's depth over each edge: bars, screen edges, and the bottom
-    /// row. Compare labels and Split's divider keep inside it; the photo
-    /// reads the bars' depth itself. Retouch places its own (`PaintControls`).
-    private var chrome: UIEdgeInsets {
-        let below = model.panel.hidesControls ? 0 : bottomRow
-        let leading = safeArea.leading
-        let trailing = safeArea.trailing
+    /// The chrome's depth over each edge: the safe area, the bar, the tray
+    /// and the side column. Compare labels and Split's divider keep inside
+    /// it; the photo reads the safe area itself.
+    private var edges: UIEdgeInsets {
         let rtl = layoutDirection == .rightToLeft
+        let extra = chrome.hidden ? .zero : chrome.extra
+        let below: CGFloat = chrome.hidden ? 0 : (chrome.below.row ?? 0)
         return UIEdgeInsets(
-            top: safeArea.top, left: rtl ? trailing : leading,
-            bottom: safeArea.bottom + below, right: rtl ? leading : trailing)
-    }
-
-    /// What a zoomed photo drags clear of at the bottom past the safe
-    /// area, which it reads itself (`ZoomToFit.swift`): the bottom row, or
-    /// under a low sheet, its depth.
-    private var below: Below {
-        if let lowSheetDepth { return .sheet(depth: lowSheetDepth) }
-        return .row(model.panel.hidesControls ? 0 : bottomRow)
-    }
-
-    /// A low sheet's depth from the screen's lower edge: half the screen
-    /// (its drag isn't followed). Only at compact width and not on a short
-    /// screen, whose sheets take the whole height; nil otherwise.
-    private var lowSheetDepth: CGFloat? {
-        guard phone, verticalSizeClass != .compact, model.panel.height == .low, bleedHeight > 0
-        else { return nil }
-        return bleedHeight / 2
-    }
-
-    /// From the controls' lower edge (8 points up) to a low sheet's top,
-    /// for the notices to sit above it.
-    private var noticeLift: CGFloat? {
-        lowSheetDepth.map { max($0 - safeArea.bottom, 0) }
+            top: safeArea.top + extra.top, left: (rtl ? safeArea.trailing : safeArea.leading) + extra.left,
+            bottom: safeArea.bottom + below, right: (rtl ? safeArea.leading : safeArea.trailing) + extra.right)
     }
 
     /// The photo itself, under the bars.
@@ -193,8 +140,8 @@ struct ViewerView: View {
             Color.viewer
         } else if model.comparing, let display = model.comparedResult {
             CompareView(
-                result: display, below: below, controlsHidden: model.panel.hidesControls,
-                chrome: chrome, labelInsets: safeArea,
+                result: display, below: chrome.below, extra: chrome.extra, controlsHidden: chrome.hidden,
+                chrome: edges, labelInsets: safeArea,
                 showsLabels: !model.panel.hidesControls && !scrubbing, compact: phone)
         } else if let picture {
             ZoomableImage(
@@ -206,8 +153,9 @@ struct ViewerView: View {
                     // The frame held, at its full size.
                     if held { model.requestFullFrame(held: true) }
                 } : nil,
-                fitRequest: model.fitRequest, below: below,
-                controlsHidden: model.panel.hidesControls,
+                fitRequest: model.fitRequest, below: chrome.below,
+                extraChromeInsets: chrome.extra,
+                controlsHidden: chrome.hidden,
                 // A stand-in's zoom isn't kept: its picture lands at fit.
                 remembered: model.viewerZoom,
                 onZoom: model.standIn == nil ? { model.viewerZoom = $0 } : nil,
@@ -247,118 +195,58 @@ struct ViewerView: View {
         (model.comparing && model.result?.display != nil) || picture != nil
     }
 
-    /// Over the photo, inside the safe area: the label, the notices, and
-    /// the bottom row.
+    /// Over the photo, under the bar: what is shown, when the subtitle
+    /// doesn't say.
     private var controls: some View {
         VStack(spacing: 8) {
-            VStack(spacing: 8) {
-                if showsResultLabel {
-                    HStack {
-                        if model.showsDepthMap {
-                            mapLabel
-                        } else {
-                            PhotoLabel(text: shownLabel).allowsHitTesting(false)
-                        }
-                        Spacer().allowsHitTesting(false)
+            if showsResultLabel {
+                HStack {
+                    if model.showsDepthMap {
+                        mapLabel
+                    } else if model.showsFrameAlone, model.result?.display != nil, model.stacking == nil {
+                        frameTag
+                    } else {
+                        PhotoLabel(text: shownLabel).allowsHitTesting(false)
                     }
+                    Spacer().allowsHitTesting(false)
                 }
             }
-            .padding(.top, occluded.top)
-            Spacer(minLength: 0)
-            if showsNotices, noticeLift == nil {
-                notices
-            }
-            bottomRowView
+            Spacer(minLength: 0).allowsHitTesting(false)
         }
-        // Above a low sheet, which covers the bottom row, so a notice stays
-        // seen.
-        .overlay(alignment: .bottom) {
-            if showsNotices, let noticeLift {
-                notices.padding(.bottom, noticeLift)
-            }
-        }
+        .padding(.top, 8 + chrome.extra.top + occluded.top)
         .padding(.leading, sidePadding + occluded.leading)
         .padding(.trailing, sidePadding + occluded.trailing)
-        .padding(.top, 8)
-        .padding(.bottom, 8 + occluded.bottom)
     }
 
-    /// Not during a stack.
-    private var showsNotices: Bool {
-        model.stacking == nil && model.batchRun == nil
-    }
-
-    /// Frames just added and the last batch: one column, above the bottom
-    /// row or a low sheet.
-    @ViewBuilder
-    private var notices: some View {
-        VStack(spacing: 8) {
-            if model.offersForAdded {
-                AddedBanner()
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: 420)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+    /// "Frame 3 · spider-03.jpg ✕" over a frame shown alone in the
+    /// result's place: a tap goes back to the result.
+    private var frameTag: some View {
+        Button {
+            withAnimation(.snappy) { model.showResultAlone() }
+        } label: {
+            HStack(spacing: 6) {
+                Text(shownLabel)
+                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
             }
-            if let notice = model.notice {
-                // Tap to hide.
-                Text(notice)
-                    .font(.footnote)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: 420)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
-                    .onTapGesture { model.notice = nil }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(LocalizedStringResource(
-                        "Hides this notice", comment: "VoiceOver hint of the notice over the photo: a tap hides it."))
-            }
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .hudPill()
+            // A finger's room around the pill, taking none in the layout.
+            .padding(10)
+            .contentShape(Rectangle())
+            .padding(-10)
         }
-    }
-
-    /// The deck (`ViewerDeck`) and Stack. Where a fold divides the viewer
-    /// top to bottom, the deck keeps leading and Stack trailing; where the
-    /// system's bars are a vertical strip, Stack is in it.
-    @ViewBuilder
-    private var bottomRowView: some View {
-        let shows = model.stacking != nil || model.batchRun != nil || model.result != nil || !model.rows.isEmpty
-        let stackHere = verticalBarEdge == nil
-        Group {
-            if !shows {
-                HStack {
-                    Spacer(minLength: 0)
-                    if stackHere { StackCorner() }
-                }
-            } else if let sides = foldSides {
-                HStack(alignment: .bottom, spacing: 0) {
-                    ViewerDeck(includesStack: false)
-                        .frame(width: sides.leading)
-                    Color.clear.frame(width: sides.gutter, height: 1)
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        if model.stacking == nil, model.batchRun == nil, stackHere { StackCorner() }
-                    }
-                }
-            } else {
-                ViewerDeck(includesStack: stackHere)
-            }
-        }
-        .environment(\.automationLoupe, Automation.flag("RailLoupe"))
-        // 8 pt bottom padding + 12 pt breathing room above the deck / View strip.
-        .measure("viewer bottom row", for: CGFloat.self) { $0.size.height + 20 } action: { bottomRow = $0 }
+        .buttonStyle(KitPress())
+        .accessibilityLabel(LocalizedStringResource(
+            "Back to the Result", comment: "VoiceOver label of the frame's label over a frame shown alone: a tap shows the result again."))
+        .accessibilityValue(Text(shownLabel))
+        .help(LocalizedStringResource(
+            "Show the result again", comment: "Pointer tooltip of the frame's label over a frame shown alone."))
     }
 
     private var sidePadding: CGFloat { phone ? 16 : 12 }
-
-    /// The bottom row's room before the fold and the gap across it, 8
-    /// points clear each side, where a fold divides it (iOS 27.1).
-    private var foldSides: (leading: CGFloat, gutter: CGFloat)? {
-        guard let fold = reserved.verticalFold(minGutter: 0) else { return nil }
-        let leading = fold.leading - sidePadding - 8
-        guard leading > 0 else { return nil }
-        return (leading, fold.gutter + 16)
-    }
 
     /// How far the controls move in from each edge to clear the inner
     /// camera (iOS 27.1), past their own padding.
@@ -400,7 +288,7 @@ struct ViewerView: View {
     /// else `shownLabel` ("Result · #4" for the result alone).
     private var photoLabel: UserText {
         if holding, canHold { return .app(compareLabel) }
-        if model.stacking != nil, !model.showsFrameAlone { return .app(ViewerDeck.depthMap) }
+        if model.stacking != nil, !model.showsFrameAlone { return .app(ViewWords.depthMap) }
         return shownLabel
     }
 
@@ -443,7 +331,7 @@ struct ViewerView: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        if model.rows.isEmpty, model.result == nil, model.stacking == nil, !phone {
+        if model.rows.isEmpty, model.result == nil, model.stacking == nil, sidebarShown {
             // The Frames list beside it says so, with the ways to add.
             Color.clear
         } else if model.rows.isEmpty, model.result == nil, model.stacking == nil {
@@ -456,12 +344,12 @@ struct ViewerView: View {
                     "Take a burst, or add a focus bracket from Photos or Files.",
                     comment: "Viewer empty-state text under No Frames.")
             } actions: {
-                if !model.panel.isOpen {
+                if !model.panel.isSheet {
                     Button(
                         LocalizedStringResource(
-                            "Add Frames", comment: "Button under the iPhone viewer's No Frames: opens the Frames sheet, which adds them."),
+                            "Add Frames", comment: "Button under the viewer's No Frames: opens the frames list, which adds them."),
                         systemImage: "plus"
-                    ) { model.setPanel(.sources(.frames, .tall)) }
+                    ) { model.showSources(.frames, at: .tall) }
                         .buttonStyle(.glass)
                 }
             }
@@ -599,69 +487,21 @@ struct PhotoLabel: View {
     }
 }
 
-/// The viewer's bottom trailing corner: progress/Cancel while running;
-/// prominent Stack when unstacked or edited; prominent Retouch when viewing
-/// a clean, up-to-date render.
-struct StackCorner: View {
-    @Environment(AppModel.self) private var model
-    /// Not where the system's side bar has it.
-    var showsButton = true
-
-    var body: some View {
-        if let stacking = model.stacking {
-            StackProgressRow(stacking: stacking, spacing: 12)
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 360)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
-        } else if let run = model.batchRun {
-            // Paused in the background, waiting to go on.
-            PausedBatchRow(run: run, spacing: 12)
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
-        } else if showsButton {
-            if model.result != nil, model.showing.changeLine == nil, model.canPaint {
-                Button {
-                    model.startPainting()
-                } label: {
-                    Label(
-                        LocalizedStringResource("Retouch", comment: "Prominent deck button when viewing a clean render: opens Retouch."),
-                        systemImage: "paintbrush.pointed")
-                }
-                .controlSize(.large)
-                .lineLimit(1)
-                .buttonStyle(.glassProminent)
-                .tint(.accentFill)
-                .accessibilityIdentifier("retouch")
-                .help(LocalizedStringResource(
-                    "Paint over the result from a frame or another render",
-                    comment: "Pointer tooltip of the Retouch button."))
-            } else {
-                StackButton()
-                    .controlSize(.large)
-            }
-        }
-    }
-}
-
 /// The result laid out with its compare: split, side by side, above and
 /// below, or flicked. Panes zoom and pan together. Labels sit above the
-/// bottom row and the divider spans between the bars (`chrome`); a low
-/// sheet covers them, moving neither.
+/// tray and the divider spans between the bar and the tray (`chrome`); a
+/// low sheet covers them, moving neither.
 private struct CompareView: View {
     @Environment(AppModel.self) private var model
     let result: PanePicture
     /// What the controls cover at the bottom past the safe area
     /// (`ZoomToFit.swift`).
     let below: Below
+    /// The bar and the side column past the safe area.
+    let extra: UIEdgeInsets
     /// True in photo-only mode so fit expands edge to edge.
     let controlsHidden: Bool
-    /// The bars, and the bottom row over them.
+    /// The safe area with the bar, the tray and the side column over it.
     let chrome: UIEdgeInsets
     /// The safe area's insets on the edges the photo runs under.
     let labelInsets: EdgeInsets
@@ -669,6 +509,7 @@ private struct CompareView: View {
     let showsLabels: Bool
     /// A frame's label is its number alone, so two fit by the divider.
     let compact: Bool
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var sync = ZoomSync()
     /// The fold across the panes (iOS 27.1): Side by Side and Top and
     /// Bottom divide there.
@@ -694,7 +535,7 @@ private struct CompareView: View {
                         picture: swapped ? compare!.pane : result,
                         overlay: swapped ? result : compare?.pane,
                         split: model.splitFraction,
-                        fitRequest: model.fitRequest, below: below,
+                        fitRequest: model.fitRequest, below: below, extraChromeInsets: extra,
                         controlsHidden: controlsHidden,
                         remembered: model.viewerZoom, onZoom: { model.viewerZoom = $0 })
                         .accessibilityPhoto(
@@ -736,7 +577,7 @@ private struct CompareView: View {
             VStack(spacing: fold?.gutter ?? 2) {
                 pane(
                     swapped ? result : compare?.pane, label: swapped ? .app(model.resultLabel) : compareLabel,
-                    // The bottom row is over the other pane.
+                    // The tray is over the other pane.
                     below: .row(0), insets: clear(leading: true))
                     .frame(height: fold?.top)
                 pane(
@@ -747,7 +588,7 @@ private struct CompareView: View {
             let flipped = state?.layout.showsSource == true && compare != nil
             ZoomableImage(
                 picture: flipped ? compare!.pane : result, keepsFrame: true,
-                fitRequest: model.fitRequest, below: below,
+                fitRequest: model.fitRequest, below: below, extraChromeInsets: extra,
                 controlsHidden: controlsHidden,
                 remembered: model.viewerZoom, onZoom: { model.viewerZoom = $0 })
                 .accessibilityPhoto(flipped ? compareLabel : .app(model.resultLabel))
@@ -761,13 +602,14 @@ private struct CompareView: View {
         }
     }
 
-    /// 12 points in, plus the bars' depth on the edges named (the bottom
-    /// row's too at the bottom).
+    /// 12 points in, plus the chrome's depth on the edges named (the
+    /// tray's too at the bottom).
     private func clear(leading: Bool = false, bottom: Bool = false, trailing: Bool = false) -> EdgeInsets {
-        EdgeInsets(
-            top: 12, leading: 12 + (leading ? labelInsets.leading : 0),
+        let rtl = layoutDirection == .rightToLeft
+        return EdgeInsets(
+            top: 12, leading: 12 + (leading ? (rtl ? chrome.right : chrome.left) : 0),
             bottom: bottom ? max(chrome.bottom, labelInsets.bottom) + 8 : 12,
-            trailing: 12 + (trailing ? labelInsets.trailing : 0))
+            trailing: 12 + (trailing ? (rtl ? chrome.left : chrome.right) : 0))
     }
 
     /// "Frame 23 · spider-24.jpg" ("Frame 23" compact), noting when it
@@ -793,7 +635,7 @@ private struct CompareView: View {
             if let picture {
                 ZoomableImage(
                     picture: picture, fitRequest: model.fitRequest, sync: sync, below: below,
-                    controlsHidden: controlsHidden,
+                    extraChromeInsets: extra, controlsHidden: controlsHidden,
                     remembered: model.viewerZoom, onZoom: { model.viewerZoom = $0 })
                     .accessibilityPhoto(label)
             } else {
@@ -811,10 +653,10 @@ private struct CompareView: View {
         .clipped()
     }
 
-    /// Spans the photo between the bars and bottom row, its handle in the
+    /// Spans the photo between the bar and the tray, its handle in the
     /// middle.
     private func divider(in size: CGSize) -> some View {
-        // 8 points clear of the title above and the bottom row below.
+        // 8 points clear of the bar above and the tray below.
         let top = chrome.top + 8
         let height = max(size.height - top - chrome.bottom - 8, 44)
         return dividerLine(height: height)

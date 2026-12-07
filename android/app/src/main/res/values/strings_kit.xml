@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The controls over the photo shared by Adjust, Retouch, Export and the
+     stack's settings: chips, tabs and sliders. As the iOS app's. Wording
+     follows docs/terms-and-usage.md. -->
+<resources>
+    <!-- TalkBack state of a chip whose setting or group was changed from its start. -->
+    <string name="kit_edited">Edited</string>
+    <!-- TalkBack state of a tab whose panel is folded away; a tap on it opens it. -->
+    <string name="kit_folded">Folded</string>
+    <!-- TalkBack action on a slider, and its name's double tap: back to its start. -->
+    <string name="kit_reset">Reset</string>
+    <!-- TalkBack action on a slider, and its value's tap: types its value. -->
+    <string name="kit_type_value">Type Value</string>
+    <!-- The button that sets a slider to the value typed. -->
+    <string name="kit_type_value_set">Set</string>
+    <!-- Beside a slider's value while a drag pulled up from the ruler moves it slowly. -->
+    <string name="kit_fine">Fine</string>
+</resources>

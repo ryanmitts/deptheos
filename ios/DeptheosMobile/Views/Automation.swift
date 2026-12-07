@@ -140,8 +140,9 @@ enum Automation {
         }
         // `-Adjust YES`: adjust the result (`-AdjustAfter n` seconds
         // later); `-AdjustSet <slider>=<value>` then sets one and commits,
-        // `-AdjustCrop YES` opens the crop tool, `-AdjustTurn YES` turns it
-        // right, `-AdjustBefore YES` holds Before, `-AdjustDone YES` leaves.
+        // `-AdjustTurn YES` turns it right, `-AdjustBefore YES` holds
+        // Before, `-AdjustDone YES` leaves. `-AdjustCrop YES` opens Crop
+        // (`workspaceAutomation`).
         if Automation.flag("Adjust") {
             automationLog.debug("automation: Adjust")
             if let wait = Automation.integer("AdjustAfter") {
@@ -164,16 +165,21 @@ enum Automation {
                 model.adjust.commit()
                 try? await Task.sleep(for: .seconds(2))
             }
-            // `-AdjustSquare YES`: a square crop, then the sliders.
-            if Automation.flag("AdjustSquare"), let value = model.adjust.value, let stack = model.result?.stack {
-                let size = stack.storedSize
-                let frame = CropFrame(width: size.width, height: size.height, reframe: value.reframe())
-                let square = frame.shaped(area: frame.area(), aspect: .ratio(width: 1, height: 1))
-                model.adjust.setReframe(frame.reframed(area: square))
-                model.adjust.commit()
+            // `-AdjustSquare YES`: a square crop, then the sliders. A crop
+            // already square is the same reframe, so nothing changes.
+            if Automation.flag("AdjustSquare") {
+                if let value = model.adjust.value, let stack = model.result?.stack {
+                    let size = stack.storedSize
+                    let frame = CropFrame(width: size.width, height: size.height, reframe: value.reframe())
+                    let square = frame.reframed(area: frame.shaped(area: frame.area(), aspect: .ratio(width: 1, height: 1)))
+                    automationLog.debug("automation: square crop \(square == value.reframe() ? "already there" : "set", privacy: .public)")
+                    model.adjust.setReframe(square)
+                    model.adjust.commit()
+                } else {
+                    automationLog.debug("automation: square crop not set: Adjust not ready")
+                }
                 try? await Task.sleep(for: .seconds(2))
             }
-            if Automation.flag("AdjustCrop") { model.openCrop() }
             if Automation.flag("AdjustBefore") { model.view(.holdBefore(held: true)) }
             if Automation.flag("AdjustDone") {
                 try? await Task.sleep(for: .seconds(1))
@@ -318,7 +324,8 @@ extension View {
         automation(Automation.string("Tool") != nil, after: .seconds(2)) {
             if let tab = Automation.string("Tool").flatMap(WorkspaceTab.init(rawValue:)) { model.selectTab(tab) }
         }
-        // With `-Tool adjust`, `-AdjustCrop YES` then opens Crop.
+        // In Adjust (`-Tool adjust` or `-Adjust YES`), `-AdjustCrop YES`
+        // then opens Crop.
         .automation(Automation.flag("AdjustCrop"), after: .seconds(4)) {
             if model.adjusting { model.openCrop() }
         }

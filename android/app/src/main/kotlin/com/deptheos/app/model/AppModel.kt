@@ -122,12 +122,9 @@ class AppModel(internal val context: Context) {
     private val viewingTabState = mutableStateOf(ViewingTab.STACK)
     /** Stack or View, while viewing (`workTab`). */
     val viewingTab: ViewingTab get() = viewingTabState.value
-    private val sidebarState = mutableStateOf<SourcesTab?>(SourcesTab.FRAMES)
-    /** The frames or renders beside the photo in a window with room for them; `null` while put away. */
-    val sidebar: SourcesTab? get() = sidebarState.value
-    private val roomyState = mutableStateOf(false)
-    /** The window has room for the sources beside the photo: wide, and not short. Set by the workspace. */
-    val roomy: Boolean get() = roomyState.value
+    private val sidebarState = mutableStateOf<Sidebar>(Sidebar.None)
+    /** The frames and renders beside the photo, in a window with room for them. */
+    val sidebar: Sidebar get() = sidebarState.value
     /** The tab asked for while the tool open leaves (`selectTab`). */
     internal var tabSwitch: Job? = null
     private val modeState = mutableStateOf<RenderMode>(RenderMode.Viewing)
@@ -349,6 +346,11 @@ class AppModel(internal val context: Context) {
         if (panel == Panel.PhotoOnly) setPanel(Panel.Open)
     }
 
+    /** Retouch or Adjust couldn't open: the tray opens, folded or hidden, so its Retry shows. */
+    internal fun openTray() {
+        if (panel == Panel.Folded || panel == Panel.PhotoOnly) setPanel(Panel.Open)
+    }
+
     /** The sources sheet closes, if open. */
     fun closeSources() {
         if (panel is Panel.Sources) setPanel(Panel.Open)
@@ -392,8 +394,8 @@ class AppModel(internal val context: Context) {
 
     /** The one place `panel` changes. With room, the sources open beside the photo, the tray open. */
     fun setPanel(to: Panel) {
-        val now = if (roomy && to is Panel.Sources) {
-            setSidebar(to.tab)
+        val now = if (sidebar != Sidebar.None && to is Panel.Sources) {
+            setSidebar(Sidebar.Shown(to.tab))
             Panel.Open
         } else {
             to
@@ -411,28 +413,41 @@ class AppModel(internal val context: Context) {
         viewingTabState.value = to
     }
 
-    /** The one place `sidebar` changes. */
-    fun setSidebar(to: SourcesTab?) {
-        if (to == sidebar) return
-        stateLog.debug { "sidebar: $sidebar → $to" }
+    /** The one place `sidebar` changes; it takes no tab in a window without room. */
+    fun setSidebar(to: Sidebar) {
+        if (to == sidebar || (sidebar == Sidebar.None) != (to == Sidebar.None)) return
+        stateLog.debug { "sidebar: ${sidebar.logName} → ${to.logName}" }
         sidebarState.value = to
         sourcesChanged()
     }
 
-    /** The workspace's window has room for the sources beside the photo, or not: a sheet up moves there. */
-    fun setRoomy(to: Boolean) {
-        if (to == roomy) return
-        stateLog.debug { "roomy: $roomy → $to" }
-        roomyState.value = to
-        (panel as? Panel.Sources)?.let { if (to) setPanel(it) }
+    /**
+     * The workspace's window has room for the sources beside the photo
+     * (`roomy`), or not: widening shows them there, on the sheet's tab
+     * if one was up, and closes the sheet.
+     */
+    fun windowChanged(roomy: Boolean) {
+        if (roomy == (sidebar != Sidebar.None)) return
+        val to = if (roomy) Sidebar.Shown((panel as? Panel.Sources)?.tab ?: SourcesTab.FRAMES) else Sidebar.None
+        stateLog.debug { "sidebar: ${sidebar.logName} → ${to.logName} (window)" }
+        sidebarState.value = to
+        if (panel is Panel.Sources) setPanel(Panel.Open)
         sourcesChanged()
+    }
+
+    /** All Frames or Renders with room: the side bar shows `tab`, or hides if it already shows it. */
+    fun toggleSidebar(tab: SourcesTab) {
+        setSidebar(if (sidebar == Sidebar.Shown(tab)) Sidebar.Hidden else Sidebar.Shown(tab))
     }
 
     /** The one place `mode` changes; a change inside a mode isn't logged here. */
     internal fun setMode(to: RenderMode) {
         if (to == mode) return
-        if (to.logName != mode.logName) stateLog.debug { "mode: ${mode.logName} → ${to.logName}" }
+        val changed = to.logName != mode.logName
+        if (changed) stateLog.debug { "mode: ${mode.logName} → ${to.logName}" }
         modeState.value = to
+        // The side bar shows only while viewing.
+        if (changed) sourcesChanged()
     }
 
     /** Retouch's data, changed in place by `PaintModel`, which logs its own states; nothing while not retouching. */
@@ -482,7 +497,7 @@ class AppModel(internal val context: Context) {
     internal fun setAdding(to: Adding) {
         if (adding.name != to.name) stateLog.debug { "adding: ${adding.name} → ${to.name}" }
         addingState.value = to
-        val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES || (roomy && sidebar == SourcesTab.FRAMES)
+        val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES || sidebar == Sidebar.Shown(SourcesTab.FRAMES)
         if (to.showsSheet && screen == Screen.Stacking && !onFrames) {
             setPanel(Panel.Sources(SourcesTab.FRAMES, (panel as? Panel.Sources)?.height ?: Panel.Height.LOW))
         }

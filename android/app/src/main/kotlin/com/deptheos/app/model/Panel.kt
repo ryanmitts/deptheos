@@ -76,8 +76,8 @@ sealed interface Presented {
  * What is over the workspace's photo: the tray, its panel open or folded
  * to its tabs; the stack's frames and renders in a sheet; or nothing, a
  * tap or Hide Controls having hidden it all. A window with room shows the
- * frames and renders beside the photo instead (`AppModel.sidebar`), so a
- * sheet asked for there opens them there and leaves the tray open.
+ * frames and renders beside the photo instead (`Sidebar`), so a sheet
+ * asked for there opens them there and leaves the tray open.
  *
  * Lifecycle: open, folded, sources (`SourcesTab`, `Height`) or
  * photoOnly. Changed only by `AppModel.setPanel` and its kin
@@ -110,6 +110,34 @@ sealed interface Panel {
 /** Frames or renders, as the switch heading the sources picks. */
 enum class SourcesTab { FRAMES, RENDERS }
 
+/**
+ * The frames and renders beside the photo, in a window with room for
+ * them (ADR-178). They show only while viewing with the controls up;
+ * Retouch and Adjust have the photo to themselves, as on iOS.
+ *
+ * Lifecycle: none (a window without room: the sources are the sheet,
+ * `Panel.Sources`), shown (`SourcesTab`) or hidden. Changed only by
+ * `AppModel.setSidebar` and its kin (`windowChanged`, `toggleSidebar`).
+ *
+ *     none ──the window widens──▶ shown(frames), or the sheet's tab, the sheet closed
+ *     shown, hidden ──the window narrows──▶ none
+ *     shown(tab) ──All Frames, or Renders, on the tab shown──▶ hidden
+ *     hidden ──All Frames, Renders, Render Info, Add Frames' page──▶ shown(tab)
+ *     shown(frames) ◀──the switch at its head──▶ shown(renders)
+ */
+sealed interface Sidebar {
+    data object None : Sidebar
+    data class Shown(val tab: SourcesTab) : Sidebar
+    data object Hidden : Sidebar
+
+    val logName: String
+        get() = when (this) {
+            None -> "none"
+            is Shown -> "shown (${tab.name.lowercase()})"
+            Hidden -> "hidden"
+        }
+}
+
 /** The workspace's tabs: Retouch and Adjust are `RenderMode`'s, Stack and View `ViewingTab`'s. */
 enum class WorkTab { STACK, VIEW, RETOUCH, ADJUST }
 
@@ -120,7 +148,8 @@ enum class WorkTab { STACK, VIEW, RETOUCH, ADJUST }
  * Lifecycle: stack or view. Changed only by `AppModel.setViewingTab`.
  *
  *     stack ◀──the tabs──▶ view
- *     stack ──Retouch, Adjust (left to view)──▶ view
+ *     stack ──Retouch, Adjust (left to view), a render's Compare with Result──▶ view
+ *     view ──the stack's last render deleted──▶ stack
  *     any ──a stack opened──▶ view with a render shown, else stack
  *     view ──Stack (the run starts)──▶ stack ──its render kept and shown──▶ view
  */

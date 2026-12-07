@@ -51,6 +51,7 @@ import com.deptheos.app.model.Panel
 import com.deptheos.app.model.Presented
 import com.deptheos.app.model.RenderMode
 import com.deptheos.app.model.RetouchStage
+import com.deptheos.app.model.Sidebar
 import com.deptheos.app.model.SourcesTab
 import com.deptheos.app.model.WorkTab
 import com.deptheos.app.model.adjustTitle
@@ -74,7 +75,8 @@ import com.deptheos.app.ui.progressLabel
 
 /**
  * The workspace's bar over the photo: Back to the Library; the stack's
- * name, whose tap has Rename Stack… and Render Info, over what is shown;
+ * name, whose tap while viewing has Rename Stack… and Render Info, over
+ * what is shown;
  * Undo and Redo of the tool open (Retouch's strokes, Adjust's changes),
  * each said for a moment; More, with the tab's other commands; and
  * Export, once there is a result.
@@ -119,17 +121,22 @@ internal fun WorkspaceBar(model: AppModel, shape: Shape, toast: Toast, modifier:
     }
 }
 
-/** The stack's name over what is shown; a tap has Rename Stack… and Render Info. */
+/**
+ * The stack's name over what is shown; while viewing, a tap has Rename
+ * Stack…, offered once the stack has a render as the Library's tile does,
+ * and Render Info.
+ */
 @Composable
 private fun Title(model: AppModel, modifier: Modifier) {
     var menu by remember { mutableStateOf(false) }
+    val viewing = model.mode == RenderMode.Viewing
     val shown = model.shownRender
     val renamable = model.stackRenders.isNotEmpty()
     Box(modifier) {
         Column(
             Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = renamable || shown != null, onClickLabel = stringResource(R.string.workspace_stack_menu)) { menu = true }
+                .clickable(enabled = viewing && (renamable || shown != null), onClickLabel = stringResource(R.string.workspace_stack_menu)) { menu = true }
                 .padding(horizontal = 4.dp, vertical = 2.dp),
         ) {
             Text(
@@ -145,7 +152,7 @@ private fun Title(model: AppModel, modifier: Modifier) {
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
             MenuItem(R.string.tile_rename_stack, R.drawable.ic_edit, enabled = renamable) {
                 menu = false
-                model.present(Presented.RenameStack(model.working.stack, model.stackName.orEmpty()))
+                model.present(Presented.RenameStack(model.working.stack, model.named(model.stackName)))
             }
             if (shown != null) {
                 MenuItem(R.string.render_info, R.drawable.ic_info, enabled = !model.held) {
@@ -238,14 +245,8 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
             }
             when (model.workTab) {
                 WorkTab.STACK, WorkTab.VIEW -> {
-                    MenuItem(R.string.workspace_all_frames, R.drawable.ic_photo_library) {
-                        close()
-                        model.showSources(SourcesTab.FRAMES)
-                    }
-                    MenuItem(R.string.workspace_renders, R.drawable.ic_layers) {
-                        close()
-                        model.showSources(SourcesTab.RENDERS)
-                    }
+                    SourcesItem(model, SourcesTab.FRAMES, R.string.workspace_all_frames, R.drawable.ic_photo_library, close)
+                    SourcesItem(model, SourcesTab.RENDERS, R.string.workspace_renders, R.drawable.ic_layers, close)
                 }
                 WorkTab.RETOUCH -> RetouchItems(model, close, askReset)
                 WorkTab.ADJUST -> AdjustItems(model, close)
@@ -257,6 +258,20 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
             }
         }
     }
+}
+
+/** All Frames or Renders: the sheet, or with room the side bar on `tab`, checked while it shows it, a tap hiding it. */
+@Composable
+private fun SourcesItem(model: AppModel, tab: SourcesTab, @StringRes label: Int, @DrawableRes icon: Int, close: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(painterResource(icon), null) },
+        trailingIcon = if (model.sidebar == Sidebar.None) null else ({ Checkbox(checked = model.sidebar == Sidebar.Shown(tab), onCheckedChange = null) }),
+        onClick = {
+            close()
+            model.showSources(tab)
+        },
+    )
 }
 
 /** Painted, Split, Side by Side and Top and Bottom, the one on screen checked; Reset Retouching…. */

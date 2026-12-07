@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
+import com.deptheos.app.model.Sidebar
 import com.deptheos.app.model.SourcesTab
 import com.deptheos.app.model.renderInfoRender
 import com.deptheos.app.ui.kit.Kit
@@ -80,10 +81,9 @@ fun SourcesSheet(model: AppModel, pickers: FramePickers) {
     }
 }
 
-/** The same beside the photo, in a window with room for it: the sidebar's tab, which All Frames puts away. */
+/** The same beside the photo, in a window with room for it, on `tab` (`Sidebar`). */
 @Composable
-fun SourcesSidebar(model: AppModel, pickers: FramePickers, modifier: Modifier) {
-    val tab = model.sidebar ?: return
+fun SourcesSidebar(model: AppModel, tab: SourcesTab, pickers: FramePickers, modifier: Modifier) {
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Column(
         modifier
@@ -91,7 +91,7 @@ fun SourcesSidebar(model: AppModel, pickers: FramePickers, modifier: Modifier) {
             .windowInsetsPadding(insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
             .padding(top = 8.dp),
     ) {
-        Sources(model, tab, pickers) { model.setSidebar(it) }
+        Sources(model, tab, pickers) { model.setSidebar(Sidebar.Shown(it)) }
     }
 }
 

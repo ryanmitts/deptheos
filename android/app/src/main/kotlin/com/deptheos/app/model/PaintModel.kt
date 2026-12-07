@@ -517,6 +517,7 @@ class PaintModel(private val app: AppModel) {
         }
         if (canvas.logName != open.canvas.logName) stateLog.debug { "paint: canvas ${open.canvas.logName} → ${canvas.logName}" }
         app.whileRetouching { it.copy(status = new, canvas = canvas, edits = it.edits + if (edited) 1 else 0) }
+        if (canvas is PaintCanvasState.Failed && open.canvas !is PaintCanvasState.Failed) app.openTray()
     }
 
     /** Shown in the panes only while `render` is open. */

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
+import com.deptheos.app.model.Sidebar
 import com.deptheos.app.model.SourcesTab
 import com.deptheos.app.model.StackingState
 import com.deptheos.app.model.canStack
@@ -100,7 +101,7 @@ internal fun StackPanel(model: AppModel, pickers: FramePickers, short: Boolean, 
 @Composable
 private fun StackSetup(model: AppModel, pickers: FramePickers, choices: PanelChoices) {
     val more = choices.stackMore
-    val beside = model.roomy && model.sidebar != null
+    val beside = model.sidebar is Sidebar.Shown
     MethodTabs(model)
     PrimarySetting(model)
     if (!beside) {
@@ -117,7 +118,7 @@ private fun StackSetup(model: AppModel, pickers: FramePickers, choices: PanelCho
 @Composable
 private fun Footer(model: AppModel, more: Boolean, toggleMore: () -> Unit) {
     val included = model.rows.count { it.included }
-    val roomy = model.roomy
+    val sidebar = model.sidebar
     Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -136,13 +137,13 @@ private fun Footer(model: AppModel, more: Boolean, toggleMore: () -> Unit) {
             R.drawable.ic_photo_library,
             stringResource(R.string.workspace_all_frames),
             onClick = {
-                if (roomy) {
-                    model.setSidebar(if (model.sidebar == null) SourcesTab.FRAMES else null)
-                } else {
-                    model.setPanel(Panel.Sources(SourcesTab.FRAMES, Panel.Height.LOW))
+                when (sidebar) {
+                    Sidebar.None -> model.setPanel(Panel.Sources(SourcesTab.FRAMES, Panel.Height.LOW))
+                    is Sidebar.Shown -> model.setSidebar(Sidebar.Hidden)
+                    Sidebar.Hidden -> model.setSidebar(Sidebar.Shown(SourcesTab.FRAMES))
                 }
             },
-            checked = if (roomy) model.sidebar != null else null,
+            checked = if (sidebar == Sidebar.None) null else sidebar is Sidebar.Shown,
         )
         KitPill(
             stringResource(if (model.stackRenders.isEmpty()) R.string.stack else R.string.stack_again),
@@ -235,5 +236,5 @@ private fun LiveKey(model: AppModel, stacking: StackingState) {
     RunningRail(colors, progress.taken.toInt(), Modifier.fillMaxWidth())
 }
 
-/** A frame in the strip: a finger's width, near enough. */
-private val STRIP = 44.dp
+/** A frame in the strip: a touch target's side. */
+private val STRIP = 48.dp

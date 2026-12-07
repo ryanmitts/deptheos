@@ -53,7 +53,7 @@ val AppModel.renderInfoRender: RenderInfo?
 
 /** The renders are shown, in the sheet or beside the photo. */
 val AppModel.rendersShown: Boolean
-    get() = (panel as? Panel.Sources)?.tab == SourcesTab.RENDERS || (roomy && sidebar == SourcesTab.RENDERS)
+    get() = (panel as? Panel.Sources)?.tab == SourcesTab.RENDERS || sidebarTab == SourcesTab.RENDERS
 
 /** Render Info of `id`, in the sources in place of the renders. */
 fun AppModel.showRenderInfo(id: String) {

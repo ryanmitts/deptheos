@@ -153,16 +153,20 @@ private fun compared(model: AppModel): Compared {
     return Compared(base, shown)
 }
 
-/** Pyramid, Depth and Wavelet. */
+/** Pyramid, Depth and Wavelet, the one chosen dotted when the base's differs. */
 @Composable
 internal fun MethodTabs(model: AppModel, modifier: Modifier = Modifier) {
+    val method = Method.of(model.settings.algorithm)
+    val base = compared(model).base?.algorithm?.let { Method.of(it) }
+    val edited = base != null && base != method
+    val methods = listOf(
+        Method.PYRAMID to R.string.method_pyramid,
+        Method.DEPTH to R.string.method_depth,
+        Method.WAVELET to R.string.method_wavelet,
+    )
     KitTabs(
-        listOf(
-            KitTab(Method.PYRAMID, stringResource(R.string.method_pyramid), enabled = !model.held),
-            KitTab(Method.DEPTH, stringResource(R.string.method_depth), enabled = !model.held),
-            KitTab(Method.WAVELET, stringResource(R.string.method_wavelet), enabled = !model.held),
-        ),
-        selection = Method.of(model.settings.algorithm),
+        methods.map { (kind, label) -> KitTab(kind, stringResource(label), enabled = !model.held, edited = edited && kind == method) },
+        selection = method,
         onSelect = { model.chooseMethod(it) },
         modifier = modifier.fillMaxWidth(),
     )

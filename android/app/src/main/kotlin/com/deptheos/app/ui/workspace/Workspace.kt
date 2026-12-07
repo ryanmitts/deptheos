@@ -52,7 +52,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -84,6 +83,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.PaintCanvasState
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.RenderMode
@@ -92,6 +92,7 @@ import com.deptheos.app.model.blockedText
 import com.deptheos.app.model.canSelect
 import com.deptheos.app.model.goBack
 import com.deptheos.app.model.selectTab
+import com.deptheos.app.model.sidebarTab
 import com.deptheos.app.model.workTab
 import com.deptheos.app.ui.DeletedNotice
 import com.deptheos.app.ui.DeptheosDarkTheme
@@ -146,12 +147,11 @@ fun Workspace(model: AppModel) {
     var previewing by remember { mutableStateOf(false) }
     DeptheosDarkTheme {
         val shape = rememberShape()
-        SideEffect { model.setRoomy(shape.roomy) }
+        LaunchedEffect(shape.roomy) { model.windowChanged(shape.roomy) }
         val controls = model.panel.controls
+        val side = model.sidebarTab
         Row(Modifier.fillMaxSize().background(ViewerBackground)) {
-            if (shape.roomy && controls && model.sidebar != null) {
-                SourcesSidebar(model, pickers, Modifier.width(SIDEBAR).fillMaxHeight())
-            }
+            if (controls && side != null) SourcesSidebar(model, side, pickers, Modifier.width(SIDEBAR).fillMaxHeight())
             PhotoArea(model, shape, pickers, choices, toast, previewing, { previewing = it }, Modifier.weight(1f).fillMaxHeight())
             if (shape.short && controls) SideColumn(model, shape, pickers, choices, toast) { previewing = it }
         }
@@ -205,7 +205,7 @@ private fun PhotoArea(
     val foot = ChromeInsets.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     // The home swipe's strip, which stays with the bars hidden.
     val swipe = WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
-    val beside = shape.roomy && model.sidebar != null
+    val beside = model.sidebarTab != null
     val barHeight = with(density) { bar.toDp() }
     val trayHeight = if (shape.short) foot else with(density) { tray.toDp() }
     // Crop's handles stay clear of the screen's edges, where a swipe is the system's.
@@ -251,6 +251,7 @@ private fun PhotoArea(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ToastPill(toast)
+            if (controls && model.panel == Panel.Folded) OpeningPill(model)
             when (val mode = model.mode) {
                 RenderMode.Viewing -> if (controls && model.running.stack == null) StackNotice(model)
                 is RenderMode.Retouching -> RetouchNotices(model, mode.open)
@@ -477,6 +478,26 @@ private fun ToastPill(toast: Toast) {
         delay(TOAST_MS)
         toast.clear(at)
     }
+    HudLine(text)
+}
+
+/** Retouch or Adjust opening, said over the tabs while the panel that says so is folded. */
+@Composable
+private fun OpeningPill(model: AppModel) {
+    val opening = when (val mode = model.mode) {
+        is RenderMode.Retouching -> if (mode.open.canvas is PaintCanvasState.Opening) R.string.retouch_opening else null
+        is RenderMode.Adjusting -> when (mode.open.status?.phase) {
+            null, AdjustPhase.Opening -> R.string.adjust_opening
+            else -> null
+        }
+        RenderMode.Viewing -> null
+    } ?: return
+    HudLine(stringResource(opening))
+}
+
+/** A line in a pill over the photo, read out by TalkBack. */
+@Composable
+private fun HudLine(text: String) {
     Box(
         Modifier
             .padding(horizontal = 24.dp)

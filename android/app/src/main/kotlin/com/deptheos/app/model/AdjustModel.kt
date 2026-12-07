@@ -361,9 +361,13 @@ class AdjustModel(private val app: AppModel) {
         val open = open ?: return
         val status = session.status()
         if (status != null && status.renderId != open.render) return
+        val failedBefore = open.status?.phase is AdjustPhase.Failed
         whileOpen { it.copy(status = status, panel = it.panel ?: session.panel()) }
         if (status != null) lastReframe = status.value.reframe()
-        (status?.phase as? AdjustPhase.Failed)?.let { stateLog.debug { "adjust: failed: ${it.message}" } }
+        (status?.phase as? AdjustPhase.Failed)?.let {
+            stateLog.debug { "adjust: failed: ${it.message}" }
+            if (!failedBefore) app.openTray()
+        }
         // The view as last told, now in the stored pixels of this value's turn.
         viewArgs?.invoke()
         askBefore()

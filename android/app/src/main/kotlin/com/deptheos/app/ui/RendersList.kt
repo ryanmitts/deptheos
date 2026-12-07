@@ -50,6 +50,7 @@ import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Presented
 import com.deptheos.app.model.askRevert
+import com.deptheos.app.model.compareWithRender
 import com.deptheos.app.model.deleteRenders
 import com.deptheos.app.model.editedBaseLine
 import com.deptheos.app.model.othersOf
@@ -177,8 +178,7 @@ internal fun RenderMenu(model: AppModel, render: RenderInfo, open: Boolean, clos
         if (model.photo.shown != null && model.shownRender != render.id) {
             MenuItem(R.string.render_compare_with_result, R.drawable.ic_view_split, enabled = !model.busy) {
                 close()
-                model.revealViewer()
-                model.viewer.compareWithRender(render.id)
+                model.compareWithRender(render.id)
             }
         }
         // As the change line's Revert would, were this render shown.

@@ -58,6 +58,8 @@ fun AppModel.deleteRenders(ids: List<String>) {
             setPhoto(Latest.None)
             baseRender?.let { showPhoto(it) } ?: showFirstFrame()
         }
+        // With no render left, View has nothing to show.
+        if (working.stack == asked.stack && stackRenders.isEmpty()) setViewingTab(ViewingTab.STACK)
         offerUndo(deletion.records)
     }
 }

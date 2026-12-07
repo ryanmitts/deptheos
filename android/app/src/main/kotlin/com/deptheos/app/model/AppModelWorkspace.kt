@@ -111,10 +111,14 @@ fun AppModel.leaveForLibrary() {
     showLibrary()
 }
 
-/** The frames or renders: in the sheet, or beside the photo in a window with room. */
+/** All Frames or Renders: in the sheet, or with room the side bar shown on `tab` or hidden. */
 fun AppModel.showSources(tab: SourcesTab) {
-    if (roomy) setSidebar(tab) else setPanel(Panel.Sources(tab, Panel.Height.LOW))
+    if (sidebar == Sidebar.None) setPanel(Panel.Sources(tab, Panel.Height.LOW)) else toggleSidebar(tab)
 }
+
+/** The side bar's tab while it shows: with room, viewing (Retouch and Adjust hide it, as on iOS). */
+val AppModel.sidebarTab: SourcesTab?
+    get() = (sidebar as? Sidebar.Shown)?.tab?.takeIf { mode == RenderMode.Viewing }
 
 /**
  * A tap on the photo can hide the controls: not while painting, splitting
@@ -140,3 +144,10 @@ internal fun AppModel.runStarted() {
 /** The tab a stack opens on: View with a render to show and nothing running, else Stack. */
 internal val AppModel.landingTab: ViewingTab
     get() = if (working.base != null && running is Running.Idle) ViewingTab.VIEW else ViewingTab.STACK
+
+/** Compare with Result from a render's menu: on View, where the compare and its controls show. */
+fun AppModel.compareWithRender(id: String) {
+    revealViewer()
+    if (mode == RenderMode.Viewing && canSelect(WorkTab.VIEW)) setViewingTab(ViewingTab.VIEW)
+    viewer.compareWithRender(id)
+}

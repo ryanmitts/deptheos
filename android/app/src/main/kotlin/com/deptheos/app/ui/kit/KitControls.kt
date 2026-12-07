@@ -181,8 +181,14 @@ internal fun KitChip(
     }
 }
 
-/** One of `KitTabs`' choices; one that is off says why through `onBlocked`. */
-internal data class KitTab<T>(val id: T, val title: String, @DrawableRes val icon: Int? = null, val enabled: Boolean = true)
+/** One of `KitTabs`' choices; one that is off says why through `onBlocked`, one `edited` has the dot. */
+internal data class KitTab<T>(
+    val id: T,
+    val title: String,
+    @DrawableRes val icon: Int? = null,
+    val enabled: Boolean = true,
+    val edited: Boolean = false,
+)
 
 /**
  * One of a few, the choice sliding between them. With `collapsible`, the
@@ -212,6 +218,7 @@ internal fun <T> KitTabs(
     val width by animateDpAsState(target?.second ?: 0.dp, spec, label = "kitTabWidth")
     val colors = MaterialTheme.colorScheme
     val folded = stringResource(R.string.kit_folded)
+    val editedWord = stringResource(R.string.kit_edited)
     // Each tab takes touches the bar's whole height; the choice is drawn inset.
     Box(modifier.height(Kit.control).clip(CircleShape).background(Kit.fill).padding(horizontal = 4.dp)) {
         if (target != null) {
@@ -242,13 +249,17 @@ internal fun <T> KitTabs(
                                 else -> onSelect(tab.id)
                             }
                         }
-                        .semantics { if (on && collapsible && collapsed) stateDescription = folded }
+                        .semantics {
+                            val states = listOfNotNull(folded.takeIf { on && collapsible && collapsed }, editedWord.takeIf { tab.edited })
+                            if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
+                        }
                         .padding(horizontal = if (equal) 4.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
                     if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(16.dp), tint = tint)
                     Text(tab.title, style = strong, color = tint, maxLines = 1)
+                    if (tab.edited) Box(Modifier.size(5.dp).background(if (on) tint else Edited, CircleShape))
                     if (on && collapsible) {
                         Icon(
                             painterResource(if (collapsed) R.drawable.ic_expand_less else R.drawable.ic_expand_more),

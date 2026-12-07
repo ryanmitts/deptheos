@@ -57,7 +57,6 @@ struct ContentView: View {
         .automation(Automation.flag("OpenCamera"), after: .seconds(3)) {
             model.present(.camera)
         }
-        .designGalleryAtLaunch()
         .errorAlert()
     }
 }

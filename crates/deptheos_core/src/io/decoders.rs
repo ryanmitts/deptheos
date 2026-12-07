@@ -220,6 +220,9 @@ impl Segments {
             return true;
         }
         let mut byte = [0u8; 1];
+        // Metadata counts before the first scan, the frame header's either
+        // side, as libjpeg reads it.
+        let mut scanned = false;
         loop {
             if r.read_exact(&mut byte).is_err() {
                 return false;
@@ -247,7 +250,7 @@ impl Segments {
             }
             let Some(len) = u16::from_be_bytes(length).checked_sub(2) else { return false };
             let sof = matches!(code, 0xC0..=0xCF) && !matches!(code, 0xC4 | 0xC8 | 0xCC);
-            let app = matches!(code, 0xE1 | 0xE2) && self.frame.is_none();
+            let app = matches!(code, 0xE1 | 0xE2) && !scanned;
             if (sof && len >= 6) || app {
                 let mut body = vec![0u8; usize::from(len)];
                 if r.read_exact(&mut body).is_err() {
@@ -263,6 +266,7 @@ impl Segments {
             if code != 0xDA {
                 continue;
             }
+            scanned = true;
             // A scan's data runs to the next marker that isn't a stuffed
             // zero or a restart.
             loop {
@@ -716,6 +720,31 @@ mod tests {
         assert!(exif_tags(dcf_exif(None)).1);
         assert!(exif_tags(dcf_exif(Some(0xFFFF))).1, "uncalibrated, as cameras write it");
         assert!(!exif_tags(dcf_exif(Some(1))).1, "sRGB, as a converter left it");
+    }
+
+    /// An ICC profile between the frame header and the scan is the
+    /// frame's, as libjpeg reads it.
+    #[test]
+    fn a_profile_after_the_frame_header_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.jpg");
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&[200u8; 8 * 8 * 3], 8, 8, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        let mut body = b"ICC_PROFILE\0\x01\x01".to_vec();
+        body.extend_from_slice(&profile);
+        let mut segment = vec![0xFF, 0xE2];
+        segment.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+        segment.extend_from_slice(&body);
+        let sof = jpeg.windows(2).position(|m| m == [0xFF, 0xC0]).unwrap();
+        let sos = jpeg.windows(2).position(|m| m == [0xFF, 0xDA]).unwrap();
+        assert!(sof < sos);
+        jpeg.splice(sos..sos, segment);
+        std::fs::write(&path, jpeg).unwrap();
+        let opened = open(&path).unwrap();
+        assert_eq!(opened.header().color, ColorTag::Icc(profile));
     }
 
     /// Planes interleave; a buffer missing some is refused.

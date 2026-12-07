@@ -805,7 +805,6 @@ extension AppModel {
         mode = .adjusting(open)
     }
 
-    /// The one place `panel` changes, logged.
     /// The one place `viewingTab` changes, logged.
     func setViewingTab(_ new: ViewingTab) {
         guard new != viewingTab else { return }
@@ -813,6 +812,7 @@ extension AppModel {
         viewingTab = new
     }
 
+    /// The one place `panel` changes, logged.
     func setPanel(_ panel: Panel) {
         guard panel != self.panel else { return }
         stateLog.debug("panel: \(String(describing: self.panel), privacy: .public) → \(String(describing: panel), privacy: .public)")

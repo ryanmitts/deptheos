@@ -11,9 +11,10 @@ private let stateLog = AppLog(category: "state")
 /// `AdjustModel` change anything, through `whileRetouching` and
 /// `whileAdjusting`:
 ///
-///     viewing ──Retouch──▶ retouching ──Done, or its render deleted──▶ viewing
-///     viewing ──Adjust──▶ adjusting ──Done, or its render deleted──▶ viewing
-///     retouching, adjusting ──another render, another stack──▶ viewing
+///     viewing ──the Retouch tab, P──▶ retouching ──the Stack or View tab, P, or its render deleted──▶ viewing
+///     viewing ──the Adjust tab, A──▶ adjusting ──the Stack or View tab, A, Esc, or its render deleted──▶ viewing
+///     retouching ◀──the Adjust or Retouch tab, through viewing──▶ adjusting
+///     retouching, adjusting ──another render, another stack, a stack started, the Library──▶ viewing
 ///
 /// Retouch's states inside its case are `PaintModel.Open`'s; Adjust's are
 /// `AdjustModel.Open`'s.

@@ -36,8 +36,8 @@ enum WorkspaceTab: String, CaseIterable, Hashable {
 ///
 /// Lifecycle: stack or view. Changed only by `AppModel.setViewingTab`:
 ///
-///     stack ──the View tab, a stack finishing, a stack with a render opened──▶ view
-///     view ──the Stack tab, Stack, a stack never stacked opened──▶ stack
+///     stack ──the View, Retouch or Adjust tab, a stack finishing, a stack with a render opened──▶ view
+///     view ──the Stack tab, Stack, a stack never stacked opened, a burst taken, a failed stack tried again──▶ stack
 enum ViewingTab {
     case stack
     case view

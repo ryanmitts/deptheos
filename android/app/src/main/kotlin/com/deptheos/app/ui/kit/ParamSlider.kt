@@ -149,7 +149,12 @@ internal fun ParamSlider(
     var dragging by remember(label) { mutableStateOf(false) }
     var fine by remember(label) { mutableStateOf(false) }
     DisposableEffect(label) {
-        onDispose { if (dragging) editing(false) }
+        onDispose {
+            if (dragging) {
+                dragging = false
+                editing(false)
+            }
+        }
     }
     var typing by remember(label, typeKey) { mutableStateOf(false) }
     if (typing && onType != null) {
@@ -251,9 +256,11 @@ internal fun ParamSlider(
             ParamStyle.Ruler -> Ruler(
                 scale, value, neutral, enabled,
                 onDragging = { now ->
-                    dragging = now
                     if (!now) fine = false
-                    editing(now)
+                    if (now != dragging) {
+                        dragging = now
+                        editing(now)
+                    }
                 },
                 onFine = { fine = it },
                 onChange = onChange,
@@ -412,47 +419,55 @@ private fun Ruler(
                 var edge = false
                 var up = 0f
                 var fine = false
+                var active = false
                 fun end() {
+                    active = false
                     held = null
                     fine = false
                     dragging(false)
                 }
-                detectDragGestures(
-                    onDragStart = {
-                        raw = now
-                        last = raw.roundToInt()
-                        edge = last == 0 || last == ticks
-                        up = 0f
-                        fine = false
-                        dragging(true)
-                    },
-                    onDragEnd = { end() },
-                    onDragCancel = { end() },
-                ) { pointer, amount ->
-                    pointer.consume()
-                    up -= amount.y
-                    val was = fine
-                    if (!fine && up > fineOn) fine = true else if (fine && up < fineOff) fine = false
-                    if (fine != was) {
-                        fineNow(fine)
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                // A restart mid-drag (the slider turned off) ends the drag too, so its change is committed.
+                try {
+                    detectDragGestures(
+                        onDragStart = {
+                            active = true
+                            raw = now
+                            last = raw.roundToInt()
+                            edge = last == 0 || last == ticks
+                            up = 0f
+                            fine = false
+                            dragging(true)
+                        },
+                        onDragEnd = { end() },
+                        onDragCancel = { end() },
+                    ) { pointer, amount ->
+                        pointer.consume()
+                        up -= amount.y
+                        val was = fine
+                        if (!fine && up > fineOn) fine = true else if (fine && up < fineOff) fine = false
+                        if (fine != was) {
+                            fineNow(fine)
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        raw = (raw - amount.x / gap * (if (fine) FINE_RATE else 1.0)).coerceIn(0.0, ticks.toDouble())
+                        val next = raw.roundToInt()
+                        if (next != last) {
+                            val atEdge = next == 0 || next == ticks
+                            view.performHapticFeedback(
+                                when {
+                                    next == origin -> HapticFeedbackConstants.CONFIRM
+                                    atEdge && !edge -> EDGE_FEEDBACK
+                                    else -> HapticFeedbackConstants.CLOCK_TICK
+                                },
+                            )
+                            held = next
+                            change(valueAt(next))
+                            edge = atEdge
+                            last = next
+                        }
                     }
-                    raw = (raw - amount.x / gap * (if (fine) FINE_RATE else 1.0)).coerceIn(0.0, ticks.toDouble())
-                    val next = raw.roundToInt()
-                    if (next != last) {
-                        val atEdge = next == 0 || next == ticks
-                        view.performHapticFeedback(
-                            when {
-                                next == origin -> HapticFeedbackConstants.CONFIRM
-                                atEdge && !edge -> EDGE_FEEDBACK
-                                else -> HapticFeedbackConstants.CLOCK_TICK
-                            },
-                        )
-                        held = next
-                        change(valueAt(next))
-                        edge = atEdge
-                        last = next
-                    }
+                } finally {
+                    if (active) end()
                 }
             },
     ) {

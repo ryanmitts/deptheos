@@ -1,29 +1,27 @@
 #if DEBUG
 import SwiftUI
 
-/// Three candidates for the one slider every screen would share.
+/// Two candidates for the app's sliders: native iOS tracks everywhere, or
+/// native tracks for settings with a single ruler + chips in Adjust & Crop.
 enum SliderLook: String, CaseIterable, Identifiable {
-    /// A thin track and a small thumb, a row each.
-    case thin
-    /// The row is the slider: name and value inside a bar that fills.
-    case bar
-    /// One at a time: a ruler that moves under a needle.
-    case ruler
+    /// Native SwiftUI Slider with neutral-center fill everywhere.
+    case native
+    /// Native SwiftUI Slider for settings; single Ruler + chips for Adjust & Straighten.
+    case hybrid
 
     var id: Self { self }
     var title: String {
         switch self {
-        case .thin: "Thin track"
-        case .bar: "Bar"
-        case .ruler: "Ruler"
+        case .native: "Native track"
+        case .hybrid: "Native + Adjust ruler"
         }
     }
 }
 
-/// A number set by dragging anywhere on its row. The drag is relative, so
-/// a touch never jumps the value; dragging with the finger pulled away
-/// from the row moves it a fifth as fast. It holds at `neutral` with a
-/// tap of haptic, and a double tap puts back `reset`.
+/// A parameter control that renders either the app's native SwiftUI Slider
+/// (double-tap label to reset, tap value to type) or a single tactile ruler
+/// (relative drag, upward fine-drag with hysteresis, neutral snap, double-tap
+/// reset, tap value to type).
 struct ParamSlider: View {
     let label: String
     @Binding var value: Double
@@ -32,173 +30,229 @@ struct ParamSlider: View {
     var neutral: Double? = nil
     var reset: Double
     var format: (Double) -> String
-    var look: SliderLook = .thin
+    var look: SliderLook = .native
+    /// True for Adjust & Straighten rows so `.hybrid` renders the ruler there.
+    var preferRuler = false
     var onEditing: (Bool) -> Void = { _ in }
+    var onReset: (() -> Void)? = nil
 
     private struct Drag {
         /// Where the finger has it, before holding at neutral.
         var raw: Double
         var lastX: CGFloat
+        var lastTick: Int
+        var atEdge: Bool
         var fine: Bool
     }
 
     @State private var drag: Drag?
     @State private var holds = 0
+    @State private var ticks = 0
+    @State private var edges = 0
     @State private var resets = 0
+    @State private var fineToggle = 0
+    @State private var typing = false
+    @State private var typed = ""
 
+    private var useRuler: Bool { look == .hybrid && preferRuler }
     private var span: Double { range.upperBound - range.lowerBound }
     private var origin: Double { neutral ?? range.lowerBound }
-    private var isDefault: Bool { value == reset }
-    private func fraction(_ v: Double) -> CGFloat { CGFloat((v - range.lowerBound) / span) }
+    private var isDefault: Bool { abs(value - reset) < span * 0.0005 }
+
+    /// Distance between adjacent ticks in value units; dragging snaps strictly
+    /// to these ticks while manual numeric entry can still set any value.
+    private var tickStep: Double {
+        if span <= 12 { return 0.05 }
+        if span == 90 { return 0.5 }
+        return 1.0
+    }
+    private var tickCount: Int { max(Int((span / tickStep).rounded()), 1) }
+    private var originTick: Int { Int(((origin - range.lowerBound) / tickStep).rounded()) }
+    private func tickIndex(_ v: Double) -> Int {
+        min(max(Int(((v - range.lowerBound) / tickStep).rounded()), 0), tickCount)
+    }
+    private func tickValue(_ index: Int) -> Double {
+        let raw = range.lowerBound + Double(index) * tickStep
+        return min(max(raw, range.lowerBound), range.upperBound)
+    }
 
     var body: some View {
         Group {
-            switch look {
-            case .thin: thin
-            case .bar: bar
-            case .ruler: ruler
+            if useRuler {
+                rulerRow
+            } else {
+                nativeRow
             }
         }
-        .overlay {
-            GeometryReader { geo in
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        onEditing(true)
-                        value = reset
-                        resets += 1
-                        onEditing(false)
-                    }
-                    .gesture(dragging(width: look == .ruler ? Self.rulerSpan : geo.size.width))
-            }
+        .alert(T(label), isPresented: $typing) {
+            TextField(text: $typed) { T("Value") }.keyboardType(.numbersAndPunctuation)
+            Button(action: applyTyped) { T("Set") }
+            Button(role: .cancel) {} label: { T("Cancel") }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: holds)
+        .sensoryFeedback(.selection, trigger: ticks)
+        .sensoryFeedback(.impact(weight: .medium), trigger: holds)
+        .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: edges)
         .sensoryFeedback(.impact(weight: .medium), trigger: resets)
+        .sensoryFeedback(.selection, trigger: fineToggle)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(T(label))
         .accessibilityValue(T(format(value)))
         .accessibilityAdjustableAction { direction in
+            onEditing(true)
             let step = span / 20 * (direction == .increment ? 1 : -1)
             value = min(max(value + step, range.lowerBound), range.upperBound)
+            onEditing(false)
+        }
+        .accessibilityAction(named: T("Reset")) { performReset() }
+        .accessibilityAction(named: T("Type Value")) { startTyping() }
+    }
+
+    private func startTyping() {
+        typed = String(format: "%.2f", value).replacingOccurrences(of: #"(\.?0+)$"#, with: "", options: .regularExpression)
+        typing = true
+    }
+
+    private func performReset() {
+        if let onReset {
+            onReset()
+        } else {
+            onEditing(true)
+            value = reset
+            onEditing(false)
+        }
+        resets += 1
+    }
+
+    private func applyTyped() {
+        let cleaned = typed.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard let parsed = Double(cleaned) else { return }
+        onEditing(true)
+        value = min(max(parsed, range.lowerBound), range.upperBound)
+        onEditing(false)
+    }
+
+    // MARK: Native SwiftUI track (matches AdjustSliderRow)
+
+    private var nativeRow: some View {
+        VStack(spacing: 2) {
+            header
+            if let neutral {
+                Slider(
+                    value: $value, in: range, neutralValue: neutral,
+                    label: { T(label) },
+                    onEditingChanged: { onEditing($0) })
+                .accessibilityHidden(true)
+            } else {
+                Slider(
+                    value: $value, in: range,
+                    label: { T(label) },
+                    onEditingChanged: { onEditing($0) })
+                .accessibilityHidden(true)
+            }
         }
     }
 
-    private func dragging(width: CGFloat) -> some Gesture {
+    private var header: some View {
+        HStack(spacing: 6) {
+            T(label)
+                .font(Kit.label)
+                .onTapGesture(count: 2) { performReset() }
+            Spacer(minLength: 4)
+            if drag?.fine == true {
+                T("Fine").font(.caption2.weight(.semibold)).foregroundStyle(Kit.on)
+            }
+            Button(action: startTyping) {
+                T(format(value))
+                    .font(Kit.value)
+                    .foregroundStyle(isDefault ? .secondary : .primary)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -8)
+        }
+        .lineLimit(1)
+    }
+
+    // MARK: Ruler (single-active control for Adjust & Straighten)
+
+    /// Points between adjacent ticks on the ruler.
+    private static let tickGap: CGFloat = 7
+
+    private var rulerRow: some View {
+        VStack(spacing: 6) {
+            header
+            Canvas { context, size in
+                let gap = Self.tickGap
+                let middle = size.width / 2
+                let at = CGFloat((value - range.lowerBound) / tickStep) * gap
+                let centerTick = Int((at / gap).rounded())
+                let visibleHalf = Int((size.width / 2 / gap).rounded(.up)) + 1
+                let low = max(0, centerTick - visibleHalf)
+                let high = min(tickCount, centerTick + visibleHalf)
+                let originIdx = originTick
+                for tick in low...high {
+                    let x = middle + CGFloat(tick) * gap - at
+                    let isOrigin = tick == originIdx
+                    let isMajor = (tick - originIdx) % 10 == 0
+                    let height: CGFloat = isOrigin ? 20 : (isMajor ? 14 : 8)
+                    let rect = CGRect(x: x - 0.75, y: (size.height - height) / 2, width: 1.5, height: height)
+                    let fade = 1 - min(abs(x - middle) / (size.width / 2), 1)
+                    context.fill(
+                        Path(roundedRect: rect, cornerRadius: 0.75),
+                        with: .color(isOrigin ? Kit.on : Color.white.opacity((isMajor ? 0.28 : 0.16) + 0.55 * fade)))
+                }
+                let needle = CGRect(x: middle - 1, y: 0, width: 2, height: size.height)
+                context.fill(Path(roundedRect: needle, cornerRadius: 1), with: .color(.white))
+            }
+            .frame(height: 36)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { performReset() }
+            .gesture(rulerDrag)
+        }
+    }
+
+    private var rulerDrag: some Gesture {
         DragGesture(minimumDistance: 3)
             .onChanged { touch in
-                var now = drag ?? Drag(raw: value, lastX: touch.startLocation.x, fine: false)
+                var now = drag ?? Drag(
+                    raw: value, lastX: touch.startLocation.x, lastTick: tickIndex(value),
+                    atEdge: value == range.lowerBound || value == range.upperBound, fine: false)
                 if drag == nil { onEditing(true) }
-                now.fine = abs(touch.location.y - touch.startLocation.y) > 56
-                // The ruler moves with the finger, so its value runs the other way.
-                let way: Double = look == .ruler ? -1 : 1
-                let moved = Double((touch.location.x - now.lastX) / max(width, 1)) * span
+                let vertical = abs(touch.location.y - touch.startLocation.y)
+                let wasFine = now.fine
+                if !now.fine, vertical > 56 {
+                    now.fine = true
+                } else if now.fine, vertical < 42 {
+                    now.fine = false
+                }
+                if now.fine != wasFine { fineToggle += 1 }
+                // The ruler moves 1:1 under the finger and snaps strictly to ticks.
+                let movedTicks = -Double((touch.location.x - now.lastX) / Self.tickGap)
                 now.lastX = touch.location.x
-                now.raw = min(max(now.raw + way * moved * (now.fine ? 0.2 : 1), range.lowerBound), range.upperBound)
-                drag = now
-                var next = now.raw
-                if let neutral, abs(next - neutral) < span * 0.012 { next = neutral }
-                if next != value {
-                    if next == neutral { holds += 1 }
+                now.raw = min(max(now.raw + movedTicks * tickStep * (now.fine ? 0.25 : 1), range.lowerBound), range.upperBound)
+                let nextTick = tickIndex(now.raw)
+                let next = tickValue(nextTick)
+                let nextEdge = nextTick == 0 || nextTick == tickCount
+                if nextTick != now.lastTick || next != value {
+                    if neutral != nil, nextTick == originTick {
+                        holds += 1
+                    } else if nextEdge && !now.atEdge {
+                        edges += 1
+                    } else if nextTick != now.lastTick {
+                        ticks += 1
+                    }
                     value = next
                 }
+                now.lastTick = nextTick
+                now.atEdge = nextEdge
+                drag = now
             }
             .onEnded { _ in
                 drag = nil
                 onEditing(false)
             }
-    }
-
-    private var words: some View {
-        HStack(spacing: 6) {
-            T(label).font(Kit.label)
-            Spacer(minLength: 4)
-            if drag?.fine == true {
-                T("Fine").font(.caption2.weight(.semibold)).foregroundStyle(Kit.on)
-            }
-            T(format(value)).font(Kit.value).foregroundStyle(isDefault ? .secondary : .primary)
-        }
-        .lineLimit(1)
-    }
-
-    // MARK: Thin track
-
-    private var thin: some View {
-        VStack(spacing: 4) {
-            words
-            GeometryReader { geo in
-                let side: CGFloat = drag == nil ? 16 : 22
-                let room = geo.size.width - 16
-                let x = 8 + fraction(value) * room
-                let start = 8 + fraction(origin) * room
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.18)).frame(height: 3).padding(.horizontal, 8)
-                    Capsule().fill(Kit.on).frame(width: abs(x - start), height: 3).offset(x: min(x, start))
-                    if neutral != nil {
-                        Capsule().fill(Color.white.opacity(0.5)).frame(width: 2, height: 9).offset(x: start - 1)
-                    }
-                    Circle().fill(Color.white)
-                        .frame(width: side, height: side)
-                        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                        .offset(x: x - side / 2)
-                }
-                .frame(maxHeight: .infinity)
-                .animation(.snappy(duration: 0.15), value: drag == nil)
-            }
-            .frame(height: 22)
-        }
-    }
-
-    // MARK: Bar
-
-    private var bar: some View {
-        GeometryReader { geo in
-            let x = fraction(value) * geo.size.width
-            let start = fraction(origin) * geo.size.width
-            ZStack(alignment: .leading) {
-                Color.white.opacity(0.07)
-                Rectangle().fill(Kit.on.opacity(drag == nil ? 0.38 : 0.55))
-                    .frame(width: abs(x - start)).offset(x: min(x, start))
-                if neutral != nil {
-                    Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1).offset(x: start)
-                }
-                Rectangle().fill(Color.white).frame(width: 2).offset(x: min(max(x - 1, 0), geo.size.width - 2))
-                words.padding(.horizontal, 12)
-            }
-        }
-        .frame(height: 38)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-    }
-
-    // MARK: Ruler
-
-    /// The points of drag that cross the whole range.
-    private static let rulerSpan: CGFloat = 360
-    private static let ticks = 40
-
-    private var ruler: some View {
-        VStack(spacing: 6) {
-            words
-            Canvas { context, size in
-                let gap = Self.rulerSpan / CGFloat(Self.ticks)
-                let middle = size.width / 2
-                let at = fraction(value) * Self.rulerSpan
-                for tick in 0...Self.ticks {
-                    let x = middle + CGFloat(tick) * gap - at
-                    guard x > -2, x < size.width + 2 else { continue }
-                    let isOrigin = abs(CGFloat(tick) / CGFloat(Self.ticks) - fraction(origin)) < 0.001
-                    let tall = tick % 5 == 0 || isOrigin
-                    let height: CGFloat = isOrigin ? 18 : (tall ? 13 : 8)
-                    let rect = CGRect(x: x - 0.75, y: (size.height - height) / 2, width: 1.5, height: height)
-                    let fade = 1 - min(abs(x - middle) / (size.width / 2), 1)
-                    context.fill(
-                        Path(roundedRect: rect, cornerRadius: 0.75),
-                        with: .color(isOrigin ? Kit.on : Color.white.opacity(0.15 + 0.5 * fade)))
-                }
-                let needle = CGRect(x: middle - 1, y: 0, width: 2, height: size.height)
-                context.fill(Path(roundedRect: needle, cornerRadius: 1), with: .color(.white))
-            }
-            .frame(height: 30)
-        }
     }
 }
 #endif

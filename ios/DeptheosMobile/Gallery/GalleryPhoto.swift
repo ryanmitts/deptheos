@@ -1,14 +1,33 @@
 #if DEBUG
 import SwiftUI
+import UIKit
 
 /// The workspace's photo: the result with its paint, adjustments and crop,
 /// a frame alone, or the two compared, by the tool and what it has chosen.
-/// A tap hides the bar and tray; in Retouch a drag on the picture paints.
+/// A tap hides the bar and tray outside painting/split; in Retouch a drag on
+/// the picture paints.
 struct WorkspacePhoto: View {
     @Bindable var space: Workspace
+    @Environment(\.kitShort) private var short
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The stroke under the finger.
     @State private var live: GalleryStroke?
     @State private var split: CGFloat = 0.5
+
+    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.25) }
+    /// Keeps photo overlays clear of the floating top bar.
+    private var topOverlayPad: CGFloat {
+        space.chromeHidden ? 8 : (space.fit == .over || short ? 60 : 8)
+    }
+    /// Suppress tap-to-hide during active painting or split dragging so a tap
+    /// never paints a stray dot or jumps the divider.
+    private var canTapPhotoForChrome: Bool {
+        if UIAccessibility.isVoiceOverRunning { return false }
+        if space.chromeHidden { return true }
+        if space.tool == .retouch { return false }
+        if space.tool == .view && space.layout == "Split" { return false }
+        return true
+    }
 
     var body: some View {
         Group {
@@ -19,35 +38,76 @@ struct WorkspacePhoto: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if canTapPhotoForChrome { space.chromeHidden.toggle() }
+        }
         .overlay(alignment: .topLeading) {
             if let tag {
-                T(tag).font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .hudPill()
-                    .padding(8)
+                if showsFrameAlone && space.stacked {
+                    Button { space.shownFrame = nil } label: {
+                        HStack(spacing: 5) {
+                            T(tag).font(.caption.weight(.semibold))
+                            Image(systemName: "xmark.circle.fill").font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .hudPill()
+                    }
+                    .buttonStyle(KitPress())
+                    .accessibilityLabel(T("\(tag), return to Result"))
+                    .padding(.leading, 12)
+                    .padding(.top, topOverlayPad)
+                } else {
+                    T(tag).font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .hudPill()
+                        .padding(.leading, 12)
+                        .padding(.top, topOverlayPad)
+                }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if space.tool == .adjust && space.stacked && !space.chromeHidden {
+                KitHold(pressing: $space.before, name: "Before") {
+                    T("Before").font(Kit.strong).padding(.horizontal, 12).frame(height: Kit.chip)
+                }
+                .padding(.trailing, 12)
+                .padding(.top, topOverlayPad)
             }
         }
         .overlay(alignment: .bottom) {
-            if let notice = space.notice {
-                T(notice).font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .hudPill()
-                    .padding(12)
-                    .transition(.opacity)
+            VStack(spacing: 8) {
+                if let notice = space.notice {
+                    T(notice).font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .hudPill()
+                        .transition(.opacity)
+                }
+                if space.chromeHidden {
+                    KitPill(title: "Show Controls", symbol: "eye") { space.chromeHidden = false }
+                }
+            }
+            .padding(12)
+        }
+        .onChange(of: space.notice) { _, newValue in
+            if let newValue {
+                AccessibilityNotification.Announcement(newValue).post()
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { space.chromeHidden.toggle() }
-        .animation(.snappy(duration: 0.25), value: space.edit.turns)
-        .animation(.snappy(duration: 0.25), value: space.edit.flipped)
-        .animation(.snappy(duration: 0.25), value: space.edit.aspect)
-        .animation(.easeInOut(duration: 0.2), value: space.notice)
-        .accessibilityHidden(true)
+        .animation(motion, value: space.edit.turns)
+        .animation(motion, value: space.edit.flipped)
+        .animation(motion, value: space.edit.aspect)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: space.notice)
     }
 
     private var showsFrameAlone: Bool {
         guard space.shownFrame != nil else { return false }
         return !space.stacked || space.tool == .stack || (space.tool == .view && space.layout == "Result")
+    }
+
+    private var showingSource: Bool {
+        space.peeking || space.scrubbingSource
     }
 
     private var tag: String? {
@@ -67,7 +127,7 @@ struct WorkspacePhoto: View {
             case "Depth Map": return "Depth Map"
             default: return nil
             }
-        case .retouch: return space.peeking ? "Source: \(partner)" : nil
+        case .retouch: return showingSource ? "Source: \(partner)" : nil
         case .adjust: return space.cropping ? "Crop" : nil
         case .stack: return nil
         }
@@ -81,10 +141,10 @@ struct WorkspacePhoto: View {
             case .stack: picture(result)
             case .view: compared(result)
             case .retouch:
-                if space.peeking {
+                if showingSource {
                     plain(space.frame(space.partner))
                 } else {
-                    picture(result, painting: true)
+                    picture(result, painting: !space.chromeHidden)
                 }
             case .adjust: picture(result, effects: !space.before, cropping: space.cropping)
             }
@@ -92,7 +152,10 @@ struct WorkspacePhoto: View {
     }
 
     @ViewBuilder private func plain(_ image: UIImage?) -> some View {
-        if let image { Image(uiImage: image).resizable().scaledToFit() }
+        if let image {
+            Image(uiImage: image).resizable().scaledToFit()
+                .accessibilityHidden(true)
+        }
     }
 
     // MARK: Compared
@@ -117,6 +180,7 @@ struct WorkspacePhoto: View {
             plain(space.frame(space.partner)).overlay {
                 if let tint = space.contribution(of: space.partner) {
                     Image(uiImage: tint).resizable().interpolation(.medium)
+                        .accessibilityHidden(true)
                 }
             }
         case "Depth Map":
@@ -134,6 +198,7 @@ struct WorkspacePhoto: View {
                 Image(uiImage: frame).resizable()
                     .frame(width: size.width, height: size.height)
                     .mask { Rectangle().padding(.leading, x) }
+                    .accessibilityHidden(true)
             }
             Rectangle().fill(Color.white)
                 .frame(width: 2, height: size.height)
@@ -149,6 +214,7 @@ struct WorkspacePhoto: View {
                 .offset(x: x - 14, y: size.height / 2 - 14)
         }
         .contentShape(Rectangle())
+        .allowsHitTesting(!space.chromeHidden)
         .gesture(DragGesture(minimumDistance: 0).onChanged {
             split = min(max($0.location.x / max(size.width, 1), 0.02), 0.98)
         })
@@ -210,6 +276,7 @@ struct WorkspacePhoto: View {
             sources[stroke.source] = space.frame(stroke.source)
         }
         return Image(uiImage: result).resizable()
+            .accessibilityHidden(true)
             .overlay { PaintLayer(strokes: strokes, sources: sources) }
             .brightness(exposure)
             .contrast(contrast)
@@ -265,7 +332,7 @@ struct WorkspacePhoto: View {
                                 }
                                 space.picking = false
                             } else if let stroke = live {
-                                space.begin()
+                                space.beginRetouch()
                                 space.edit.strokes.append(stroke)
                             }
                             live = nil

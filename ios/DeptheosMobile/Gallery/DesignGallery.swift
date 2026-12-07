@@ -99,17 +99,20 @@ private struct GallerySliders: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            T("Drag anywhere on a row. Pull the finger down while dragging for fine steps. It holds at zero. Double-tap to reset.")
+            T("Native tracks everywhere, or native tracks for settings with a single ruler for Adjust. Double-tap to reset, or tap the value to type.")
                 .font(.footnote).foregroundStyle(.secondary)
             ForEach(SliderLook.allCases) { look in
                 VStack(alignment: .leading, spacing: 10) {
-                    T(look.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    T(look == .native ? "Native track (settings & Adjust)" : "Ruler (single-active in Adjust & Straighten)")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ParamSlider(
                         label: "Exposure", value: $exposure, range: -5...5, neutral: 0, reset: 0,
-                        format: { String(format: "%@%.2f EV", $0 > 0 ? "+" : "", $0) }, look: look)
+                        format: { String(format: "%@%.2f EV", $0 > 0 ? "+" : "", $0) },
+                        look: look, preferRuler: look == .hybrid)
                     ParamSlider(
                         label: "Sharpening", value: $sharpening, range: 0...150, reset: 40,
-                        format: { String(format: "%.0f", $0) }, look: look)
+                        format: { String(format: "%.0f", $0) },
+                        look: look, preferRuler: look == .hybrid)
                 }
                 .padding(Kit.pad)
                 .kitPanel()

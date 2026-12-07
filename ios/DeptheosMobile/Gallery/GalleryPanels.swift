@@ -1,7 +1,8 @@
 #if DEBUG
 import SwiftUI
 
-/// A round control that is on only while held.
+/// A control that is on while held, with a VoiceOver tap-to-toggle fallback
+/// (matching design/README.md).
 struct KitHold<Label: View>: View {
     @Binding var pressing: Bool
     let name: String
@@ -10,7 +11,10 @@ struct KitHold<Label: View>: View {
     var body: some View {
         label
             .foregroundStyle(pressing ? Color.white : .primary)
-            .background(pressing ? Kit.on : Kit.fill, in: Capsule())
+            .background(pressing ? Kit.selected : Kit.fill, in: Capsule())
+            .overlay {
+                if pressing { Capsule().strokeBorder(Kit.selectedBorder, lineWidth: 1) }
+            }
             .contentShape(Capsule())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -18,6 +22,8 @@ struct KitHold<Label: View>: View {
                     .onEnded { _ in pressing = false })
             .accessibilityLabel(T(name))
             .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(pressing ? .isSelected : [])
+            .accessibilityAction { pressing.toggle() }
     }
 }
 
@@ -32,7 +38,9 @@ struct GalleryRail: View {
     var alone = false
     var legend = false
     var marks: Set<Int> = []
+    var onScrubbing: (Bool) -> Void = { _ in }
 
+    @State private var scrubbing = false
     private let lane: CGFloat = 9
 
     var body: some View {
@@ -46,20 +54,35 @@ struct GalleryRail: View {
                 Canvas { context, size in draw(&context, size) }
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 0).onChanged { touch in
-                            let index = min(max(Int(touch.location.x / geo.size.width * 66), 0), 65)
-                            if space.partner != index || (alone && space.shownFrame != index) {
-                                space.partner = index
-                                if alone { space.shownFrame = index }
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { touch in
+                                if !scrubbing {
+                                    scrubbing = true
+                                    onScrubbing(true)
+                                }
+                                let index = min(max(Int(touch.location.x / max(geo.size.width, 1) * 66), 0), 65)
+                                if space.partner != index || (alone && space.shownFrame != index) {
+                                    space.partner = index
+                                    if alone { space.shownFrame = index }
+                                }
                             }
-                        })
+                            .onEnded { _ in
+                                scrubbing = false
+                                onScrubbing(false)
+                            })
             }
-            .frame(height: 46)
+            .frame(height: 50)
         }
         .sensoryFeedback(.selection, trigger: space.partner)
         .accessibilityElement()
         .accessibilityLabel(T(label))
         .accessibilityValue(T(value))
+        .accessibilityAdjustableAction { direction in
+            let delta = direction == .increment ? 1 : -1
+            let next = min(max(space.partner + delta, 0), 65)
+            space.partner = next
+            if alone { space.shownFrame = next }
+        }
     }
 
     private func draw(_ context: inout GraphicsContext, _ size: CGSize) {
@@ -74,10 +97,11 @@ struct GalleryRail: View {
                 let tick = CGRect(x: x - 1, y: size.height - lane + 2, width: 2, height: lane - 2)
                 context.fill(Path(roundedRect: tick, cornerRadius: 1), with: .color(.white.opacity(on ? 0.9 : 0.3)))
             } else {
-                let tall = 5 + (floor - 11) * share.squareRoot()
+                // Linear share scaling preserves contrast between low- and high-contribution frames.
+                let tall = share <= 0.01 ? 3 : 4 + (floor - 10) * share
                 let wide: CGFloat = on ? 3.5 : 2
                 let tick = CGRect(x: x - wide / 2, y: floor - tall, width: wide, height: tall)
-                let color = on ? Color.white : legend ? Workspace.legend(index) : Color.white.opacity(0.5)
+                let color = on ? Color.white : legend ? Workspace.legend(index) : Color.white.opacity(0.55)
                 context.fill(Path(roundedRect: tick, cornerRadius: 1), with: .color(color))
             }
             if marks.contains(index) {
@@ -118,38 +142,26 @@ struct GalleryStackPanel: View {
                     KitPill(title: "Cancel") { space.run = space.renders.isEmpty ? .setup : .stacked }
                 }
             } else {
-                let settings = short
-                    ? AnyLayout(HStackLayout(spacing: Kit.pad)) : AnyLayout(VStackLayout(spacing: Kit.pad))
-                settings {
-                    KitTabs(tabs: Workspace.methods.map { KitTab(id: $0, title: $0) }, selection: $space.method)
-                    ParamSlider(
-                        label: Workspace.smoothness.name, value: space.setting(Workspace.smoothness),
-                        range: Workspace.smoothness.range, reset: Workspace.smoothness.reset,
-                        format: Workspace.smoothness.text, look: space.look == .ruler ? .thin : space.look)
-                }
-                if short {
+                KitTabs(tabs: Workspace.methods.map { KitTab(id: $0, title: $0) }, selection: $space.method)
+                ParamSlider(
+                    label: Workspace.smoothness.name, value: space.setting(Workspace.smoothness),
+                    range: Workspace.smoothness.range, reset: Workspace.smoothness.reset,
+                    format: Workspace.smoothness.text, look: space.look)
+                if !beside {
                     HStack(spacing: 6) {
                         GalleryAddMenu()
                         strip
-                        actions
                     }
-                } else {
-                    if !beside {
-                        HStack(spacing: 6) {
-                            GalleryAddMenu()
-                            strip
-                        }
+                }
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        T("\(66 - space.excluded.count) of 66").font(Kit.value)
+                        T(beside ? "frames included" : "Hold a frame for more")
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            T("\(66 - space.excluded.count) of 66").font(Kit.value)
-                            T(beside ? "frames included" : "Hold a frame for more")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                        .lineLimit(1)
-                        Spacer(minLength: 0)
-                        actions
-                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                    actions
                 }
             }
         }
@@ -192,7 +204,7 @@ struct GalleryStackPanel: View {
 
     private var strip: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 3) {
+            LazyHStack(spacing: 3) {
                 ForEach(0..<66, id: \.self) { index in
                     let out = space.excluded.contains(index)
                     Button {
@@ -231,6 +243,7 @@ struct GalleryStackPanel: View {
             }
         }
         .scrollIndicators(.hidden)
+        .frame(height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
@@ -244,30 +257,38 @@ struct GalleryStackPanel: View {
                 space.run = .stacking(Double(step) / 30)
             }
             finish()
-            space.edit = GalleryEdit()
-            space.undone = []
-            space.redone = []
+            // Re-stacking starts unpainted while keeping adjustments (matching production).
+            space.edit.strokes = []
+            space.retouchUndone = []
+            space.retouchRedone = []
             space.tool = .view
         }
     }
 }
 
 /// Where a stack starts: its own button, wherever the frames are listed.
+/// Uses a plain system label inside `.toolbar` so the bar doesn't double-wrap a capsule.
 struct GalleryAddMenu: View {
+    var toolbar = false
+
     var body: some View {
         Menu {
             Button {} label: { Label { T("Photos") } icon: { Image(systemName: "photo.on.rectangle") } }
             Button {} label: { Label { T("Files") } icon: { Image(systemName: "folder") } }
             Button {} label: { Label { T("Take a Burst") } icon: { Image(systemName: "camera") } }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "plus").font(.subheadline.weight(.bold))
-                T("Add").font(Kit.strong)
+            if toolbar {
+                Label { T("Add") } icon: { Image(systemName: "plus") }
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus").font(.subheadline.weight(.bold))
+                    T("Add").font(Kit.strong)
+                }
+                .padding(.horizontal, 13)
+                .frame(height: Kit.control)
+                .background(Kit.on.opacity(0.22), in: Capsule())
+                .overlay { Capsule().strokeBorder(Kit.on.opacity(0.6), lineWidth: 1) }
             }
-            .padding(.horizontal, 13)
-            .frame(height: Kit.control)
-            .background(Kit.on.opacity(0.22), in: Capsule())
-            .overlay { Capsule().strokeBorder(Kit.on.opacity(0.6), lineWidth: 1) }
         }
         .foregroundStyle(.primary)
         .accessibilityLabel(T("Add Frames"))
@@ -292,8 +313,13 @@ private struct FrameRows: View {
                 }
                 T(Workspace.name(index)).font(Kit.label).lineLimit(1)
                 Spacer()
-                Button { space.toggle(index) } label: { Image(systemName: out ? "eye.slash" : "eye") }
-                    .buttonStyle(.borderless)
+                Button { space.toggle(index) } label: {
+                    Image(systemName: out ? "eye.slash" : "eye")
+                        .frame(width: Kit.control, height: Kit.control)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(T(out ? "Include Frame \(index + 1)" : "Exclude Frame \(index + 1)"))
             }
             .opacity(out ? 0.5 : 1)
             .contentShape(Rectangle())
@@ -327,7 +353,7 @@ struct GalleryRenderThumb: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(alignment: .topTrailing) {
             if starred {
-                Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow)
+                Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow)
                     .padding(3).shadow(color: .black, radius: 1)
             }
         }
@@ -355,8 +381,13 @@ private struct RenderRows: View {
                 Spacer()
                 Button {
                     if starred { space.starred.remove(index) } else { space.starred.insert(index) }
-                } label: { Image(systemName: starred ? "star.fill" : "star") }
-                    .buttonStyle(.borderless)
+                } label: {
+                    Image(systemName: starred ? "star.fill" : "star")
+                        .frame(width: Kit.control, height: Kit.control)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(T(starred ? "Unstar \(space.renders[index])" : "Star \(space.renders[index])"))
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -392,14 +423,14 @@ private struct FrameList: View {
                 SourcesSwitch(space: space).padding(.horizontal, Kit.pad).padding(.bottom, Kit.gap)
                 if space.sources == .frames { FrameRows(space: space) } else { RenderRows(space: space) }
             }
-                .navigationTitle(T(space.sources.rawValue))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { GalleryAddMenu() }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button { space.listOpen = false } label: { T("Done") }
-                    }
+            .navigationTitle(T(space.sources.rawValue))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { GalleryAddMenu(toolbar: true) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { space.listOpen = false } label: { T("Done") }
                 }
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -445,19 +476,11 @@ struct GalleryViewPanel: View {
 
     var body: some View {
         VStack(spacing: short ? Kit.gap : Kit.pad) {
-            if short {
-                HStack(spacing: Kit.gap) {
-                    renders
-                    layouts
-                    marks
-                }
-            } else {
-                HStack(spacing: Kit.gap) {
-                    renderStrip
-                    marks
-                }
-                layouts
+            HStack(spacing: Kit.gap) {
+                renderStrip
+                marks
             }
+            layouts
             GalleryRail(
                 space: space,
                 label: alone ? "Frames" : space.layout == "Depth Map" ? "Depth Map" : "Compare with",
@@ -466,32 +489,10 @@ struct GalleryViewPanel: View {
         }
     }
 
-    private var renders: some View {
-        Menu {
-            Picker(selection: $space.render) {
-                ForEach(space.renders.indices, id: \.self) { index in
-                    T(space.renders[index] + (space.starred.contains(index) ? " ★" : "")).tag(index)
-                }
-            } label: { T("Renders of This Stack") }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "square.stack.3d.up.fill").font(.caption)
-                T(space.renders.indices.contains(space.render) ? space.renders[space.render] : "")
-                    .font(Kit.strong).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: Kit.control)
-            .background(Kit.fill, in: Capsule())
-        }
-        .foregroundStyle(.primary)
-        .fixedSize()
-    }
-
     /// The stack's renders, newest first: a tap shows one, a hold has the rest.
     private var renderStrip: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            LazyHStack(spacing: 6) {
                 ForEach(Array(space.renders.indices.reversed()), id: \.self) { index in
                     let on = space.render == index, starred = space.starred.contains(index)
                     Button { space.render = index } label: {
@@ -519,6 +520,7 @@ struct GalleryViewPanel: View {
             }
         }
         .scrollIndicators(.hidden)
+        .frame(height: 58)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -543,8 +545,10 @@ struct GalleryViewPanel: View {
                     }
                 }
             }
+            .padding(.trailing, 14)
         }
         .scrollIndicators(.hidden)
+        .kitScrollFade()
     }
 }
 
@@ -559,20 +563,12 @@ struct GalleryRetouchPanel: View {
 
     var body: some View {
         VStack(spacing: short ? Kit.gap : Kit.pad) {
-            if short {
-                HStack(spacing: Kit.gap) {
-                    tools
-                    chips
-                    looks
-                }
-            } else {
-                HStack(spacing: Kit.gap) {
-                    tools
-                    Spacer(minLength: 0)
-                    looks
-                }
-                chips
+            HStack(spacing: Kit.gap) {
+                tools
+                Spacer(minLength: 0)
+                looks
             }
+            chips
             if let param = Workspace.brush.first(where: { $0.name == space.brushParam }) {
                 ParamSlider(
                     label: param.name, value: space.setting(param), range: param.range, reset: param.reset,
@@ -580,7 +576,8 @@ struct GalleryRetouchPanel: View {
             } else {
                 GalleryRail(
                     space: space, label: "Paint from", value: "Frame \(space.partner + 1) of 66",
-                    marks: Set(space.edit.strokes.filter { !$0.erase }.map(\.source)))
+                    marks: Set(space.edit.strokes.filter { !$0.erase }.map(\.source)),
+                    onScrubbing: { space.scrubbingSource = $0 })
             }
         }
     }
@@ -596,7 +593,7 @@ struct GalleryRetouchPanel: View {
 
     @ViewBuilder private var looks: some View {
         KitHold(pressing: $space.peeking, name: "Show the Source") {
-            Image(systemName: "eye").font(.body.weight(.medium))
+            Image(systemName: space.peeking ? "eye.fill" : "eye").font(.body.weight(.medium))
                 .frame(width: Kit.control, height: Kit.control)
         }
         KitIconButton(symbol: "eyedropper", name: "Sharpest Frame", on: space.picking) {
@@ -617,18 +614,20 @@ struct GalleryRetouchPanel: View {
                     ) { space.brushParam = param.name }
                 }
             }
+            .padding(.trailing, 14)
         }
         .scrollIndicators(.hidden)
+        .kitScrollFade()
     }
 }
 
 // MARK: - Adjust
 
-/// A group's sliders, the groups as chips with a dot on one changed, Crop
-/// among them, and Before held. The ruler, and a short window, show one
-/// slider at a time, chosen from a strip.
+/// A group's sliders, the groups as chips with a dot on one changed, and Crop
+/// among them. `Before` floats over the photo so `Crop` is never obscured.
 struct GalleryAdjustPanel: View {
     @Bindable var space: Workspace
+    @State private var draggingParam: String?
 
     @Environment(\.kitShort) private var short
 
@@ -637,57 +636,73 @@ struct GalleryAdjustPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: space.look == .bar ? 6 : 10) {
-            HStack(spacing: Kit.gap) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(Workspace.groups, id: \.name) { group in
-                            KitChip(
-                                title: group.name, on: !space.cropping && space.group == group.name,
-                                edited: space.edited(group.params)
-                            ) {
-                                space.cropping = false
-                                space.group = group.name
-                                space.active = group.params[0].name
-                            }
+        VStack(spacing: 10) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(Workspace.groups, id: \.name) { group in
+                        KitChip(
+                            title: group.name, on: !space.cropping && space.group == group.name,
+                            edited: space.edited(group.params)
+                        ) {
+                            space.cropping = false
+                            space.group = group.name
+                            space.active = group.params[0].name
                         }
-                        KitChip(title: "Crop", on: space.cropping, edited: space.reframed) { space.cropping = true }
                     }
+                    KitChip(title: "Crop", on: space.cropping, edited: space.reframed) { space.cropping = true }
                 }
-                .scrollIndicators(.hidden)
-                KitHold(pressing: $space.before, name: "Before") {
-                    T("Before").font(Kit.strong).padding(.horizontal, 12).frame(height: Kit.chip)
-                }
+                .padding(.trailing, 14)
             }
-            .padding(.bottom, 2)
+            .scrollIndicators(.hidden)
+            .kitScrollFade()
+            .opacity(draggingParam == nil ? 1 : 0.15)
             if space.cropping {
                 crop
-            } else if space.look == .ruler || short {
+            } else if space.look == .hybrid {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(params) { param in
+                            let current = space.edit.values[param.name] ?? param.reset
                             KitChip(
-                                title: param.name, value: param.text(space.edit.values[param.name] ?? param.reset),
-                                on: space.active == param.name
+                                title: param.name, value: param.text(current),
+                                on: space.active == param.name,
+                                edited: abs(current - param.reset) > (param.range.upperBound - param.range.lowerBound) * 0.0005
                             ) { space.active = param.name }
                         }
                     }
+                    .padding(.trailing, 14)
                 }
                 .scrollIndicators(.hidden)
+                .kitScrollFade()
                 if let param = params.first(where: { $0.name == space.active }) ?? params.first {
                     slider(param)
                 }
             } else {
-                ForEach(params) { slider($0) }
+                ForEach(params) { param in
+                    slider(param)
+                        .opacity(draggingParam == nil || draggingParam == param.name ? 1 : 0.15)
+                }
             }
         }
+        .animation(.easeInOut(duration: 0.15), value: draggingParam)
     }
 
     private func slider(_ param: Param) -> some View {
         ParamSlider(
             label: param.name, value: space.adjusting(param), range: param.range, neutral: param.neutral,
-            reset: param.reset, format: param.text, look: space.look,
-            onEditing: { if $0 { space.begin() } })
+            reset: param.reset, format: param.text, look: space.look, preferRuler: true,
+            onEditing: { editing in
+                if editing {
+                    space.beginAdjust()
+                    if space.look == .native { draggingParam = param.name }
+                } else if draggingParam == param.name {
+                    draggingParam = nil
+                }
+            },
+            onReset: {
+                space.beginAdjust()
+                space.edit.values[param.name] = param.reset
+            })
     }
 
     private var crop: some View {
@@ -696,26 +711,20 @@ struct GalleryAdjustPanel: View {
                 HStack(spacing: 6) {
                     ForEach(Workspace.aspects, id: \.name) { aspect in
                         KitChip(title: aspect.name, on: space.edit.aspect == aspect.name) {
-                            space.begin()
+                            space.beginAdjust()
                             space.edit.aspect = aspect.name
                         }
                     }
                 }
+                .padding(.trailing, 14)
             }
             .scrollIndicators(.hidden)
-            if short {
-                HStack(spacing: Kit.gap) {
-                    turns
-                    straighten
-                    reset
-                }
-            } else {
-                straighten
-                HStack(spacing: Kit.gap) {
-                    turns
-                    Spacer(minLength: 0)
-                    reset
-                }
+            .kitScrollFade()
+            straighten
+            HStack(spacing: Kit.gap) {
+                turns
+                Spacer(minLength: 0)
+                reset
             }
         }
     }
@@ -723,31 +732,35 @@ struct GalleryAdjustPanel: View {
     private var straighten: some View {
         ParamSlider(
             label: Workspace.straighten.name, value: $space.edit.angle, range: Workspace.straighten.range,
-            neutral: 0, reset: 0, format: Workspace.straighten.text, look: space.look,
-            onEditing: { if $0 { space.begin() } })
+            neutral: 0, reset: 0, format: Workspace.straighten.text, look: space.look, preferRuler: true,
+            onEditing: { if $0 { space.beginAdjust() } },
+            onReset: {
+                space.beginAdjust()
+                space.edit.angle = 0
+            })
     }
 
     @ViewBuilder private var turns: some View {
         KitIconButton(symbol: "rotate.left", name: "Turn Left") {
-            space.begin()
+            space.beginAdjust()
             space.edit.turns = (space.edit.turns + 3) % 4
         }
         KitIconButton(symbol: "rotate.right", name: "Turn Right") {
-            space.begin()
+            space.beginAdjust()
             space.edit.turns = (space.edit.turns + 1) % 4
         }
         KitIconButton(
             symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", name: "Flip",
             on: space.edit.flipped
         ) {
-            space.begin()
+            space.beginAdjust()
             space.edit.flipped.toggle()
         }
     }
 
     private var reset: some View {
         KitPill(title: "Reset Crop") {
-            space.begin()
+            space.beginAdjust()
             space.edit.turns = 0
             space.edit.flipped = false
             space.edit.angle = 0
@@ -759,31 +772,25 @@ struct GalleryAdjustPanel: View {
 
 // MARK: - Export
 
-/// Export in the tray, in place of a form in a sheet: the format, its one
-/// setting, and where it goes.
+/// Export in its own detented sheet so the workspace's tool tabs never lie
+/// about what is open.
 struct GalleryExportPanel: View {
     @Bindable var space: Workspace
 
-    @Environment(\.kitShort) private var short
-
     var body: some View {
-        VStack(spacing: short ? Kit.gap : Kit.pad) {
-            if !short {
+        NavigationStack {
+            VStack(spacing: Kit.pad) {
                 HStack {
-                    T("Export").font(.headline)
+                    T("Format").font(Kit.label).foregroundStyle(.secondary)
                     Spacer()
                     T("4069 × 2724 · sRGB").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-            }
-            let settings = short
-                ? AnyLayout(HStackLayout(spacing: Kit.pad)) : AnyLayout(VStackLayout(spacing: Kit.pad))
-            settings {
                 KitTabs(tabs: Workspace.formats.map { KitTab(id: $0, title: $0) }, selection: $space.format)
                 if space.format == "JPEG" {
                     ParamSlider(
                         label: Workspace.quality.name, value: space.setting(Workspace.quality),
                         range: Workspace.quality.range, reset: Workspace.quality.reset,
-                        format: Workspace.quality.text, look: space.look == .ruler ? .thin : space.look)
+                        format: Workspace.quality.text, look: space.look)
                 } else if space.format != "DNG" {
                     HStack {
                         T("Bit depth").font(Kit.label)
@@ -793,20 +800,31 @@ struct GalleryExportPanel: View {
                             equal: false)
                     }
                 }
+                Spacer(minLength: Kit.gap)
+                HStack(spacing: Kit.gap) {
+                    KitPill(title: "Photos", symbol: "photo.on.rectangle", prominent: true) { send("Saved to Photos") }
+                    Spacer(minLength: 0)
+                    KitPill(title: "Share", symbol: "square.and.arrow.up") { send("Shared") }
+                    KitPill(title: "Files", symbol: "folder") { send("Saved to Files") }
+                }
             }
-            HStack(spacing: Kit.gap) {
-                KitPill(title: "Photos", symbol: "photo.on.rectangle", prominent: true) { send("Saved to Photos") }
-                if short { T("4069 × 2724 · sRGB").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-                Spacer(minLength: 0)
-                KitPill(title: "Share", symbol: "square.and.arrow.up") { send("Shared") }
-                KitPill(title: "Files", symbol: "folder") { send("Saved to Files") }
+            .padding(Kit.pad)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Color.viewer.ignoresSafeArea())
+            .navigationTitle(T("Export"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { space.exporting = false } label: { T("Done") }
+                }
             }
         }
+        .preferredColorScheme(.dark)
     }
 
-    private func send(_ words: String) {
+    private func send(_ message: String) {
         space.exporting = false
-        space.say(words)
+        space.say(message)
     }
 }
 #endif

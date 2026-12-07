@@ -30,14 +30,40 @@ struct GalleryStroke: Equatable {
     var source: Int
 }
 
-/// What Retouch and Adjust have done to a render: what Undo steps through.
-struct GalleryEdit: Equatable {
+/// Parametric adjustments and crop for a render: what Adjust Undo steps through.
+struct GalleryAdjustState: Equatable {
     var values: [String: Double] = [:]
-    var strokes: [GalleryStroke] = []
     var turns = 0
     var flipped = false
     var angle = 0.0
     var aspect = "Original"
+}
+
+/// What Retouch and Adjust have done to a render.
+struct GalleryEdit: Equatable {
+    var adjust = GalleryAdjustState()
+    var strokes: [GalleryStroke] = []
+
+    var values: [String: Double] {
+        get { adjust.values }
+        set { adjust.values = newValue }
+    }
+    var turns: Int {
+        get { adjust.turns }
+        set { adjust.turns = newValue }
+    }
+    var flipped: Bool {
+        get { adjust.flipped }
+        set { adjust.flipped = newValue }
+    }
+    var angle: Double {
+        get { adjust.angle }
+        set { adjust.angle = newValue }
+    }
+    var aspect: String {
+        get { adjust.aspect }
+        set { adjust.aspect = newValue }
+    }
 }
 
 /// The mock workspace's state. Nothing here reaches the engine: the result
@@ -48,19 +74,19 @@ struct GalleryEdit: Equatable {
     /// Lifecycle: set up, stacking (its progress), or stacked. Stack starts
     /// a run, which ends stacked; Cancel puts back what it started from.
     enum Run: Equatable { case setup, stacking(Double), stacked }
-    /// The tray under the photo, or over it as the app has it now.
-    enum Fit: String, CaseIterable { case above, over }
+    /// The tray floating over the photo (default, avoids photo jumps), or boxed under it.
+    enum Fit: String, CaseIterable { case over, above }
 
     var tool = Tool.stack
     var run = Run.setup
-    var look = SliderLook.thin
-    var fit = Fit.above
+    var look = SliderLook.hybrid
+    var fit = Fit.over
     var solid = false
-    /// The panel folded away, the tabs left: a tap on the tab chosen.
+    /// The panel folded away, the tabs left: a tap on the tab chosen or swipe down.
     var collapsed = false
     /// Bar and tray away, the photo alone: a tap on the photo.
     var chromeHidden = false
-    /// Export's panel in the tool's place.
+    /// Export sheet open.
     var exporting = false
     var format = "JPEG"
     var depth = "16-bit"
@@ -103,6 +129,8 @@ struct GalleryEdit: Equatable {
     var brushParam = "Size"
     /// The eye held: the source in the painted picture's place.
     var peeking = false
+    /// Scrubbing the Source rail in Retouch: auto-previews the source frame.
+    var scrubbingSource = false
     /// Sharpest Frame armed: the next tap on the picture picks its frame.
     var picking = false
 
@@ -114,29 +142,79 @@ struct GalleryEdit: Equatable {
     /// Settings that are not part of a render's edit: Smoothness, the brush, Quality.
     var values: [String: Double] = [:]
     var edit = GalleryEdit()
-    var undone: [GalleryEdit] = []
-    var redone: [GalleryEdit] = []
+    /// Tool-scoped undo/redo stacks (matching production's separate PaintSession & AdjustSession).
+    var retouchUndone: [[GalleryStroke]] = []
+    var retouchRedone: [[GalleryStroke]] = []
+    var adjustUndone: [GalleryAdjustState] = []
+    var adjustRedone: [GalleryAdjustState] = []
 
     var stacked: Bool { run == .stacked }
 
-    // MARK: Edits
+    // MARK: Edits (tool-scoped undo/redo)
 
-    /// Before a change to `edit`, so Undo has what it was.
-    func begin() {
-        undone.append(edit)
-        redone = []
+    var canUndo: Bool {
+        switch tool {
+        case .retouch: !retouchUndone.isEmpty
+        case .adjust: !adjustUndone.isEmpty
+        default: false
+        }
+    }
+
+    var canRedo: Bool {
+        switch tool {
+        case .retouch: !retouchRedone.isEmpty
+        case .adjust: !adjustRedone.isEmpty
+        default: false
+        }
+    }
+
+    func beginRetouch() {
+        retouchUndone.append(edit.strokes)
+        retouchRedone = []
+    }
+
+    func beginAdjust() {
+        adjustUndone.append(edit.adjust)
+        adjustRedone = []
     }
 
     func undo() {
-        guard let last = undone.popLast() else { return }
-        redone.append(edit)
-        edit = last
+        switch tool {
+        case .retouch:
+            guard let last = retouchUndone.popLast() else { return }
+            retouchRedone.append(edit.strokes)
+            edit.strokes = last
+            say("Undid Brush Stroke")
+        case .adjust:
+            guard let last = adjustUndone.popLast() else { return }
+            adjustRedone.append(edit.adjust)
+            edit.adjust = last
+            say("Undid Adjustment")
+        default: break
+        }
     }
 
     func redo() {
-        guard let next = redone.popLast() else { return }
-        undone.append(edit)
-        edit = next
+        switch tool {
+        case .retouch:
+            guard let next = retouchRedone.popLast() else { return }
+            retouchUndone.append(edit.strokes)
+            edit.strokes = next
+            say("Redid Brush Stroke")
+        case .adjust:
+            guard let next = adjustRedone.popLast() else { return }
+            adjustUndone.append(edit.adjust)
+            edit.adjust = next
+            say("Redid Adjustment")
+        default: break
+        }
+    }
+
+    func clearHistory() {
+        retouchUndone = []
+        retouchRedone = []
+        adjustUndone = []
+        adjustRedone = []
     }
 
     func setting(_ param: Param) -> Binding<Double> {
@@ -324,18 +402,21 @@ struct GalleryEdit: Equatable {
 }
 
 /// The gallery's proposal for Stacking: the photo, a slim bar over it, and
-/// one tray whose tabs follow the work (Stack, View, Retouch, Adjust). The
-/// tray is at the foot in every window: under the photo, over it in a
-/// short window with its rows side by side, and beside a frames side bar
-/// in one with room.
+/// one tray whose tabs follow the work (Stack, View, Retouch, Adjust).
+/// Portrait phones float the tray at the foot; landscape phones move the
+/// tray to a trailing vertical column so the photo keeps full height; iPads
+/// add a leading frames side bar.
 struct GalleryWorkspace: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var space = Workspace()
+
+    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.28) }
 
     var body: some View {
         GeometryReader { geo in
-            // A phone on its side: the tray floats over the photo, its rows side by side.
-            let short = geo.size.height < 520
+            // A phone in landscape: trailing vertical column so the photo keeps full height.
+            let short = geo.size.width > geo.size.height && geo.size.height < 560
             // An iPad: room for the frames in a side bar.
             let roomy = geo.size.width >= 900 && !short
             let chrome = !space.chromeHidden
@@ -343,21 +424,33 @@ struct GalleryWorkspace: View {
                 if roomy, chrome, space.sidebarOpen {
                     FrameSidebar(space: space).frame(width: 300)
                 }
-                ZStack {
-                    Color.viewer.ignoresSafeArea()
-                    if space.fit == .above, !short {
-                        VStack(spacing: 0) {
-                            if chrome { bar }
-                            WorkspacePhoto(space: space)
-                            if chrome { tray(short: false, roomy: roomy) }
-                        }
-                    } else {
+                if short {
+                    // Landscape phone: full-height photo on the left, inspector column on the right.
+                    ZStack(alignment: .top) {
+                        Color.viewer.ignoresSafeArea()
                         WorkspacePhoto(space: space)
-                        if chrome {
+                        if chrome { bar }
+                    }
+                    if chrome {
+                        sideColumn(width: min(330, max(280, geo.size.width * 0.40)), roomy: false)
+                    }
+                } else {
+                    ZStack {
+                        Color.viewer.ignoresSafeArea()
+                        if space.fit == .above {
                             VStack(spacing: 0) {
-                                bar
-                                Spacer(minLength: 0)
-                                tray(short: short, roomy: roomy)
+                                if chrome { bar }
+                                WorkspacePhoto(space: space)
+                                if chrome { tray(roomy: roomy) }
+                            }
+                        } else {
+                            WorkspacePhoto(space: space)
+                            if chrome {
+                                VStack(spacing: 0) {
+                                    bar
+                                    Spacer(minLength: 0)
+                                    tray(roomy: roomy)
+                                }
                             }
                         }
                     }
@@ -366,22 +459,28 @@ struct GalleryWorkspace: View {
             .background(Color.viewer.ignoresSafeArea())
             .environment(\.kitShort, short)
         }
+        .ignoresSafeArea(.keyboard)
         .environment(\.kitSolid, space.solid)
-        .animation(.snappy(duration: 0.28), value: space.tool)
-        .animation(.snappy(duration: 0.28), value: space.group)
-        .animation(.snappy(duration: 0.28), value: space.look)
-        .animation(.snappy(duration: 0.28), value: space.run)
-        .animation(.snappy(duration: 0.28), value: space.collapsed)
-        .animation(.snappy(duration: 0.28), value: space.chromeHidden)
-        .animation(.snappy(duration: 0.28), value: space.exporting)
-        .animation(.snappy(duration: 0.28), value: space.cropping)
-        .animation(.snappy(duration: 0.28), value: space.brushParam)
+        .animation(motion, value: space.tool)
+        .animation(motion, value: space.group)
+        .animation(motion, value: space.look)
+        .animation(motion, value: space.run)
+        .animation(motion, value: space.collapsed)
+        .animation(motion, value: space.chromeHidden)
+        .animation(motion, value: space.cropping)
+        .animation(motion, value: space.brushParam)
         .onChange(of: space.tool) {
             space.collapsed = false
-            space.exporting = false
             space.cropping = false
             space.picking = false
+            space.scrubbingSource = false
             space.shownFrame = nil
+        }
+        .sheet(isPresented: $space.exporting) {
+            GalleryExportPanel(space: space)
+                .environment(\.kitSolid, space.solid)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
         }
         .task { await load() }
         .task {
@@ -430,17 +529,17 @@ struct GalleryWorkspace: View {
                 T(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             .lineLimit(1)
+            .layoutPriority(1)
             Spacer(minLength: 4)
             if space.tool == .retouch || space.tool == .adjust {
                 KitIconButton(symbol: "arrow.uturn.backward", name: "Undo") { space.undo() }
-                    .disabled(space.undone.isEmpty)
+                    .disabled(!space.canUndo)
                 KitIconButton(symbol: "arrow.uturn.forward", name: "Redo") { space.redo() }
-                    .disabled(space.redone.isEmpty)
+                    .disabled(!space.canRedo)
             }
             options
-            KitIconButton(symbol: "square.and.arrow.up", name: "Export", on: space.exporting) {
-                space.exporting.toggle()
-                space.collapsed = false
+            KitIconButton(symbol: "square.and.arrow.up", name: "Export", on: space.exporting, accent: true) {
+                space.exporting = true
             }
             .disabled(!space.stacked)
         }
@@ -465,8 +564,8 @@ struct GalleryWorkspace: View {
                 ForEach(SliderLook.allCases) { T($0.title).tag($0) }
             } label: { T("Slider") }
             Picker(selection: $space.fit) {
-                T("Tray under the photo").tag(Workspace.Fit.above)
                 T("Tray over the photo").tag(Workspace.Fit.over)
+                T("Tray under the photo").tag(Workspace.Fit.above)
             } label: { T("Tray") }
             Picker(selection: $space.solid) {
                 T("Glass panels").tag(false)
@@ -479,8 +578,7 @@ struct GalleryWorkspace: View {
                 space.starred = []
                 space.renderLines = []
                 space.edit = GalleryEdit()
-                space.undone = []
-                space.redone = []
+                space.clearHistory()
             } label: { T("Start Over") }
         } label: {
             Image(systemName: "wand.and.sparkles")
@@ -492,9 +590,9 @@ struct GalleryWorkspace: View {
         .accessibilityLabel(T("Gallery Options"))
     }
 
-    // MARK: The tray
+    // MARK: The tray & landscape column
 
-    private var tabs: some View {
+    private func tabs(collapsible: Bool) -> some View {
         KitTabs(
             tabs: [
                 KitTab(id: Workspace.Tool.stack, title: "Stack", symbol: "square.3.layers.3d"),
@@ -503,38 +601,66 @@ struct GalleryWorkspace: View {
                 KitTab(id: .adjust, title: "Adjust", symbol: "slider.horizontal.3", enabled: space.stacked),
             ],
             selection: $space.tool,
-            onReselect: {
-                if space.exporting { space.exporting = false } else { space.collapsed.toggle() }
-            },
+            collapsible: collapsible,
+            collapsed: space.collapsed,
+            onReselect: { if collapsible { space.collapsed.toggle() } },
             onBlocked: { _ in space.say("Stack the frames first") })
     }
 
-    /// At the foot, in every shape of window: the tool's panel, then the tabs.
-    private func tray(short: Bool, roomy: Bool) -> some View {
+    /// At the foot in portrait and iPad: the tool's panel (collapsible), then the tabs.
+    private func tray(roomy: Bool) -> some View {
         VStack(spacing: Kit.gap) {
             if !space.collapsed {
-                panel
-                    .padding(short ? 10 : Kit.pad)
-                    .frame(maxWidth: short ? 700 : 560)
-                    .kitPanel()
+                VStack(spacing: 6) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.28))
+                        .frame(width: 34, height: 4)
+                        .padding(.top, 6)
+                        .contentShape(Rectangle())
+                        .onTapGesture { space.collapsed = true }
+                        .gesture(
+                            DragGesture(minimumDistance: 12).onEnded { value in
+                                if value.translation.height > 24 { space.collapsed = true }
+                            })
+                        .accessibilityLabel(T("Fold Panel"))
+                    panel
+                        .padding(.horizontal, Kit.pad)
+                        .padding(.bottom, Kit.pad)
+                }
+                .frame(maxWidth: 560)
+                .kitPanel()
             }
-            tabs.frame(maxWidth: 560)
+            tabs(collapsible: true).frame(maxWidth: 560)
         }
         .padding(.horizontal, Kit.gap)
         .padding(.bottom, 4)
         .environment(\.kitRoomy, roomy)
     }
 
-    @ViewBuilder private var panel: some View {
-        if space.exporting {
-            GalleryExportPanel(space: space)
-        } else {
-            switch space.tool {
-            case .stack: GalleryStackPanel(space: space, finish: finishStack)
-            case .view: GalleryViewPanel(space: space)
-            case .retouch: GalleryRetouchPanel(space: space)
-            case .adjust: GalleryAdjustPanel(space: space)
+    /// Trailing vertical inspector in phone landscape: keeps full vertical height for the photo.
+    private func sideColumn(width: CGFloat, roomy: Bool) -> some View {
+        VStack(spacing: Kit.gap) {
+            ScrollView {
+                panel
+                    .padding(Kit.pad)
             }
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .kitPanel()
+            tabs(collapsible: false)
+        }
+        .frame(width: width)
+        .padding(.vertical, 6)
+        .padding(.trailing, Kit.gap)
+        .environment(\.kitRoomy, roomy)
+    }
+
+    @ViewBuilder private var panel: some View {
+        switch space.tool {
+        case .stack: GalleryStackPanel(space: space, finish: finishStack)
+        case .view: GalleryViewPanel(space: space)
+        case .retouch: GalleryRetouchPanel(space: space)
+        case .adjust: GalleryAdjustPanel(space: space)
         }
     }
 

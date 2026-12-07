@@ -16,7 +16,7 @@
 //!
 //! Its work is split into `impl AppView` blocks by subject in `app/`: `list`,
 //! `run`, `batch_run`, `batch_after`, `sequence`, `navigate`, `export`,
-//! `exporting`, `mode`, `retouch`, `view`, `view_bar`, `actions`,
+//! `exporting`, `enabled`, `mode`, `retouch`, `view`, `view_bar`, `actions`,
 //! `bindings`, `menu`, `window_menu`, `toolbar`, `welcome`, `quit`,
 //! `update_check`, `diagnostics`, `chrome`, `sidebar`, `sheet`, `scrubber`,
 //! `working`, `sample`, `library_delete`, `away` and `command_line_tool`.
@@ -31,6 +31,7 @@ pub(crate) mod chrome;
 mod command_line_tool;
 mod cropping;
 pub(crate) mod diagnostics;
+mod enabled;
 mod export;
 mod exporting;
 pub(crate) mod library_delete;

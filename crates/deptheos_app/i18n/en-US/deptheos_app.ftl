@@ -58,6 +58,20 @@ clause-unstackable = couldn't be stacked
 clause-unstackable-fault = couldn't be stacked, because { -app-name } ran into an unexpected problem
 clause-unstacked-stopped = wasn't stacked, because the stack stopped
 
+## Why Export, Retouch or Adjust is dimmed: its button's tooltip on the
+## desktop (enabled.rs).
+
+blocked-nothing-shown = Stack first: there is no result yet
+blocked-saving = Opens once the result is saved as a render
+blocked-unsaved = The result wasn't saved as a render, so it can't be retouched or adjusted
+blocked-stack = Not while a stack runs: wait for it to finish, or cancel it
+blocked-batch = Not while a batch runs: wait for it to finish, or cancel it
+blocked-sequence = Not while a sequence is written: wait for it to finish, or cancel it
+blocked-opening = Not while a render or stack is opening
+blocked-adding = Not while frames are being added
+blocked-covered = Not while a sheet or dialog is open
+blocked-exporting = Not while another export is under way
+
 ## Why Stack is off, under it or in the alert when it is pressed
 ## (frames/list.rs).
 

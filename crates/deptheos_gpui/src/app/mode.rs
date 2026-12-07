@@ -14,7 +14,6 @@ use crate::adjust::{Adjust, AdjustEvent};
 use crate::notices::{Kind, Subject};
 use crate::paint::{Paint, Painting, SourcesTab};
 use crate::viewer::{Tool, ViewEvent};
-use crate::words::say;
 
 /// What is being done to the render shown.
 ///
@@ -282,29 +281,6 @@ impl AppView {
     /// what paint is keyed by.
     pub(super) fn result_doc(&self, cx: &App) -> Option<(Arc<CompletedStack>, RenderId)> {
         self.stacking.read(cx).saved_result()
-    }
-
-    pub(crate) fn can_paint(&self, cx: &App) -> bool {
-        self.paint_blocked(cx).is_none()
-    }
-
-    /// Why paint mode can't open; `None` when it can. The result must be
-    /// saved as a render first, so paint is saved with it from the first stroke.
-    pub(crate) fn paint_blocked(&self, cx: &App) -> Option<String> {
-        if !self.has_result(cx) {
-            return Some(say!(cx, "paint-blocked-no-result"));
-        }
-        if let Some(busy) = self.busy_reason(cx) {
-            return Some(busy);
-        }
-        if self.result_doc(cx).is_some() {
-            return None;
-        }
-        if self.renders.read(cx).is_saving() {
-            Some(say!(cx, "paint-blocked-saving"))
-        } else {
-            Some(say!(cx, "paint-blocked-not-saved"))
-        }
     }
 
     pub(super) fn toggle_paint(&mut self, cx: &mut Context<Self>) {

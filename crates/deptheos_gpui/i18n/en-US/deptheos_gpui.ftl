@@ -1470,12 +1470,6 @@ run-phase-blending = Blending
 run-phase-finishing = Finishing
 run-cancel-stack-tooltip = Cancel the stack
 run-cancel-batch-tooltip = Cancel the batch
-# Why a button is dimmed while a stack runs.
-run-busy-stack = Not while a stack runs: wait for it to finish, or cancel it
-# Why a button is dimmed while a batch runs.
-run-busy-batch = Not while a batch runs: wait for it to finish, or cancel it
-# Why a button is dimmed while a grow sequence is written.
-run-busy-sequence = Not while a sequence is written: wait for it to finish, or cancel it
 # $seconds: whole seconds.
 run-seconds-left = About { $seconds } s left
 # $minutes: whole minutes.
@@ -1972,11 +1966,6 @@ paint-source-original = Original
 paint-source-render = Render
 # The painted pane's label.
 paint-painted = Painted
-
-# Why Retouch can't open now: its button's tooltip.
-paint-blocked-no-result = Stack first: there is no result to retouch yet
-paint-blocked-saving = Retouch opens once the result is saved as a render
-paint-blocked-not-saved = The result wasn't saved as a render, so it can't be retouched
 
 # Adjust's title. $number: the render's number.
 adjust-title-render = Adjusting #{ $number }

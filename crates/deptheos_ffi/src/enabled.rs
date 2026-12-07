@@ -1,13 +1,12 @@
 //! What the phones' commands can do now (`deptheos_app::enabled`): both
-//! apps ask this one call rather than each writing the rules.
+//! apps ask this one call rather than each writing the rules. What the
+//! phones say about themselves is the engine's less the desktop's states,
+//! so `RenderShown`, `RunState` and `AppNow` are this bridge's own.
 
-use deptheos_app::enabled::{
-    self, AppNow, Enabled, LibraryDeletable, LibraryRead, OpeningKind, RenderShown, RunState,
-    WorkMode,
-};
+use deptheos_app::enabled::{self, Enabled, LibraryDeletable, LibraryRead, OpeningKind, WorkMode};
 
 /// The render on screen.
-#[uniffi::remote(Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum RenderShown {
     Nothing,
     /// A picture shows, but not yet the one asked for.
@@ -16,7 +15,7 @@ pub enum RenderShown {
 }
 
 /// What runs.
-#[uniffi::remote(Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum RunState {
     Idle,
     /// A stack, alone or a batch's.
@@ -56,7 +55,7 @@ pub enum LibraryRead {
 }
 
 /// What an app holds that decides what is enabled.
-#[uniffi::remote(Record)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AppNow {
     pub shown: RenderShown,
     pub run: RunState,
@@ -99,5 +98,30 @@ pub struct Enabled {
 /// What `now` enables.
 #[uniffi::export]
 pub fn enabled_now(now: AppNow) -> Enabled {
-    enabled::enabled(&now)
+    enabled::enabled(&now.into())
+}
+
+impl From<AppNow> for enabled::AppNow {
+    fn from(now: AppNow) -> Self {
+        let shown = match now.shown {
+            RenderShown::Nothing => enabled::RenderShown::Nothing,
+            RenderShown::Held => enabled::RenderShown::Held,
+            RenderShown::Landed => enabled::RenderShown::Landed,
+        };
+        let run = match now.run {
+            RunState::Idle => enabled::RunState::Idle,
+            RunState::Stacking => enabled::RunState::Stacking,
+            RunState::BatchBetween => enabled::RunState::BatchBetween,
+        };
+        Self {
+            shown,
+            run,
+            opening: now.opening,
+            mode: now.mode,
+            adding: now.adding,
+            covered: now.covered,
+            exporting: false,
+            library: now.library,
+        }
+    }
 }

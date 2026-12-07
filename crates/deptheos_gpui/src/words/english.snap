@@ -1668,12 +1668,6 @@ run-cancel-stack-tooltip
     Cancel the stack
 run-cancel-batch-tooltip
     Cancel the batch
-run-busy-stack
-    Not while a stack runs: wait for it to finish, or cancel it
-run-busy-batch
-    Not while a batch runs: wait for it to finish, or cancel it
-run-busy-sequence
-    Not while a sequence is written: wait for it to finish, or cancel it
 run-seconds-left
     About <seconds> s left
 run-minutes-left
@@ -2200,12 +2194,6 @@ paint-source-render
     Render
 paint-painted
     Painted
-paint-blocked-no-result
-    Stack first: there is no result to retouch yet
-paint-blocked-saving
-    Retouch opens once the result is saved as a render
-paint-blocked-not-saved
-    The result wasn't saved as a render, so it can't be retouched
 adjust-title-render
     Adjusting #<number>
 adjust-title

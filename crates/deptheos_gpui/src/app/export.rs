@@ -38,11 +38,6 @@ pub(super) enum ExportOf {
 }
 
 impl AppView {
-    /// A result can be exported now: none during a stack or another export.
-    pub(crate) fn can_export(&self, cx: &App) -> bool {
-        self.has_result(cx) && !self.is_exporting() && !self.stacking.read(cx).is_running()
-    }
-
     /// What the sheet says about what it exports.
     fn export_info(&self, of: &ExportOf, cx: &App) -> Option<ExportInfo> {
         let renders = self.renders.read(cx);

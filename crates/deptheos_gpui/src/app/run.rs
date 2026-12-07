@@ -577,18 +577,6 @@ impl AppView {
         )
     }
 
-    /// Why a button is dimmed: what runs, and that it can be waited for or
-    /// canceled. `None` while nothing runs.
-    pub(crate) fn busy_reason(&self, cx: &App) -> Option<String> {
-        match &self.running {
-            Running::Idle if self.entities_running(cx) => Some(say!(cx, "run-busy-stack")),
-            Running::Idle => None,
-            Running::Stack(_) => Some(say!(cx, "run-busy-stack")),
-            Running::Sequence { .. } => Some(say!(cx, "run-busy-sequence")),
-            Running::Batch(_) => Some(say!(cx, "run-busy-batch")),
-        }
-    }
-
     /// The pill's line and progress; `None` while nothing runs.
     pub(crate) fn run_status(&self, cx: &App) -> Option<RunStatus> {
         let stacking = self.stacking.read(cx);

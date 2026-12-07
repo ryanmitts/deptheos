@@ -52,6 +52,11 @@ Each shared rule is a pure function or reducer in `deptheos_app` with table test
 
 - **Pure functions over `RenderAdjustments`:** inheritance on new renders (base sliders in base process version; reframe only when pixels align identically, ADR-147, ADR-152), paste (sliders and vignette only, preserving target reframe, process version and incompatible white-balance scales), and reset all (neutral sliders in latest process, keeping reframe).
 
+### What can be done now (`deptheos_app::enabled`)
+
+- **One function of what the app holds.** Each app says what it holds (`AppNow`: the render shown, the run, an open, the mode, frames being added, a sheet over it, an export under way) and gets back what Export, a comparison, Retouch, Adjust and Delete Library… can do, and why Export, Retouch or Adjust can't (`Blocked`, worded for the desktop's tooltips).
+- **Per-app differences:** only the desktop shows a result before it is saved as a render, runs sequences and holds one export at a time, so the bridge's `AppNow` leaves those out. The desktop switches between Retouch and Adjust directly; the phones open either only from viewing. The desktop's Delete Library… keeps its own states (`library_delete.rs`).
+
 ## Alternatives considered
 
 ### Incremental mutable Library view model
@@ -88,6 +93,7 @@ Eligibility depends on on-screen state when listing finishes, known only on the 
 - `crates/deptheos_app/src/frames/list/add.rs`
 - `crates/deptheos_app/src/frames/list/add/tests.rs`
 - `crates/deptheos_app/src/library/adjustments/rules.rs`
+- `crates/deptheos_app/src/enabled.rs`
 - `crates/deptheos_app/src/library/history.rs`
 - `crates/deptheos_app/i18n/en-US/deptheos_app.ftl`
 - `crates/deptheos_gpui/src/app/batch_run.rs`
@@ -96,19 +102,23 @@ Eligibility depends on on-screen state when listing finishes, known only on the 
 - `crates/deptheos_gpui/src/renders/thumbnails.rs`
 - `crates/deptheos_gpui/src/renders/mod.rs`
 - `crates/deptheos_gpui/src/app/list.rs`
+- `crates/deptheos_gpui/src/app/enabled.rs`
 - `crates/deptheos_cli/src/drive.rs`
 - `crates/deptheos_cli/src/batch.rs`
 - `crates/deptheos_cli/src/sequence/turntable.rs`
 - `crates/deptheos_ffi/src/batch.rs`
 - `crates/deptheos_ffi/src/library.rs`
 - `crates/deptheos_ffi/src/list.rs`
+- `crates/deptheos_ffi/src/enabled.rs`
 - `ios/DeptheosMobile/Model/AppModel+Batch.swift`
 - `ios/DeptheosMobile/Model/AppModel+Library.swift`
 - `ios/DeptheosMobile/Model/HistoryModel.swift`
 - `ios/DeptheosMobile/Model/AppModel+Adding.swift`
+- `ios/DeptheosMobile/Model/AppModel+Enabled.swift`
 - `ios/DeptheosMobile/Views/LibraryView.swift`
 - `ios/DeptheosMobile/Views/LibraryTiles.swift`
 - `android/app/src/main/kotlin/com/deptheos/app/model/AppModelBatch.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/model/LibraryModel.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/model/HistoryModel.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/model/AppModelAdding.kt`
+- `android/app/src/main/kotlin/com/deptheos/app/model/AppModelEnabled.kt`

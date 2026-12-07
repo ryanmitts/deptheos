@@ -205,10 +205,8 @@ impl AppView {
         let adjust_tip =
             self.paint_blocked(cx).unwrap_or_else(|| say!(cx, "toolbar-adjust-tooltip"));
         let adjust = self.adjust_button(adjust_tip, ctx, cx);
-        let export_tip = match self.busy_reason(cx) {
-            Some(busy) if !can_export && self.has_result(cx) => busy,
-            _ => say!(cx, "toolbar-export-tooltip"),
-        };
+        let export_tip =
+            self.export_blocked(cx).unwrap_or_else(|| say!(cx, "toolbar-export-tooltip"));
         let export = self.export_button(export_tip, can_export, ctx, cx);
         let stack = Button::new("stack")
             .icon(IconName::Layers)

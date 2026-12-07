@@ -59,6 +59,9 @@ mod params {
         /// Exposure factor on the sampled color, before any sRGB step; 1.0
         /// for none.
         pub brightness: f32,
+        /// The frame's plane ([`crate::plane::FramePlane`]), for the passes
+        /// that record which frame won; 0 where none does.
+        pub plane: f32,
     }
 }
 pub(crate) use params::WarpParams;
@@ -72,6 +75,7 @@ impl WarpParams {
             z_axis: glam::Vec4::new(m[(0, 2)], m[(1, 2)], 1.0, 0.0),
             apply_srgb: apply_srgb as u32,
             brightness: 1.0,
+            plane: 0.0,
         }
     }
 
@@ -99,6 +103,7 @@ impl WarpParams {
             z_axis: glam::Vec4::new(tx as f32, ty as f32, 1.0, 0.0),
             apply_srgb: apply_srgb as u32,
             brightness: 1.0,
+            plane: 0.0,
         }
     }
 
@@ -112,6 +117,11 @@ impl WarpParams {
             Some(a) => Self::from_alignment(a, apply_srgb),
             None => Self::identity(apply_srgb),
         }
+    }
+
+    /// The same warp for the frame at `plane`.
+    pub fn at_plane(self, plane: f32) -> Self {
+        Self { plane, ..self }
     }
 }
 
@@ -182,14 +192,13 @@ mod tests {
             (
                 include_str!("pyramid/mod.rs"),
                 include_str!("pyramid/pyramid.wgsl"),
-                &["LevelParams", "FrameParams", "FrameMapParams"],
+                &["LevelParams", "FrameMapParams"],
             ),
             (
                 include_str!("depth/mod.rs"),
                 include_str!("depth/depth.wgsl"),
                 &[
                     "ConfidenceParams",
-                    "DepthWtaParams",
                     "IirParams",
                     "DepthFeatherParams",
                     "BlendParams",
@@ -224,7 +233,7 @@ mod tests {
             .into_iter()
             .map(|(n, t)| (n, wgsl_type(&t).to_owned()))
             .collect();
-        assert_eq!(want.len(), 5);
+        assert_eq!(want.len(), 6);
         let shared = include_str!("shaders/warp_common.wgsl");
         assert_eq!(
             struct_fields(shared, "WarpParams"),

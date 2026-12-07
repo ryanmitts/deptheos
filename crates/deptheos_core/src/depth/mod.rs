@@ -117,11 +117,6 @@ mod params {
     }
 
     #[derive(Clone, Copy, encase::ShaderType)]
-    pub(super) struct DepthWtaParams {
-        pub(super) plane: f32,
-    }
-
-    #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct IirParams {
         pub(super) k1_weak: f32,
         pub(super) k1_strong: f32,
@@ -184,7 +179,6 @@ struct AccumResources {
     // Static per-frame bind groups (texture pairings never change)
     focus_bgs: FocusBindings,
     wta_bg: wgpu::BindGroup,
-    wta_params_buffer: wgpu::Buffer,  // rewritten each frame
     warp_params_buffer: wgpu::Buffer, // rewritten each frame
 }
 
@@ -332,10 +326,6 @@ impl DepthStacker {
             return Err(CoreError::InvalidState("expected Accumulating state".into()));
         };
         let (index, prep) = self.intake.first_pass(&self.ctx, frame, &r.source)?;
-        self.ctx.write_uniform_buffer(
-            &r.wta_params_buffer,
-            &DepthWtaParams { plane: FramePlane::new(index, self.info.total_frames).plane },
-        );
         // The WTA reads the focus map through this warp, mapped onto the map
         // grid by the downscale's own per-axis ratio (a bare 0.5 drifts on
         // odd sizes). No brightness correction: the metric's Weber
@@ -348,6 +338,7 @@ impl DepthStacker {
             }
             None => WarpParams::identity(false),
         };
+        let warp = warp.at_plane(FramePlane::new(index, self.info.total_frames).plane);
         self.ctx.write_uniform_buffer(&r.warp_params_buffer, &warp);
 
         let mut encoder = self.ctx.encoder("depth_accumulate");
@@ -700,10 +691,6 @@ impl DepthStacker {
             iir_post_blur_sigma(self.config.radius),
             self.info.is_linear,
         );
-        let wta_params_buffer = self.ctx.create_uniform_buffer(
-            &DepthWtaParams { plane: FramePlane::new(0, self.info.total_frames).plane },
-            "wta_params",
-        );
 
         let device = &self.ctx.device;
         let p = &self.pipelines;
@@ -729,7 +716,6 @@ impl DepthStacker {
                 best_focus.binding(),                   // wta_best_focus
                 tex(&view(&depth_index)),               // wta_depth_index
                 opacity_map.binding(),                  // wta_opacity_map
-                wta_params_buffer.as_entire_binding(),  // wta_params
                 warp_params_buffer.as_entire_binding(), // wta_warp
             ],
         );
@@ -756,7 +742,6 @@ impl DepthStacker {
             source,
             focus_bgs,
             wta_bg,
-            wta_params_buffer,
             warp_params_buffer,
         }
     }

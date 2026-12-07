@@ -76,20 +76,14 @@ fn upsample_bilinear(@builtin(global_invocation_id) gid: vec3u) {
 // DEPTH WTA ACCUMULATION — best focus, depth index, opacity mean
 // =============================================================================
 
-// The frame's plane (`FramePlane`), recorded where the frame wins.
-struct DepthWtaParams {
-    plane: f32,
-}
-
 // The frame's finished focus map, on its own map grid.
 @group(0) @binding(0) var wta_focus: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> wta_best_focus: array<f32>;
 @group(0) @binding(2) var wta_depth_index: texture_storage_2d<r32float, write>;
 @group(0) @binding(3) var<storage, read_write> wta_opacity_map: array<f32>;
-@group(0) @binding(4) var<uniform> wta_params: DepthWtaParams;
-// Reference map grid → the frame's map grid; the identity for a frame
-// without an alignment.
-@group(0) @binding(5) var<uniform> wta_warp: WarpParams;
+// Reference map grid → the frame's map grid (the identity for a frame
+// without an alignment), and the plane recorded where the frame wins.
+@group(0) @binding(4) var<uniform> wta_warp: WarpParams;
 
 // The frame's focus at reference map pixel `p`.
 //
@@ -131,7 +125,7 @@ fn depth_wta_accumulate(@builtin(global_invocation_id) gid: vec3u) {
     // Strict `>`: a tie (flat regions, all 0) keeps the earlier frame.
     if (new_focus > max_focus) {
         wta_best_focus[i] = new_focus;
-        textureStore(wta_depth_index, gid.xy, vec4f(wta_params.plane, 0.0, 0.0, 0.0));
+        textureStore(wta_depth_index, gid.xy, vec4f(wta_warp.plane, 0.0, 0.0, 0.0));
     }
 }
 

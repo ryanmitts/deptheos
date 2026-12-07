@@ -188,7 +188,7 @@ fn forward(@builtin(global_invocation_id) gid: vec3u) {
 // =============================================================================
 // WTA — winner-take-all on one level's three detail subbands, by energy over
 // a center-weighted 3×3. Each coefficient keeps its winner as (re, im,
-// energy, frame) in `best` and, with the consistency filter on, its
+// energy, plane) in `best` and, with the consistency filter on, its
 // runner-up in `runner` (otherwise a one-element placeholder, never read).
 // =============================================================================
 
@@ -201,7 +201,6 @@ fn winner_index(p: vec2u, width: u32, s: u32) -> u32 {
 struct WtaParams {
     width: u32,       // this level's size
     height: u32,
-    frame: f32,       // the frame's accumulation index
     runner_up: u32,   // track the runner-up (the consistency filter is on)
     scale: f32,       // full-resolution pixels per pixel of this level
     src_w: f32,       // frame size, for the footprint
@@ -237,7 +236,7 @@ fn energy3x3(subband: texture_2d<f32>, p: vec2i, w: i32, h: i32, mask: f32) -> v
 }
 
 fn wta_subband(i: u32, coeff: vec2f, e: f32) {
-    let candidate = vec4f(coeff, e, wta_params.frame);
+    let candidate = vec4f(coeff, e, wta_warp.plane);
     let best = wta_best[i];
     if (e > best.z) {
         if (wta_params.runner_up != 0u) {
@@ -274,7 +273,6 @@ fn wta(@builtin(global_invocation_id) gid: vec3u) {
 // decides. With no energy yet it reads as the first frame.
 struct LiveParams {
     width: u32, // the finest level's width, for `winner_index`
-    step: f32,  // the distance between neighboring frames' planes
 }
 
 @group(0) @binding(0) var live_dst: texture_storage_2d<r32float, write>;
@@ -295,7 +293,7 @@ fn live_planes(@builtin(global_invocation_id) gid: vec3u) {
             best = b;
         }
     }
-    textureStore(live_dst, gid.xy, vec4f(best.w * live_params.step, 0.0, 0.0, 0.0));
+    textureStore(live_dst, gid.xy, vec4f(best.w, 0.0, 0.0, 0.0));
 }
 
 // =============================================================================
@@ -353,7 +351,7 @@ fn ll_normalize(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 // =============================================================================
-// CONSISTENCY — two filters on the winners' frame indices,
+// CONSISTENCY — two filters on the winners' frames (their planes),
 // applied with the runner-up since the other frames' coefficients are gone.
 // =============================================================================
 
@@ -609,7 +607,6 @@ fn reassign_init(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 struct ReassignParams {
-    plane: f32,
     src_w: f32,
     src_h: f32,
 }
@@ -634,9 +631,9 @@ fn reassign(@builtin(global_invocation_id) gid: vec3u) {
     // Ties go to the earlier frame, so feed order doesn't matter.
     let i = gid.y * dims.x + gid.x;
     let best = cr_pick[i].w;
-    if (key < best || (key == best && cr_params.plane < cr_plane[i])) {
+    if (key < best || (key == best && cr_warp.plane < cr_plane[i])) {
         cr_pick[i] = vec4f(rgb, key);
-        cr_plane[i] = cr_params.plane;
+        cr_plane[i] = cr_warp.plane;
     }
 }
 

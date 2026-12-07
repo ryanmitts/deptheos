@@ -214,11 +214,6 @@ const FW_TAPS: u32 = 7u; // 2 · FW_HALO + 1
 const FW_BLUR: u32 = 0u;
 const FW_POOL: u32 = 7u;
 
-struct FrameParams {
-    // The frame's plane (`FramePlane`), written to the winner record.
-    plane: f32,
-}
-
 // The winner record (`fw_winner`) names, per pixel of the recording level,
 // the frame whose detail the result shows. It is decided at one level
 // (`RECORD_LEVEL`) on the metric pooled over the halo, not by the WTA's own
@@ -235,15 +230,14 @@ const FW_POOL_SIGMA: f32 = 1.5;
 @group(0) @binding(4) var<uniform> fw_level: LevelParams;
 @group(0) @binding(5) var<uniform> fw_warp: WarpParams;
 @group(0) @binding(6) var<uniform> fw_blur: BlurParams;
-@group(0) @binding(7) var<uniform> fw_frame: FrameParams;
 // The winner record and each pixel's best pooled key, both at the
 // recording level's size; touched only at the recording level.
-@group(0) @binding(8) var fw_winner: texture_storage_2d<r32float, write>;
-@group(0) @binding(9) var<storage, read_write> fw_winner_best: array<f32>;
+@group(0) @binding(7) var fw_winner: texture_storage_2d<r32float, write>;
+@group(0) @binding(8) var<storage, read_write> fw_winner_best: array<f32>;
 // The frame's prior: written at the recording level, read by the others.
 // A level binds a 1×1 placeholder for the one it does not use.
-@group(0) @binding(10) var fw_prior_out: texture_storage_2d<r32float, write>;
-@group(0) @binding(11) var fw_prior_in: texture_2d<f32>;
+@group(0) @binding(9) var fw_prior_out: texture_storage_2d<r32float, write>;
+@group(0) @binding(10) var fw_prior_in: texture_2d<f32>;
 
 // The stored key for `focus` under mask `m`; `key_focus` decodes it.
 fn encode_key(focus: f32, m: f32) -> f32 {
@@ -341,7 +335,7 @@ fn record_winner(pixel: vec2u, width: u32, pooled: f32, m: f32) {
     let best_index = pixel.y * width + pixel.x;
     if (pooled_key > fw_winner_best[best_index]) {
         fw_winner_best[best_index] = pooled_key;
-        textureStore(fw_winner, pixel, vec4f(fw_frame.plane, 0.0, 0.0, 0.0));
+        textureStore(fw_winner, pixel, vec4f(fw_warp.plane, 0.0, 0.0, 0.0));
     }
 }
 

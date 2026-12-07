@@ -7,7 +7,7 @@
 
 #define_import_path deptheos::warp
 
-// A frame's warp uniform; `WarpParams` in transform.rs is the CPU side.
+// A frame's warp uniform, and which frame it is; `WarpParams` in transform.rs is the CPU side.
 // Three matrix columns (xyz used). Not `col0`: naga_oil can't export a
 // struct with a member name ending in a digit.
 struct WarpParams {
@@ -18,6 +18,9 @@ struct WarpParams {
     apply_srgb: u32,
     // Exposure correction (1.0 = none), `apply_exposure`.
     brightness: f32,
+    // The frame's plane (`FramePlane`), for the passes that record which
+    // frame won; 0 where none does.
+    plane: f32,
 }
 
 fn warp_matrix(warp: WarpParams) -> mat3x3f {

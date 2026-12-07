@@ -42,12 +42,6 @@ mod params {
         pub(super) prior_source: u32,
     }
 
-    /// The frame being accumulated: its plane in the frame map.
-    #[derive(Clone, Copy, encase::ShaderType)]
-    pub(super) struct FrameParams {
-        pub(super) plane: f32,
-    }
-
     /// The winner record expanded to the frame map (`frame_map`).
     #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct FrameMapParams {
@@ -58,7 +52,7 @@ mod params {
         pub(super) last: f32,
     }
 }
-use params::{FrameMapParams, FrameParams, LevelParams};
+use params::{FrameMapParams, LevelParams};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PyramidConfig {
@@ -258,8 +252,7 @@ struct AccumResources {
 
     // Pre-created bind groups (these texture pairings never change)
     warp_bg: wgpu::BindGroup,
-    warp_params_buffer: wgpu::Buffer,  // rewritten each frame
-    frame_params_buffer: wgpu::Buffer, // rewritten each frame
+    warp_params_buffer: wgpu::Buffer, // rewritten each frame
     downsample_bgs: Vec<wgpu::BindGroup>,
     focus_wta_bgs: Vec<wgpu::BindGroup>,
     accumulate_sum_bg: wgpu::BindGroup,
@@ -450,10 +443,9 @@ impl PyramidStacker {
         let (index, prep) = self.intake.first_pass(&self.ctx, frame, &r.source)?;
 
         // The warp always runs: it is also the ingest that sRGB-encodes.
-        let warp = WarpParams::for_frame(alignment, self.info.is_linear);
-        self.ctx.write_uniform_buffer(&r.warp_params_buffer, &warp);
         let plane = FramePlane::new(index, self.info.total_frames).plane;
-        self.ctx.write_uniform_buffer(&r.frame_params_buffer, &FrameParams { plane });
+        let warp = WarpParams::for_frame(alignment, self.info.is_linear).at_plane(plane);
+        self.ctx.write_uniform_buffer(&r.warp_params_buffer, &warp);
 
         let mut encoder = self.ctx.encoder("pyramid_accumulate");
 
@@ -862,8 +854,6 @@ impl PyramidStacker {
             ));
         }
 
-        let frame_params_buffer =
-            self.ctx.create_uniform_buffer(&FrameParams { plane: 0.0 }, "pyramid_frame_params");
         let winners_view = winners.create_view(&Default::default());
         let mut focus_wta_bgs = Vec::with_capacity(last);
         for level in 0..last {
@@ -889,7 +879,6 @@ impl PyramidStacker {
                     level_params_buffers[level].as_entire_binding(), // fw_level
                     warp_params_buffer.as_entire_binding(),          // fw_warp
                     focus_blur_params_buffer.as_entire_binding(),    // fw_blur
-                    frame_params_buffer.as_entire_binding(),         // fw_frame
                     tex(&winners_view),                              // fw_winner
                     winners_best.binding(),                          // fw_winner_best
                     tex(prior_out),                                  // fw_prior_out
@@ -965,7 +954,6 @@ impl PyramidStacker {
             prior_downsample_bgs: prior.downsample_bgs,
             warp_bg,
             warp_params_buffer,
-            frame_params_buffer,
             downsample_bgs,
             focus_wta_bgs,
             accumulate_sum_bg,

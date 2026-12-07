@@ -116,7 +116,6 @@ mod params {
     pub(super) struct WtaParams {
         pub(super) width: u32,
         pub(super) height: u32,
-        pub(super) frame: f32,
         pub(super) runner_up: u32,
         pub(super) scale: f32,
         pub(super) src_w: f32,
@@ -126,7 +125,6 @@ mod params {
     #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct LiveParams {
         pub(super) width: u32,
-        pub(super) step: f32,
     }
 
     #[derive(Clone, Copy, encase::ShaderType)]
@@ -153,7 +151,6 @@ mod params {
 
     #[derive(Clone, Copy, encase::ShaderType)]
     pub(super) struct ReassignParams {
-        pub(super) plane: f32,
         pub(super) src_w: f32,
         pub(super) src_h: f32,
     }
@@ -173,9 +170,6 @@ struct Level {
     /// placeholder without the consistency filter): `winner_index`.
     best: wgpu::Buffer,
     runner: wgpu::Buffer,
-    /// The WTA's uniforms, rewritten each frame with its index.
-    wta: WtaParams,
-    wta_params: wgpu::Buffer,
     fd_h_bg: wgpu::BindGroup,
     fd_v_low_bg: wgpu::BindGroup,
     fd_v_high_bg: wgpu::BindGroup,
@@ -244,9 +238,6 @@ struct ReassignResources {
     pick: wgpu::Buffer,
     plane: wgpu::Buffer,
     warp_buffer: wgpu::Buffer,
-    /// The reassign's uniforms, rewritten each frame with its plane.
-    params: ReassignParams,
-    params_buffer: wgpu::Buffer,
     bg: wgpu::BindGroup,
     /// The pass's latest submission, which `finalize` waits for.
     last: wgpu::SubmissionIndex,
@@ -374,12 +365,9 @@ impl WaveletStacker {
         };
         let (index, prep) = self.intake.first_pass(&self.ctx, frame, &r.source)?;
 
-        let warp = WarpParams::for_frame(alignment, self.info.is_linear);
+        let plane = FramePlane::new(index, self.info.total_frames).plane;
+        let warp = WarpParams::for_frame(alignment, self.info.is_linear).at_plane(plane);
         self.ctx.write_uniform_buffer(&r.warp_buffer, &warp);
-        for level in &r.levels {
-            let params = WtaParams { frame: index as f32, ..level.wta };
-            self.ctx.write_uniform_buffer(&level.wta_params, &params);
-        }
 
         let p = &self.pipelines;
         let mut encoder = self.ctx.encoder("wavelet_accumulate");
@@ -657,7 +645,7 @@ impl WaveletStacker {
         let plane = storage_buffer(&self.ctx, pixels * 4, "wavelet_reassign_plane");
         let warp_buffer =
             self.ctx.create_uniform_buffer(&WarpParams::identity(false), "wavelet_reassign_warp");
-        let params = ReassignParams { plane: 0.0, src_w: width as f32, src_h: height as f32 };
+        let params = ReassignParams { src_w: width as f32, src_h: height as f32 };
         let params_buffer = self.ctx.create_uniform_buffer(&params, "wavelet_reassign_params");
         let bg = {
             let views = [source.texture(), &merged].map(|t| t.create_view(&Default::default()));
@@ -700,8 +688,6 @@ impl WaveletStacker {
             pick,
             plane,
             warp_buffer,
-            params,
-            params_buffer,
             bg,
             last,
         });
@@ -721,17 +707,9 @@ impl WaveletStacker {
             return Err(CoreError::InvalidState("blend_frame() requires end_pass_one()".into()));
         };
         let prep = self.intake.second_pass(&self.ctx, frame, frame_index, &r.pass, &r.source)?;
-        self.ctx.write_uniform_buffer(
-            &r.warp_buffer,
-            &WarpParams::for_frame(alignment, self.info.is_linear),
-        );
-        self.ctx.write_uniform_buffer(
-            &r.params_buffer,
-            &ReassignParams {
-                plane: FramePlane::new(frame_index, self.info.total_frames).plane,
-                ..r.params
-            },
-        );
+        let plane = FramePlane::new(frame_index, self.info.total_frames).plane;
+        let warp = WarpParams::for_frame(alignment, self.info.is_linear).at_plane(plane);
+        self.ctx.write_uniform_buffer(&r.warp_buffer, &warp);
         let mut encoder = self.ctx.encoder("wavelet_reassign");
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
         dispatch_compute(
@@ -976,13 +954,9 @@ impl WaveletStacker {
             usage,
             "wavelet_live",
         );
-        let live_params = self.ctx.create_uniform_buffer(
-            &LiveParams {
-                width: levels[0].half_w,
-                step: FramePlane::new(0, self.info.total_frames).step,
-            },
-            "wavelet_live_params",
-        );
+        let live_params = self
+            .ctx
+            .create_uniform_buffer(&LiveParams { width: levels[0].half_w }, "wavelet_live_params");
         let live_bg = {
             let l = view(&live);
             create_bind_group(
@@ -1065,7 +1039,6 @@ impl WaveletStacker {
         let wta = WtaParams {
             width: hw,
             height: hh,
-            frame: 0.0,
             runner_up: self.config.runner_up() as u32,
             scale: (2u32 << level) as f32,
             src_w: src_w as f32,
@@ -1100,8 +1073,6 @@ impl WaveletStacker {
             dims: level_dims,
             best,
             runner,
-            wta,
-            wta_params,
             fd_h_bg,
             fd_v_low_bg,
             fd_v_high_bg,

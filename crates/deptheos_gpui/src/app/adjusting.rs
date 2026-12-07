@@ -89,8 +89,8 @@ impl AppView {
         self.viewer.update(cx, |v, cx| v.set_adjust_tool(tool, cx));
     }
 
-    /// Whether Copy Adjustments has a render: the saved render shown, on
-    /// Stacking, nothing running.
+    /// Whether Copy Adjustments has a render: in Adjust, or where Adjust
+    /// could open ([`Self::can_paint`]).
     pub(crate) fn can_copy_adjustments(&self, cx: &App) -> bool {
         self.adjusting().is_some() || self.can_paint(cx)
     }

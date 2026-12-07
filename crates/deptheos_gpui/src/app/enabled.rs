@@ -27,8 +27,8 @@ impl AppView {
         } else {
             RenderShown::Unsaved
         };
-        // A stack's end lands a moment after it stops: it runs until then.
         let run = match &self.running {
+            // A stack's end lands a moment after it stops: it runs until then.
             Running::Idle if stacker => RunState::Stacking,
             Running::Idle if sequence => RunState::Sequence,
             Running::Idle => RunState::Idle,

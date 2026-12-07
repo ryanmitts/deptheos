@@ -1878,7 +1878,7 @@ cli-tool-admin-prompt = { -app-name } wants to install the deptheos command.
 cli-tool-installed = The deptheos command is installed. Type "deptheos --help" in Terminal to start.
 cli-tool-install-failed = The command line tool couldn't be installed.
 
-## Retouch (app/retouch.rs, paint.rs, app/paint_mode.rs): the title and
+## Retouch (app/retouch.rs, paint.rs, app/mode.rs): the title and
 ## its buttons, the Paint from header and footer over the frame list, and
 ## the labels over the photo.
 

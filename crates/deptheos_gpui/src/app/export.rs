@@ -345,7 +345,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::notices::{Details, Kind, Subject};
+        use crate::notices::Details;
         let folder = path.parent().map(file_label);
         let lead = match folder {
             Some(folder) => say!(cx, "app-export-failed-to", folder = folder),
@@ -358,7 +358,7 @@ impl AppView {
 
     /// Saved: say so, and show it in the Finder if asked, else offer to.
     pub(super) fn exported(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::notices::{Action, Kind, Subject};
+        use crate::notices::Action;
         let message = say!(cx, "export-done", name = file_label(path));
         let reveal = prefs(cx).reveal_export;
         let actions = if reveal {

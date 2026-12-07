@@ -47,7 +47,7 @@ pub enum CrashKind {
     /// A Rust panic in this call: the bridge makes it a Swift error this
     /// non-throwing call can't return, which ends the app.
     Panic,
-    /// A Rust panic on an engine thread: logged; the app goes on.
+    /// A Rust panic on a thread of its own: logged; the app goes on.
     ThreadPanic,
     /// `abort()`: a native crash, no panic.
     Abort,

@@ -78,8 +78,8 @@ pub struct Logs {
 static INSTALLED: OnceLock<Logs> = OnceLock::new();
 
 /// Sets up logging: stderr and, when `dir` can be written, a file there.
-/// Later calls return the same [`Logs`]. Also routes in the DNG bridge's
-/// diagnostics.
+/// Later calls return the same [`Logs`]. The DNG SDK's own diagnostics are
+/// routed in by the caller (`deptheos_app::route_logs_to_tracing`).
 pub fn install(app: &App<'_>, dir: Option<&Path>) -> &'static Logs {
     INSTALLED.get_or_init(|| {
         let base = std::env::var("RUST_LOG")

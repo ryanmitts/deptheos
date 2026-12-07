@@ -425,7 +425,7 @@ pub struct AdjustPreview {
 impl AdjustPreview {
     fn of(session: &Arc<deptheos_app::adjust::AdjustSession>, picture: FlatPicture) -> Arc<Self> {
         let (width, height, covers) = (picture.width, picture.height, picture.covers);
-        let (angle, space) = (picture.angle, picture.space.into());
+        let (angle, space) = (picture.angle, deptheos_app::ScreenSpace::of(picture.space));
         Arc::new(Self {
             session: session.clone(),
             picture: Mutex::new(Some(picture)),

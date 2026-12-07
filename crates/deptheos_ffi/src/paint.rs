@@ -358,7 +358,7 @@ impl Observer for Forward {
                         rows: l.rows,
                     })
                     .collect();
-                let space = display.space().into();
+                let space = display.space();
                 let mut tiled = display.levels;
                 if let Some(full) = tiled.first_mut() {
                     full.tiles = Vec::new();

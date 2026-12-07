@@ -242,7 +242,7 @@ impl Picture {
         }
         let tile = tiled.tiles.get((ty * tiled.cols + tx) as usize)?;
         let (width, height, pixels) = (tile.width, tile.height, tile.pixels.clone());
-        Some(DisplayImage { width, height, pixels, space: self.image.space().into() })
+        Some(DisplayImage { width, height, pixels, space: self.image.space() })
     }
 }
 
@@ -375,12 +375,7 @@ mod tests {
                 }
             }
         }
-        DisplayImage {
-            width: l.width,
-            height: l.height,
-            pixels,
-            space: picture.image.space().into(),
-        }
+        DisplayImage { width: l.width, height: l.height, pixels, space: picture.image.space() }
     }
 
     /// Every level's tiles together are that level, odd sizes and short

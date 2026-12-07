@@ -3,6 +3,7 @@
 //! colors are in.
 
 use deptheos_app::PresentedImage;
+pub use deptheos_app::ScreenSpace;
 
 /// 8-bit pixels, BGRA on iOS and RGBA on Android, rows tightly packed,
 /// opaque, in `space`: the image is tagged with it.
@@ -14,8 +15,9 @@ pub struct DisplayImage {
     pub space: ScreenSpace,
 }
 
-/// The colors a picture for the screen is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+/// The colors a picture for the screen is in
+/// (`deptheos_app::ScreenSpace`).
+#[uniffi::remote(Enum)]
 pub enum ScreenSpace {
     /// sRGB, and a standard stack's own values with Color Management off,
     /// shown as they are.
@@ -23,43 +25,19 @@ pub enum ScreenSpace {
     DisplayP3,
 }
 
-impl From<deptheos_app::ScreenSpace> for ScreenSpace {
-    fn from(space: deptheos_app::ScreenSpace) -> Self {
-        match space {
-            deptheos_app::ScreenSpace::Srgb => Self::Srgb,
-            deptheos_app::ScreenSpace::DisplayP3 => Self::DisplayP3,
-        }
-    }
-}
-
-impl From<ScreenSpace> for deptheos_app::ScreenSpace {
-    fn from(space: ScreenSpace) -> Self {
-        match space {
-            ScreenSpace::Srgb => Self::Srgb,
-            ScreenSpace::DisplayP3 => Self::DisplayP3,
-        }
-    }
-}
-
-impl From<deptheos_render::OutputSpace> for ScreenSpace {
-    fn from(space: deptheos_render::OutputSpace) -> Self {
-        deptheos_app::ScreenSpace::of(space).into()
-    }
-}
-
 /// Sets the space the screen shows: Display P3 on a wide-gamut screen,
 /// else sRGB (the default). Pictures presented from then on are drawn in
 /// it; the UI, the histogram, exports and thumbnails stay sRGB.
 #[uniffi::export]
 pub fn set_screen_space(space: ScreenSpace) {
-    deptheos_app::engine::present::set_screen(space.into());
+    deptheos_app::engine::present::set_screen(space);
 }
 
 /// `image` at most `max_side` long: the smallest level at least that long
 /// (else the largest), scaled down to it. The first level that fits would
 /// show a result just over twice `max_side` at under half: 8256 px at 2064.
 pub(crate) fn level_image(image: &PresentedImage, max_side: u32) -> Option<DisplayImage> {
-    levels_image(&image.levels, max_side, image.space().into())
+    levels_image(&image.levels, max_side, image.space())
 }
 
 /// [`level_image`] of `levels`, finest first: some of an image's levels,

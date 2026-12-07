@@ -32,6 +32,15 @@ nonisolated struct WindowShape: Equatable, Sendable {
     var columnWidth: CGFloat { min(340, max(316, (size.width * 0.4).rounded())) }
 }
 
+/// A fold dividing the controls top to bottom (iOS 27.1), from their
+/// leading edge: the room before it and after it, each 8 points clear of
+/// it, and the gap across it.
+nonisolated struct FoldSplit: Equatable, Sendable {
+    var leading: CGFloat
+    var gutter: CGFloat
+    var trailing: CGFloat
+}
+
 /// The workspace on one stack (ADR-163): the photo full bleed, a slim bar
 /// over its top, and a tray at its foot whose tabs are the tools: Stack,
 /// View, Retouch and Adjust (`WorkspaceTab`). The tray floats, centered
@@ -169,7 +178,7 @@ struct WorkspaceView: View {
         // Crop's handles stay clear of the screen's edges and their swipes.
         let margin: CGFloat = cropping ? Self.cropMargin : 0
         let side: CGFloat = (sidebarOn ? Self.sidebarWidth : 0) + margin
-        let column: CGFloat = (shape.short ? shape.columnWidth + Kit.gap : 0) + margin
+        let column: CGFloat = (shape.short ? shape.columnWidth + Kit.gap + occluded.trailing : 0) + margin
         let extra = UIEdgeInsets(
             top: shape.short ? shortTop : barDepth, left: rtl ? column : side, bottom: 0, right: rtl ? side : column)
         let below: Below
@@ -236,15 +245,20 @@ struct WorkspaceView: View {
                     bar
                     tags
                     Spacer(minLength: 0)
-                    notices
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, Kit.gap)
-                    if !shape.short {
-                        tray
-                            .measure("workspace tray", for: CGFloat.self) { $0.size.height } action: {
-                                trayDepth = $0 + Kit.gap
-                            }
+                    VStack(spacing: 0) {
+                        notices
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, Kit.gap)
+                        if !shape.short {
+                            tray
+                                .measure("workspace tray", for: CGFloat.self) { $0.size.height } action: {
+                                    trayDepth = $0 + Kit.gap
+                                }
+                        }
                     }
+                    // One side of a fold, the wider.
+                    .frame(width: traySide?.width)
+                    .frame(maxWidth: .infinity, alignment: traySide?.alignment ?? .center)
                 }
                 .padding(.leading, sidebarOn ? Self.sidebarWidth : 0)
                 .padding(.trailing, shape.short ? shape.columnWidth + Kit.gap : 0)
@@ -273,6 +287,7 @@ struct WorkspaceView: View {
     private var bar: some View {
         WorkspaceBar(
             wide: shape.wide,
+            fold: barFold,
             rename: {
                 name = model.stackName ?? ""
                 renaming = model.stackID
@@ -511,6 +526,33 @@ struct WorkspaceView: View {
             peekedForScrub = false
             model.paint.setPeeking(false)
         }
+    }
+
+    /// A vertical fold across the bar and tray (iOS 27.1), measured from
+    /// where they start: past the side bar and the inner camera.
+    private var fold: FoldSplit? {
+        guard let fold = reserved.verticalFold(minGutter: 0) else { return nil }
+        let start = (sidebarOn ? Self.sidebarWidth : 0) + occluded.leading
+        let end = reserved.size.width - occluded.trailing - (shape.short ? shape.columnWidth + Kit.gap : 0)
+        let leading = fold.leading - start - 8
+        let gutter = fold.gutter + 16
+        let trailing = end - start - leading - gutter
+        guard leading > 0, trailing > 0 else { return nil }
+        return FoldSplit(leading: leading, gutter: gutter, trailing: trailing)
+    }
+
+    /// The bar splits at a fold where Back and the name fit before it and
+    /// the buttons after it.
+    private var barFold: FoldSplit? {
+        guard let fold, fold.leading >= 160, fold.trailing >= 230 else { return nil }
+        return fold
+    }
+
+    /// The tray and the notices on the wider side of a fold, if it holds
+    /// them.
+    private var traySide: (width: CGFloat, alignment: Alignment)? {
+        guard let fold, max(fold.leading, fold.trailing) >= 300 else { return nil }
+        return fold.trailing > fold.leading ? (fold.trailing, .trailing) : (fold.leading, .leading)
     }
 
     /// How far the controls move in from each edge to clear the inner

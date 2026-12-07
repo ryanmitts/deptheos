@@ -21,7 +21,7 @@ Retouch paints a render back from one of its frames, another render of the stack
 
 ### Fold and opening
 
-- **Fold-aware layout.** Reserved regions keep the bar and tray clear of a vertical fold, divide compare panes at the fold, avoid inner cameras, and keep an even Library column count. Zoom, scroll position and prompts live above the size-class branch so folding preserves state.
+- **Fold-aware layout.** Reserved regions keep the bar and tray clear of a vertical fold (Back and the name before it, the buttons after it, the tray on its wider side), divide compare panes at the fold, keep the controls clear of inner cameras, and keep an even Library column count. Zoom, scroll position and prompts live above the size-class branch so folding preserves state.
 - **One-request stack open.** Opening a stack is one lifecycle request (ADR-143): Stacking fades in over the Library from the in-memory thumbnail so layout does not jump when the full picture lands.
 
 ### Retouch

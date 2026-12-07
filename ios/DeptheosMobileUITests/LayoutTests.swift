@@ -3,8 +3,10 @@ import XCTest
 /// The workspace's controls hide, the photo zooms, and a tap brings the
 /// controls back, with an inner camera faked (`-FakeOcclusion`) at the
 /// viewer's top and down either side, as an iPad Pro reports it in
-/// landscape. A layout that feeds its own reading never settles, and the
-/// test fails to find the app idle (ADR-169). Run by `just ios-layout`.
+/// landscape, or a fold partly open faked (`-FakeFold`) down its middle.
+/// The bar and the tabs keep clear of each. A layout that feeds its own
+/// reading never settles, and the test fails to find the app idle
+/// (ADR-169). Run by `just ios-layout`.
 final class LayoutTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -12,47 +14,59 @@ final class LayoutTests: XCTestCase {
 
     @MainActor
     func testControlsComeBackWithoutCamera() throws {
-        try hideZoomAndShow(camera: nil)
+        try hideZoomAndShow(nil)
     }
 
     @MainActor
     func testControlsComeBackWithCameraAtTop() throws {
-        try hideZoomAndShow { viewer in
+        try hideZoomAndShow("FakeOcclusion") { viewer in
             CGRect(x: viewer.midX - 90, y: viewer.minY, width: 180, height: 32)
         }
     }
 
     @MainActor
     func testControlsComeBackWithCameraDownLeadingSide() throws {
-        try hideZoomAndShow { viewer in
+        try hideZoomAndShow("FakeOcclusion") { viewer in
             CGRect(x: viewer.minX, y: viewer.minY - 32, width: 32, height: viewer.height + 64)
         }
     }
 
     @MainActor
     func testControlsComeBackWithCameraDownTrailingSide() throws {
-        try hideZoomAndShow { viewer in
+        try hideZoomAndShow("FakeOcclusion") { viewer in
             CGRect(x: viewer.maxX - 32, y: viewer.minY - 32, width: 32, height: viewer.height + 64)
         }
     }
 
-    /// `camera` places the occlusion from the viewer's frame on screen.
     @MainActor
-    private func hideZoomAndShow(camera: ((CGRect) -> CGRect)?) throws {
+    func testControlsClearAFold() throws {
+        try hideZoomAndShow("FakeFold") { viewer in
+            CGRect(x: viewer.midX - 10, y: viewer.minY, width: 20, height: viewer.height)
+        }
+    }
+
+    /// `region` places the faked `flag`'s rectangle from the viewer's frame
+    /// on screen. The controls may reach 8 points into a camera, past
+    /// their own padding, but never across a fold.
+    @MainActor
+    private func hideZoomAndShow(_ flag: String?, region: ((CGRect) -> CGRect)? = nil) throws {
         var viewer: CGRect?
-        if let camera {
+        var clear: CGRect?
+        if let flag, let region {
             // A first launch finds where the viewer is.
             let app = launch([])
             viewer = try photo(in: app).frame
             app.terminate()
-            let rect = camera(try XCTUnwrap(viewer))
-            _ = launch(["-FakeOcclusion", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))"])
+            let rect = region(try XCTUnwrap(viewer))
+            clear = flag == "FakeFold" ? rect : rect.insetBy(dx: 8, dy: 8)
+            _ = launch(["-\(flag)", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))"])
         }
         let app = XCUIApplication()
         let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
         XCTAssert(tabs.waitForExistence(timeout: 30), "the tabs")
         let photo = try photo(in: app)
         let tap = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        if let clear { assertControls(in: app, clearOf: clear) }
 
         tap.tap()
         XCTAssert(tabs.waitForNonExistence(timeout: 5), "the controls hide")
@@ -61,6 +75,17 @@ final class LayoutTests: XCTestCase {
         tap.tap()
         XCTAssert(tabs.waitForExistence(timeout: 5), "the controls come back")
         XCTAssertEqual(try self.photo(in: app).frame, viewer ?? photo.frame, "the viewer kept its place")
+        if let clear { assertControls(in: app, clearOf: clear) }
+    }
+
+    /// The tabs and the bar's Back, title and Export.
+    @MainActor
+    private func assertControls(in app: XCUIApplication, clearOf region: CGRect) {
+        for id in ["workspace-tabs", "library", "stack-title", "export"] {
+            let element = app.descendants(matching: .any)[id].firstMatch
+            XCTAssert(element.waitForExistence(timeout: 5), id)
+            XCTAssertFalse(element.frame.intersects(region), "\(id) at \(element.frame) clear of \(region)")
+        }
     }
 
     @MainActor

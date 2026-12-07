@@ -27,24 +27,28 @@ nonisolated struct ReservedAreas: Equatable, Sendable {
             .filter { $0.isActive && $0.frame.intersects(bounds) }
             .map(\.frame)
         #if DEBUG
-        // `-FakeOcclusion x,y,width,height`: an inner camera there, in the
-        // screen's points, for a Simulator, which has none.
-        if let fake = fakeOcclusion {
-            let origin = proxy.frame(in: .global).origin
-            let local = fake.offsetBy(dx: -origin.x, dy: -origin.y)
-            if local.intersects(bounds) { areas.occlusions.append(local) }
+        // `-FakeOcclusion x,y,width,height`: an inner camera there, and
+        // `-FakeFold x,y,width,height` a fold partly open, in the screen's
+        // points, for a Simulator, which has neither.
+        let origin = proxy.frame(in: .global).origin
+        if let fake = fake("FakeOcclusion")?.offsetBy(dx: -origin.x, dy: -origin.y), fake.intersects(bounds) {
+            areas.occlusions.append(fake)
+        }
+        if let fake = fake("FakeFold")?.offsetBy(dx: -origin.x, dy: -origin.y), fake.intersects(bounds) {
+            areas.fold = fake
+            areas.anyFold = fake
         }
         #endif
         return areas.rounded
     }
 
     #if DEBUG
-    private static let fakeOcclusion: CGRect? = {
-        let parts = (UserDefaults.standard.string(forKey: "FakeOcclusion") ?? "")
+    private static func fake(_ name: String) -> CGRect? {
+        let parts = (UserDefaults.standard.string(forKey: name) ?? "")
             .split(separator: ",").compactMap { Double($0) }
         guard parts.count == 4 else { return nil }
         return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
-    }()
+    }
     #endif
 
     /// In whole points, so a view that moves by less reads the same areas.

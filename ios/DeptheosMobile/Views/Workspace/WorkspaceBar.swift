@@ -10,6 +10,8 @@ struct WorkspaceBar: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// A wide window: the subtitle says the method and frames too.
     let wide: Bool
+    /// A fold across the bar, from its leading edge.
+    let fold: FoldSplit?
     /// Rename Stack… picked.
     let rename: () -> Void
     /// A short line over the photo, said by VoiceOver.
@@ -18,25 +20,35 @@ struct WorkspaceBar: View {
     @State private var confirmReset = false
 
     var body: some View {
-        HStack(spacing: Kit.gap) {
-            KitIconButton(Self.back, symbol: "chevron.backward") { model.leaveWorkspace() }
-                .accessibilityHint(LocalizedStringResource(
-                    "Shows every stack", comment: "VoiceOver hint of the back button to the Library."))
-                .help(LocalizedStringResource(
-                    "Back to the Library", comment: "Pointer tooltip of the back button to the Library."))
-                .accessibilityIdentifier("library")
-            titleBlock
-                .layoutPriority(1)
-            Spacer(minLength: 0)
-            if model.retouching || model.adjusting {
-                undoRedo
+        // Across a fold, Back and the name before it and the buttons after.
+        HStack(spacing: 0) {
+            HStack(spacing: Kit.gap) {
+                KitIconButton(Self.back, symbol: "chevron.backward") { model.leaveWorkspace() }
+                    .accessibilityHint(LocalizedStringResource(
+                        "Shows every stack", comment: "VoiceOver hint of the back button to the Library."))
+                    .help(LocalizedStringResource(
+                        "Back to the Library", comment: "Pointer tooltip of the back button to the Library."))
+                    .accessibilityIdentifier("library")
+                titleBlock
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
             }
-            more
-            KitIconButton(Self.export, symbol: "square.and.arrow.up") { model.present(.export) }
-                .disabled(!model.canExport)
-                .accessibilityIdentifier("export")
-                .help(LocalizedStringResource(
-                    "Export the result shown", comment: "Pointer tooltip of the Export button in the workspace's bar."))
+            .frame(width: fold.map { $0.leading - Kit.pad })
+            .layoutPriority(1)
+            Color.clear.frame(width: fold?.gutter ?? Kit.gap, height: 1)
+            HStack(spacing: Kit.gap) {
+                Spacer(minLength: 0)
+                if model.retouching || model.adjusting {
+                    undoRedo
+                }
+                more
+                KitIconButton(Self.export, symbol: "square.and.arrow.up") { model.present(.export) }
+                    .disabled(!model.canExport)
+                    .accessibilityIdentifier("export")
+                    .help(LocalizedStringResource(
+                        "Export the result shown", comment: "Pointer tooltip of the Export button in the workspace's bar."))
+            }
+            .frame(width: fold.map { $0.trailing - Kit.pad })
         }
         .padding(.horizontal, Kit.pad)
         .padding(.vertical, 6)

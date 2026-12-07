@@ -95,6 +95,7 @@ of a record, cites only records in this folder.
 - [175](175-android-release-build.md) An Android release is shrunk by R8, carries the engine's release build, and is signed with an upload key kept outside the repository for Play App Signing
 - [176](176-a-burst-is-stacked-as-it-is-shot.md) A burst can be stacked as it is shot, with Pyramid, in the order shot; its frames stay on disk
 - [177](177-clipping-is-shown-on-the-photo.md) Clipping is shown on the photo by the pixels the clipping lights count: painted into a drag's previews, and a layer over the settled picture
+- [178](178-the-phones-stack-workspace.md) On both phones a stack opens in one workspace: the photo full bleed, a slim bar over it, and a floating tray whose tabs are Stack, View, Retouch and Adjust, built from one control kit
 
 ## Earlier records
 

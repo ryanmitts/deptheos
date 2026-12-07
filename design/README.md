@@ -12,7 +12,7 @@ The brand's colors, corners and type live in one file, `tokens.json`. The deskto
 - **System fonts in the apps.** SF on Apple platforms, Segoe UI on Windows. Numbers that line up use the system font's tabular digits (the `tnum` feature), not a monospace font. The website sets its own type (below).
 - **Two corner sizes.** 6 px for most things, 8 px for dialogs and cards. Small details (inline code, labels on photos) may go down to 4 px.
 - **A quiet website.** Real photos and measured numbers are the visuals. Links are underlined. No stock gradients; the one place a gradient belongs is a depth map, where it shows data (and the app icon's own fill, in the logo).
-- **iOS stays native.** Only the accent is ours. Grays, fonts, lists and controls are Apple's system ones. In dark mode iOS gets a deeper blue (`ios-dark`) than the other platforms, because iOS puts white labels on the tint.
+- **The phones stay native, but for what sits over the photo.** The Library, Settings, sheets, dialogs, lists and menus use the system's controls; only the accent is ours. The controls over a stack's photo are the mobile kit (below), the same on both phones. In dark mode iOS gets a deeper blue (`ios-dark`) than the other platforms, because iOS puts white labels on the tint.
 - **Readable everywhere.** Text is at least 4.5:1 against what it sits on, and control edges (inputs, checkboxes, off switches) at least 3:1, in both modes.
 
 ## The website's own layer
@@ -60,7 +60,7 @@ A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (the chrome over th
 | `line` | Borders and dividers |
 | `control-border` | Edges of inputs, checkboxes and off switches |
 | `accent` / `on-accent` | Actions, links, selection, focus / text on accent fills |
-| `accent-fill` / `on-accent-fill` | The one primary button per screen: Stack in Stacking, Done in Retouch, the welcome's Add Frames… on an empty Library (the Library's title bar has none) / its text |
+| `accent-fill` / `on-accent-fill` | The one primary button per screen: Stack in Stacking and the phones' Stack panel, Done in the desktop's Retouch, Photos in the phones' Export, the welcome's Add Frames… on an empty Library (the Library's title bar has none) / its text |
 | `edited` | The dot that marks something edited |
 | `success` / `warning` / `danger` | Status |
 | `viewer` | Photo backdrop |
@@ -68,55 +68,66 @@ A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (the chrome over th
 
 Name new tokens by what they are for, not by their color, so a value can change without touching the code that uses it.
 
+## The mobile workspace kit
+
+A stack opens in one workspace on both phones (ADR-178): the photo full bleed, a slim bar over it, and a floating tray of the tool's panel over the Stack, View, Retouch and Adjust tabs. What sits over the photo comes from one kit (`ios/DeptheosMobile/Views/Kit/`, `android/app/src/main/kotlin/com/deptheos/app/ui/kit/`):
+
+- **Panels** have a 22-point corner and are at most 560 wide. iOS draws them in glass, or the `hud` fill and edge with Reduce Transparency; Android draws them solid in `hud` with a 1 dp `hud-border` edge.
+- **Controls**: a round icon button, a pill, a chip (a name, its value, and an `edited` dot once changed), capsule tabs, and a hold control (on while held; a tap toggles it under VoiceOver or TalkBack). Each has at least a 44-point (48 dp) target, even where it draws smaller.
+- **One accent fill a screen.** `accent-fill` (iOS) or the theme's `primary` (Android) is for the screen's one primary action: Stack in the Stack panel, Photos in Export. A chosen chip or toggle is a neutral raised fill with a thin light edge, never the accent fill.
+- **Sliders** (`ParamSlider`): the platform's track for settings (the stack's, the brush's, Export's quality), a tick ruler under chips for Adjust and Straighten. A double tap on the name resets; a tap on the value types one.
+
 ## Segmented controls
 
 gpui-kit draws the selected segment of its segmented control in the window background color, which in dark mode is darker than the track. The desktop draws its own (`Segmented` in `crates/deptheos_gpui/src/form.rs`) for Method, the RAW + JPEG pairs choice, Brush / Eraser and the Export sheet's format: the selected segment is `surface` with a small shadow on a `surface-sunken` track, in both modes, with `text` on it and `text-segment` on the others.
 
-## Icons: one glyph per control on both apps
+## Icons: one glyph per control on every app
 
-The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbols. Neither set has the other's glyphs, so each control is given the pair that looks most alike, and the two apps read as one. **A new control picks the pair that looks alike, and this table is updated with it.** A desktop icon outside gpui-kit's default set is added to `ExtraIcons` in `crates/deptheos_gpui/src/main.rs` before it can be drawn; one of the app's own, drawn in `design/icons/` on Lucide's grid, is an `AppIcon` in the same file. "—" means that app has no such control, or shows it as words only.
+The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbols; Android draws vector drawables in `android/app/src/main/res/drawable/`. No set has the others' glyphs, so each control is given the glyphs that look most alike, and the apps read as one. **A new control picks the glyphs that look alike, and this table is updated with it.** A desktop icon outside gpui-kit's default set is added to `ExtraIcons` in `crates/deptheos_gpui/src/main.rs` before it can be drawn; one of the app's own, drawn in `design/icons/` on Lucide's grid, is an `AppIcon` in the same file. "—" means that app has no such control, or shows it as words only.
 
-| Control | iOS (SF Symbol) | Desktop (`IconName`) | Notes |
-|---|---|---|---|
-| Stack (the command), and "a stack" | `square.3.layers.3d` | `Layers` | The command and a stack only: a render has its own glyph. |
-| A render (tiles, the Renders list's rows, the view bar's home control and its menu's items, other menu items that list renders, Compare With's renders, the Library's count, No Result Yet) | `square.3.layers.3d.top.filled` | `Render` (`design/icons/render.svg`, an `AppIcon`) | The Stack glyph with its top layer filled; never on a sentence that already names the render. Tinted as the text beside it, never the accent. |
-| Methods (Pyramid, Depth, Wavelet) | — | — | No glyphs, by decision: the Method picker and the summaries are words. |
-| Stack Settings (the iPhone's button) | `design/icons/stack-settings.svg` (a custom glyph) | — | The desktop's settings are the inspector, always there. |
-| Frames (the iPhone's button) | `photo.on.rectangle.angled` | `Images` | The desktop's is Retouch's Paint From: Frames, in the view bar and its menu. |
-| The two columns: Frames, inspector | `sidebar.leading`, `sidebar.trailing` | `PanelLeft`, `PanelRight` | |
-| Retouch | `paintbrush.pointed` | `Brush` | |
-| Export | `square.and.arrow.up` | `Share` | |
-| Compare, and Split | `square.split.2x1` | `SquareSplitHorizontal` | Compare turns on the layout used last; Split is the layout. On iOS the view menu's button shows the symbol of what is on (the layout on screen, else Depth Map's, else Contribution's), lit, and Compare's, unlit, while nothing is; the desktop's Compare keeps Split's. |
-| A menu beside a control (the desktop's Compare layouts and zoom presets, iOS Retouch's home control and layout), or in a control's own label where a tap opens it (iOS's home control with other renders) | `chevron.down` | `ChevronDown` | The body of a split button acts; the chevron opens its menu. On iOS each part has its own glass. |
-| Compare With (iOS's view menu) | — | — | A submenu of words: the frame on the rail, then the renders with their glyph. |
-| Side by Side | `rectangle.split.2x1` | `Columns2` | |
-| Top and Bottom | `rectangle.split.1x2` | `Rows2` | Also a Retouch layout on iOS; the desktop's Retouch has none. |
-| Flicker | `circle.dotted.and.circle` | `Blend` | Two overlapping shapes, unlike Flip's arrows. |
-| iOS's Flip, the desktop's Swap | `arrow.left.arrow.right` | `ArrowLeftRight` | The same glyph for two actions: Flip switches Flicker's image; Swap opens the compared render and compares with the one that was open. |
-| Result (the Painted button in Retouch), and Compare's Off (the first item of iOS's view menu) | `square` | `Square` | |
-| Depth Map | `mountain.2` | `Mountain` | A button in the desktop's view bar and iOS Retouch's deck; an item of iOS Stacking's view menu, whose button takes the symbol while it is on (ADR-149). |
-| Contribution | `circle.dashed.inset.filled` | `Highlighter` | The same places as Depth Map, on only while a frame is on screen. |
-| The focus rail | — | — | No glyph: ticks drawn in the muted text color, the frame on screen in the accent, frames left out in the warning color, and the `edited` dot over frames painted from. |
-| Focus Mode | — | `PanelBottom` | The desktop's only: iOS hides its controls with a tap or Hide Controls. |
-| Zoom In, Zoom Out | — (pinch; Zoom to Fit is words, except in Retouch's toolbar, at every width: `arrow.up.left.and.down.right.magnifyingglass`) | `Plus`, `Minus` | |
-| Previous frame, next frame | — | — | No arrows on either app: the focus rail, ← and → step the frames (ADR-149, ADR-163). |
-| Back to the Library | `chevron.backward` | `ChevronLeft`, with the word "Library" | On iOS the symbol alone, in the bar's cancellation placement; its title is for the overflow menu, VoiceOver and the pointer. |
-| Close (an iOS sheet) | the system's (`Button(role: .close)`) | — | In the sheet's cancellation placement, as every sheet's. |
-| Undo, Redo | `arrow.uturn.backward`, `arrow.uturn.forward` | `Undo2`, `Redo2` | |
-| Revert | `arrow.counterclockwise` | — | Not Undo's glyph. The desktop's Revert is a menu item. |
-| Rename | `pencil` | — | A menu item on the desktop. |
-| Star, Unstar | `star`, `star.slash`; a starred tile shows `star.fill` | — | The desktop writes ★ in the render's label. |
-| Delete | `trash` | — | A menu item on the desktop. |
-| Add | `plus` | `Plus` | |
-| Camera (Take Burst) | `camera` | — | The desktop has no camera; its RAW settings page uses `Camera`. |
-| A frame left out of the stack | `exclamationmark.triangle.fill` | `TriangleAlert` | In the warning color. iOS's badge uses it for a place that isn't connected ("T7 SSD Not Connected"). |
-| Where the frames are (iOS's Frames head) | `externaldrive`, `server.rack`, `icloud` | — | A drive, a server, iCloud Drive. The desktop reads frames where they are and names no place. |
-| Copy Frames into Deptheos | `square.and.arrow.down.on.square` | — | In the badge's menu, or the Frames list's commands. |
-| Locate… | `folder` | — | Words on the desktop. |
-| Open (a Library stack) | `arrow.up.forward.square` | `ArrowRight` | |
-| More (an overflow menu) | — (the bar's own overflow menu; before iOS 27 the Frames list's commands are a `checklist` menu) | `Ellipsis` | On iOS the ellipsis is the system's alone: the app adds to the bar's overflow menu (`ToolbarOverflowMenu`) or names a menu by its domain. |
-| Settings (the app's) | `gearshape` | — | iOS: the Library's button that opens Settings. The desktop's is Settings… in the app menu (⌘,), as words. |
-| Brush settings (Retouch's toolbar at compact width) | `slider.horizontal.3` | — | The desktop's brush is in the inspector, as on the iPad. |
-| Show the source (Retouch) | `eye`, `eye.fill` while shown | — | In iOS Retouch's deck: a tap shows it or the layout again, a touch and hold shows it while held. The desktop holds `\`. |
-| Sharpest Frame (iOS Retouch) | `eyedropper` | — | The desktop's is ⌥-click, with no button. |
-| Brush, Eraser (iOS Retouch's deck at compact width) | `paintbrush.pointed`, `eraser` | — | The brush shares Retouch's glyph. The desktop's are words in the inspector's segmented control. |
+| Control | iOS (SF Symbol) | Desktop (`IconName`) | Android (`R.drawable`) | Notes |
+|---|---|---|---|---|
+| Stack (the command), and "a stack" | `square.3.layers.3d` | `Layers` | `ic_layers` | The command and a stack only: a render has its own glyph. |
+| A render (tiles, the Renders list's rows, the view bar's home control and its menu's items, other menu items that list renders, Compare With's renders, the Library's count, No Result Yet) | `square.3.layers.3d.top.filled` | `Render` (`design/icons/render.svg`, an `AppIcon`) | `ic_layers` | The Stack glyph with its top layer filled; never on a sentence that already names the render. Tinted as the text beside it, never the accent. |
+| Methods (Pyramid, Depth, Wavelet) | — | — | — | No glyphs, by decision: the Method picker and the summaries are words. |
+| Stack Settings (the iPhone's button) | `design/icons/stack-settings.svg` (a custom glyph) | — | `ic_tune` (More Settings in the Stack panel) | The desktop's settings are the inspector, always there. |
+| Frames (the iPhone's button) | `photo.on.rectangle.angled` | `Images` | `ic_photo_library` | The desktop's is Retouch's Paint From: Frames, in the view bar and its menu. |
+| The two columns: Frames, inspector | `sidebar.leading`, `sidebar.trailing` | `PanelLeft`, `PanelRight` | — | |
+| Retouch | `paintbrush.pointed` | `Brush` | `ic_brush` | |
+| Adjust | `slider.horizontal.3` | `SlidersHorizontal` | `ic_adjust` | The workspace's tab; iOS's brush settings share its glyph. |
+| View (the workspace's tab) | `square.split.2x1` | — | `ic_view_split` | Compare's glyph: the tab whose layouts compare. |
+| Export | `square.and.arrow.up` | `Share` | `ic_upload` | |
+| Compare, and Split | `square.split.2x1` | `SquareSplitHorizontal` | `ic_view_split` | Compare turns on the layout used last; Split is the layout. On iOS the view menu's button shows the symbol of what is on (the layout on screen, else Depth Map's, else Contribution's), lit, and Compare's, unlit, while nothing is; the desktop's Compare keeps Split's. |
+| A menu beside a control (the desktop's Compare layouts and zoom presets, iOS Retouch's home control and layout), or in a control's own label where a tap opens it (iOS's home control with other renders) | `chevron.down` | `ChevronDown` | `ic_expand_more` | The body of a split button acts; the chevron opens its menu. On iOS each part has its own glass. |
+| Compare With (iOS's view menu) | — | — | — | A submenu of words: the frame on the rail, then the renders with their glyph. |
+| Side by Side | `rectangle.split.2x1` | `Columns2` | `ic_view_side_by_side` | |
+| Top and Bottom | `rectangle.split.1x2` | `Rows2` | `ic_view_top_bottom` | Also a Retouch layout on iOS; the desktop's Retouch has none. |
+| Flicker | `circle.dotted.and.circle` | `Blend` | `ic_view_flicker` | Two overlapping shapes, unlike Flip's arrows. |
+| iOS's Flip, the desktop's Swap | `arrow.left.arrow.right` | `ArrowLeftRight` | `ic_swap_horiz` | The same glyph for two actions: Flip switches Flicker's image; Swap opens the compared render and compares with the one that was open. |
+| Result (the Painted button in Retouch), and Compare's Off (the first item of iOS's view menu) | `square` | `Square` | `ic_view_result` | |
+| Depth Map | `mountain.2` | `Mountain` | `ic_depth_map` | A button in the desktop's view bar and iOS Retouch's deck; an item of iOS Stacking's view menu, whose button takes the symbol while it is on (ADR-149). |
+| Contribution | `circle.dashed.inset.filled` | `Highlighter` | `ic_contribution` | The same places as Depth Map, on only while a frame is on screen. |
+| The focus rail | — | — | — | No glyph: ticks drawn in the muted text color, the frame on screen in the accent, frames left out in the warning color, and the `edited` dot over frames painted from. |
+| Focus Mode | — | `PanelBottom` | — | The desktop's only: iOS hides its controls with a tap or Hide Controls. |
+| Zoom In, Zoom Out | — (pinch; Zoom to Fit is words, except in Retouch's toolbar, at every width: `arrow.up.left.and.down.right.magnifyingglass`) | `Plus`, `Minus` | — (pinch; Zoom to Fit in More: `ic_fit_screen`) | |
+| Previous frame, next frame | — | — | — | No arrows on either app: the focus rail, ← and → step the frames (ADR-149, ADR-163). |
+| Back to the Library | `chevron.backward` | `ChevronLeft`, with the word "Library" | `ic_arrow_back` | On iOS the symbol alone, in the bar's cancellation placement; its title is for the overflow menu, VoiceOver and the pointer. |
+| Close (an iOS sheet) | the system's (`Button(role: .close)`) | — | `ic_close` | In the sheet's cancellation placement, as every sheet's. |
+| Undo, Redo | `arrow.uturn.backward`, `arrow.uturn.forward` | `Undo2`, `Redo2` | `ic_undo`, `ic_redo` | |
+| Revert | `arrow.counterclockwise` | — | `ic_restore` | Not Undo's glyph. The desktop's Revert is a menu item. |
+| Rename | `pencil` | — | `ic_edit` | A menu item on the desktop. |
+| Star, Unstar | `star`, `star.slash`; a starred tile shows `star.fill` | — | `ic_star_border`, `ic_star` | The desktop writes ★ in the render's label. |
+| Delete | `trash` | — | `ic_delete` | A menu item on the desktop. |
+| Add | `plus` | `Plus` | `ic_add` | |
+| Camera (Take Burst) | `camera` | — | `ic_camera` | The desktop has no camera; its RAW settings page uses `Camera`. |
+| A frame left out of the stack | `exclamationmark.triangle.fill` | `TriangleAlert` | `ic_warning` | In the warning color. iOS's badge uses it for a place that isn't connected ("T7 SSD Not Connected"). |
+| Where the frames are (iOS's Frames head) | `externaldrive`, `server.rack`, `icloud` | — | `ic_sd_card`, `ic_folder` | A drive, a server, iCloud Drive. The desktop reads frames where they are and names no place. |
+| Copy Frames into Deptheos | `square.and.arrow.down.on.square` | — | — | In the badge's menu, or the Frames list's commands. |
+| Locate… | `folder` | — | `ic_folder` | Words on the desktop. |
+| Open (a Library stack) | `arrow.up.forward.square` | `ArrowRight` | `ic_open_in_new` | |
+| More (an overflow menu) | — (the bar's own overflow menu; before iOS 27 the Frames list's commands are a `checklist` menu) | `Ellipsis` | `ic_more` | On iOS the ellipsis is the system's alone: the app adds to the bar's overflow menu (`ToolbarOverflowMenu`) or names a menu by its domain. |
+| Settings (the app's) | `gearshape` | — | `ic_settings` | iOS: the Library's button that opens Settings. The desktop's is Settings… in the app menu (⌘,), as words. |
+| Brush settings (Retouch's toolbar at compact width) | `slider.horizontal.3` | — | — | The desktop's brush is in the inspector, as on the iPad. |
+| Show the source (Retouch) | `eye`, `eye.fill` while shown | — | `ic_visibility_outline`, `ic_visibility` while shown | In iOS Retouch's deck: a tap shows it or the layout again, a touch and hold shows it while held. The desktop holds `\`. |
+| Sharpest Frame (iOS Retouch) | `eyedropper` | — | `ic_colorize` | The desktop's is ⌥-click, with no button. |
+| Brush, Eraser (iOS Retouch's deck at compact width) | `paintbrush.pointed`, `eraser` | — | `ic_brush`, `ic_eraser` | The brush shares Retouch's glyph. The desktop's are words in the inspector's segmented control. |

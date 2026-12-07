@@ -17,7 +17,7 @@ Android differs from iOS where those rules meet the platform: activities are rec
 - **Kotlin and Jetpack Compose** in one Gradle module (`android/app`), `minSdk` 33 (Android 13) and `arm64-v8a` only (Photo Picker, HEIC decoding, per-app media access, `SystemCleaner`).
 - **UniFFI Kotlin bindings over JNA** (`crates/deptheos_ffi/uniffi.toml`), with `libdeptheos_ffi.so` linking the NDK's static `libc++` so no shared C++ runtime ships.
 - **Gradle builds the engine directly:** `preDebugBuild` runs `android/build-engine.sh` with `PROFILE=dev`, and `preReleaseBuild` and `preCheckBuild` run it with `PROFILE=release`, updating `jniLibs` and `kotlin/uniffi` only when changed (`-Pdeptheos.engine=skip` skips it).
-- **Material 3 dynamic colors** for chrome, with Stacking dark locally (ADR-160, ADR-163).
+- **Material 3 dynamic colors** for chrome, with the stack's workspace dark locally and its controls over the photo from the shared kit (ADR-160, ADR-178).
 
 ### State and threads
 
@@ -41,7 +41,7 @@ Android differs from iOS where those rules meet the platform: activities are rec
 
 ### Adjust, camera and checks
 
-- **Adjust** follows ADR-153, ADR-139 and ADR-171: `RenderMode.Adjusting`, aspect-driven deck, window crop in `TiledPicture`, each picture placed by the angle it was drawn at (`PaneLayout`), the crop tool's angle in a slider's row (`AdjustControl`) or turned by one finger outside the crop while two pan and zoom, Back closing the crop tool with the reframe it opened on put back, single-copy preview, the clipping overlay by a tap on the histogram's lights (ADR-177), a slider's value typed in a dialog with the text keyboard (number keyboards may have no minus) while the deck ignores the keyboard's insets so the photo keeps its size, and `ProcessLifecycleOwner` plus thermal status for away/hot.
+- **Adjust** follows ADR-153, ADR-139 and ADR-171: `RenderMode.Adjusting` as a tab of the stack's workspace (ADR-178), window crop in `TiledPicture`, each picture placed by the angle it was drawn at (`PaneLayout`), the crop tool's angle in a slider's row (`AdjustControl`) or turned by one finger outside the crop while two pan and zoom, Back closing the crop tool with the reframe it opened on put back, single-copy preview, the clipping overlay by a tap on the histogram's lights (ADR-177), a slider's value typed in a dialog with the text keyboard (number keyboards may have no minus) while the workspace's shape ignores the keyboard so the photo keeps its size, and `ProcessLifecycleOwner` plus thermal status for away/hot.
 - **Camera2 and GLES focus peaking.** Take Burst uses Camera2 so brackets can step `LENS_FOCUS_DISTANCE` per settled shot (unavailable in CameraX) alongside sweeps and `DngCreator` RAW (ADR-162). Focus peaking runs in GLES compute shaders on a dedicated `camera-peaking` thread for per-frame mean/variance reductions. Bursts save to `Captures/` and the preview texture lives on `AppModel`.
 - **Tests and notices.** `preReleaseBuild` verifies `licenses/android-libraries.txt` matches the release classpath.
 

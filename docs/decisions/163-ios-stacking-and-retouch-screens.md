@@ -1,4 +1,4 @@
-# ADR-163: iOS Stacking and Retouch: the photo full bleed under the system's bars, the sources behind one Frames | Renders switch, one sheet at a time that covers the photo, and Retouch's one deck with the source beside the canvas
+# ADR-163: iOS Stacking and Retouch: the sources behind one Frames | Renders switch, one sheet at a time that covers the photo, and Retouch with the source beside the canvas
 
 ## Status
 
@@ -12,38 +12,33 @@ Retouch paints a render back from one of its frames, another render of the stack
 
 ## Decision
 
-### The photo and the system's bars
+### The workspace and the sources
 
-- **Full-bleed photo under system bars.** The photo runs under the navigation bar, viewer deck (ADR-149) and any side bar, stopping at a sidebar column only at regular width. Controls stay inside the safe area and zoomed photos drag clear of them. The system navigation bar and title menu hold the stack name and active render state; showing a render draws no extra overlay (ADR-142). Stacking uses dark chrome locally so the Library beneath keeps the user's theme.
-- **Tap to hide controls, no Focus Mode or renders strip.** Tapping the photo toggles chrome, status bar and home indicator (kept visible under VoiceOver). iOS intentionally omits desktop's Focus Mode and bottom renders strip: vertical room is tight, renders live beside frames, and tap-to-hide already gives the photo the whole screen.
+- **One workspace** (ADR-178): the photo full bleed under a slim bar and a floating tray whose tabs are Stack, View, Retouch and Adjust. The workspace is dark locally so the Library beneath keeps the user's theme; showing a render draws no extra overlay (ADR-142).
+- **Tap to hide controls, no Focus Mode.** Tapping the photo hides the bar, the tray, the status bar and the home indicator (kept visible under VoiceOver), never while painting, splitting or cropping. The desktop's Focus Mode would duplicate it.
+- **One Frames | Renders source view.** `SourcesSidebar` is the 300-point side bar in a wide window and the All Frames sheet elsewhere. Its header identifies external frame storage and offers Copy Frames into Deptheos for in-place folders (ADR-145).
+- **One sheet at a time, covering the photo.** Only one modal presentation is up at a time (`Presented`); sub-flows push onto the open sheet while Export and the camera close it first. The topmost presentation owns the error alert. Sheets cover the photo without rescaling it.
 
-### Sources, sheets and columns
+### Fold and opening
 
-- **One Frames | Renders source view.** `SourcesSidebar` serves the regular-width split-view column, compact Frames sheet and Retouch source column. Its header identifies external frame storage and offers Copy Frames into Deptheos for in-place folders (ADR-145).
-- **One sheet presentation at compact width.** At regular width, sources live in a split-view column and Stack Settings in a popover. At compact width, all bar-button sheets share one presentation (`Panel`), swapping content at the same height without dismiss-and-present animation. Crossing between compact and regular width carries open sources between sheet and column.
-- **No stacked compact sheets, and sheets cover the photo.** Only one compact modal presentation is active at a time (`Presented`); sub-flows push onto the open sheet while Export and camera dismiss it first. The topmost presentation owns the error alert. Sheets cover the photo and deck without rescaling; at low height the photo stays interactive and notices sit above the sheet.
-
-### Stack, fold and opening
-
-- **One Stack placement per shape.** Stack sits at the end of the viewer deck (or the vertical side bar on a short outer display, or trailing a vertical fold), and in the Stack Settings sheet bar.
-- **Fold-aware layout.** Reserved regions split the deck and Stack across a vertical fold, divide compare panes at the fold, avoid inner cameras, and keep an even Library column count. Zoom, scroll position and prompts live above the size-class branch so folding preserves state.
+- **Fold-aware layout.** Reserved regions keep the bar and tray clear of a vertical fold, divide compare panes at the fold, avoid inner cameras, and keep an even Library column count. Zoom, scroll position and prompts live above the size-class branch so folding preserves state.
 - **One-request stack open.** Opening a stack is one lifecycle request (ADR-143): Stacking fades in over the Library from the in-memory thumbnail so layout does not jump when the full picture lands.
 
 ### Retouch
 
-- **One deck matching Stacking's slots.** `RetouchDeck` replaces Stacking's deck on every shape, joining a Paint From menu directly to the focus rail (ADR-149) beside the view menu, source peek, Sharpest Frame and Brush/Eraser.
+- **One panel.** Retouch's tab holds Brush and Eraser, the source peek, Sharpest Frame, and chips for the source and the brush's settings; the source's chip shows the Paint From rail (ADR-149), and scrubbing it shows the source frame.
 - **Source beside the canvas.** `RetouchPhoto` shows Painted, Split, Side by Side or Top and Bottom panes (or peeks the source in place), synced in zoom and pan while painting stays on the canvas. Depth Map overlays the lit frame map (ADR-149) as pan-only, and Sharpest Frame picks the contributing frame from a tap or two-finger tap.
 - **Shared mode and paint session.** Retouch and Adjust are cases of one `RenderMode` in `ios/DeptheosMobile/Model/AppModel+Mode.swift` (ADR-171), preventing both from opening together. Paint source selection, scrubbing and failure states come from `PaintSession` (ADR-148). The canvas opens over the displayed render until tiles are ready, shows an inline retry card on failure, and clears/restores the viewer to the result on entry and exit.
 
 ## Alternatives considered
 
-### Boxing the photo between bars, or matching desktop's Focus Mode and renders strip
+### Boxing the photo between bars, or the desktop's Focus Mode
 
-Boxing shrinks the photo to a third of a short upright screen. A bottom renders strip spends the scarcest vertical room, and Focus Mode duplicates tap-to-hide.
+Boxing shrinks the photo to a third of a short upright screen, and Focus Mode duplicates tap-to-hide.
 
-### Separate sheets or refitting the photo above a low sheet
+### Stacked sheets, or refitting the photo above a sheet
 
-Independent sheets animate down and up when switching, and stacking sheets covers both the photo and bars on compact screens. Refitting the photo above a low sheet makes the photo jump on open/close and squeezes landscape photos into a strip.
+Stacking sheets covers both the photo and its controls on a phone. Refitting the photo above a low sheet makes it jump on open and close and squeezes a landscape photo into a strip.
 
 ### Per-shape Retouch controls or source peek only
 
@@ -51,9 +46,9 @@ Separate control layouts duplicate the UI without letting the user compare sourc
 
 ## Consequences
 
-- Controls over the photo stay inside the safe area and contribute to viewer pan margins; overlays meant to stay visible with a low sheet position themselves above it.
-- Views spanning the viewer or Library read `ReservedAreas`, and compact flows push onto the open sheet rather than stacking modals.
-- iOS and desktop intentionally diverge on renders placement and Focus Mode; Retouch and Adjust share `RenderMode` so only one editing mode opens at a time.
+- Controls over the photo stay inside the safe area and contribute to the viewer's pan margins.
+- Views spanning the viewer or Library read `ReservedAreas`, and flows push onto the open sheet rather than stacking modals.
+- iOS and the desktop diverge on Focus Mode; Retouch and Adjust share `RenderMode` so only one editing mode opens at a time.
 
 ## Code
 

@@ -78,10 +78,10 @@ import uniffi.deptheos_ffi.Tool
 /**
  * Adjust over Stacking (ADR-171), as iOS's `Views/AdjustSessionView.swift`:
  * the photo with a drag's preview over it, the bar (Undo, Redo, More and
- * Done), and the deck. In a window taller than wide the deck is a bottom
- * group bar with an overlay slider drawer that fades out while dragging; in a
- * wider one a column beside the photo, 340 dp wide from 1,000 dp of window and
- * 300 below. Back leaves Crop, putting back the crop and angle it opened
+ * Done), and the deck. In a window taller than wide the deck is a bar of
+ * group chips under a panel over the photo, a group's sliders as chips
+ * over one ruler; in a wider one a column beside the photo, its sliders on
+ * Material's track, 340 dp wide from 1,000 dp of window and 300 below. Back leaves Crop, putting back the crop and angle it opened
  * on, or the eyedropper first, else is Done.
  */
 @OptIn(ExperimentalMaterial3Api::class)

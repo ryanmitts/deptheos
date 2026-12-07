@@ -2,101 +2,60 @@ package com.deptheos.app.ui.adjust
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.deptheos.app.R
 import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
-import com.deptheos.app.ui.HudBackground
-import com.deptheos.app.ui.HudBorder
-import com.deptheos.app.ui.touchHeight
-import kotlin.math.abs
+import com.deptheos.app.ui.kit.Kit
+import com.deptheos.app.ui.kit.KitChip
+import com.deptheos.app.ui.kit.KitHold
+import com.deptheos.app.ui.kit.KitIconButton
+import com.deptheos.app.ui.kit.KitPanel
+import com.deptheos.app.ui.kit.ParamScale
+import com.deptheos.app.ui.kit.ParamSlider
+import com.deptheos.app.ui.kit.ParamStyle
+import com.deptheos.app.ui.kit.kitScrollFade
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustPhase
@@ -110,7 +69,7 @@ import uniffi.deptheos_ffi.ViewEvent
 
 /**
  * Adjust's controls in a column beside the photo: the tool, Before, status,
- * histogram, and every heading's sliders.
+ * histogram, and every heading's sliders on Material's track.
  */
 @Composable
 internal fun AdjustDeck(model: AppModel) {
@@ -132,23 +91,25 @@ internal fun AdjustDeck(model: AppModel) {
         if (phase != null && !ready) PhaseLine(model, phase)
         val value = adjust.value
         if (model.viewer.adjustView?.tool is Tool.Crop) {
-            AdjustCropDeck(model, enabled = ready)
+            AdjustCropDeck(model, enabled = ready, style = ParamStyle.Track)
         } else if (panel != null && value != null) {
             adjust.open?.histogram?.let { AdjustHistogram(model, it, Modifier.fillMaxWidth().height(80.dp)) }
             for (info in panel.groups) {
-                Text(info.label, style = MaterialTheme.typography.titleSmall)
-                for (each in info.sliders) SliderRow(model, AdjustControl.OfSlider(each), value, ready)
-                if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, ready)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(info.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, ready)
+                }
+                for (each in info.sliders) ControlSlider(model, AdjustControl.OfSlider(each), value, ready)
             }
         }
     }
 }
 
 /**
- * Portrait overlay drawer above the bottom group bar: shows all sliders of the
- * selected group (or Crop's controls). While dragging any slider, the drawer's
- * background, header, and other sliders fade out while the active slider stays
- * put in a dark HUD pill over the photo.
+ * The portrait panel over the photo, above the group chips: the chosen
+ * group's sliders as chips, the one picked on the ruler (or Crop's
+ * controls). While the ruler is dragged the chips fade, so the photo
+ * shows.
  */
 @Composable
 internal fun AdjustCompactDrawer(
@@ -163,152 +124,88 @@ internal fun AdjustCompactDrawer(
     val ready = phase == AdjustPhase.Ready
     val panel = adjust.open?.panel
     val value = adjust.value
-    val isDragging = draggingSlider != null
     val holdingBefore = model.viewer.adjustView?.before == true
-    val chromeAlpha by animateFloatAsState(
-        targetValue = if (isDragging) 0f else 1f,
-        animationSpec = tween(durationMillis = if (isDragging) 140 else 180),
-        label = "adjustDrawerChromeAlpha",
-    )
     val drawerAlpha by animateFloatAsState(
         targetValue = if (holdingBefore) 0f else 1f,
         animationSpec = tween(durationMillis = 120),
         label = "adjustDrawerBeforeAlpha",
     )
-    val shape = RoundedCornerShape(22.dp)
-    Box(
-        Modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-            .graphicsLayer { alpha = drawerAlpha },
-    ) {
-        // Translucent dark backdrop behind the whole drawer; dissolves while dragging.
-        Box(
-            Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = chromeAlpha }
-                .clip(shape)
-                .background(HudBackground)
-                .border(1.dp, HudBorder, shape),
-        )
+    KitPanel(Modifier.graphicsLayer { alpha = drawerAlpha }) {
         Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            Modifier.fillMaxWidth().padding(horizontal = Kit.pad, vertical = Kit.gap),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (phase != null && !ready) {
-                Box(Modifier.padding(horizontal = 10.dp)) { PhaseLine(model, phase) }
-            }
+            if (phase != null && !ready) PhaseLine(model, phase)
             if (model.viewer.adjustView?.tool is Tool.Crop) {
-                Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DrawerHeader(stringResource(R.string.adjust_tool_crop), showEyedropper = false, model, ready, onCollapse)
-                    AdjustCropDeck(model, enabled = ready)
-                }
+                AdjustCropDeck(model, enabled = ready, style = ParamStyle.Ruler)
             } else if (panel != null && value != null) {
                 val info = panel.groups.firstOrNull { it.group == group } ?: panel.groups.firstOrNull()
-                if (info != null) {
-                    Box(Modifier.padding(horizontal = 10.dp).graphicsLayer { alpha = chromeAlpha }) {
-                        DrawerHeader(
-                            title = info.label,
-                            showEyedropper = info.group == Group.WHITE_BALANCE,
-                            model = model,
-                            enabled = ready && !isDragging,
-                            onCollapse = onCollapse,
-                        )
-                    }
-                    GroupSliders(model, info, value, ready, draggingSlider, onDragging)
-                }
+                if (info != null) GroupRuler(model, info, value, ready, draggingSlider, onDragging, onCollapse)
             }
         }
     }
 }
 
+/** A group's sliders as chips, each with its value and a dot once edited, and the one picked on the ruler. */
 @Composable
-private fun DrawerHeader(
-    title: String,
-    showEyedropper: Boolean,
-    model: AppModel,
-    enabled: Boolean,
-    onCollapse: () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        if (showEyedropper) EyedropperButton(model, enabled)
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onCollapse, enabled = enabled, modifier = Modifier.size(36.dp)) {
-            Icon(painterResource(R.drawable.ic_expand_more), stringResource(R.string.adjust_hide_sliders))
-        }
-    }
-}
-
-@Composable
-private fun GroupSliders(
+private fun GroupRuler(
     model: AppModel,
     info: AdjustGroupInfo,
     value: AdjustValue,
     enabled: Boolean,
     draggingSlider: Slider?,
     onDragging: (Slider?) -> Unit,
+    onCollapse: () -> Unit,
 ) {
-    val isDragging = draggingSlider != null
-    val scroll = rememberScrollState()
-    val containerModifier = if (info.sliders.size > 4) {
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 272.dp)
-            .verticalScroll(scroll, enabled = !isDragging)
-            .padding(vertical = 2.dp)
-    } else {
-        Modifier.fillMaxWidth()
-    }
-    Column(containerModifier) {
-        for (each in info.sliders) {
-            val active = draggingSlider == each.slider
-            val rowAlpha by animateFloatAsState(
-                targetValue = if (isDragging && !active) 0f else 1f,
-                animationSpec = tween(durationMillis = if (isDragging) 140 else 180),
-                label = "adjustSliderRowAlpha",
-            )
-            val pillShape = RoundedCornerShape(14.dp)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { alpha = rowAlpha }
-                    .then(
-                        if (active) {
-                            Modifier
-                                .clip(pillShape)
-                                .background(HudBackground)
-                                .border(1.dp, HudBorder, pillShape)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                SliderRow(
-                    model = model,
-                    control = AdjustControl.OfSlider(each),
-                    value = value,
-                    enabled = enabled && (!isDragging || active),
-                    onDragging = { editing ->
-                        if (editing) {
-                            onDragging(each.slider)
-                        } else if (draggingSlider == each.slider) {
-                            onDragging(null)
-                        }
-                    },
-                )
+    var picked by rememberSaveable(info.group) { mutableStateOf<Slider?>(null) }
+    val shown = info.sliders.firstOrNull { it.slider == picked } ?: info.sliders.firstOrNull() ?: return
+    val chipsAlpha by animateFloatAsState(
+        targetValue = if (draggingSlider != null) 0.15f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "adjustChipsAlpha",
+    )
+    Row(Modifier.graphicsLayer { alpha = chipsAlpha }, verticalAlignment = Alignment.CenterVertically) {
+        val scroll = rememberScrollState()
+        Row(
+            Modifier.weight(1f).kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (each in info.sliders) {
+                val control = AdjustControl.OfSlider(each)
+                KitChip(
+                    title = each.label,
+                    value = control.text(value),
+                    on = each.slider == shown.slider,
+                    edited = !control.isDefault(value),
+                    enabled = enabled,
+                ) { picked = each.slider }
             }
+            Spacer(Modifier.size(Kit.fadeWidth))
         }
+        if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, enabled)
+        KitIconButton(R.drawable.ic_expand_more, stringResource(R.string.adjust_hide_sliders), onCollapse, enabled = enabled)
     }
+    ControlSlider(
+        model,
+        AdjustControl.OfSlider(shown),
+        value,
+        enabled,
+        style = ParamStyle.Ruler,
+        onDragging = { editing ->
+            if (editing) {
+                onDragging(shown.slider)
+            } else if (draggingSlider == shown.slider) {
+                onDragging(null)
+            }
+        },
+    )
 }
 
 /**
- * Portrait bottom bar: flat tabs for each slider group plus Crop (with edited
- * dots), and Before pinned on the trailing edge. Tapping the active tab
- * collapses or re-opens the drawer.
+ * The portrait bar: a chip for each group of sliders and Crop, each with
+ * a dot once edited, and Before. Tapping the chosen chip folds or opens
+ * the panel above.
  */
 @Composable
 internal fun AdjustCompactDock(
@@ -324,65 +221,42 @@ internal fun AdjustCompactDock(
     val panel = adjust.open?.panel
     val value = adjust.value
     val tool = model.viewer.adjustView?.tool ?: Tool.Sliders
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = HudBackground,
-        border = BorderStroke(1.dp, HudBorder),
-        modifier = Modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    ) {
+    KitPanel(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = Kit.gap, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Kit.gap),
         ) {
             if (panel != null && value != null) {
+                val scroll = rememberScrollState()
                 Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    Modifier.weight(1f).kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     for (info in panel.groups) {
-                        val selected = tool == Tool.Sliders && group == info.group
-                        val edited = info.sliders.any { !value.isDefault(it.slider) }
-                        FilterChip(
-                            selected = selected && drawerOpen,
-                            onClick = {
-                                if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
-                                onPickGroup(info.group)
-                            },
+                        KitChip(
+                            title = info.label,
+                            on = tool == Tool.Sliders && group == info.group && drawerOpen,
+                            edited = info.sliders.any { !value.isDefault(it.slider) },
                             enabled = ready,
-                            label = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(info.label, maxLines = 1)
-                                    if (edited) {
-                                        Box(Modifier.padding(start = 4.dp).size(5.dp).background(LocalContentColor.current, CircleShape))
-                                    }
-                                }
-                            },
-                        )
+                        ) {
+                            if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
+                            onPickGroup(info.group)
+                        }
                     }
                     val reframe = value.reframe()
-                    val cropEdited = reframe.angle != 0.0 || reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE
-                    val cropSelected = tool is Tool.Crop
-                    FilterChip(
-                        selected = cropSelected && drawerOpen,
-                        onClick = {
-                            if (!cropSelected) adjust.openCrop()
-                            onToggleCrop()
-                        },
+                    val cropping = tool is Tool.Crop
+                    KitChip(
+                        title = stringResource(R.string.adjust_tool_crop),
+                        on = cropping && drawerOpen,
+                        edited = reframe.angle != 0.0 || reframe.crop != null || reframe.flip != Flip.NONE || reframe.turn != Turn.NONE,
                         enabled = ready,
-                        label = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(stringResource(R.string.adjust_tool_crop), maxLines = 1)
-                                if (cropEdited) {
-                                    Box(Modifier.padding(start = 4.dp).size(5.dp).background(LocalContentColor.current, CircleShape))
-                                }
-                            }
-                        },
-                    )
+                    ) {
+                        if (!cropping) adjust.openCrop()
+                        onToggleCrop()
+                    }
+                    Spacer(Modifier.size(Kit.fadeWidth))
                 }
             } else {
                 Spacer(Modifier.weight(1f))
@@ -421,49 +295,12 @@ private fun ToolPicker(model: AppModel, enabled: Boolean, modifier: Modifier = M
 /** Held: the render without its adjustments. TalkBack toggles it on tap. */
 @Composable
 private fun BeforeButton(model: AppModel, enabled: Boolean) {
-    val held = model.viewer.adjustView?.before == true
-    val label = stringResource(R.string.adjust_before)
-    val hint = stringResource(R.string.adjust_before_hint)
-    Surface(
-        shape = CircleShape,
-        color = if (held) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
-        contentColor = if (held) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = if (enabled) 1f else 0.38f),
-        modifier = Modifier
-            .defaultMinSize(minHeight = 40.dp)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(onPress = {
-                    model.viewer.on(ViewEvent.HoldBefore(true))
-                    // Let go however the press ends, a restart of the gesture too.
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        model.viewer.on(ViewEvent.HoldBefore(false))
-                    }
-                })
-            }
-            .semantics {
-                role = Role.Button
-                contentDescription = label
-                stateDescription = hint
-                if (enabled) {
-                    onClick {
-                        model.viewer.on(ViewEvent.HoldBefore(!held))
-                        true
-                    }
-                }
-            },
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                label,
-                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
+    KitHold(
+        label = stringResource(R.string.adjust_before),
+        on = model.viewer.adjustView?.before == true,
+        onChange = { model.viewer.on(ViewEvent.HoldBefore(it)) },
+        enabled = enabled,
+    )
 }
 
 @Composable
@@ -484,202 +321,62 @@ private fun PhaseLine(model: AppModel, phase: AdjustPhase) {
 @Composable
 private fun EyedropperButton(model: AppModel, enabled: Boolean) {
     val adjust = model.adjust
-    IconToggleButton(checked = adjust.eyedropping, onCheckedChange = { adjust.eyedropping = it }, enabled = enabled) {
-        Icon(painterResource(R.drawable.ic_eyedropper), stringResource(R.string.adjust_eyedropper))
-    }
+    KitIconButton(
+        R.drawable.ic_eyedropper,
+        stringResource(R.string.adjust_eyedropper),
+        onClick = { adjust.eyedropping = !adjust.eyedropping },
+        checked = adjust.eyedropping,
+        enabled = enabled,
+    )
+}
+
+/** `control`'s track in the engine's positions (the kelvin track's bend is its). */
+private class ControlScale(private val control: AdjustControl, private val value: AdjustValue) : ParamScale {
+    override val min get() = control.min
+    override val max get() = control.max
+    override val step get() = control.step
+    override fun position(number: Double) = control.position(value, number)
+    override fun number(position: Double) = control.valueAt(value, position)
 }
 
 /**
- * One slider or the crop tool's angle: its name, its value as the engine
- * words it, and the track in the engine's positions (the kelvin track's
- * bend is its). A drag sets until let go or the row goes, then commits; a
- * double tap on the name resets it, and a tap on the value types one.
- * TalkBack reads the value, types it, and steps it one step at a time,
- * each step a change.
+ * One slider or the crop tool's angle on a `ParamSlider`: its value as
+ * the engine words it, dimmed while moving it changes nothing. A drag
+ * sets until let go or the row goes, then commits; a reset is the
+ * engine's, and a typed value is one change on the render it was typed
+ * for.
  */
 @Composable
-internal fun SliderRow(
+internal fun ControlSlider(
     model: AppModel,
     control: AdjustControl,
     value: AdjustValue,
     enabled: Boolean,
+    style: ParamStyle = ParamStyle.Track,
     onDragging: (Boolean) -> Unit = {},
 ) {
     val adjust = model.adjust
-    val current = control.get(value)
-    val text = control.text(value)
-    // The thumb follows the finger while dragging, not the engine; else the value.
-    val position = control.position(value, current).toFloat()
-    // Where the fill starts: the default's position, the left edge for most.
-    val neutral = control.position(value, control.neutral).toFloat()
-    val track = remember(control) { SliderState(position) }
-    var dragging by remember(control) { mutableStateOf(false) }
-    SideEffect { if (!dragging) track.value = position }
-    DisposableEffect(control) {
-        onDispose {
-            if (dragging) {
-                onDragging(false)
-                adjust.commit()
-            }
-        }
-    }
-    // Dropped with the render it was asked for.
-    var typing by remember(control, adjust.render) { mutableStateOf(false) }
-    if (typing) {
-        adjust.render?.let { render ->
-            TypeValueDialog(
-                control.label,
-                text,
-                onSet = {
-                    // Once, and not after Cancel: both can come before the dialog goes.
-                    if (typing) {
-                        typing = false
-                        adjust.type(it, control, render)
-                    }
-                },
-                onCancel = { typing = false },
-            )
-        }
-    }
-    val typeValue = stringResource(R.string.adjust_type_value)
-    val reset = stringResource(R.string.adjust_reset)
-    val steps = if (control.step > 0) ((control.max - control.min) / control.step).toInt() - 1 else 0
-    Column(
-        // Dimmed while moving it changes nothing.
-        Modifier.alpha(if (control.isInert(value)) 0.5f else 1f).clearAndSetSemantics {
-            contentDescription = control.label
-            stateDescription = text
-            progressBarRangeInfo = ProgressBarRangeInfo(
-                current.toFloat(),
-                control.min.toFloat()..control.max.toFloat(),
-                steps.coerceAtLeast(0),
-            )
-            if (enabled) {
-                setProgress { target ->
-                    adjust.set(control, target.toDouble().coerceIn(control.min, control.max))
-                    adjust.commit()
-                    true
-                }
-                customActions = listOf(
-                    CustomAccessibilityAction(typeValue) { typing = true; true },
-                    CustomAccessibilityAction(reset) { adjust.reset(control); true },
-                )
-            }
+    val render = adjust.render
+    ParamSlider(
+        label = control.label,
+        value = control.get(value),
+        text = control.text(value),
+        scale = ControlScale(control, value),
+        onChange = { adjust.set(control, it) },
+        style = style,
+        neutral = control.neutral,
+        isDefault = control.isDefault(value),
+        inert = control.isInert(value),
+        enabled = enabled,
+        onEditing = { editing ->
+            onDragging(editing)
+            if (!editing) adjust.commit()
         },
-    ) {
-        Row(Modifier.zIndex(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                control.label,
-                Modifier.pointerInput(control, enabled) {
-                    if (enabled) detectTapGestures(onDoubleTap = { adjust.reset(control) })
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text,
-                Modifier.clickable(enabled = enabled) { typing = true }.padding(start = 24.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                color = if (control.isDefault(value)) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Slider(
-            track,
-            onValueChange = { p ->
-                if (!dragging) {
-                    dragging = true
-                    onDragging(true)
-                }
-                track.value = p
-                adjust.set(control, control.valueAt(value, p.toDouble()))
-            },
-            onValueChangeFinished = {
-                dragging = false
-                onDragging(false)
-                adjust.commit()
-            },
-            enabled = enabled,
-            // Touched 48 dp tall; the name above, drawn over it, keeps its own taps.
-            modifier = Modifier.touchHeight(32.dp),
-            track = { if (neutral > 0.001f) NeutralTrack(it, neutral, enabled) else SliderDefaults.Track(it, enabled = enabled) },
-        )
-    }
-}
-
-/** Types a slider's value: the one it has, all selected. Left as it was, it sets nothing. */
-@Composable
-private fun TypeValueDialog(label: String, shown: String, onSet: (String) -> Unit, onCancel: () -> Unit) {
-    var typed by remember { mutableStateOf(TextFieldValue(shown, TextRange(0, shown.length))) }
-    // As it opened: the value may move behind the dialog.
-    val opened = remember { shown }
-    val focus = remember { FocusRequester() }
-    val set = { if (typed.text == opened) onCancel() else onSet(typed.text) }
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text(label) },
-        text = {
-            OutlinedTextField(
-                value = typed,
-                onValueChange = { typed = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
-                singleLine = true,
-                // Number keyboards may have no minus, or only one decimal separator.
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { set() }),
-            )
-        },
-        confirmButton = { TextButton(onClick = set) { Text(stringResource(R.string.adjust_type_value_set)) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
+        onReset = { adjust.reset(control) },
+        onType = render?.let { asked -> { text -> adjust.type(text, control, asked) } },
+        typeKey = render,
     )
-    LaunchedEffect(Unit) { focus.requestFocus() }
 }
-
-/**
- * A track filled from `neutral` (a 0..1 position) to the thumb, with a
- * tick at neutral, so an untouched slider shows no fill and an edit shows
- * its direction and size. Drawn as Material's track is: rounded ends, a
- * gap either side of the thumb.
- */
-@Composable
-private fun NeutralTrack(state: SliderState, neutral: Float, enabled: Boolean) {
-    val colors = SliderDefaults.colors()
-    val active = if (enabled) colors.activeTrackColor else colors.disabledActiveTrackColor
-    val inactive = if (enabled) colors.inactiveTrackColor else colors.disabledInactiveTrackColor
-    val tick = if (enabled) colors.activeTickColor else colors.disabledActiveTickColor
-    Canvas(Modifier.fillMaxWidth().height(TRACK_HEIGHT)) {
-        val w = size.width
-        val h = size.height
-        val outer = CornerRadius(h / 2)
-        val inner = CornerRadius(TRACK_INSIDE_CORNER.toPx())
-        val gap = THUMB_GAP.toPx()
-        val thumb = state.coercedValueAsFraction * w
-        val zero = neutral * w
-        fun segment(from: Float, to: Float, color: Color, left: CornerRadius, right: CornerRadius) {
-            if (to - from <= 0f) return
-            val path = Path().apply {
-                addRoundRect(RoundRect(from, 0f, to, h, topLeftCornerRadius = left, topRightCornerRadius = right, bottomRightCornerRadius = right, bottomLeftCornerRadius = left))
-            }
-            drawPath(path, color)
-        }
-        segment(0f, thumb - gap, inactive, outer, inner)
-        segment(thumb + gap, w, inactive, inner, outer)
-        if (thumb > zero) segment(zero, thumb - gap, active, inner, inner) else segment(thumb + gap, zero, active, inner, inner)
-        // The tick, where the fill starts, unless the thumb's gap covers it.
-        val dot = TICK_SIZE.toPx() / 2
-        if (abs(zero - thumb) > gap + dot) drawCircle(tick, dot, Offset(zero, h / 2))
-    }
-}
-
-private val TRACK_HEIGHT = 16.dp
-private val TRACK_INSIDE_CORNER = 2.dp
-/** Material's gap of 6 dp beside the thumb, plus half its 4 dp width. */
-private val THUMB_GAP = 8.dp
-private val TICK_SIZE = 4.dp
 
 /**
  * The histogram of the picture under its crop: luminance filled, the

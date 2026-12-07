@@ -34,26 +34,18 @@
     <string name="adjust_tool_crop">Crop</string>
     <!-- Adjust: held, the photo shows without its adjustments. -->
     <string name="adjust_before">Before</string>
-    <!-- TalkBack hint on Adjust's Before button. -->
-    <string name="adjust_before_hint">Touch and hold to see the photo without its adjustments</string>
     <!-- Over Adjust's sliders while the render opens. -->
     <string name="adjust_opening">Opening the render…</string>
     <!-- Over Adjust's sliders while the app is away and Adjust has let go of the GPU. -->
     <string name="adjust_away">Adjust picks up where it was when you\'re back</string>
     <!-- Adjust: opens the render again after a failure. -->
     <string name="adjust_try_again">Try Again</string>
-    <!-- Adjust portrait drawer: collapses the sliders to show more of the photo. -->
+    <!-- Adjust's panel over the photo: folds it away to show more of the photo. -->
     <string name="adjust_hide_sliders">Hide Sliders</string>
     <!-- Adjust: a tap on something neutral gray in the photo then sets the white balance. -->
     <string name="adjust_eyedropper">White Balance Eyedropper</string>
     <!-- Over the photo while the eyedropper is on. -->
     <string name="adjust_eyedropper_tap">Tap something neutral gray in the photo</string>
-    <!-- TalkBack action on an Adjust slider, and its name's double tap: back to its start. -->
-    <string name="adjust_reset">Reset</string>
-    <!-- TalkBack action on an Adjust slider, and its value's tap: types its value. -->
-    <string name="adjust_type_value">Type Value</string>
-    <!-- The button that sets a slider to the value typed. -->
-    <string name="adjust_type_value_set">Set</string>
     <!-- TalkBack label of Adjust's histogram. -->
     <string name="adjust_histogram">Histogram</string>
     <!-- TalkBack value of Adjust's histogram. -->

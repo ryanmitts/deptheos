@@ -9,16 +9,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -44,6 +43,12 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.ui.kit.Kit
+import com.deptheos.app.ui.kit.KitChip
+import com.deptheos.app.ui.kit.KitIconButton
+import com.deptheos.app.ui.kit.KitPill
+import com.deptheos.app.ui.kit.ParamStyle
+import com.deptheos.app.ui.kit.kitScrollFade
 import uniffi.deptheos_ffi.CropAspect
 import uniffi.deptheos_ffi.CropFrame
 import uniffi.deptheos_ffi.Flip
@@ -63,10 +68,11 @@ import uniffi.deptheos_ffi.reframeTurned
  * shape, angle, turn, flip and Reset Crop; the crop itself is dragged on
  * the photo, and a drag outside it turns the photo too. Each change is one
  * undoable step, the engine's (`reframeTurned`, `reframeFlipped`,
- * `CropFrame`).
+ * `CropFrame`). The angle is on `style`: the ruler over the photo, the
+ * track in a column beside it.
  */
 @Composable
-internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
+internal fun AdjustCropDeck(model: AppModel, enabled: Boolean, style: ParamStyle) {
     val adjust = model.adjust
     val whole = Reframe(0.0, null, Flip.NONE, Turn.NONE)
     val reframe = adjust.value?.reframe() ?: whole
@@ -89,55 +95,65 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
         adjust.aspect = cropAspectTurned(aspect)
         change(reframeTurned(reframe, right))
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val chips = rememberScrollState()
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().kitScrollFade(chips.canScrollForward).horizontalScroll(chips),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (choice in cropAspects()) {
                 // A ratio shows the way it is turned now.
                 val turned = aspect == cropAspectTurned(choice)
-                FilterChip(
-                    selected = aspect == choice || turned,
-                    onClick = { pick(choice) },
-                    label = { Text(name(if (turned) aspect else choice)) },
+                KitChip(
+                    title = name(if (turned) aspect else choice),
+                    on = aspect == choice || turned,
                     enabled = enabled,
-                )
+                    role = Role.RadioButton,
+                ) { pick(choice) }
             }
             // Takes a typed ratio; shows it while it is the crop's.
             val custom = aspect is CropAspect.Custom
-            FilterChip(
-                selected = custom,
-                onClick = { typing = true },
-                label = { Text(if (custom) name(aspect) else stringResource(R.string.adjust_crop_custom)) },
+            KitChip(
+                title = if (custom) name(aspect) else stringResource(R.string.adjust_crop_custom),
+                on = custom,
                 enabled = enabled,
-            )
+                role = Role.RadioButton,
+            ) { typing = true }
             if (cropAspectSwaps(aspect)) {
                 ToolButton(R.drawable.ic_swap_horiz, R.string.adjust_crop_swap, enabled) { pick(cropAspectTurned(aspect)) }
             }
+            Spacer(Modifier.size(Kit.fadeWidth))
         }
         val angle = adjust.open?.panel?.angle
         val value = adjust.value
-        if (angle != null && value != null) SliderRow(model, AdjustControl.OfAngle(angle), value, enabled)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            ToolButton(R.drawable.ic_rotate_left, R.string.adjust_turn_left, enabled) { turn(right = false) }
-            ToolButton(R.drawable.ic_rotate_right, R.string.adjust_turn_right, enabled) { turn(right = true) }
-            ToolButton(R.drawable.ic_flip_horizontal, R.string.adjust_flip_horizontal, enabled) {
-                change(reframeFlipped(reframe, vertical = false))
+        if (angle != null && value != null) ControlSlider(model, AdjustControl.OfAngle(angle), value, enabled, style)
+        Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap), verticalAlignment = Alignment.CenterVertically) {
+            // The tools scroll before Reset Crop is squeezed.
+            val tools = rememberScrollState()
+            Row(
+                Modifier.weight(1f).kitScrollFade(tools.canScrollForward).horizontalScroll(tools),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToolButton(R.drawable.ic_rotate_left, R.string.adjust_turn_left, enabled) { turn(right = false) }
+                ToolButton(R.drawable.ic_rotate_right, R.string.adjust_turn_right, enabled) { turn(right = true) }
+                ToolButton(R.drawable.ic_flip_horizontal, R.string.adjust_flip_horizontal, enabled) {
+                    change(reframeFlipped(reframe, vertical = false))
+                }
+                ToolButton(R.drawable.ic_flip_vertical, R.string.adjust_flip_vertical, enabled) {
+                    change(reframeFlipped(reframe, vertical = true))
+                }
+                GuideMenu(model, enabled)
             }
-            ToolButton(R.drawable.ic_flip_vertical, R.string.adjust_flip_vertical, enabled) {
-                change(reframeFlipped(reframe, vertical = true))
-            }
-            GuideMenu(model, enabled)
-            Spacer(Modifier.weight(1f))
-            OutlinedButton(
+            KitPill(
+                stringResource(R.string.adjust_reset_crop),
                 onClick = {
                     adjust.aspect = CropAspect.Original
                     change(whole)
                 },
                 enabled = enabled && reframe != whole,
-            ) { Text(stringResource(R.string.adjust_reset_crop)) }
+            )
         }
     }
     if (typing) {
@@ -224,7 +240,5 @@ private fun name(aspect: CropAspect): String {
 
 @Composable
 private fun ToolButton(@DrawableRes icon: Int, @StringRes label: Int, enabled: Boolean, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, enabled = enabled) {
-        Icon(painterResource(icon), stringResource(label))
-    }
+    KitIconButton(icon, stringResource(label), onClick, enabled = enabled)
 }

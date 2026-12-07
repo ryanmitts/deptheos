@@ -647,8 +647,6 @@ class PaintModel(private val app: AppModel) {
         }
     }
 
-    fun togglePeek() = setPeeking(!peeking)
-
     // ------------------------------------------------------------ strokes
 
     /** Only on a ready canvas while painting: one begun on the stand-in would land unseen once the open does. */

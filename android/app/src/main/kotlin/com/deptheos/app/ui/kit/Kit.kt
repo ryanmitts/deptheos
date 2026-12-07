@@ -2,10 +2,6 @@ package com.deptheos.app.ui.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -53,12 +49,6 @@ internal object Kit {
 internal fun Modifier.kitPanel(): Modifier {
     val shape = RoundedCornerShape(Kit.panelRadius)
     return clip(shape).background(HudBackground).border(1.dp, HudBorder, shape)
-}
-
-/** A panel over the photo, no wider than 560 dp. */
-@Composable
-internal fun KitPanel(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(modifier.widthIn(max = Kit.panelMaxWidth).fillMaxWidth().kitPanel(), content = content)
 }
 
 /** A horizontally scrolling row's trailing edge faded, while there is more to scroll to. */

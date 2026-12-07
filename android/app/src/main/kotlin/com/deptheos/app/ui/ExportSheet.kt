@@ -113,14 +113,6 @@ fun ExportSheet(model: AppModel, sheet: ExportSheetModel) {
     if (model.screen == Screen.Stacking) DeptheosDarkTheme(content) else content()
 }
 
-/** Stacking's Export…: the sheet for the render shown, once nothing is stacking or opening. */
-@Composable
-internal fun ExportButton(model: AppModel) {
-    IconButton(onClick = { model.exports.exportShown() }, enabled = model.exports.canExport, modifier = Modifier.testTag("export")) {
-        Icon(painterResource(R.drawable.ic_upload), stringResource(R.string.export_button))
-    }
-}
-
 /** The format, what it offers (quality, bits, the DNG note, the color space), and the size written. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

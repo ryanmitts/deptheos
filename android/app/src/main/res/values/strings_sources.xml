@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sources: the stack's frames and renders, in the All Frames sheet or
+     the side bar of a wide window, as the iOS app's. Wording follows
+     docs/terms-and-usage.md. -->
+<resources>
+    <!-- The sources' Frames and Renders switch: its side for the stack's frames. -->
+    <string name="sheet_frames">Frames</string>
+    <!-- The sources' Frames and Renders switch: its side for the stack's renders. -->
+    <string name="sheet_renders">Renders</string>
+    <!-- A frame's row in the frames list, and a frame in the Stack panel's strip: the frame is excluded from the stack. -->
+    <string name="sheet_excluded">Excluded</string>
+    <!-- The sources' Renders side, for a stack with none yet. -->
+    <string name="sheet_no_renders">No Renders</string>
+</resources>

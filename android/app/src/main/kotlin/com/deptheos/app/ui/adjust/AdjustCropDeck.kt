@@ -47,7 +47,6 @@ import com.deptheos.app.ui.kit.Kit
 import com.deptheos.app.ui.kit.KitChip
 import com.deptheos.app.ui.kit.KitIconButton
 import com.deptheos.app.ui.kit.KitPill
-import com.deptheos.app.ui.kit.ParamStyle
 import com.deptheos.app.ui.kit.kitScrollFade
 import uniffi.deptheos_ffi.CropAspect
 import uniffi.deptheos_ffi.CropFrame
@@ -64,15 +63,14 @@ import uniffi.deptheos_ffi.reframeFlipped
 import uniffi.deptheos_ffi.reframeTurned
 
 /**
- * Adjust's Crop tool, as iOS's `Views/AdjustCropDeck.swift`: the crop's
- * shape, angle, turn, flip and Reset Crop; the crop itself is dragged on
- * the photo, and a drag outside it turns the photo too. Each change is one
- * undoable step, the engine's (`reframeTurned`, `reframeFlipped`,
- * `CropFrame`). The angle is on `style`: the ruler over the photo, the
- * track in a column beside it.
+ * Adjust's Crop tool in the Adjust panel, as iOS's
+ * `Views/AdjustCropDeck.swift`: the crop's shape, its angle on a ruler,
+ * turn, flip and Reset Crop; the crop itself is dragged on the photo, and
+ * a drag outside it turns the photo too. Each change is one undoable step,
+ * the engine's (`reframeTurned`, `reframeFlipped`, `CropFrame`).
  */
 @Composable
-internal fun AdjustCropDeck(model: AppModel, enabled: Boolean, style: ParamStyle) {
+internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
     val adjust = model.adjust
     val whole = Reframe(0.0, null, Flip.NONE, Turn.NONE)
     val reframe = adjust.value?.reframe() ?: whole
@@ -127,7 +125,7 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean, style: ParamStyle
         }
         val angle = adjust.open?.panel?.angle
         val value = adjust.value
-        if (angle != null && value != null) ControlSlider(model, AdjustControl.OfAngle(angle), value, enabled, style)
+        if (angle != null && value != null) ControlSlider(model, AdjustControl.OfAngle(angle), value, enabled)
         Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap), verticalAlignment = Alignment.CenterVertically) {
             // The tools scroll before Reset Crop is squeezed.
             val tools = rememberScrollState()

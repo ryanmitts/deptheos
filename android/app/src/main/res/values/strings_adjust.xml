@@ -1,42 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Adjust: the sliders and the Crop on a render, as the iOS app's. The
-     sliders' names, help and values are the engine's. Wording follows
-     docs/terms-and-usage.md. -->
+<!-- Adjust: the Adjust tab's sliders and Crop on a render, and its items in
+     the workspace bar, as the iOS app's. The sliders' names, help and values
+     are the engine's. Wording follows docs/terms-and-usage.md. -->
 <resources>
-    <!-- Stacking's bar: opens Adjust on the result, its sliders and crop. -->
+    <!-- The workspace's Adjust tab: opens Adjust on the render shown, its sliders and crop. -->
     <string name="adjust_button">Adjust</string>
-    <!-- The title in Adjust. %1$d: the number of the render being adjusted. -->
+    <!-- Under the stack's name in the workspace bar while adjusting, and the photo's TalkBack label. %1$d: the number of the render being adjusted. -->
     <string name="adjust_title_number">Adjusting #%1$d</string>
-    <!-- The title in Adjust, when the render's number isn't known. -->
+    <!-- Under the stack's name in the workspace bar while adjusting, and the photo's TalkBack label, when the render's number isn't known. -->
     <string name="adjust_title">Adjusting</string>
-    <!-- Adjust's bar: takes back the last adjustment. -->
+    <!-- TalkBack label of the workspace bar's Undo button in Adjust: takes back the last adjustment. -->
     <string name="adjust_undo">Undo</string>
-    <!-- Adjust's bar: puts back the adjustment taken back. -->
+    <!-- TalkBack label of the workspace bar's Redo button in Adjust: puts back the adjustment taken back. -->
     <string name="adjust_redo">Redo</string>
-    <!-- Adjust's menu: copies the adjustments of the render adjusted, to paste onto another. -->
+    <!-- The workspace bar's More menu in Adjust: copies the adjustments of the render adjusted, to paste onto another. -->
     <string name="adjust_copy">Copy Adjustments</string>
-    <!-- Adjust's menu: sets the copied sliders on the render adjusted, its crop kept. -->
+    <!-- The workspace bar's More menu in Adjust: sets the copied sliders on the render adjusted, its crop kept. -->
     <string name="adjust_paste">Paste Adjustments</string>
-    <!-- Adjust's menu, with the sliders under the photo: the histogram over the photo's corner. -->
+    <!-- The workspace bar's More menu in Adjust, a checked item: the histogram over the photo's corner. -->
     <string name="adjust_show_histogram">Show Histogram</string>
-    <!-- Adjust's menu: every slider back to its start, as one undoable change. -->
+    <!-- The workspace bar's More menu in Adjust: every slider back to its start, as one undoable change. -->
     <string name="adjust_reset_all">Reset All</string>
 
-    <!-- Adjust's tool switch: crop, turn and flip. -->
+    <!-- The Adjust panel's chip after the slider groups: crop, turn and flip. -->
     <string name="adjust_tool_crop">Crop</string>
-    <!-- Adjust: held, the photo shows without its adjustments. -->
+    <!-- The hold button at the photo's top corner in Adjust: held, the photo shows without its adjustments; also the label over the photo while held. -->
     <string name="adjust_before">Before</string>
-    <!-- Over Adjust's sliders while the render opens. -->
+    <!-- At the head of the Adjust panel while the render opens. -->
     <string name="adjust_opening">Opening the render…</string>
-    <!-- Over Adjust's sliders while the app is away and Adjust has let go of the GPU. -->
+    <!-- At the head of the Adjust panel while the app is away and Adjust has let go of the GPU. -->
     <string name="adjust_away">Adjust picks up where it was when you\'re back</string>
-    <!-- Adjust: opens the render again after a failure. -->
+    <!-- At the head of the Adjust panel, beside why the render couldn't open: opens it again. -->
     <string name="adjust_try_again">Try Again</string>
-    <!-- Adjust: a tap on something neutral gray in the photo then sets the white balance. -->
+    <!-- TalkBack label of the Adjust panel's button beside the White Balance group's chips: a tap on something neutral gray in the photo then sets the white balance. -->
     <string name="adjust_eyedropper">White Balance Eyedropper</string>
-    <!-- Over the photo while the eyedropper is on. -->
+    <!-- A notice over the photo while the eyedropper is on. -->
     <string name="adjust_eyedropper_tap">Tap something neutral gray in the photo</string>
-    <!-- TalkBack label of Adjust's histogram. -->
+    <!-- TalkBack label of Adjust's histogram, at the photo's top corner. -->
     <string name="adjust_histogram">Histogram</string>
     <!-- TalkBack value of Adjust's histogram. -->
     <string name="adjust_clipped_both">Shadows and highlights clipped</string>

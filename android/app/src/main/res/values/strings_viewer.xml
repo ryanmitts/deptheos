@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The viewer's modes: the result, a frame, a comparison, the depth map
-     and Contribution; the deck under the photo and the focus rail. As the
-     iOS app's. Wording follows docs/terms-and-usage.md. -->
+     and Contribution; the View tab's panel, the labels over the photo and
+     the focus rail. As the iOS app's. Wording follows
+     docs/terms-and-usage.md. -->
 <resources>
     <!-- A frame of the list, by its number from 1. %1$d: the number. -->
     <string name="viewer_frame">Frame %1$d</string>
@@ -11,25 +12,25 @@
     <string name="viewer_frame_unknown">Frame</string>
     <!-- A render whose number isn't known, where "#4" would name it. -->
     <string name="viewer_render">Render</string>
-    <!-- The label over the result in the viewer, when its render's number isn't known; also the deck's home control with no render, and the view strip's Result. -->
+    <!-- The label over the result in a compare layout, when its render's number isn't known; also the View panel's chip that shows the result alone. -->
     <string name="viewer_result">Result</string>
-    <!-- The label over the result in the viewer. %1$d: the render's number in its stack. -->
+    <!-- The label over the result in a compare layout. %1$d: the render's number in its stack. -->
     <string name="viewer_result_number">Result · #%1$d</string>
-    <!-- Under the stack's name while comparing a frame with the result. %1$d: the frame's number; %2$d: the result's render number. -->
+    <!-- Under the stack's name in the workspace bar while comparing a frame with the result. %1$d: the frame's number; %2$d: the result's render number. -->
     <string name="viewer_frame_vs">Frame %1$d vs #%2$d</string>
-    <!-- Under the stack's name while comparing a frame with the result. %1$d: the result's render number. -->
+    <!-- Under the stack's name in the workspace bar while comparing a frame with the result. %1$d: the result's render number. -->
     <string name="viewer_frame_vs_unknown">Frame vs #%1$d</string>
-    <!-- Under the stack's name while comparing two renders. %1$d: the compared render's number; %2$d: the result's. -->
+    <!-- Under the stack's name in the workspace bar while comparing two renders. %1$d: the compared render's number; %2$d: the result's. -->
     <string name="viewer_render_vs">#%1$d vs #%2$d</string>
-    <!-- Under the stack's name while comparing a render with the result. %1$d: the result's render number. -->
+    <!-- Under the stack's name in the workspace bar while comparing a render with the result. %1$d: the result's render number. -->
     <string name="viewer_render_vs_unknown">Render vs #%1$d</string>
-    <!-- Under the stack's name: the render shown, while the working version differs from its base. %1$s: the render's label, such as "#3". -->
+    <!-- Under the stack's name in the workspace bar: the render shown, while the working version differs from its base. %1$s: the render's label, such as "#3". -->
     <string name="viewer_edited">%1$s · Edited</string>
-    <!-- Under the stack's name: the stack has frames and no render yet. -->
+    <!-- Under the stack's name in the workspace bar: the stack has frames and no render yet. -->
     <string name="viewer_not_stacked">Not stacked yet</string>
     <!-- After the label of a frame compared with the result: it couldn't be lined up with the result. %1$s: the frame's label, such as "Frame 23". -->
     <string name="viewer_not_aligned">%1$s · not aligned</string>
-    <!-- The depth map view: which frame each area's detail came from. An item of the view strip and the label over the picture. -->
+    <!-- The depth map view: which frame each area's detail came from. A chip of the View panel, the label over the picture, and the focus rail's TalkBack label over the map. -->
     <string name="viewer_depth_map">Depth Map</string>
     <!-- The label over the depth map lit for one frame. %1$d: the frame's number. -->
     <string name="viewer_depth_map_frame">Depth Map · Frame %1$d</string>
@@ -37,36 +38,36 @@
     <string name="viewer_close_depth_map">Close Depth Map</string>
     <!-- TalkBack action on the Depth Map label while a frame is lit on the map: shows the map whole again, no frame lit. -->
     <string name="viewer_show_whole_map">Show Whole Map</string>
-    <!-- Item of the view strip, with a frame shown or compared with: shows what the result took from that frame as it is, the rest dimmed. -->
+    <!-- Chip of the View panel, with a frame shown or compared with: shows what the result took from that frame as it is, the rest dimmed. -->
     <string name="viewer_contribution">Contribution</string>
-    <!-- Compare layout: the result and what it is compared with, split by a divider. -->
+    <!-- Compare layout, a chip of the View panel: the result and what it is compared with, split by a divider; also an item of the workspace bar's More menu in Retouch. -->
     <string name="viewer_split">Split</string>
-    <!-- Compare layout: the result beside what it is compared with. -->
+    <!-- Compare layout, a chip of the View panel: the result beside what it is compared with; also an item of the workspace bar's More menu in Retouch. -->
     <string name="viewer_side_by_side">Side by Side</string>
-    <!-- Compare layout: the result below what it is compared with. -->
+    <!-- Compare layout, a chip of the View panel: the result below what it is compared with; also an item of the workspace bar's More menu in Retouch. -->
     <string name="viewer_top_and_bottom">Top and Bottom</string>
-    <!-- Compare layout: Flip switches between the result and what it is compared with, in place. -->
+    <!-- Compare layout, a chip of the View panel: Flip switches between the result and what it is compared with, in place. -->
     <string name="viewer_flicker">Flicker</string>
-    <!-- Button beside the view button in Flicker: switches between the result and what it is compared with. -->
+    <!-- The View panel's button in Flicker: switches between the result and what it is compared with. -->
     <string name="viewer_flip">Flip</string>
     <!-- TalkBack state of Flip in Flicker: the frame or render is shown in place of the result. -->
     <string name="viewer_flip_compared">Showing what it is compared with</string>
     <!-- TalkBack state of Flip in Flicker: the result is shown. -->
     <string name="viewer_flip_result">Showing the result</string>
-    <!-- Item of the view strip: the frame on the rail and the stack's other renders, one of which the result is compared with. -->
+    <!-- Chip of the View panel, with a menu of the frame on the rail and the stack's other renders, one of which the result is compared with; also the focus rail's TalkBack label while comparing. -->
     <string name="viewer_compare_with">Compare With</string>
-    <!-- Header of the menu listing the stack's renders, and the TalkBack label of the home control's menu of them. -->
+    <!-- Header over the stack's renders in the View panel's Compare With menu and the Retouch panel's Paint From menu. -->
     <string name="viewer_renders_section">Renders of This Stack</string>
-    <!-- TalkBack label of the view button under the photo, which shows the strip of Result, the compare layouts, Contribution and Depth Map. -->
+    <!-- The workspace's View tab: the result, the compare layouts, Contribution, Depth Map and the focus rail. -->
     <string name="viewer_view">View</string>
-    <!-- TalkBack label of the divider between the result and what it is compared with, in Split. -->
+    <!-- TalkBack label of the divider between the result and what it is compared with, in Split, in View and in Retouch. -->
     <string name="viewer_divider">Divider</string>
-    <!-- TalkBack action of the label over a frame shown alone: back to the result. -->
+    <!-- TalkBack label of the label over a frame shown alone, which a tap leaves: back to the result. -->
     <string name="viewer_back_to_result">Back to Result</string>
     <!-- Alert text: what the result was to be compared with couldn't be loaded. -->
     <string name="viewer_compare_failed">The frame or render you picked couldn\'t be loaded to compare with this result.</string>
 
-    <!-- TalkBack label of the focus rail, which steps through the stack's frames; its state is the frame shown. -->
+    <!-- TalkBack label of the focus rail in the View panel, which steps through the stack's frames; its state is the frame shown. -->
     <string name="rail_label">Frames</string>
     <!-- Beside the focus rail: the frame shown's place, of how many frames the stack has ("18/46"); while a stack runs, how many frames it has taken in. %1$d: the place or count; %2$d: how many. -->
     <string name="rail_readout">%1$d/%2$d</string>
@@ -90,7 +91,7 @@
     <string name="rail_forward_ten">Forward 10 Frames</string>
     <!-- TalkBack action of the focus rail: shows the frame ten back in the stack. -->
     <string name="rail_back_ten">Back 10 Frames</string>
-    <!-- TalkBack label of the focus rail while a stack runs, the key to the depth map as it forms. %1$d: how many frames are in so far; %2$d: how many the stack has, which picks the plural. -->
+    <!-- TalkBack label of the Stack panel's rail while a stack runs, the key to the depth map as it forms. %1$d: how many frames are in so far; %2$d: how many the stack has, which picks the plural. -->
     <plurals name="rail_running">
         <item quantity="one">%1$d of %2$d frame stacked</item>
         <item quantity="other">%1$d of %2$d frames stacked</item>

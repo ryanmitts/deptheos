@@ -118,7 +118,7 @@ internal fun AdjustPanel(model: AppModel, short: Boolean, choices: PanelChoices)
                 Spacer(Modifier.size(Kit.fadeWidth))
             }
             if (tool is Tool.Crop) {
-                AdjustCropDeck(model, enabled = ready, style = ParamStyle.Ruler)
+                AdjustCropDeck(model, enabled = ready)
             } else {
                 val info = panel.groups.firstOrNull { it.group == group } ?: panel.groups.firstOrNull()
                 if (info != null) GroupRuler(model, info, choices, value, ready, dragging, chipsAlpha) { dragging = it }
@@ -167,7 +167,6 @@ private fun GroupRuler(
         AdjustControl.OfSlider(shown),
         value,
         enabled,
-        style = ParamStyle.Ruler,
         onDragging = { editing ->
             if (editing) {
                 onDragging(shown.slider)
@@ -243,9 +242,9 @@ private class ControlScale(private val control: AdjustControl, private val value
 }
 
 /**
- * One slider or the crop tool's angle on a `ParamSlider`: its value as
- * the engine words it, dimmed while moving it changes nothing. A drag
- * sets until let go or the row goes, then commits; a reset is the
+ * One slider or the crop tool's angle on a `ParamSlider`'s ruler: its
+ * value as the engine words it, dimmed while moving it changes nothing. A
+ * drag sets until let go or the row goes, then commits; a reset is the
  * engine's, and a typed value is one change on the render it was typed
  * for.
  */
@@ -255,7 +254,6 @@ internal fun ControlSlider(
     control: AdjustControl,
     value: AdjustValue,
     enabled: Boolean,
-    style: ParamStyle = ParamStyle.Track,
     onDragging: (Boolean) -> Unit = {},
 ) {
     val adjust = model.adjust
@@ -266,7 +264,7 @@ internal fun ControlSlider(
         text = control.text(value),
         scale = ControlScale(control, value),
         onChange = { adjust.set(control, it) },
-        style = style,
+        style = ParamStyle.Ruler,
         neutral = control.neutral,
         isDefault = control.isDefault(value),
         inert = control.isInert(value),

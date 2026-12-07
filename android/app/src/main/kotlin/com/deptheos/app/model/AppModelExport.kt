@@ -77,9 +77,9 @@ sealed interface ExportOpen {
 }
 
 /**
- * Export, for both its ways in (Stacking's bar, a Library tile's menu),
- * and where its files are written: the cache's `Exports`, emptied at
- * launch, since a share target may read a file after the share sheet
+ * Export, for both its ways in (the workspace bar, a Library tile's
+ * menu), and where its files are written: the cache's `Exports`, emptied
+ * at launch, since a share target may read a file after the share sheet
  * returns.
  */
 @MainThread
@@ -97,7 +97,7 @@ class ExportModel internal constructor(private val model: AppModel) {
     /** In the engine's rules (`AppModel.enabled`): between a batch's stacks too. */
     val canExport: Boolean get() = model.enabled.export
 
-    /** Stacking's Export…: the sheet for the render shown, its sheet closed first. */
+    /** The workspace bar's Export: the sheet for the render shown, the All Frames sheet closed first. */
     fun exportShown() {
         val shown = model.photo.shown ?: return
         if (!canExport) return

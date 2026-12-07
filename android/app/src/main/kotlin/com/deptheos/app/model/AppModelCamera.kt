@@ -638,11 +638,11 @@ class CameraModel internal constructor(private val model: AppModel) {
 
 // ------------------------------------------------------------ the model's side
 
-/** Take Burst: the camera over the app, Stacking's sheet closed. */
 /** Take Burst is offered: the device has a camera. It is grayed out while `held`. */
 val AppModel.canTakeBurst: Boolean
     get() = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
+/** Take Burst: the camera over the app, the All Frames sheet closed. */
 fun AppModel.openCamera() {
     if (presented != Presented.None || engine == null || held || !canTakeBurst) return
     closeSources()

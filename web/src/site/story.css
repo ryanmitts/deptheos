@@ -89,6 +89,7 @@ code {
   text-decoration: none;
   white-space: nowrap;
 }
+.site-nav .nav-short { display: none; }
 .site-nav a:hover { color: var(--fg); background: var(--sunken); }
 .site-nav a[aria-current], .site-nav a.is-section { color: var(--fg); }
 .site-nav a[aria-current]::after, .site-nav a.is-section::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -11px; height: 2px; background: var(--accent); }
@@ -351,6 +352,8 @@ table.choose td.weak { color: var(--warn); }
   .topbar-actions { gap: var(--s2); }
   .topbar-actions .btn { padding: 0 10px; }
   .site-nav a { padding: 6px 6px; font-size: 14px; }
+  .site-nav .nav-full { display: none; }
+  .site-nav .nav-short { display: inline; }
   .site-nav a[aria-current]::after, .site-nav a.is-section::after { left: 6px; right: 6px; bottom: -11px; }
   .footer-inner { padding-bottom: var(--s7); }
   /* Two even columns whose links wrap: a phone is narrower than the two longest titles. */

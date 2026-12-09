@@ -83,13 +83,21 @@ const canonical = `${SITE_URL}${path}`;
         </a>
         <nav class="site-nav" aria-label="Site">
           {
-            NAV.map(({ key, label, href }) => (
+            NAV.map(({ key, label, short, href }) => (
               <a
                 href={href}
                 aria-current={key === navKey ? "page" : undefined}
+                aria-label={short ? label : undefined}
                 class={key !== navKey && path.startsWith(href) ? "is-section" : undefined}
               >
-                {label}
+                {short ? (
+                  <>
+                    <span class="nav-full">{label}</span>
+                    <span class="nav-short">{short}</span>
+                  </>
+                ) : (
+                  label
+                )}
               </a>
             ))
           }

@@ -18,13 +18,15 @@ export const DEFAULT_OG_ALT = "A hornet photographed with a focus stack";
 export interface NavItem {
   key: string;
   label: string;
+  /** A shorter label for narrow screens. */
+  short?: string;
   href: string;
 }
 
 /** Top navigation bar links. A link is marked active on every page under its URL. */
 export const NAV: readonly NavItem[] = [
   { key: "features", label: "Features", href: "/features/" },
-  { key: "iphone", label: "iPhone & iPad", href: "/iphone/" },
+  { key: "iphone", label: "iPhone & iPad", short: "iPhone", href: "/iphone/" },
   { key: "android", label: "Android", href: "/android/" },
   { key: "docs", label: "Docs", href: "/docs/" },
   { key: "gallery", label: "Gallery", href: "/gallery/" },

@@ -458,8 +458,16 @@ class AdjustModel(private val app: AppModel) {
 
     /** The change ends: written and undoable if the value moved. */
     fun commit() = session?.commit()
-    fun undo() = session?.undo()
-    fun redo() = session?.redo()
+    fun undo() = stepped { session?.undo() }
+    fun redo() = stepped { session?.redo() }
+
+    /** An undo or redo that moves the reframe sets the crop tool's aspect as if Crop opened on it. */
+    private fun stepped(step: () -> Unit) {
+        val was = value?.reframe()
+        step()
+        val now = session?.status()?.value?.reframe() ?: return
+        if (tool is Tool.Crop && now != was) aspect = cropAspectOpening(now)
+    }
     fun reset(control: AdjustControl) {
         when (control) {
             is AdjustControl.OfSlider -> session?.reset(control.info.slider)

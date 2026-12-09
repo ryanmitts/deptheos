@@ -72,10 +72,11 @@ private val strong @Composable get() = MaterialTheme.typography.labelLarge.copy(
 private val valueStyle @Composable get() = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
 
 /**
- * A round icon button. With `checked` it is a toggle: on, it takes the
- * neutral `selected` fill, or the primary color with `accent`. With
- * `floating`, it uses `HudBackground` and `HudBorder` so it reads cleanly
- * directly over a bright photo.
+ * A round icon button. With `prominent`, it takes the screen's one primary
+ * action fill. With `checked`, it is a toggle: on, it takes the neutral
+ * `selected` fill, or the primary color with `accent`. With `floating`, it
+ * uses `HudBackground` and `HudBorder` so it reads cleanly directly over a
+ * bright photo.
  */
 @Composable
 internal fun KitIconButton(
@@ -85,12 +86,14 @@ internal fun KitIconButton(
     modifier: Modifier = Modifier,
     checked: Boolean? = null,
     accent: Boolean = false,
+    prominent: Boolean = false,
     floating: Boolean = false,
     enabled: Boolean = true,
 ) {
     val on = checked == true
     val colors = MaterialTheme.colorScheme
     val fill = when {
+        prominent -> colors.primary
         on && accent -> colors.primary
         on && floating -> colors.secondaryContainer
         on -> Kit.selected
@@ -98,11 +101,13 @@ internal fun KitIconButton(
         else -> Kit.fill
     }
     val tint = when {
+        prominent -> colors.onPrimary
         on && accent -> colors.onPrimary
         on && floating -> colors.onSecondaryContainer
         else -> HudText
     }
     val border = when {
+        prominent -> null
         on && !accent -> Kit.selectedBorder
         floating && !on -> HudBorder
         else -> null
@@ -285,7 +290,11 @@ internal fun <T> KitTabs(
                             val states = listOfNotNull(folded.takeIf { on && collapsible && collapsed }, editedWord.takeIf { tab.edited })
                             if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
                         }
-                        .padding(horizontal = if (equal) 4.dp else 12.dp),
+                        .padding(horizontal = when {
+                            equal -> 4.dp
+                            iconsOnly -> 10.dp
+                            else -> 12.dp
+                        }),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {

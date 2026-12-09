@@ -7,17 +7,22 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -35,12 +40,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
@@ -66,7 +75,6 @@ import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.ui.kit.kitPanel
 import com.deptheos.app.ui.kit.rememberReducedMotion
 import com.deptheos.app.ui.viewer.FocusRail
-import com.deptheos.app.ui.workspace.Toast
 import java.text.NumberFormat
 import kotlin.math.log2
 import kotlin.math.pow
@@ -79,9 +87,9 @@ internal enum class RetouchSetting { SOURCE, SIZE, HARDNESS, OPACITY, FLOW, COLO
 
 /**
  * Compact floating Retouch bar at the bottom of the workspace (no grabber
- * pill): Paint From + Source Focus Rail + Eye peek + Sharpest Frame on the
- * source row; Brush/Eraser, Brush Settings popover toggle, Undo/Redo, and
- * Done on the action row.
+ * pill): Paint From + full-width Source Focus Rail on the source row;
+ * Brush/Eraser, Brush Settings toggle, Eye peek, Sharpest Frame, and
+ * prominent Done on the action row (matching iOS `RetouchPanel`).
  */
 @Composable
 internal fun RetouchPanel(
@@ -140,38 +148,51 @@ internal fun RetouchPanel(
         }
 
         Column(
-            Modifier.fillMaxWidth().kitPanel().padding(Kit.pad),
+            Modifier.fillMaxWidth().kitPanel().padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(Kit.gap),
         ) {
             OpenLine(model, open)
-            SourceRow(model, open, painting)
+            SourceRow(model, open)
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                KitTabs(
-                    listOf(
-                        KitTab(false, stringResource(R.string.retouch_brush_tool), R.drawable.ic_brush, enabled = painting),
-                        KitTab(true, stringResource(R.string.retouch_eraser), R.drawable.ic_eraser, enabled = painting),
-                    ),
-                    selection = paint.erasing,
-                    onSelect = { erase -> if (erase) paint.useEraser() else paint.useBrush() },
-                    equal = false,
-                    iconsOnly = true,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    KitTabs(
+                        listOf(
+                            KitTab(false, stringResource(R.string.retouch_brush_tool), R.drawable.ic_brush, enabled = painting),
+                            KitTab(true, stringResource(R.string.retouch_eraser), R.drawable.ic_eraser, enabled = painting),
+                        ),
+                        selection = paint.erasing,
+                        onSelect = { erase -> if (erase) paint.useEraser() else paint.useBrush() },
+                        equal = false,
+                        iconsOnly = true,
+                    )
+                    KitIconButton(
+                        R.drawable.ic_tune,
+                        stringResource(R.string.retouch_brush_settings),
+                        onClick = {
+                            settingsOpen = !settingsOpen
+                            if (!settingsOpen) onPreviewBrush(false)
+                        },
+                        checked = settingsOpen,
+                        enabled = painting,
+                    )
+                    Eye(model)
+                    KitIconButton(
+                        R.drawable.ic_colorize,
+                        stringResource(R.string.retouch_sharpest_frame),
+                        onClick = { paint.toggleFramePicker() },
+                        checked = open.touch == PaintTouch.PICKS_FRAME,
+                        enabled = open.hasFrameMap && painting,
+                    )
+                }
                 KitIconButton(
-                    R.drawable.ic_tune,
-                    stringResource(R.string.retouch_brush_settings),
-                    onClick = {
-                        settingsOpen = !settingsOpen
-                        if (!settingsOpen) onPreviewBrush(false)
-                    },
-                    checked = settingsOpen,
-                    enabled = painting,
-                )
-                Spacer(Modifier.weight(1f))
-                KitPill(
+                    R.drawable.ic_check,
                     stringResource(R.string.workspace_done),
                     onClick = { model.selectTab(null) },
                     prominent = true,
@@ -218,9 +239,9 @@ private fun Eye(model: AppModel) {
     )
 }
 
-/** Paint From, inline Source Focus Rail, Eye peek, and Sharpest Frame. */
+/** Paint From and full-width inline Source Focus Rail. */
 @Composable
-private fun SourceRow(model: AppModel, open: RetouchOpen, painting: Boolean) {
+private fun SourceRow(model: AppModel, open: RetouchOpen) {
     val paint = model.paint
     val frames = model.railFrames
     // Scoped to open.renderId so a render switch or mid-scrub disposal restores peeking cleanly.
@@ -234,39 +255,40 @@ private fun SourceRow(model: AppModel, open: RetouchOpen, painting: Boolean) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(Kit.gap),
     ) {
         PaintFrom(model, open)
         if (frames.isNotEmpty() && !paint.erasing) {
             val selection = paint.sourceFrame?.let { file -> frames.indexOfFirst { it.path == file }.takeIf { it >= 0 } }
-            FocusRail(
-                frames,
-                selection = selection,
-                onSelect = { index -> if (index != null && index in frames.indices) paint.scrub(frames[index].path) },
-                modifier = Modifier.weight(1f),
-                label = null,
-                onTouch = { touching ->
-                    if (touching) {
-                        scrubbing = true
-                        before = paint.peeking
-                        if (!before) paint.setPeeking(true)
-                    } else {
-                        scrubbing = false
-                        if (!before && paint.peeking) paint.setPeeking(false)
-                    }
-                },
-            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = Kit.control)
+                    .clip(CircleShape)
+                    .background(Kit.fill),
+                contentAlignment = Alignment.Center,
+            ) {
+                FocusRail(
+                    frames,
+                    selection = selection,
+                    onSelect = { index -> if (index != null && index in frames.indices) paint.scrub(frames[index].path) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = null,
+                    onTouch = { touching ->
+                        if (touching) {
+                            scrubbing = true
+                            before = paint.peeking
+                            if (!before) paint.setPeeking(true)
+                        } else {
+                            scrubbing = false
+                            if (!before && paint.peeking) paint.setPeeking(false)
+                        }
+                    },
+                )
+            }
         } else {
             Spacer(Modifier.weight(1f))
         }
-        Eye(model)
-        KitIconButton(
-            R.drawable.ic_colorize,
-            stringResource(R.string.retouch_sharpest_frame),
-            onClick = { paint.toggleFramePicker() },
-            checked = open.touch == PaintTouch.PICKS_FRAME,
-            enabled = open.hasFrameMap && painting,
-        )
     }
 }
 
@@ -282,6 +304,8 @@ private fun PaintFrom(model: AppModel, open: RetouchOpen) {
     val renders = model.paintRenders
     var menu by remember { mutableStateOf(false) }
     val label = stringResource(R.string.retouch_paint_from)
+    val enabled = open.stage == RetouchStage.Painting
+    val lit = paint.sourceFrame == null
     val (icon, text) = when (selection) {
         is SourceKind.Render -> R.drawable.ic_layers to model.paintSourceLabel(selection)
         SourceKind.Original -> R.drawable.ic_eraser to model.paintSourceLabel(selection)
@@ -289,17 +313,34 @@ private fun PaintFrom(model: AppModel, open: RetouchOpen) {
     }
     val spoken = model.paintSourceLabel(selection)
     Box {
-        KitPill(
-            text,
-            onClick = { menu = true },
-            icon = icon,
-            trailingIcon = R.drawable.ic_expand_more,
-            enabled = open.stage == RetouchStage.Painting,
-            modifier = Modifier.semantics {
-                contentDescription = label
-                stateDescription = spoken
-            },
-        )
+        Row(
+            Modifier
+                .height(Kit.control)
+                .widthIn(max = 128.dp)
+                .alpha(if (enabled) 1f else Kit.DISABLED)
+                .clip(CircleShape)
+                .background(if (lit) Kit.selected else Kit.fill)
+                .then(if (lit) Modifier.border(1.dp, Kit.selectedBorder, CircleShape) else Modifier)
+                .clickable(enabled = enabled, role = Role.Button) { menu = true }
+                .padding(horizontal = 10.dp)
+                .semantics {
+                    contentDescription = label
+                    stateDescription = spoken
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(painterResource(icon), null, Modifier.size(16.dp), tint = HudText)
+            Text(
+                text,
+                Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = HudText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.size(16.dp), tint = HudText.copy(alpha = 0.8f))
+        }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.retouch_frames)) },

@@ -159,7 +159,7 @@ fun FocusRail(
                     )
                 }
             },
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = if (label == null) Arrangement.Center else Arrangement.spacedBy(2.dp),
     ) {
         if (label != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -236,7 +236,10 @@ fun FocusRail(
                 Text(
                     readout,
                     Modifier.padding(start = 8.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )

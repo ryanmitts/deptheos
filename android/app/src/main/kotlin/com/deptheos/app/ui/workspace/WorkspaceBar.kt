@@ -2,17 +2,28 @@ package com.deptheos.app.ui.workspace
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -22,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,16 +42,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
@@ -67,61 +83,71 @@ import com.deptheos.app.model.strokesText
 import com.deptheos.app.model.togglePicked
 import com.deptheos.app.model.viewerSubtitle
 import com.deptheos.app.model.workTab
+import com.deptheos.app.ui.HudBackground
+import com.deptheos.app.ui.HudBorder
 import com.deptheos.app.ui.HudText
+import com.deptheos.app.ui.StarColor
 import com.deptheos.app.ui.kit.Kit
-import com.deptheos.app.ui.kit.KitIconButton
 import com.deptheos.app.ui.progressLabel
 
 /**
  * The workspace's bar over the photo: Back to the Library, the stack's
- * plain name over what is shown, Star while viewing, Undo and Redo while
- * retouching or adjusting, More with the tool's commands, and Export. No
- * dark gradient scrim sits behind it so zoomed photos stay unshaded;
- * buttons float in `HudBackground` pills and the title carries a crisp drop
- * shadow.
+ * plain name over what is shown, and one grouped trailing floating pill
+ * holding Star while viewing, Undo and Redo while retouching or adjusting,
+ * Export (moving into More on narrow editing bars so the title keeps room),
+ * and More with the tool's commands. No dark gradient scrim sits behind it
+ * so zoomed photos stay unshaded; buttons float in compact `HudBackground`
+ * pills and the title carries a crisp drop shadow.
  */
 @Composable
 internal fun WorkspaceBar(model: AppModel, toast: Toast, modifier: Modifier) {
     var askReset by remember { mutableStateOf(false) }
-    Row(
+    BoxWithConstraints(
         modifier
             .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = Kit.pad, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Kit.gap),
+            .padding(horizontal = Kit.pad, vertical = 4.dp),
     ) {
-        KitIconButton(
-            R.drawable.ic_arrow_back,
-            stringResource(R.string.back_to_library),
-            onClick = { model.leaveForLibrary() },
-            floating = true,
-        )
-        Title(model, Modifier.weight(1f))
-        if (model.mode is RenderMode.Retouching || model.mode is RenderMode.Adjusting) {
-            UndoRedo(model, toast)
-        }
-        if (model.mode == RenderMode.Viewing) {
-            model.namedRender?.let { render ->
-                KitIconButton(
-                    if (render.picked) R.drawable.ic_star else R.drawable.ic_star_border,
-                    stringResource(R.string.render_star),
-                    onClick = { model.togglePicked(render) },
-                    checked = render.picked,
-                    floating = true,
-                    enabled = !model.held,
-                    modifier = Modifier.testTag("star"),
-                )
+        val exportInline = showExportInline(model.mode == RenderMode.Viewing, maxWidth)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Kit.gap),
+        ) {
+            BarCircleButton(
+                R.drawable.ic_arrow_back,
+                stringResource(R.string.back_to_library),
+                onClick = { model.leaveForLibrary() },
+            )
+            Title(model, Modifier.weight(1f))
+            BarActionGroup {
+                if (model.mode is RenderMode.Retouching || model.mode is RenderMode.Adjusting) {
+                    UndoRedo(model, toast)
+                }
+                if (model.mode == RenderMode.Viewing) {
+                    model.namedRender?.let { render ->
+                        BarGroupIconButton(
+                            icon = if (render.picked) R.drawable.ic_star else R.drawable.ic_star_border,
+                            label = stringResource(R.string.render_star),
+                            onClick = { model.togglePicked(render) },
+                            checked = render.picked,
+                            tint = if (render.picked) StarColor else HudText,
+                            enabled = !model.held,
+                            modifier = Modifier.testTag("star"),
+                        )
+                    }
+                }
+                if (exportInline) {
+                    BarGroupIconButton(
+                        icon = R.drawable.ic_upload,
+                        label = stringResource(R.string.export_button),
+                        onClick = { model.exports.exportShown() },
+                        enabled = model.exports.canExport,
+                        modifier = Modifier.testTag("export"),
+                    )
+                }
+                MoreMenu(model, showExport = !exportInline) { askReset = true }
             }
         }
-        MoreMenu(model) { askReset = true }
-        KitIconButton(
-            R.drawable.ic_upload,
-            stringResource(R.string.export_button),
-            onClick = { model.exports.exportShown() },
-            floating = true,
-            enabled = model.exports.canExport,
-            modifier = Modifier.testTag("export"),
-        )
     }
     if (askReset) {
         AlertDialog(
@@ -144,7 +170,7 @@ private val titleShadow = Shadow(color = Color.Black.copy(alpha = 0.72f), offset
 /** Plain stack name over what is shown; Rename Stack… and Render Info live in More. */
 @Composable
 private fun Title(model: AppModel, modifier: Modifier) {
-    Column(modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+    Column(modifier.padding(vertical = 2.dp)) {
         Text(
             model.named(model.stackName),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, shadow = titleShadow),
@@ -189,7 +215,7 @@ private fun Fitting(lines: List<String>, style: TextStyle, color: Color) {
     }
 }
 
-/** Undo and Redo of the tool open. */
+/** Undo and Redo of the tool open, rendered as compact slots inside the trailing bar pill. */
 @Composable
 internal fun UndoRedo(model: AppModel, toast: Toast) {
     when (model.workTab) {
@@ -198,57 +224,169 @@ internal fun UndoRedo(model: AppModel, toast: Toast) {
             val painting = paint.open?.stage == RetouchStage.Painting
             val undid = stringResource(R.string.workspace_undid_stroke)
             val redid = stringResource(R.string.workspace_redid_stroke)
-            Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
-                KitIconButton(R.drawable.ic_undo, stringResource(R.string.retouch_undo), onClick = {
+            BarGroupIconButton(
+                icon = R.drawable.ic_undo,
+                label = stringResource(R.string.retouch_undo),
+                onClick = {
                     paint.undo()
                     toast.say(undid)
-                }, floating = true, enabled = painting && paint.undoCount > 0)
-                KitIconButton(R.drawable.ic_redo, stringResource(R.string.retouch_redo), onClick = {
+                },
+                enabled = painting && paint.undoCount > 0,
+            )
+            BarGroupIconButton(
+                icon = R.drawable.ic_redo,
+                label = stringResource(R.string.retouch_redo),
+                onClick = {
                     paint.redo()
                     toast.say(redid)
-                }, floating = true, enabled = painting && paint.redoCount > 0)
-            }
+                },
+                enabled = painting && paint.redoCount > 0,
+            )
         }
         WorkTab.ADJUST -> {
             val adjust = model.adjust
             val status = adjust.status
             val undid = stringResource(R.string.workspace_undid_adjustment)
             val redid = stringResource(R.string.workspace_redid_adjustment)
-            Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
-                KitIconButton(R.drawable.ic_undo, stringResource(R.string.adjust_undo), onClick = {
+            BarGroupIconButton(
+                icon = R.drawable.ic_undo,
+                label = stringResource(R.string.adjust_undo),
+                onClick = {
                     adjust.undo()
                     toast.say(undid)
-                }, floating = true, enabled = (status?.undo ?: 0u) > 0u)
-                KitIconButton(R.drawable.ic_redo, stringResource(R.string.adjust_redo), onClick = {
+                },
+                enabled = (status?.undo ?: 0u) > 0u,
+            )
+            BarGroupIconButton(
+                icon = R.drawable.ic_redo,
+                label = stringResource(R.string.adjust_redo),
+                onClick = {
                     adjust.redo()
                     toast.say(redid)
-                }, floating = true, enabled = (status?.redo ?: 0u) > 0u)
-            }
+                },
+                enabled = (status?.redo ?: 0u) > 0u,
+            )
         }
         null, WorkTab.STACK -> Unit
     }
 }
 
+/** Leading circular floating bar button: 40 dp visual disc inside a 48 dp tall touch area. */
+@Composable
+private fun BarCircleButton(
+    @DrawableRes icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .width(BAR_PILL_HEIGHT)
+            .height(Kit.control)
+            .alpha(if (enabled) 1f else Kit.DISABLED)
+            .clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(BAR_PILL_HEIGHT)
+                .clip(CircleShape)
+                .background(HudBackground)
+                .border(1.dp, HudBorder, CircleShape)
+                .indication(source, ripple()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), label, Modifier.size(20.dp), tint = HudText)
+        }
+    }
+}
+
+/** One floating capsule holding all trailing bar actions without redundant inter-button gaps. */
+@Composable
+private fun BarActionGroup(content: @Composable RowScope.() -> Unit) {
+    Box(Modifier.height(Kit.control), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .padding(vertical = (Kit.control - BAR_PILL_HEIGHT) / 2)
+                .clip(CircleShape)
+                .background(HudBackground)
+                .border(1.dp, HudBorder, CircleShape),
+        )
+        Row(
+            Modifier.padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+/** One icon slot inside `BarActionGroup`: 38 dp wide with a 48 dp tall touch target. */
+@Composable
+private fun BarGroupIconButton(
+    @DrawableRes icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    checked: Boolean? = null,
+    tint: Color = HudText,
+    enabled: Boolean = true,
+) {
+    val source = remember { MutableInteractionSource() }
+    val action = if (checked == null) {
+        Modifier.clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = null, onClick = onClick)
+    } else {
+        Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox, interactionSource = source, indication = null) { onClick() }
+    }
+    Box(
+        modifier
+            .width(BAR_SLOT_WIDTH)
+            .height(Kit.control)
+            .alpha(if (enabled) 1f else Kit.DISABLED)
+            .then(action),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .indication(source, ripple()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), label, Modifier.size(20.dp), tint = tint)
+        }
+    }
+}
+
 /**
- * The tab's other commands: Zoom to Fit; in viewing/Stack Revert to #n,
- * Copy/Paste Adjustments, Render Info and Rename Stack…; in Retouch the
- * layouts, Depth Map toggle and Reset Retouching…; in Adjust Copy/Paste,
- * Show Histogram and Reset All; and Hide Controls.
+ * The tab's other commands: Export when overflowed from narrow editing
+ * bars; Zoom to Fit; in viewing/Stack Revert to #n, Copy/Paste Adjustments,
+ * Render Info and Rename Stack…; in Retouch the layouts, Depth Map toggle
+ * and Reset Retouching…; in Adjust Copy/Paste, Show Histogram and Reset
+ * All; and Hide Controls.
  */
 @Composable
-private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
+private fun MoreMenu(model: AppModel, showExport: Boolean, askReset: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val close = { open = false }
     Box {
-        KitIconButton(
-            R.drawable.ic_more,
-            stringResource(R.string.workspace_more),
+        BarGroupIconButton(
+            icon = R.drawable.ic_more,
+            label = stringResource(R.string.workspace_more),
             onClick = { open = true },
-            floating = true,
             modifier = Modifier.testTag("more"),
         )
         DropdownMenu(open, onDismissRequest = close) {
+            if (showExport) {
+                MenuItem(R.string.export_button, R.drawable.ic_upload, enabled = model.exports.canExport) {
+                    close()
+                    model.exports.exportShown()
+                }
+                HorizontalDivider()
+            }
             MenuItem(R.string.retouch_zoom_to_fit, R.drawable.ic_fit_screen) {
                 close()
                 model.viewerZoom.fitAnimated(scope)
@@ -389,3 +527,12 @@ private fun MenuItem(@StringRes label: Int, @DrawableRes icon: Int, enabled: Boo
 private fun Check(on: Boolean) {
     if (on) Icon(painterResource(R.drawable.ic_check), null) else Spacer(Modifier.size(24.dp))
 }
+
+private val BAR_PILL_HEIGHT = 40.dp
+private val BAR_SLOT_WIDTH = 38.dp
+/** Inner bar width needed to keep Export beside Undo, Redo and More without squeezing the title. */
+private val EXPORT_INLINE_MIN_WIDTH = 372.dp
+
+/** Viewing always keeps Export inline; editing overflows it to More on narrow bars so the title keeps room. */
+internal fun showExportInline(viewing: Boolean, innerWidth: Dp): Boolean =
+    viewing || innerWidth >= EXPORT_INLINE_MIN_WIDTH

@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -89,11 +90,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -301,7 +305,7 @@ private fun PhotoArea(
         portraitSources -> if (sourcesDetent == SheetDetent.HALF) sourcesHalfHeight else foot
         portraitStack -> if (stackDetent == SheetDetent.HALF) stackCompactHeight else foot
         portraitAdjust -> if (adjustDetent == SheetDetent.HALF) adjustHalfHeight else foot
-        retouchOpen -> with(density) { retouchPx.toDp() }
+        retouchOpen -> maxOf(with(density) { retouchPx.toDp() }, foot)
         viewingStage && !shape.short -> with(density) { dockPx.toDp() }
         else -> foot
     }
@@ -377,35 +381,6 @@ private fun PhotoArea(
                     .onSizeChanged { barPx = it.height },
             )
         }
-        // Floating notices, toasts, and Show Controls pill above the active bottom chrome.
-        val noticesBottom = when {
-            !controls -> maxOf(foot, swipe)
-            else -> targetBottomChrome
-        } + 8.dp
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = animatedStart, end = animatedTrailing, bottom = noticesBottom),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ToastPill(toast)
-            when (val mode = model.mode) {
-                RenderMode.Viewing -> if (controls && page == null && model.running.stack == null) StackNotice(model)
-                is RenderMode.Retouching -> RetouchNotices(model, mode.open)
-                is RenderMode.Adjusting -> Unit
-            }
-            if (page == null) DeletedNotice(model)
-            if (!controls) {
-                KitPill(
-                    stringResource(R.string.workspace_show_controls),
-                    onClick = { model.showControls() },
-                    icon = R.drawable.ic_visibility,
-                    floating = true,
-                )
-            }
-        }
-
         // Viewing Stage bottom chrome (portrait phone & wide tablet): hidden whenever any tool or Sources is open.
         if (controls && viewingStage && !shape.short) {
             ViewingStageBottomChrome(
@@ -449,9 +424,38 @@ private fun PhotoArea(
                     onPreviewBrush = onPreviewBrush,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .onSizeChanged { retouchPx = it.height }
                         .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                        .padding(horizontal = Kit.pad, vertical = 6.dp)
-                        .onSizeChanged { retouchPx = it.height },
+                        .padding(horizontal = Kit.pad, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Floating notices, toasts, and Show Controls pill above the active bottom chrome.
+        val noticesBottom = when {
+            !controls -> maxOf(foot, swipe)
+            else -> targetBottomChrome
+        } + 8.dp
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = animatedStart, end = animatedTrailing, bottom = noticesBottom),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ToastPill(toast)
+            when (val mode = model.mode) {
+                RenderMode.Viewing -> if (controls && page == null && model.running.stack == null) StackNotice(model)
+                is RenderMode.Retouching -> RetouchNotices(model, mode.open)
+                is RenderMode.Adjusting -> Unit
+            }
+            if (page == null) DeletedNotice(model)
+            if (!controls) {
+                KitPill(
+                    stringResource(R.string.workspace_show_controls),
+                    onClick = { model.showControls() },
+                    icon = R.drawable.ic_visibility,
+                    floating = true,
                 )
             }
         }
@@ -609,23 +613,94 @@ private fun ViewingStageBottomChrome(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SourcesDockButton(model)
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                HorizontalFloatingToolbar(
-                    expanded = true,
-                    colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-                        toolbarContainerColor = HudBackground,
-                        toolbarContentColor = HudText,
-                    ),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                    modifier = Modifier.border(1.dp, HudBorder, CircleShape),
-                ) {
-                    ToolbarAction(model, WorkTab.STACK, R.string.stack, R.drawable.ic_layers, toast)
-                    ToolbarAction(model, WorkTab.RETOUCH, R.string.retouch, R.drawable.ic_brush, toast)
-                    ToolbarAction(model, WorkTab.ADJUST, R.string.adjust_button, R.drawable.ic_adjust, toast)
-                }
+            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                ViewingStageToolBar(model, toast, maxWidth)
             }
             ViewOptionsButton(model)
+        }
+    }
+}
+
+internal enum class ToolBarLayout { HORIZONTAL, STACKED, ICONS_ONLY }
+
+private data class ToolBarItem(
+    val tab: WorkTab,
+    val label: String,
+    @DrawableRes val icon: Int,
+)
+
+/**
+ * Picks the widest non-clipping layout for the 3-tool pill inside
+ * `availablePx`: horizontal icon+label where all three fit, stacked
+ * icon-over-label on compact phones or longer locales, else icons-only.
+ */
+internal fun pickToolBarLayout(
+    availablePx: Float,
+    horizontalNeededPx: Float,
+    stackedNeededPx: Float,
+): ToolBarLayout = when {
+    horizontalNeededPx <= availablePx -> ToolBarLayout.HORIZONTAL
+    stackedNeededPx <= availablePx -> ToolBarLayout.STACKED
+    else -> ToolBarLayout.ICONS_ONLY
+}
+
+/**
+ * Centered Material 3 Expressive floating toolbar (`Stack · Retouch ·
+ * Adjust`) sized from the measured labels so the third action is never
+ * clipped or scrolled out of sight.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ViewingStageToolBar(model: AppModel, toast: Toast, availableWidth: Dp) {
+    val items = listOf(
+        ToolBarItem(WorkTab.STACK, stringResource(R.string.stack), R.drawable.ic_layers),
+        ToolBarItem(WorkTab.RETOUCH, stringResource(R.string.retouch), R.drawable.ic_brush),
+        ToolBarItem(WorkTab.ADJUST, stringResource(R.string.adjust_button), R.drawable.ic_adjust),
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val horizontalStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val stackedStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp)
+    val layout = with(density) {
+        val gapPx = 2.dp.toPx() * (items.size - 1)
+        val bufferPx = 4.dp.toPx()
+        val horizontalItemChromePx = (16.dp + 4.dp + 16.dp).toPx()
+        val horizontalNeededPx = items.sumOf {
+            measurer.measure(it.label, horizontalStyle, maxLines = 1, softWrap = false).size.width
+        } + horizontalItemChromePx * items.size + gapPx + 8.dp.toPx() + bufferPx
+        val stackedMinItemPx = 56.dp.toPx()
+        val stackedPadPx = 16.dp.toPx()
+        val stackedNeededPx = items.fold(0f) { total, item ->
+            val w = measurer.measure(item.label, stackedStyle, maxLines = 1, softWrap = false).size.width + stackedPadPx
+            total + maxOf(stackedMinItemPx, w)
+        } + gapPx + 12.dp.toPx() + bufferPx
+        pickToolBarLayout(availableWidth.toPx(), horizontalNeededPx, stackedNeededPx)
+    }
+    val pillHeight = if (layout == ToolBarLayout.STACKED) 52.dp else Kit.control
+    val pillPadding = if (layout == ToolBarLayout.STACKED) {
+        PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+    } else {
+        PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+    }
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+            toolbarContainerColor = HudBackground,
+            toolbarContentColor = HudText,
+        ),
+        shape = CircleShape,
+        contentPadding = pillPadding,
+        modifier = Modifier
+            .height(pillHeight)
+            .border(1.dp, HudBorder, CircleShape),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (item in items) {
+                ToolbarAction(model, item, layout, horizontalStyle, stackedStyle, toast)
+            }
         }
     }
 }
@@ -634,32 +709,42 @@ private fun ViewingStageBottomChrome(
 @Composable
 private fun ToolbarAction(
     model: AppModel,
-    tab: WorkTab,
-    @StringRes title: Int,
-    @DrawableRes icon: Int,
+    item: ToolBarItem,
+    layout: ToolBarLayout,
+    horizontalStyle: TextStyle,
+    stackedStyle: TextStyle,
     toast: Toast,
 ) {
-    val enabled = model.canSelect(tab)
-    val label = stringResource(title)
-    Row(
-        Modifier
-            .height(Kit.control)
-            .clip(CircleShape)
-            .alpha(if (enabled) 1f else Kit.DISABLED)
-            .clickable(role = Role.Button) {
-                if (enabled) model.selectTab(tab) else toast.say(model.blockedText(tab))
-            }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, Modifier.size(18.dp), tint = HudText)
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = HudText,
-            maxLines = 1,
-        )
+    val enabled = model.canSelect(item.tab)
+    val base = Modifier
+        .clip(CircleShape)
+        .alpha(if (enabled) 1f else Kit.DISABLED)
+        .clickable(role = Role.Button) {
+            if (enabled) model.selectTab(item.tab) else toast.say(model.blockedText(item.tab))
+        }
+    when (layout) {
+        ToolBarLayout.HORIZONTAL -> Row(
+            base.height(Kit.control).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(painterResource(item.icon), contentDescription = null, Modifier.size(16.dp), tint = HudText)
+            Text(item.label, style = horizontalStyle, color = HudText, maxLines = 1, softWrap = false)
+        }
+        ToolBarLayout.STACKED -> Column(
+            base.height(Kit.control).widthIn(min = 56.dp).padding(horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+        ) {
+            Icon(painterResource(item.icon), contentDescription = null, Modifier.size(18.dp), tint = HudText)
+            Text(item.label, style = stackedStyle, color = HudText, maxLines = 1, softWrap = false)
+        }
+        ToolBarLayout.ICONS_ONLY -> Box(
+            base.size(Kit.control).semantics { contentDescription = item.label },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(item.icon), contentDescription = null, Modifier.size(20.dp), tint = HudText)
+        }
     }
 }
 

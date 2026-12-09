@@ -127,7 +127,7 @@ fun FramesList(model: AppModel, pickers: FramePickers, commands: Boolean = true)
     }
     Column(Modifier.fillMaxWidth()) {
         FramesHead(model, pickers, commands)
-        if (rows.isEmpty() && !model.adding.inList) return@Column EmptyFrames(model, pickers)
+        if (rows.isEmpty() && !model.adding.inList) return@Column EmptyFrames(model, pickers, scrollable = true)
         LazyColumn(Modifier.fillMaxWidth(), state = list) {
             if (added) item(key = "added") { AddedBanner(model) }
             if (missingShown) item(key = "missing") { MissingBanner(model, missing.size, locate) }
@@ -352,10 +352,13 @@ private fun KeepEveryNthDialog(model: AppModel, close: () -> Unit) {
 
 /** No frames yet: the ways in. */
 @Composable
-internal fun EmptyFrames(model: AppModel, pickers: FramePickers) {
-    // Scrolled when it doesn't fit (landscape, large text).
+internal fun EmptyFrames(model: AppModel, pickers: FramePickers, scrollable: Boolean = false) {
+    // Scrolled when shown standalone (landscape, large text); inside a LazyColumn, the list scrolls.
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp),
+        Modifier
+            .fillMaxWidth()
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(stringResource(R.string.no_frames), style = MaterialTheme.typography.titleMedium)

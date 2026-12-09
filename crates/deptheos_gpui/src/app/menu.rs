@@ -152,10 +152,13 @@ impl AppView {
             Look::TopAndBottom => 3,
             Look::Flicker => 4,
         });
-        let comparing =
-            has_result && !painting && viewer.has_compare() && viewer.mode().comparing().is_some();
-        let contribution =
-            (has_result && self.has_contribution(cx)).then(|| self.contribution_on(cx));
+        let comparing = has_result
+            && !painting
+            && !adjusting
+            && viewer.has_compare()
+            && viewer.mode().comparing().is_some();
+        let contribution = (has_result && !adjusting && self.has_contribution(cx))
+            .then(|| self.contribution_on(cx));
         MenuState {
             undo: match adjusting {
                 true => (steps[0] > 0).then(|| say!(cx, "adjust-step")),
@@ -184,8 +187,8 @@ impl AppView {
                 && crate::adjust::copied(cx).is_some()
                 && self.can_copy_adjustments(cx),
             comparing,
-            layout: layout.filter(|_| has_result),
-            map: self.can_show_map(cx).then(|| viewer.mode().is_map()),
+            layout: layout.filter(|_| has_result && !adjusting),
+            map: (!adjusting && self.can_show_map(cx)).then(|| viewer.mode().is_map()),
             contribution,
             library: self.screen == Screen::Library,
             sidebar: self.chrome.sidebar_chosen(),

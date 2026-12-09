@@ -958,8 +958,10 @@ sidebar-within
     Within
 sidebar-within-tooltip
     How far the source's color may differ from the result's and still be painted
-sidebar-keys
-    Keys
+inspector-shortcuts
+    Shortcuts
+slider-value-tooltip
+    Drag to scrub · Click to type
 sidebar-key-size
     brush size
 sidebar-key-hardness
@@ -1294,6 +1296,8 @@ view-bar-zoom-in
     Zoom In
 view-bar-focus-mode
     Focus Mode: only the picture and the bars
+view-bar-clipping
+    Clipping
 toolbar-toggle-sidebar
     Show or Hide Frames
 toolbar-library
@@ -1310,6 +1314,12 @@ toolbar-adjust
     Adjust
 toolbar-adjust-tooltip
     Set the render's color, tone and sharpness
+toolbar-mode-stack-tooltip
+    View frames, compare, and edit stack settings
+toolbar-star-tooltip
+    Star this render
+toolbar-unstar-tooltip
+    Remove star from this render
 toolbar-export
     Export
 toolbar-export-tooltip
@@ -1505,11 +1515,15 @@ export-format
 export-format-note-tiff
     TIFF keeps 16 bits per channel, lossless.
 export-format-note-jpeg
-    JPEG is 8 bits per channel, at the quality set in Settings ▸ Export: for sharing.
+    JPEG is 8 bits per channel, lossy: for sharing.
 export-format-note-png
     PNG keeps 16 bits per channel too, lossless, in larger files than TIFF.
 export-format-note-dng
     DNG keeps the linear camera data, for your RAW editor to develop.
+export-jpeg-quality
+    Quality
+export-dimensions
+    <width> × <height> px
 export-no-dng
     DNG is only for stacks of RAW or DNG frames.
 export-bit-depth
@@ -2128,10 +2142,14 @@ retouch-title-detail (strokes=1000)
     <stack> · 1000 strokes
 retouch-export-tooltip
     Export the retouched result
-retouch-done
-    Done
-retouch-done-tooltip
-    Go back to Stacking
+retouch-peek-source
+    Source
+retouch-peek-source-tooltip
+    Hold to see the source painted from
+retouch-pick-sharpest
+    Sharpest
+retouch-pick-sharpest-tooltip
+    Click the photo to pick its sharpest frame, or <key>-click anytime
 retouch-undo-tooltip (n=0)
     Undo <step> · 0 steps
 retouch-undo-tooltip (n=1)
@@ -2200,14 +2218,14 @@ adjust-title
     Adjusting
 adjust-step
     Adjustment
-adjust-leave-tooltip
-    Done Adjusting
 adjust-export-tooltip
     Export the render as adjusted
-adjust-done
-    Done
-adjust-done-tooltip
-    Go back to Stacking
+adjust-sidebar-hint
+    Choose a render to adjust, or switch to Stack for frames.
+adjust-group-reset
+    Reset
+adjust-group-reset-tooltip
+    Reset every slider in this group
 adjust-opening
     Opening the render…
 adjust-away

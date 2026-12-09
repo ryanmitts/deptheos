@@ -1213,3 +1213,63 @@ fn deleting_the_adjusted_render_leaves_adjust(cx: &mut TestAppContext) {
     });
     left(cx, &app);
 }
+
+/// Adjust's view bar shows Before, Clipping and Crop instead of Stacking's
+/// compare/rail controls, disables non-applicable View menu entries, and shows
+/// the on-photo Before HUD badge while Before is held.
+#[gpui::test]
+fn adjust_view_bar_menus_and_before_badge(cx: &mut TestAppContext) {
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    wait_until(cx, "the picture before", |cx| {
+        app.read_with(cx, |app, cx| app.viewer.read(cx).has_before())
+    });
+    let mut vcx = drawn(cx, window);
+    for present in ["view-bar-before", "view-bar-clipping", "view-bar-crop"] {
+        assert!(vcx.debug_bounds(present).is_some(), "{present} is in Adjust's view bar");
+    }
+    for absent in ["focus-rail", "view-compare", "contribution", "depth-map"] {
+        assert!(vcx.debug_bounds(absent).is_none(), "{absent} is hidden in Adjust's view bar");
+    }
+    assert!(vcx.debug_bounds("adjust-before-badge").is_none(), "no badge until held");
+    app.read_with(cx, |app, cx| {
+        let menu = app.menu_state(cx);
+        assert!(menu.adjusting);
+        assert!(!menu.comparing && menu.layout.is_none() && menu.map.is_none());
+        assert!(menu.contribution.is_none());
+    });
+
+    act(cx, window, &app, |app, _, cx| app.hold_before(true, cx));
+    assert!(drawn(cx, window).debug_bounds("adjust-before-badge").is_some(), "Before HUD badge");
+    act(cx, window, &app, |app, _, cx| app.hold_before(false, cx));
+    assert!(drawn(cx, window).debug_bounds("adjust-before-badge").is_none(), "badge cleared");
+}
+
+/// Collapsible Adjust groups expand on click, show a per-group Reset button
+/// when edited, and reset all sliders in the group in one undoable step.
+#[gpui::test]
+fn adjust_group_disclosure_and_group_reset(cx: &mut TestAppContext) {
+    let Some((Fixture { dir: _dir, window, app, .. }, _)) = adjusting(cx) else { return };
+    cx.simulate_window_resize(window, gpui::size(px(1440.0), px(1400.0)));
+    cx.run_until_parked();
+    // Sharpening starts collapsed; clicking its header reveals its sliders.
+    assert!(drawn(cx, window).debug_bounds("adjust-sharpening").is_none());
+    click(cx, window, "adjust-group-sharpening");
+    assert!(drawn(cx, window).debug_bounds("adjust-sharpening").is_some());
+
+    // Edit two sliders in Tone, then reset Tone in one step.
+    for (slider, v) in [(Slider::Exposure, 1.0), (Slider::Contrast, 25.0)] {
+        act(cx, window, &app, |app, _, cx| {
+            app.adjust.update(cx, |a, cx| {
+                a.set(slider, v, cx);
+                a.commit();
+            })
+        });
+    }
+    wait_until(cx, "two tone edits", |cx| steps(cx, &app)[0] == 2);
+    click(cx, window, "adjust-group-tone-reset");
+    wait_until(cx, "tone group reset", |cx| {
+        value(cx, &app, Slider::Exposure) == Some(0.0)
+            && value(cx, &app, Slider::Contrast) == Some(0.0)
+    });
+    assert_eq!(steps(cx, &app)[0], 3, "group reset is a single undoable step");
+}

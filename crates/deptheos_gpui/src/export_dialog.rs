@@ -7,24 +7,28 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, FontWeight, RenderImage, SharedString, Window, div, px,
+    App, Context, Entity, EventEmitter, FontWeight, RenderImage, SharedString, Subscription,
+    Window, div, px,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::radio::Radio;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 
 use deptheos_app::ExportSpace;
 use deptheos_app::library::export::options::{self, ExportAsked, ExportResolved, ExportSource};
 use deptheos_app::library::export::{ExportFormat, angle_note, strip_extension, with_extension};
 use deptheos_app::library::history::RenderId;
+use deptheos_app::reframe::Size as PictureSize;
 
 use crate::app::ModalDialog;
 use crate::app::actions::{ExportAgain, KEY_CONTEXT, bound_keys};
 use crate::file_dialog::{Picker, file_dialog, pick_folder};
 use crate::form::{Segment, Segmented, note, reveal_when_done_label};
 use crate::renders::Renders;
+use crate::r#type::TypeStyled as _;
 use crate::words::{DesktopWords, Wording as _, say};
 
 /// Where an export goes, as remembered for the next one.
@@ -73,6 +77,8 @@ pub struct ExportInfo {
     pub adjusted: bool,
     /// The render's reframe: a DNG can't hold its angle.
     pub reframe: deptheos_app::Reframe,
+    /// The render's stored pixel dimensions before crop/turn.
+    pub picture: PictureSize,
     /// A standard stack's profile is drawn through tables: adjusted, it is
     /// written in sRGB (ADR-133).
     pub adjusted_in_srgb: bool,
@@ -104,6 +110,7 @@ impl ExportColor {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportChoice {
     pub format: ExportFormat,
+    pub jpeg_quality: u8,
     pub sixteen_bit: bool,
     /// The space a RAW render is written in.
     pub space: ExportSpace,
@@ -136,6 +143,9 @@ enum Place {
 pub struct ExportDialog {
     info: ExportInfo,
     format: ExportFormat,
+    jpeg_quality: u8,
+    quality_slider: Entity<SliderState>,
+    _quality_sub: Subscription,
     sixteen_bit: bool,
     space: ExportSpace,
     place: Place,
@@ -164,11 +174,12 @@ impl ExportDialog {
     }
 
     /// From the last choices: `format` (TIFF when DNG can't be had),
-    /// `sixteen_bit`, `space`, `place` and `reveal`.
+    /// `jpeg_quality`, `sixteen_bit`, `space`, `place` and `reveal`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         info: ExportInfo,
         format: ExportFormat,
+        jpeg_quality: u8,
         sixteen_bit: bool,
         space: ExportSpace,
         place: ExportPlace,
@@ -177,6 +188,18 @@ impl ExportDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let format = format.for_stack(info.color.is_linear());
+        let jpeg_quality = jpeg_quality.clamp(1, 100);
+        let quality_slider = cx.new(|_| {
+            SliderState::new().min(1.0).max(100.0).step(1.0).default_value(f32::from(jpeg_quality))
+        });
+        let _quality_sub = cx.subscribe(&quality_slider, |this, _, event: &SliderEvent, cx| {
+            let SliderEvent::Change(value) = event else { return };
+            let next = value.start().round().clamp(1.0, 100.0) as u8;
+            if this.jpeg_quality != next {
+                this.jpeg_quality = next;
+                cx.notify();
+            }
+        });
         let name = format!("{}.{}", info.base_name, format.extension());
         let name = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
@@ -191,6 +214,9 @@ impl ExportDialog {
         Self {
             info,
             format,
+            jpeg_quality,
+            quality_slider,
+            _quality_sub,
             sixteen_bit,
             space,
             place: Place::Remembered(place),
@@ -200,6 +226,11 @@ impl ExportDialog {
             picker: Picker::default(),
             finding: false,
         }
+    }
+
+    /// Output pixel dimensions after the render's crop, turn and straighten.
+    pub fn output_size(&self) -> PictureSize {
+        self.info.reframe.output_size(self.info.picture).unwrap_or(self.info.picture)
     }
 
     /// Export shown busy while the free name is looked up.
@@ -230,6 +261,7 @@ impl ExportDialog {
         let resolved = self.resolved();
         Some(ExportChoice {
             format: self.format,
+            jpeg_quality: self.jpeg_quality,
             sixteen_bit: resolved.sixteen_bit,
             space: resolved.space,
             dir,
@@ -354,6 +386,9 @@ impl Render for ExportDialog {
                         .when(!linear, |el| el.child(note(say!(w, "export-no-dng"), muted))),
                 ),
             )
+            .when(self.format == ExportFormat::Jpeg, |el| {
+                el.child(row(say!(w, "export-jpeg-quality")).child(self.render_quality(cx)))
+            })
             .child(row(say!(w, "export-bit-depth")).child(self.render_depth(cx)))
             .map(|el| match self.resolved().offers_spaces {
                 true => el.child(row(say!(w, "export-color")).child(self.render_spaces(cx))),
@@ -382,9 +417,12 @@ fn row(label: String) -> gpui::Div {
 }
 
 impl ExportDialog {
-    /// The render's thumbnail, its title and its subtitle.
+    /// The render's thumbnail, its title, subtitle and output dimensions.
     fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.theme();
+        let out = self.output_size();
+        let dims = (out.width > 0 && out.height > 0)
+            .then(|| say!(cx, "export-dimensions", width = out.width, height = out.height));
         h_flex()
             .gap_3()
             .items_center()
@@ -398,6 +436,7 @@ impl ExportDialog {
             .child(
                 v_flex()
                     .min_w_0()
+                    .gap_0p5()
                     .child(
                         div()
                             .text_base()
@@ -409,7 +448,36 @@ impl ExportDialog {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(self.info.subtitle.clone()),
-                    ),
+                    )
+                    .children(dims.map(|text| {
+                        div()
+                            .debug_selector(|| "export-dimensions".into())
+                            .text_xs()
+                            .tabular()
+                            .text_color(theme.muted_foreground)
+                            .child(text)
+                    })),
+            )
+    }
+
+    /// Inline JPEG quality slider shown whenever JPEG is selected.
+    fn render_quality(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let muted = cx.theme().muted_foreground;
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .items_center()
+            .debug_selector(|| "export-jpeg-quality".into())
+            .child(div().flex_1().min_w_0().child(Slider::new(&self.quality_slider)))
+            .child(
+                div()
+                    .w(px(36.0))
+                    .text_xs()
+                    .tabular()
+                    .text_right()
+                    .text_color(muted)
+                    .child(format!("{}%", self.jpeg_quality)),
             )
     }
 
@@ -654,6 +722,7 @@ mod tests {
             sixteen_bit_source,
             adjusted,
             reframe: deptheos_app::Reframe::NONE,
+            picture: PictureSize { width: 4000, height: 3000 },
             adjusted_in_srgb: false,
             base_name: "canon1-1".into(),
             frames_dir: Some(std::env::temp_dir()),

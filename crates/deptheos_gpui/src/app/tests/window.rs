@@ -163,8 +163,15 @@ fn the_title_bar_controls_are_one_height_and_stay_put(cx: &mut TestAppContext) {
     let dropped = ExternalPaths([frames].into_iter().collect());
     act(cx, window, &app, |app, window, cx| app.drop_files(&dropped, window, cx));
     stack(cx, window, &app);
-    let stacking =
-        ["library-back", "toggle-sidebar", "retouch", "export", "stack", "toggle-inspector"];
+    let stacking = [
+        "library-back",
+        "toggle-sidebar",
+        "workspace-mode",
+        "star-render",
+        "export",
+        "stack",
+        "toggle-inspector",
+    ];
     for (name, b) in stacking.iter().zip(bounds(cx, &stacking)) {
         assert_eq!(b.size.height, height, "{name}");
     }
@@ -346,4 +353,14 @@ fn the_view_bar_fits_narrow_windows(cx: &mut TestAppContext) {
         let (_, _) = fits(cx, 760.0, painting);
         act(cx, window, &app, |app, _, cx| app.toggle_paint(cx));
     }
+}
+
+/// The bottom renders strip stays hidden when a stack has no renders and no run
+/// is in progress, and appears once stacked.
+#[gpui::test]
+fn the_empty_renders_strip_stays_hidden_until_stacked(cx: &mut TestAppContext) {
+    let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 3) else { return };
+    app.read_with(cx, |app, cx| assert!(!app.strip_shown(cx), "hidden with zero renders"));
+    stack(cx, window, &app);
+    app.read_with(cx, |app, cx| assert!(app.strip_shown(cx), "shown once a render exists"));
 }

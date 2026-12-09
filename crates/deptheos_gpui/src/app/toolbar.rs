@@ -1,7 +1,7 @@
 //! The title bar, which is also the toolbar: the app menu (without a menu
-//! bar); in Stacking ‹ Library, sidebar toggle, title, Retouch, Export,
-//! Stack and inspector toggle; in the Library its counts, search, New Stack,
-//! New Batch…, Open and details toggle.
+//! bar); in Stacking ‹ Library, sidebar toggle, title, the 3-mode switcher
+//! (Stack, Retouch, Adjust), Star, Export, Stack and inspector toggle; in the
+//! Library its counts, search, New Stack, New Batch…, Open and details toggle.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, px};
@@ -18,6 +18,7 @@ use super::actions::*;
 use super::window_menu::HAS_WINDOW_MENU;
 use super::working::{TitleNote, TitleParts};
 use super::{AppView, Screen};
+use crate::form::{Segment, Segmented};
 use crate::look::Pickable as _;
 use crate::words::say;
 
@@ -68,26 +69,21 @@ impl AppView {
         let window_menu = HAS_WINDOW_MENU.then(|| self.render_window_menu(cx));
         let library = self.screen == Screen::Library;
         let painting = self.is_retouching();
+        let adjusting = self.adjusting().is_some();
         let (title, actions) = if library {
             (
                 self.render_library_title(cx).into_any_element(),
                 self.render_library_actions(cx).into_any_element(),
             )
-        } else if painting {
-            (
-                self.render_retouch_title(cx).into_any_element(),
-                self.render_retouch_actions(cx).into_any_element(),
-            )
-        } else if self.adjusting().is_some() {
-            (
-                self.render_adjust_title(cx).into_any_element(),
-                self.render_adjust_actions(cx).into_any_element(),
-            )
         } else {
-            (
-                self.render_title(parts, cx).into_any_element(),
-                self.render_title_actions(cx).into_any_element(),
-            )
+            let title = if painting {
+                self.render_retouch_title(cx).into_any_element()
+            } else if adjusting {
+                self.render_adjust_title(cx).into_any_element()
+            } else {
+                self.render_title(parts, cx).into_any_element()
+            };
+            (title, self.render_workspace_actions(cx).into_any_element())
         };
         let sidebar_toggle = Button::new("toggle-sidebar")
             .icon(IconName::PanelLeft)
@@ -95,12 +91,11 @@ impl AppView {
             .selected(self.chrome.shows_sidebar())
             .tooltip_with_action(say!(cx, "toolbar-toggle-sidebar"), &ToggleSidebar, ctx)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)));
-        // The Library is home; Done (or Esc) leaves Retouch first.
+        // The Library is home: always enabled, leaving Retouch or Adjust first.
         let back = Button::new("library-back")
             .icon(IconName::ChevronLeft)
             .label(say!(cx, "toolbar-library"))
             .ghost()
-            .disabled(painting)
             .tooltip_with_action(say!(cx, "toolbar-library-tooltip"), &ShowLibrary, None)
             .on_click(
                 cx.listener(|this, _, window, cx| this.set_screen(Screen::Library, window, cx)),
@@ -130,8 +125,8 @@ impl AppView {
             .child(h_flex().min_w_0().items_center().justify_end().gap_1().child(actions));
         TitleBar::new()
             .h(px(TITLE_BAR_HEIGHT))
-            .bg(cx.theme().secondary)
-            .border_color(cx.theme().border)
+            .bg(cx.theme().title_bar)
+            .border_color(cx.theme().title_bar_border)
             .child(bar)
     }
 
@@ -193,42 +188,140 @@ impl AppView {
             })
     }
 
-    /// Retouch, Export, Stack (the window's one primary button) and the
-    /// inspector toggle.
-    fn render_title_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let ctx = Some(KEY_CONTEXT);
+    /// Unified workspace toolbar actions across Viewing, Retouch and Adjust:
+    /// 3-mode switcher (Stack | Retouch | Adjust), Star, Export, Stack (or run
+    /// status) and the inspector toggle.
+    fn render_workspace_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let painting = self.is_retouching();
+        let adjusting = self.adjusting().is_some();
+        let ctx = Some(if painting {
+            PAINT_KEY_CONTEXT
+        } else if adjusting {
+            ADJUST_KEY_CONTEXT
+        } else {
+            KEY_CONTEXT
+        });
+        let narrow = self.narrow();
         let blocked = self.paint_blocked(cx);
         let can_export = self.can_export(cx);
         let can_stack = self.can_stack(cx);
-        let retouch_tip = blocked.unwrap_or_else(|| say!(cx, "toolbar-retouch-tooltip"));
-        let retouch = self.retouch_button(retouch_tip, ctx, cx);
-        let adjust_tip =
-            self.paint_blocked(cx).unwrap_or_else(|| say!(cx, "toolbar-adjust-tooltip"));
-        let adjust = self.adjust_button(adjust_tip, ctx, cx);
-        let export_tip =
-            self.export_blocked(cx).unwrap_or_else(|| say!(cx, "toolbar-export-tooltip"));
+        let mode_segment = |icon: IconName, label: String, selector: &'static str| {
+            let icon = Icon::new(icon).small();
+            let seg = if narrow { Segment::icon(icon) } else { Segment::new(label).prefix(icon) };
+            seg.debug_selector(selector)
+        };
+        let stack_tip = say!(cx, "toolbar-mode-stack-tooltip");
+        let retouch_tip = blocked.clone().unwrap_or_else(|| say!(cx, "toolbar-retouch-tooltip"));
+        let adjust_tip = blocked.clone().unwrap_or_else(|| say!(cx, "toolbar-adjust-tooltip"));
+        let weak = cx.entity().downgrade();
+        let mode_ix = if painting {
+            1
+        } else if adjusting {
+            2
+        } else {
+            0
+        };
+        let mode_switcher = Segmented::new("workspace-mode")
+            .child(
+                mode_segment(IconName::Layers, say!(cx, "toolbar-stack"), "workspace-mode-stack")
+                    .tooltip(move |window, cx| Tooltip::new(stack_tip.clone()).build(window, cx)),
+            )
+            .child(
+                mode_segment(IconName::Brush, say!(cx, "toolbar-retouch"), "retouch")
+                    .disabled(!painting && blocked.is_some())
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(retouch_tip.clone())
+                            .action(&TogglePaint, Some(KEY_CONTEXT))
+                            .build(window, cx)
+                    }),
+            )
+            .child(
+                mode_segment(IconName::SlidersHorizontal, say!(cx, "toolbar-adjust"), "adjust")
+                    .disabled(!adjusting && blocked.is_some())
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(adjust_tip.clone())
+                            .action(&ToggleAdjust, Some(KEY_CONTEXT))
+                            .build(window, cx)
+                    }),
+            )
+            .selected_index(mode_ix)
+            .on_click(move |ix, _, cx| {
+                let ix = *ix;
+                weak.update(cx, |this, cx| match ix {
+                    0 => this.leave_editing(cx),
+                    1 => this.enter_paint(cx),
+                    2 => this.adjust_shown(cx),
+                    _ => {}
+                })
+                .ok();
+            });
+
+        let active_render = {
+            let renders = self.renders.read(cx);
+            renders.active(cx).and_then(|id| renders.find(id)).cloned()
+        };
+        let star = active_render.map(|render| {
+            let picked = render.picked;
+            let tip = if picked {
+                say!(cx, "toolbar-unstar-tooltip")
+            } else {
+                say!(cx, "toolbar-star-tooltip")
+            };
+            let star_color = crate::params::edited_color(cx);
+            let button = Button::new("star-render")
+                .icon(Icon::new(IconName::Star).when(picked, |i| i.text_color(star_color)))
+                .ghost()
+                .selected(picked)
+                .tooltip_with_action(tip, &TogglePick, Some(KEY_CONTEXT))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.renders.update(cx, |r, cx| r.toggle_active_pick(window, cx))
+                }));
+            no_drag("star-render", button)
+        });
+
+        let export_tip = self.export_blocked(cx).unwrap_or_else(|| {
+            if painting {
+                say!(cx, "retouch-export-tooltip")
+            } else if adjusting {
+                say!(cx, "adjust-export-tooltip")
+            } else {
+                say!(cx, "toolbar-export-tooltip")
+            }
+        });
         let export = self.export_button(export_tip, can_export, ctx, cx);
         let stack = Button::new("stack")
             .icon(IconName::Layers)
             .label(say!(cx, "toolbar-stack"))
             .primary()
             .disabled(!can_stack)
-            .tooltip_with_action(say!(cx, "toolbar-stack-tooltip"), &RunStack, ctx)
+            .tooltip_with_action(say!(cx, "toolbar-stack-tooltip"), &RunStack, Some(KEY_CONTEXT))
             .on_click(cx.listener(|this, _, window, cx| this.run_stacking(window, cx)));
+        let run_or_stack = if self.stacking.read(cx).phase().is_some() {
+            // The floating progress card already shows the full bar; keep the
+            // title bar to a compact indicator and Cancel.
+            match self.render_compact_run_status("cancel-stack", Some(STACKING_KEY_CONTEXT), cx) {
+                Some(compact) => no_drag("stack-progress", compact),
+                None => no_drag("stack", stack),
+            }
+        } else {
+            match self.render_run_status("cancel-stack", Some(STACKING_KEY_CONTEXT), cx) {
+                Some(pill) => no_drag("stack-progress", pill),
+                None => no_drag("stack", stack),
+            }
+        };
         h_flex()
             .gap_1p5()
             .flex_shrink_0()
-            .child(retouch)
-            .child(adjust)
+            .items_center()
+            .child(no_drag("workspace-mode", mode_switcher))
+            .children(star)
             .child(export)
-            .child(match self.render_run_status("cancel-stack", ctx, cx) {
-                Some(pill) => no_drag("stack-progress", pill),
-                None => no_drag("stack", stack),
-            })
+            .child(run_or_stack)
             .child(self.inspector_toggle(ctx, cx))
     }
 
-    /// The inspector toggle, at the bar's right end in Stacking and Retouch.
+    /// The inspector toggle, at the bar's right end in Stacking, Retouch and
+    /// Adjust.
     pub(super) fn inspector_toggle(
         &self,
         ctx: Option<&'static str>,
@@ -241,27 +334,6 @@ impl AppView {
             .tooltip_with_action(say!(cx, "toolbar-toggle-inspector"), &ToggleInspector, ctx)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_inspector(window, cx)));
         no_drag("toggle-inspector", button)
-    }
-
-    /// Retouch, in the same place in Stacking and Retouch, where it is
-    /// selected and leaves.
-    pub(super) fn retouch_button(
-        &self,
-        tip: String,
-        ctx: Option<&'static str>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let painting = self.is_retouching();
-        let blocked = self.paint_blocked(cx);
-        let button = Button::new("retouch")
-            .icon(IconName::Brush)
-            .when(!self.narrow(), |b| b.label(say!(cx, "toolbar-retouch")))
-            .outline()
-            .selected(painting)
-            .disabled(!painting && blocked.is_some())
-            .tooltip_with_action(tip, &TogglePaint, ctx)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_paint(cx)));
-        no_drag("retouch", button)
     }
 
     /// Export, the same in Stacking and Retouch; while writing, a spinner

@@ -13,7 +13,7 @@ use gpui::{Context, FontWeight, div, px};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape as InputEscape, Input};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 
 use super::AppView;
 use super::actions::*;
@@ -43,7 +43,7 @@ impl AppView {
     }
 
     /// The crop tool's aspect, while it is open.
-    fn crop_aspect(&self, cx: &gpui::App) -> Option<Aspect> {
+    pub(super) fn crop_aspect(&self, cx: &gpui::App) -> Option<Aspect> {
         self.viewer.read(cx).crop_aspect()
     }
 
@@ -154,6 +154,7 @@ impl AppView {
     /// aspects, guide, angle, turns, flips, Reset Crop and Done.
     pub(super) fn render_crop_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         let ctx = Some(ADJUST_KEY_CONTEXT);
+        let ready = self.adjust.read(cx).is_ready();
         let heading =
             div().text_xs().font_weight(FontWeight::SEMIBOLD).child(say!(cx, "adjust-crop"));
         let Some(chosen) = self.crop_aspect(cx) else {
@@ -163,6 +164,7 @@ impl AppView {
                         .label(say!(cx, "adjust-crop-open"))
                         .xsmall()
                         .outline()
+                        .disabled(!ready)
                         .tooltip_with_action(say!(cx, "adjust-crop-tooltip"), &ToggleCrop, ctx)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_crop(cx))),
                 ),

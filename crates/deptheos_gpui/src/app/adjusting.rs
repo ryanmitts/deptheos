@@ -2,15 +2,15 @@
 //! histogram in the inspector, Before held, the eyedropper, and Copy and
 //! Paste Adjustments. The session is `crate::adjust`'s.
 
-use deptheos_app::adjust::Group;
 use deptheos_app::adjust::histogram::{BINS, Histogram};
 use deptheos_app::adjust::machine::Phase;
+use deptheos_app::adjust::{Group, Slider};
 use deptheos_app::library::history::RenderId;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, WeakEntity, Window, canvas, div, fill,
-    point, px, relative, size,
+    point, px, relative, rgb, size,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,13 +18,16 @@ use gpui_kit::component::input::{Escape as InputEscape, IndentInline, Input, Out
 use gpui_kit::component::slider::{Slider as Track, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 
 use super::AppView;
 use super::actions::*;
 use super::retouch::{ALT, key_cap, redo_tip, undo_tip};
 use crate::adjust::{Adjust, Control};
+use crate::color::srgb;
+use crate::form::{disclosure, dot};
+use crate::look::{Fill, Pickable as _, overlay_surface};
 use crate::r#type::TypeStyled as _;
 use crate::words::{Wording as _, say};
 use deptheos_app::view::Tool as AdjustTool;
@@ -159,72 +162,27 @@ impl AppView {
             .child(div().text_xs().text_color(muted).text_ellipsis().child(what))
     }
 
-    /// Undo and Redo, Adjust (selected), Export, Done and the inspector toggle.
-    pub(super) fn render_adjust_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let ctx = Some(ADJUST_KEY_CONTEXT);
-        let [undo, redo] = self.adjust.read(cx).steps();
-        let step = say!(cx, "adjust-step");
-        let undo_tip = undo_tip((undo > 0).then_some(step.as_str()), undo, cx);
-        let redo_tip = redo_tip((redo > 0).then_some(step.as_str()), redo, cx);
-        let can_export = self.can_export(cx);
-        let no_drag = super::toolbar::no_drag;
-        h_flex()
-            .gap_1p5()
-            .flex_shrink_0()
-            .child(no_drag(
-                "adjust-undo",
-                Button::new("adjust-undo")
-                    .icon(IconName::Undo2)
-                    .ghost()
-                    .disabled(undo == 0)
-                    .tooltip_with_action(undo_tip, &Undo, ctx)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_adjust(cx, |a, _| a.undo()))),
-            ))
-            .child(no_drag(
-                "adjust-redo",
-                Button::new("adjust-redo")
-                    .icon(IconName::Redo2)
-                    .ghost()
-                    .disabled(redo == 0)
-                    .tooltip_with_action(redo_tip, &Redo, ctx)
-                    .on_click(cx.listener(|this, _, _, cx| this.with_adjust(cx, |a, _| a.redo()))),
-            ))
-            .child(self.adjust_button(say!(cx, "adjust-leave-tooltip"), ctx, cx))
-            .child(self.export_button(say!(cx, "adjust-export-tooltip"), can_export, ctx, cx))
-            .child(no_drag(
-                "adjust-done",
-                Button::new("adjust-done")
-                    .icon(IconName::Check)
-                    .label(say!(cx, "adjust-done"))
-                    .primary()
-                    .tooltip_with_action(say!(cx, "adjust-done-tooltip"), &LeaveAdjust, ctx)
-                    .on_click(cx.listener(|this, _, _, cx| this.leave_adjust(cx))),
-            ))
-            .child(self.inspector_toggle(ctx, cx))
+    /// The "Before" badge over the top-left of the photo while Before is held.
+    pub(super) fn render_adjust_labels(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        if self.adjusting().is_none() || !self.viewer.read(cx).holding_before() {
+            return None;
+        }
+        Some(
+            overlay_surface(Fill::Hud, cx)
+                .debug_selector(|| "adjust-before-badge".into())
+                .absolute()
+                .top_2()
+                .left_2()
+                .px_2p5()
+                .py_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .child(say!(cx, "adjust-before")),
+        )
     }
 
-    /// Adjust, beside Retouch in Stacking and selected in Adjust, where it
-    /// leaves.
-    pub(super) fn adjust_button(
-        &self,
-        tip: String,
-        ctx: Option<&'static str>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let adjusting = self.adjusting().is_some();
-        let blocked = self.paint_blocked(cx);
-        let button = Button::new("adjust")
-            .icon(IconName::SlidersHorizontal)
-            .when(!self.narrow(), |b| b.label(say!(cx, "toolbar-adjust")))
-            .outline()
-            .selected(adjusting)
-            .disabled(!adjusting && blocked.is_some())
-            .tooltip_with_action(tip, &ToggleAdjust, ctx)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_adjust(cx)));
-        super::toolbar::no_drag("adjust", button)
-    }
-
-    /// The inspector in Adjust: the histogram, then each group's sliders.
+    /// The inspector in Adjust: header with undo/redo, histogram, crop, and
+    /// collapsible slider groups.
     pub(super) fn render_adjust_panel(
         &mut self,
         cx: &mut Context<Self>,
@@ -232,12 +190,56 @@ impl AppView {
         let crop = self.render_crop_section(cx);
         let this = cx.entity().downgrade();
         let adjust = self.adjust.read(cx);
+        let ready = adjust.is_ready();
+        let [undo, redo] = adjust.steps();
+        let phase = adjust.status().map(|s| s.phase.clone());
+        let shown = histogram(adjust.histogram(), adjust.clipping_shown(), this, cx);
+        let panel_of = adjust.panel();
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.sidebar_border);
-        let section = move || v_flex().gap_2().pb_3().border_b_1().border_color(border);
-        let shown = histogram(adjust.histogram(), adjust.clipping_shown(), this, cx);
-        let mut panel = v_flex().gap_3().child(section().child(shown));
-        let phase = adjust.status().map(|s| s.phase.clone());
+        let section = move || v_flex().gap_1p5().pb_2().border_b_1().border_color(border);
+
+        let ctx = Some(ADJUST_KEY_CONTEXT);
+        let step = say!(cx, "adjust-step");
+        let undo_tip = undo_tip((undo > 0).then_some(step.as_str()), undo, cx);
+        let redo_tip = redo_tip((redo > 0).then_some(step.as_str()), redo, cx);
+        let header = h_flex()
+            .justify_between()
+            .items_center()
+            .pb_1()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div().text_xs().font_weight(FontWeight::SEMIBOLD).child(say!(cx, "toolbar-adjust")),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("adjust-undo")
+                            .icon(IconName::Undo2)
+                            .xsmall()
+                            .ghost()
+                            .disabled(undo == 0)
+                            .tooltip_with_action(undo_tip, &Undo, ctx)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.with_adjust(cx, |a, _| a.undo())),
+                            ),
+                    )
+                    .child(
+                        Button::new("adjust-redo")
+                            .icon(IconName::Redo2)
+                            .xsmall()
+                            .ghost()
+                            .disabled(redo == 0)
+                            .tooltip_with_action(redo_tip, &Redo, ctx)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.with_adjust(cx, |a, _| a.redo())),
+                            ),
+                    ),
+            );
+
+        let mut panel = v_flex().gap_2().child(header).child(section().child(shown));
         if let Some(note) = match &phase {
             None | Some(Phase::Opening) => Some(say!(cx, "adjust-opening")),
             Some(Phase::Away) => Some(say!(cx, "adjust-away")),
@@ -259,22 +261,75 @@ impl AppView {
                 }),
             );
         }
-        let Some(panel_of) = adjust.panel() else { return panel };
+        let Some(panel_of) = panel_of else { return panel };
         panel = panel.child(section().child(crop));
         let eyedropping = self.adjust_tool(cx) == AdjustTool::Eyedropper;
+        let edited_dot = crate::params::edited_color(cx);
         for (group, sliders) in panel_of.groups() {
-            let mut heading = h_flex().justify_between().items_center().child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(group.label(cx.wording().shared())),
+            let adjust = self.adjust.read(cx);
+            let open = adjust.group_open(group);
+            let edited = adjust.group_edited(group);
+            let group_id = format!("adjust-group-{group:?}").to_lowercase();
+            let toggle_id = SharedString::from(format!("{group_id}-toggle"));
+            let reset_id = SharedString::from(format!("{group_id}-reset"));
+            let reset_debug = format!("{group_id}-reset");
+            let mut heading = h_flex().justify_between().items_center().gap_1().child(
+                h_flex()
+                    .id(toggle_id)
+                    .debug_selector(move || group_id.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1p5()
+                    .px_1()
+                    .py_0p5()
+                    .mx(px(-4.0))
+                    .rounded(cx.theme().radius)
+                    .items_center()
+                    .pickable(false, true, cx)
+                    .child(
+                        Icon::new(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .xsmall()
+                        .text_color(muted),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(group.label(cx.wording().shared())),
+                    )
+                    .when(edited, |el| el.child(dot(edited_dot)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.adjust.update(cx, |a, cx| a.toggle_group(group, cx));
+                    })),
             );
+            let mut actions = h_flex().gap_0p5().items_center().flex_shrink_0();
+            if edited {
+                actions = actions.child(
+                    div().debug_selector(move || reset_debug.clone()).child(
+                        Button::new(reset_id)
+                            .label(say!(cx, "adjust-group-reset"))
+                            .xsmall()
+                            .ghost()
+                            .disabled(!ready)
+                            .tooltip(say!(cx, "adjust-group-reset-tooltip"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.adjust.update(cx, |a, cx| a.reset_group(group, cx));
+                            })),
+                    ),
+                );
+            }
             if group == Group::WhiteBalance {
-                heading = heading.child(
+                actions = actions.child(
                     Button::new("adjust-eyedropper")
                         .icon(IconName::Pipette)
                         .xsmall()
                         .ghost()
+                        .disabled(!ready)
                         .selected(eyedropping)
                         .tooltip_with_action(
                             say!(cx, "adjust-eyedropper-tooltip"),
@@ -284,9 +339,12 @@ impl AppView {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_eyedropper(cx))),
                 );
             }
+            heading = heading.child(actions);
             let mut rows = section().child(heading);
-            for slider in sliders {
-                rows = rows.children(self.slider_row(slider.into(), cx));
+            if open {
+                for slider in sliders {
+                    rows = rows.children(self.slider_row(slider.into(), cx));
+                }
             }
             panel = panel.child(rows);
         }
@@ -327,6 +385,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let adjust = self.adjust.read(cx);
+        let ready = adjust.is_ready();
         let words = cx.wording().shared().clone();
         let panel = adjust.panel()?;
         let neutral = control.neutral(&panel);
@@ -340,7 +399,9 @@ impl AppView {
         let track = adjust.track(control).cloned();
         let typing = adjust.typing(control).cloned();
         let theme = cx.theme();
-        let (accent, muted, fg) = (theme.primary, theme.muted_foreground, theme.foreground);
+        let (accent, muted, fg, hover_bg) =
+            (theme.primary, theme.muted_foreground, theme.foreground, theme.list_hover);
+        let value_tip = say!(cx, "slider-value-tooltip");
         let id = control.id();
         let track_id = id.clone();
         let value_el = match typing {
@@ -365,17 +426,26 @@ impl AppView {
                     move || format!("{id}-value")
                 })
                 .tabular()
-                .cursor_col_resize()
+                .px_1()
+                .mr(px(-4.0))
+                .rounded(px(4.0))
                 .text_color(if changed { fg } else { muted })
+                .when(ready, |el| {
+                    el.cursor_col_resize()
+                        .hover(move |s| s.bg(hover_bg))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(value_tip.clone()).build(window, cx)
+                        })
+                        // Its moves and release are `render_number_drag`'s.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                let x = f32::from(event.position.x);
+                                this.adjust.update(cx, |a, _| a.press_number(control, x))
+                            }),
+                        )
+                })
                 .child(text)
-                // Its moves and release are `render_number_drag`'s.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        let x = f32::from(event.position.x);
-                        this.adjust.update(cx, |a, _| a.press_number(control, x))
-                    }),
-                )
                 .into_any_element(),
         };
         let name = div()
@@ -385,20 +455,22 @@ impl AppView {
                 move || format!("{id}-label")
             })
             .child(label)
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                this.adjust.update(cx, |a, cx| match event.click_count() {
-                    2 => a.reset(control, cx),
-                    _ => a.select(control, cx),
-                })
-            }));
+            .when(ready, |el| {
+                el.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    this.adjust.update(cx, |a, cx| match event.click_count() {
+                        2 => a.reset(control, cx),
+                        _ => a.select(control, cx),
+                    })
+                }))
+            });
         let row = v_flex()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
             .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
             .gap_0p5()
             .pl_1p5()
-            // Dimmed while moving it changes nothing.
-            .when(inert, |el| el.opacity(0.5))
+            // Dimmed while waiting for the session or moving it changes nothing.
+            .when(!ready || inert, |el| el.opacity(0.5))
             .border_l_2()
             .border_color(if selected { accent } else { gpui::transparent_black() })
             // Before the thumb takes the press: a drag may start with
@@ -406,23 +478,42 @@ impl AppView {
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.adjust.update(cx, |a, _| a.set_alt(event.modifiers.alt))
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.adjust.update(cx, |a, cx| a.select(control, cx))
-                }),
-            )
-            .child(h_flex().justify_between().text_xs().child(name).child(value_el))
+            .when(ready, |el| {
+                el.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.adjust.update(cx, |a, cx| a.select(control, cx))
+                    }),
+                )
+            })
+            .child(h_flex().justify_between().items_center().text_xs().child(name).child(value_el))
             .children(track.map(|t| {
                 let neutral = control.spec(&panel).position(neutral) as f32;
-                centered_track(&track_id, &t, neutral, cx)
+                centered_track(&track_id, control, &t, neutral, !ready, cx)
             }));
         Some(row)
     }
 
-    /// The keys Adjust takes, under the sliders.
-    fn render_adjust_keys(&self, cx: &App) -> impl IntoElement + use<> {
+    /// The keys Adjust takes, under a disclosure so the inspector stays compact.
+    fn render_adjust_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = self.adjust.read(cx).shortcuts_open();
         let muted = cx.theme().muted_foreground;
+        let header = disclosure(
+            "adjust-shortcuts",
+            say!(cx, "inspector-shortcuts"),
+            String::new(),
+            open,
+            None,
+            cx.listener(|this, _, _, cx| {
+                this.adjust.update(cx, |a, cx| a.toggle_shortcuts(cx));
+            }),
+            cx,
+        )
+        .debug_selector(|| "adjust-shortcuts".into());
+        let mut wrap = v_flex().gap_2().child(header);
+        if !open {
+            return wrap;
+        }
         let cropping = matches!(self.adjust_tool(cx), AdjustTool::Crop { .. });
         let keys: Vec<(&[&'static str], String)> = if cropping {
             vec![
@@ -463,7 +554,8 @@ impl AppView {
                     .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(what)),
             );
         }
-        grid
+        wrap = wrap.child(grid);
+        wrap
     }
 
     /// Under the panel: Before (held) and Reset All.
@@ -472,6 +564,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let adjust = self.adjust.read(cx);
+        let ready = adjust.is_ready();
         let changed = adjust.status().is_some_and(|s| !s.value.adjustments.is_neutral());
         let held = self.viewer.read(cx).holding_before();
         let theme = cx.theme();
@@ -518,7 +611,7 @@ impl AppView {
                         .label(say!(cx, "adjust-reset-all"))
                         .small()
                         .ghost()
-                        .disabled(!changed)
+                        .disabled(!changed || !ready)
                         .tooltip(say!(cx, "adjust-reset-all-tooltip"))
                         .on_click(
                             cx.listener(|this, _, _, cx| {
@@ -531,29 +624,45 @@ impl AppView {
 }
 
 /// A slider's track, filled from its neutral position `neutral` (0 to 1)
-/// to the thumb, with a tick at neutral inside the track. The kit's slider,
-/// its own fill cleared, draws the thumb over it and takes the input.
+/// to the thumb, with a semantic color ramp where meaningful and a tick at
+/// neutral. The kit's slider, its own fill cleared, draws the thumb over it
+/// and takes the input.
 fn centered_track(
     id: &str,
+    control: Control,
     state: &Entity<SliderState>,
     neutral: f32,
+    disabled: bool,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let (track_id, fill_id) = (format!("{id}-track"), format!("{id}-fill"));
     let theme = cx.theme();
-    let (bar, tick, radius) =
-        (theme.tokens.slider_bar, theme.muted_foreground, theme.radius_full());
+    let (bar, tick, neutral_track, radius) =
+        (theme.tokens.slider_bar, theme.muted_foreground, theme.border, theme.radius_full());
     let at = state.read(cx).value().start().clamp(0.0, 1.0);
     let (lo, hi) = (at.min(neutral), at.max(neutral));
     let inside = neutral > 0.0 && neutral < 1.0;
+    let ramp = semantic_ramp(control, theme.is_dark());
+    let fill_color: Hsla = if ramp.is_some() { gpui::transparent_black() } else { *bar };
     let under = div().absolute().inset_0().flex().items_center().child(
         div()
             .relative()
             .w_full()
             .h_1p5()
             .rounded(radius)
-            .bg(bar.opacity(0.2))
+            .bg(neutral_track)
             .debug_selector(move || track_id)
+            .when_some(ramp, |el, (stops, alpha)| {
+                el.child(
+                    div().absolute().inset_0().rounded(radius).overflow_hidden().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |b, _, window, _| paint_ramp(b, &stops, alpha, window),
+                        )
+                        .size_full(),
+                    ),
+                )
+            })
             .child(
                 div()
                     .debug_selector(move || fill_id)
@@ -562,7 +671,7 @@ fn centered_track(
                     .left(relative(lo))
                     .right(relative(1.0 - hi))
                     .rounded(radius)
-                    .bg(bar),
+                    .bg(fill_color),
             )
             .when(inside, |el| {
                 el.child(
@@ -576,19 +685,73 @@ fn centered_track(
                         .bg(tick),
                 )
             })
-            // The thumb's edge, which the kit draws in the fill's color.
+            // The thumb's edge, inset to match the kit's 16 px thumb across 0..=1.
             .child(
                 div()
                     .absolute()
                     .left(relative(at))
-                    .ml(px(-8.0))
+                    .ml(px(-16.0 * at))
                     .top(px(-5.0))
                     .size_4()
                     .rounded_full()
                     .bg(bar.opacity(0.5)),
             ),
     );
-    div().relative().w_full().child(under).child(Track::new(state).bg(gpui::transparent_black()))
+    div()
+        .relative()
+        .w_full()
+        .child(under)
+        .child(Track::new(state).bg(gpui::transparent_black()).disabled(disabled))
+}
+
+/// Muted opponent-color horizontal stops `(position, 0xrrggbb)` and opacity
+/// for White Balance (`Temperature` and `Tint`), centered at 0.50 so the
+/// surround stays balanced while the detent tick marks the as-shot neutral.
+/// All other sliders keep a plain neutral track with a directional active fill.
+fn semantic_ramp(control: Control, dark: bool) -> Option<(Vec<(f32, u32)>, f32)> {
+    let slider = control.slider()?;
+    let (mid, alpha) = if dark { (0x868686, 0.68) } else { (0xb8b8b8, 0.62) };
+    match slider {
+        Slider::Temperature => Some((vec![(0.0, 0x588dc7), (0.5, mid), (1.0, 0xc9984c)], alpha)),
+        Slider::Tint => Some((vec![(0.0, 0x5d9e67), (0.5, mid), (1.0, 0xad6ba7)], alpha)),
+        _ => None,
+    }
+}
+
+/// Paint a smooth horizontal gradient across `bounds` from sRGB `stops`.
+fn paint_ramp(bounds: Bounds<Pixels>, stops: &[(f32, u32)], alpha: f32, window: &mut Window) {
+    const STEPS: usize = 48;
+    let w = f32::from(bounds.size.width);
+    if w <= 0.0 || stops.len() < 2 {
+        return;
+    }
+    let step_w = w / STEPS as f32;
+    for i in 0..STEPS {
+        let t = (i as f32 + 0.5) / STEPS as f32;
+        let hex = sample_ramp(stops, t);
+        let color: Hsla = rgb(srgb(hex)).into();
+        let rect = Bounds {
+            origin: point(bounds.origin.x + px(i as f32 * step_w), bounds.origin.y),
+            size: size(px(step_w + 0.5), bounds.size.height),
+        };
+        window.paint_quad(fill(rect, color.opacity(alpha)));
+    }
+}
+
+fn sample_ramp(stops: &[(f32, u32)], t: f32) -> u32 {
+    for pair in stops.windows(2) {
+        let ((p0, c0), (p1, c1)) = (pair[0], pair[1]);
+        if t <= p1 {
+            let f = if p1 > p0 { ((t - p0) / (p1 - p0)).clamp(0.0, 1.0) } else { 0.0 };
+            let lerp = |shift: u32| -> u32 {
+                let a = ((c0 >> shift) & 0xff) as f32;
+                let b = ((c1 >> shift) & 0xff) as f32;
+                (a + (b - a) * f).round().clamp(0.0, 255.0) as u32
+            };
+            return (lerp(16) << 16) | (lerp(8) << 8) | lerp(0);
+        }
+    }
+    stops.last().map_or(0x808080, |s| s.1)
 }
 
 /// The histogram of the picture shown: red, green and blue over the luma,

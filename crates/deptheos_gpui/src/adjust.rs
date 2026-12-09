@@ -11,7 +11,7 @@ use deptheos_app::adjust::histogram::Histogram;
 use deptheos_app::adjust::machine::{Phase, Status};
 use deptheos_app::adjust::preview::{FlatPicture, Region, Shown};
 use deptheos_app::adjust::scrub::{self, Scrub};
-use deptheos_app::adjust::{AdjustSession, Observer, Panel, Resting, Slider, Update, angle};
+use deptheos_app::adjust::{AdjustSession, Group, Observer, Panel, Resting, Slider, Update, angle};
 use deptheos_app::engine::orient::Orient;
 use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::history::History;
@@ -340,6 +340,24 @@ struct Opened {
     before: Before,
 }
 
+/// The default disclosure state for each Adjust group (`Group::ALL` order):
+/// White Balance, Tone and Presence open; Sharpening and Vignette shut.
+const DEFAULT_GROUPS_OPEN: [bool; 5] = [true, true, true, false, false];
+
+fn group_index(group: Group) -> usize {
+    match group {
+        Group::WhiteBalance => 0,
+        Group::Tone => 1,
+        Group::Presence => 2,
+        Group::Sharpening => 3,
+        Group::Vignette => 4,
+    }
+}
+
+fn slider_group(slider: Slider) -> Group {
+    Group::ALL.into_iter().find(|g| g.sliders().contains(&slider)).unwrap_or(Group::Tone)
+}
+
 pub struct Adjust {
     session: AdjustSession,
     engine: Arc<Engine>,
@@ -351,6 +369,10 @@ pub struct Adjust {
     open: Option<Opened>,
     /// Option (Alt on Windows and Linux) is down.
     alt: bool,
+    /// Which Adjust slider groups are expanded in the inspector.
+    groups_open: [bool; 5],
+    /// Whether the inline Adjust keyboard shortcut legend is expanded.
+    shortcuts_open: bool,
     _updates: Task<()>,
 }
 
@@ -375,7 +397,17 @@ impl Adjust {
                 }
             }
         });
-        Self { session, engine, viewer, home, open: None, alt: false, _updates }
+        Self {
+            session,
+            engine,
+            viewer,
+            home,
+            open: None,
+            alt: false,
+            groups_open: DEFAULT_GROUPS_OPEN,
+            shortcuts_open: false,
+            _updates,
+        }
     }
 
     #[cfg(test)]
@@ -386,6 +418,67 @@ impl Adjust {
     /// Where Adjust stands, as the session last said.
     pub fn status(&self) -> Option<&Status> {
         self.open.as_ref()?.status.as_ref()
+    }
+
+    /// Whether the session is ready for slider edits.
+    pub fn is_ready(&self) -> bool {
+        self.status().is_some_and(|s| s.phase == Phase::Ready)
+    }
+
+    /// Whether `group`'s sliders are expanded in the inspector.
+    pub fn group_open(&self, group: Group) -> bool {
+        self.groups_open[group_index(group)]
+    }
+
+    /// Expand or collapse `group` in the inspector.
+    pub fn toggle_group(&mut self, group: Group, cx: &mut Context<Self>) {
+        let slot = &mut self.groups_open[group_index(group)];
+        *slot = !*slot;
+        cx.notify();
+    }
+
+    /// Whether the Adjust shortcuts legend is expanded.
+    pub fn shortcuts_open(&self) -> bool {
+        self.shortcuts_open
+    }
+
+    /// Expand or collapse the Adjust shortcuts legend.
+    pub fn toggle_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.shortcuts_open = !self.shortcuts_open;
+        cx.notify();
+    }
+
+    /// Whether any shown slider in `group` differs from its neutral value.
+    pub fn group_edited(&self, group: Group) -> bool {
+        let (Some(status), Some(panel)) = (self.status(), self.panel()) else { return false };
+        group
+            .sliders()
+            .iter()
+            .copied()
+            .filter(|s| panel.shows(*s))
+            .any(|s| !s.is_neutral(&status.value.adjustments, &panel))
+    }
+
+    /// Reset every shown slider in `group` to neutral as one undoable step.
+    pub fn reset_group(&mut self, group: Group, cx: &mut Context<Self>) {
+        if !self.is_ready() {
+            return;
+        }
+        let (Some(status), Some(panel)) = (self.status().cloned(), self.panel()) else { return };
+        let mut adjustments = status.value.adjustments.clone();
+        let mut changed = false;
+        for &slider in group.sliders() {
+            if panel.shows(slider) && !slider.is_neutral(&adjustments, &panel) {
+                adjustments = slider.reset(&adjustments, &panel);
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        self.session.set(RenderAdjustments { adjustments, ..status.value });
+        self.session.commit();
+        cx.notify();
     }
 
     pub fn histogram(&self) -> Option<&Histogram> {
@@ -472,6 +565,9 @@ impl Adjust {
     /// `control`'s number pressed at window x `x`: a click types it, a drag
     /// scrubs it.
     pub fn press_number(&mut self, control: Control, x: f32) {
+        if !self.is_ready() {
+            return;
+        }
         if let Some(controls) = self.controls_mut() {
             controls.set_drag(Drag::Pressed { control, x });
         }
@@ -733,6 +829,9 @@ impl Adjust {
             (Some(i), true) => order.get(i + 1).or(order.last()),
             (Some(i), false) => order.get(i.saturating_sub(1)),
         };
+        if let Some(Control::Slider(slider)) = next.copied() {
+            self.groups_open[group_index(slider_group(slider))] = true;
+        }
         self.set_selected(next.copied());
         cx.notify();
     }
@@ -743,6 +842,9 @@ impl Adjust {
     }
 
     pub fn reset(&mut self, control: Control, cx: &mut Context<Self>) {
+        if !self.is_ready() {
+            return;
+        }
         match control {
             Control::Slider(slider) => {
                 self.session.reset(slider);
@@ -879,6 +981,9 @@ impl Adjust {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.is_ready() {
+            return;
+        }
         let control = control.into();
         self.finish_typing(true, window, cx);
         let (Some(panel), Some(value)) = (self.panel(), self.value(control)) else { return };
@@ -1018,7 +1123,7 @@ impl Adjust {
     }
 
     fn on_slider(&mut self, control: Control, event: &SliderEvent, cx: &mut Context<Self>) {
-        if control == Control::Angle && !self.cropping(cx) {
+        if !self.is_ready() || (control == Control::Angle && !self.cropping(cx)) {
             return;
         }
         let Some(controls) = self.controls_mut() else { return };

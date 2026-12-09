@@ -488,3 +488,31 @@ fn a_canceled_sheets_name_lookup_goes_with_it(cx: &mut TestAppContext) {
     });
     assert!(!out.path().join("out.png").exists());
 }
+
+/// The Export sheet displays output pixel dimensions and shows the inline JPEG
+/// quality slider only when JPEG format is selected.
+#[gpui::test]
+fn the_export_sheet_shows_dimensions_and_jpeg_quality(cx: &mut TestAppContext) {
+    let Some(Fixture { dir: _dir, window, app, .. }) = Fixture::launch(cx, 3) else { return };
+    cx.update(|cx| cx.bind_keys(key_bindings()));
+    stack(cx, window, &app);
+
+    cx.simulate_keystrokes(window, "secondary-e");
+    wait_until(cx, "the sheet", |cx| app.read_with(cx, |app, _| export_sheet(app).is_some()));
+    let dialog = app.read_with(cx, |app, _| export_sheet(app)).expect("the sheet is open");
+
+    act(cx, window, &app, |_, window, cx| {
+        dialog.update(cx, |d, cx| d.pick_format(ExportFormat::Png, window, cx))
+    });
+    let mut vcx = gpui::VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("export-dimensions").is_some(), "dimensions shown");
+    assert!(vcx.debug_bounds("export-jpeg-quality").is_none(), "no quality slider for PNG");
+
+    act(cx, window, &app, |_, window, cx| {
+        dialog.update(cx, |d, cx| d.pick_format(ExportFormat::Jpeg, window, cx))
+    });
+    let mut vcx = gpui::VisualTestContext::from_window(window, cx);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("export-jpeg-quality").is_some(), "inline quality slider for JPEG");
+}

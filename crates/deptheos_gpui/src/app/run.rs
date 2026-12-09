@@ -502,11 +502,18 @@ impl AppView {
         }
     }
 
-    /// The card over the photo while a stack runs: what, time left, steps, bar.
-    pub(super) fn render_progress_card(&self, cx: &App) -> Option<AnyElement> {
+    /// The card over the photo while a stack runs: what, time left, inline
+    /// Cancel, steps and progress bar.
+    pub(super) fn render_progress_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let stacking = self.stacking.read(cx);
         let phase = stacking.phase()?;
         let progress = stacking.progress()?;
+        let can_cancel = self.can_cancel(cx);
+        let cancel_tooltip = match self.running {
+            Running::Sequence { .. } => say!(cx, "sidebar-cancel-sequence-tooltip"),
+            Running::Batch(_) => say!(cx, "run-cancel-batch-tooltip"),
+            Running::Stack(_) | Running::Idle => say!(cx, "run-cancel-stack-tooltip"),
+        };
         let theme = cx.theme();
         let (muted, success) = (theme.muted_foreground, theme.success);
         let step = |done: bool, active: bool, label: String| {
@@ -552,6 +559,7 @@ impl AppView {
                 .child(
                     h_flex()
                         .gap_2()
+                        .items_center()
                         .child(
                             div()
                                 .flex_1()
@@ -569,10 +577,79 @@ impl AppView {
                                     .text_color(muted)
                                     .child(time_left(cx, left)),
                             )
-                        }),
+                        })
+                        .child(
+                            Button::new("card-cancel-stack")
+                                .label(say!(cx, "button-cancel"))
+                                .xsmall()
+                                .outline()
+                                .disabled(!can_cancel)
+                                .tooltip_with_action(
+                                    cancel_tooltip,
+                                    &super::actions::CancelStack,
+                                    Some(super::actions::STACKING_KEY_CONTEXT),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.cancel_run(window, cx)),
+                                ),
+                        ),
                 )
                 .child(steps)
                 .child(Progress::new("stack-progress").value(progress * 100.0))
+                .into_any_element(),
+        )
+    }
+
+    /// Compact title-bar indicator while the floating progress card is shown
+    /// over the photo: spinner, status line when wide, and Cancel.
+    pub(super) fn render_compact_run_status(
+        &self,
+        cancel_id: &'static str,
+        ctx: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let RunStatus { text, .. } = self.run_status(cx)?;
+        let can_cancel = self.can_cancel(cx);
+        let cancel_tooltip = match self.running {
+            Running::Sequence { .. } => say!(cx, "sidebar-cancel-sequence-tooltip"),
+            Running::Batch(_) => say!(cx, "run-cancel-batch-tooltip"),
+            Running::Stack(_) | Running::Idle => say!(cx, "run-cancel-stack-tooltip"),
+        };
+        let theme = cx.theme();
+        let narrow = self.narrow();
+        Some(
+            h_flex()
+                .h(px(super::toolbar::TITLE_BAR_CONTROL_HEIGHT))
+                .min_w_0()
+                .gap_1p5()
+                .pl_2()
+                .pr_1()
+                .items_center()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .text_xs()
+                .child(Spinner::new().xsmall())
+                .when(!narrow, |el| {
+                    el.child(
+                        div()
+                            .max_w(px(160.0))
+                            .whitespace_nowrap()
+                            .truncate()
+                            .tabular()
+                            .text_color(theme.muted_foreground)
+                            .child(text),
+                    )
+                })
+                .child(
+                    Button::new(cancel_id)
+                        .label(say!(cx, "button-cancel"))
+                        .xsmall()
+                        .ghost()
+                        .disabled(!can_cancel)
+                        .tooltip_with_action(cancel_tooltip, &super::actions::CancelStack, ctx)
+                        .on_click(cx.listener(|this, _, window, cx| this.cancel_run(window, cx))),
+                )
                 .into_any_element(),
         )
     }

@@ -42,6 +42,8 @@ pub(super) struct Frame {
     separators: Vec<Bounds<Pixels>>,
     hitbox: Hitbox,
     divider_hitbox: Option<Hitbox>,
+    divider_hovered: Rc<Cell<bool>>,
+    divider_dragging: bool,
     dragging: bool,
     /// The Paint tool's crosshair.
     crosshair: bool,
@@ -114,6 +116,8 @@ impl Viewer {
             separators: Vec::new(),
             hitbox,
             divider_hitbox: None,
+            divider_hovered: self.divider_hovered.clone(),
+            divider_dragging: matches!(self.gesture, Gesture::Divider(_)),
             dragging: matches!(self.gesture, Gesture::Pan(_)),
             crosshair: self.tool == Tool::Paint
                 || self.adjust_tool() == deptheos_app::view::Tool::Eyedropper,
@@ -175,8 +179,8 @@ impl Viewer {
             self.follow_flat();
             frame.flat = self.flat().map(|f| (clip, self.flat_rect(f, rect), f.image.clone()));
         }
-        // No brush over the depth map.
-        if self.tool == Tool::Paint && !self.state.now().is_map() {
+        // No brush over the depth map or while picking the sharpest frame.
+        if self.tool == Tool::Paint && !self.pick_sharpest && !self.state.now().is_map() {
             self.place_rings(&mut frame);
             self.place_preview(&mut frame);
         }
@@ -421,9 +425,7 @@ impl Viewer {
         bounds: Bounds<Pixels>,
         window: &mut Window,
     ) {
-        let divider_color: Hsla = gpui::white();
         let separator_color: Hsla = gpui::opaque_grey(0.5, 0.5);
-        let knob_color: Hsla = gpui::rgb(crate::color::brand().accent_on_photo).into();
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for d in &frame.draws {
@@ -465,20 +467,10 @@ impl Viewer {
                 window.paint_quad(fill(*s, separator_color));
             }
             if let Some(d) = frame.divider {
-                window.paint_quad(fill(d, divider_color));
-                let c = d.center();
-                let knob = Bounds {
-                    origin: point(c.x - px(14.0), c.y - px(14.0)),
-                    size: size(px(28.0), px(28.0)),
-                };
-                window.paint_quad(quad(
-                    knob,
-                    14.0,
-                    knob_color,
-                    0.0,
-                    transparent_black(),
-                    BorderStyle::default(),
-                ));
+                let active = frame.divider_dragging
+                    || frame.divider_hovered.get()
+                    || frame.divider_hitbox.as_ref().is_some_and(|h| h.is_hovered(window));
+                paint_divider(window, d, active);
             }
             for &(center, radius, hardness, clip) in &frame.rings {
                 window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
@@ -517,12 +509,14 @@ impl Viewer {
     fn listen(frame: &Frame, view: &Entity<Viewer>, window: &mut Window) {
         let hitbox = frame.hitbox.clone();
         let divider_hitbox = frame.divider_hitbox.clone();
+        let divider_hovered = frame.divider_hovered.clone();
         let held = frame.held.clone();
         let tracking = frame.tracking.clone();
         let pointer = frame.pointer.clone();
         {
             let view = view.clone();
             let hitbox = hitbox.clone();
+            let divider_hitbox = divider_hitbox.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble
                     || !matches!(event.button, MouseButton::Left | MouseButton::Right)
@@ -532,10 +526,12 @@ impl Viewer {
                 }
                 let on_divider = divider_hitbox.as_ref().is_some_and(|h| h.is_hovered(window));
                 view.update(cx, |this, cx| {
-                    if event.modifiers.alt
+                    if (event.modifiers.alt || this.pick_sharpest)
                         && event.button == MouseButton::Left
                         && this.tool == Tool::Paint
+                        && !on_divider
                     {
+                        this.pick_sharpest = false;
                         this.pick_at(event.position, cx);
                     } else if event.click_count == 2
                         && event.button == MouseButton::Left
@@ -553,6 +549,8 @@ impl Viewer {
         {
             let view = view.clone();
             let hitbox = hitbox.clone();
+            let divider_hitbox = divider_hitbox.clone();
+            let divider_hovered = divider_hovered.clone();
             let pointer = pointer.clone();
             let tracking = tracking.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
@@ -560,6 +558,10 @@ impl Viewer {
                     return;
                 }
                 let over = hitbox.is_hovered(window);
+                let over_divider = divider_hitbox.as_ref().is_some_and(|h| h.is_hovered(window));
+                if divider_hovered.replace(over_divider) != over_divider {
+                    view.update(cx, |_, cx| cx.notify());
+                }
                 // A key zoom's anchor, set without touching the entity.
                 pointer.set(over.then_some(event.position));
                 if !(held.get() || tracking.get()) {
@@ -576,6 +578,9 @@ impl Viewer {
             let view = view.clone();
             window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
                 pointer.set(None);
+                if divider_hovered.replace(false) {
+                    view.update(cx, |_, cx| cx.notify());
+                }
                 // Off the depth map too, out of the window.
                 if tracking.get() {
                     view.update(cx, |this, cx| this.point_at_map(None, cx));
@@ -850,6 +855,51 @@ fn paint_crop_handles(window: &mut Window, clip: Bounds<Pixels>, mark: Bounds<Pi
             window.paint_quad(fill(b, handle));
         }
     });
+}
+
+/// Paint the split compare hairline (1.5 px white with a 1 px dark outline)
+/// and a circular HUD handle with left/right arrows that brighten when
+/// hovered or dragged.
+fn paint_divider(window: &mut Window, d: Bounds<Pixels>, active: bool) {
+    let cx = d.center().x;
+    let shadow =
+        Bounds { origin: point(cx - px(1.75), d.origin.y), size: size(px(3.5), d.size.height) };
+    let hairline =
+        Bounds { origin: point(cx - px(0.75), d.origin.y), size: size(px(1.5), d.size.height) };
+    let shadow_color: Hsla = gpui::opaque_grey(0.0, if active { 0.55 } else { 0.42 });
+    let line_color: Hsla = gpui::opaque_grey(1.0, if active { 1.0 } else { 0.92 });
+    window.paint_quad(fill(shadow, shadow_color));
+    window.paint_quad(fill(hairline, line_color));
+
+    let c = d.center();
+    let r = 14.0_f32;
+    let knob =
+        Bounds { origin: point(c.x - px(r), c.y - px(r)), size: size(px(r * 2.0), px(r * 2.0)) };
+    let brand = crate::color::brand();
+    let mut hud_fill: Hsla = gpui::rgba(brand.hud).into();
+    let mut hud_border: Hsla = gpui::rgba(brand.hud_border).into();
+    let mut arrow_color: Hsla = crate::look::hud_text();
+    if active {
+        hud_fill.l = (hud_fill.l + 0.08).min(1.0);
+        hud_fill.a = (hud_fill.a + 0.1).min(0.96);
+        hud_border.a = (hud_border.a + 0.28).min(0.85);
+    } else {
+        arrow_color = arrow_color.opacity(0.9);
+    }
+    window.paint_quad(quad(knob, r, hud_fill, 1.0, hud_border, BorderStyle::default()));
+
+    let paint_arrow = |window: &mut Window, dir: f32| {
+        let mut path = PathBuilder::fill();
+        path.move_to(point(c.x + px(dir * 8.5), c.y));
+        path.line_to(point(c.x + px(dir * 3.5), c.y - px(3.8)));
+        path.line_to(point(c.x + px(dir * 3.5), c.y + px(3.8)));
+        path.close();
+        if let Ok(built) = path.build() {
+            window.paint_path(built, arrow_color);
+        }
+    };
+    paint_arrow(window, -1.0);
+    paint_arrow(window, 1.0);
 }
 
 #[cfg(test)]

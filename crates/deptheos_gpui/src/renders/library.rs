@@ -28,6 +28,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use deptheos_app::CpuImage;
 use deptheos_app::library::history::{self, Batch, RenderId, StackId};
 use deptheos_app::library::stacks;
+use futures::StreamExt as _;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ListAlignment,
@@ -39,6 +40,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarAxis};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -57,13 +59,16 @@ use crate::look::{Fill, Pickable as _, hud_text, overlay_surface};
 use crate::multi_select::{Click, MultiSelect};
 use crate::words::{DesktopWords, Wording as _, say};
 
-/// A tile's thumbnail box, in points.
-const TILE_WIDTH: f32 = 140.0;
-const TILE_THUMB_HEIGHT: f32 = 100.0;
+/// Aspect ratio of a tile's thumbnail box (`180 × 128` at default width).
+const TILE_ASPECT: f32 = 128.0 / 180.0;
 /// How far a tile's hover and selection tint reach past its picture.
 const TILE_INSET: f32 = 4.0;
 /// The details pane's width.
 pub const DETAILS_WIDTH: f32 = 272.0;
+
+fn tile_height(width: f32) -> f32 {
+    (width * TILE_ASPECT).round()
+}
 
 /// What the grid shows: every stack, the starred, or failed batch stacks.
 pub use deptheos_app::library::Filter;
@@ -126,10 +131,16 @@ pub struct Library {
     rows: Vec<RowKey>,
     /// The window's width, which sets how many tiles a row holds.
     width: Pixels,
+    /// Width of one Library tile in points (`LIBRARY_TILE_RANGE`), persisted in `ui_state`.
+    tile_width: f32,
+    tile_slider: Entity<SliderState>,
     current: CurrentStack,
     details_shown: bool,
     decoder_choice: bool,
     preview: Preview,
+    /// First-frame thumbnails for unstacked stacks.
+    thumbs: crate::thumbs::Thumbs,
+    _thumbs_drain: Option<Task<()>>,
     /// The details pane's whole picture of its render; the strip's
     /// thumbnail stands in until it is read.
     ///
@@ -315,6 +326,26 @@ impl Library {
     pub fn new(renders: Entity<Renders>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = say!(cx, "library-search");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let tile_width = crate::ui_state::ui_state(cx).library_tile_width();
+        let (min_tile, max_tile) = crate::ui_state::LIBRARY_TILE_RANGE;
+        let tile_slider = cx.new(|_| {
+            SliderState::new().max(max_tile).min(min_tile).step(4.0).default_value(tile_width)
+        });
+        let mut thumbs = crate::thumbs::Thumbs::default();
+        let _thumbs_drain = thumbs.receive().map(|mut rx| {
+            cx.spawn(async move |this, cx| {
+                while let Some(made) = rx.next().await {
+                    let alive = this.update(cx, |this, cx| {
+                        if this.thumbs.insert(made) {
+                            cx.notify();
+                        }
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                }
+            })
+        });
         let subscriptions = vec![
             cx.observe_window_bounds(window, |this, window, cx| {
                 let width = window.viewport_size().width;
@@ -341,6 +372,17 @@ impl Library {
                     cx.notify();
                 }
             }),
+            cx.subscribe(&tile_slider, |this, _, event: &SliderEvent, cx| {
+                let SliderEvent::Change(val) = event else { return };
+                let (lo, hi) = crate::ui_state::LIBRARY_TILE_RANGE;
+                let next = val.start().clamp(lo, hi).round();
+                if (this.tile_width - next).abs() > f32::EPSILON {
+                    this.tile_width = next;
+                    crate::ui_state::update_ui_state(cx, |s| s.library_tile_width = Some(next));
+                    this.grid_changed(cx);
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             renders,
@@ -353,10 +395,14 @@ impl Library {
             list: ListState::new(0, ListAlignment::Top, px(300.0)),
             rows: Vec::new(),
             width: window.viewport_size().width,
+            tile_width,
+            tile_slider,
             current: CurrentStack::default(),
             details_shown: true,
             decoder_choice: decoder_choice(),
             preview: Preview::Closed,
+            thumbs,
+            _thumbs_drain,
             cover: None,
             shown: crate::color::shown(),
             _subscriptions: subscriptions,
@@ -383,17 +429,28 @@ impl Library {
     /// details pane reads its render's picture, and the list takes the rows.
     fn grid_changed(&mut self, cx: &mut Context<Self>) {
         let grid = self.grid(cx);
+        let unstacked_firsts: Vec<PathBuf> = grid
+            .unstacked
+            .iter()
+            .filter_map(|t| match &t.kind {
+                Kind::Unstacked { first: Some(path), .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        if !unstacked_firsts.is_empty() {
+            self.thumbs.request(unstacked_firsts);
+        }
         if self.preview.stack().is_some_and(|s| grid.tile_of(s).is_none()) {
             self.close_preview(cx);
         }
         self.sync_cover(&grid, cx);
-        let rows = grid.rows(&self.collapsed, self.across());
+        let rows = grid.rows(&self.collapsed, self.across(), self.tile_width);
         self.set_rows(rows.iter().map(Row::key).collect());
     }
 
     /// Tiles per row at the window's width beside the bar and details pane.
     fn across(&self) -> Across {
-        Across::of(self.width, self.details_shown)
+        Across::of(self.width, self.details_shown, self.tile_width)
     }
 
     /// The only way [`Self::rows`] changes: replace the rows that changed
@@ -695,6 +752,7 @@ impl Library {
             }
         }
         self.deleted_thumbs_mut().for_each(&mut convert);
+        self.thumbs.follow(to, cx);
         for (old, _) in made {
             cx.defer(move |cx| cx.drop_image(old, None));
         }
@@ -843,7 +901,10 @@ impl Library {
     fn render_preview(&self, grid: &Grid, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tile = grid.tile_of(self.preview.stack()?)?;
         let theme = cx.theme();
-        let picture = match (self.preview.picture().and_then(Picture::image), &tile.kind) {
+        let picture = match (
+            self.preview.picture().and_then(Picture::image).or(tile.thumbnail.as_ref()),
+            &tile.kind,
+        ) {
             (Some(image), _) => {
                 let (image, radius) = (image.clone(), theme.radius);
                 canvas(
@@ -1092,29 +1153,42 @@ impl Library {
                 .child(text.to_uppercase())
         };
         // A row dimmed because it is empty takes no hover or hand.
-        let row = |id: SharedString, label: String, count: usize, selected: bool, enabled: bool| {
+        let row = |id: SharedString,
+                   icon: IconName,
+                   label: String,
+                   count: usize,
+                   selected: bool,
+                   enabled: bool| {
             h_flex()
                 .id(id)
                 .px_2()
                 .py_1()
+                .gap_1p5()
                 .rounded_md()
                 .text_sm()
                 .pickable(selected, enabled, cx)
                 .when(!enabled, |el| el.opacity(0.5))
+                .child(Icon::new(icon).small().text_color(muted))
                 .child(div().flex_1().child(label))
                 .child(div().text_xs().text_color(muted).child(count.to_string()))
         };
         let showing_deleted = self.is_showing_deleted();
         let mut shows = Vec::new();
         // Each with its row's element id.
-        for (show, id, label) in [
-            (Filter::All, "show-All stacks", say!(cx, "library-show-all")),
-            (Filter::Starred, "show-Starred", say!(cx, "library-show-starred")),
-            (Filter::Failed, "show-Failed", say!(cx, "library-show-failed")),
+        for (show, id, icon, label) in [
+            (Filter::All, "show-All stacks", IconName::LayoutGrid, say!(cx, "library-show-all")),
+            (Filter::Starred, "show-Starred", IconName::Star, say!(cx, "library-show-starred")),
+            (
+                Filter::Failed,
+                "show-Failed",
+                IconName::TriangleAlert,
+                say!(cx, "library-show-failed"),
+            ),
         ] {
             shows.push(
                 row(
                     id.into(),
+                    icon,
                     label,
                     grid.counts.of(show),
                     matches!(self.page, deleted::Page::Grid(f) if f == show),
@@ -1130,6 +1204,7 @@ impl Library {
             jumps.push(
                 row(
                     format!("jump-{:?}", span.span).into(),
+                    IconName::Calendar,
                     span.span.label(cx.wording().shared()),
                     span.stacks,
                     false,
@@ -1190,10 +1265,12 @@ impl Library {
         let selected = self.is_selected(&tile.stack);
         let (ring, muted, danger) = (theme.ring, theme.muted_foreground, theme.danger);
         let edited = crate::params::edited_color(cx);
+        let tile_w = self.tile_width;
+        let tile_h = tile_height(tile_w);
         let thumb = div()
             .relative()
-            .w(px(TILE_WIDTH))
-            .h(px(TILE_THUMB_HEIGHT))
+            .w(px(tile_w))
+            .h(px(tile_h))
             .rounded_md()
             .overflow_hidden()
             .border_2()
@@ -1205,17 +1282,37 @@ impl Library {
                 say!(cx, "library-tile-failed"),
                 danger,
             )),
-            Kind::Unstacked { .. } => thumb.child(tile_placeholder(
-                IconName::Layers,
-                say!(cx, "library-tile-unstacked"),
-                muted,
-            )),
+            Kind::Unstacked { .. } => match tile.thumbnail.clone() {
+                Some(image) => {
+                    thumb.child(img(image).size_full().object_fit(ObjectFit::Cover)).child(
+                        overlay_pill(cx)
+                            .bottom_1()
+                            .left_1()
+                            .child(say!(cx, "library-tile-unstacked")),
+                    )
+                }
+                None => thumb.child(tile_placeholder(
+                    IconName::Layers,
+                    say!(cx, "library-tile-unstacked"),
+                    muted,
+                )),
+            },
             Kind::Renders { .. } => thumb.when_some(tile.thumbnail.clone(), |el, image| {
                 el.child(img(image).size_full().object_fit(ObjectFit::Cover))
             }),
         };
+        let star_selector = format!("library-star-{}", tile.stack.as_str());
         let thumb = thumb
             .when(tile.edited, |el| el.child(edited_pill(cx, edited).top_1().left_1()))
+            .when(tile.starred, |el| {
+                el.child(
+                    overlay_pill(cx)
+                        .top_1()
+                        .right_1()
+                        .debug_selector(move || star_selector.clone())
+                        .child(Icon::new(IconName::Star).xsmall().text_color(edited)),
+                )
+            })
             // How many renders the stack holds, when it is more than one.
             .when_some(tile.badge.clone(), |el, count| {
                 el.child(
@@ -1240,7 +1337,7 @@ impl Library {
         v_flex()
             .id(SharedString::from(format!("library-{}", tile.stack.as_str())))
             .debug_selector(move || selector.clone())
-            .w(px(TILE_WIDTH + 2.0 * TILE_INSET))
+            .w(px(tile_w + 2.0 * TILE_INSET))
             .m(px(-TILE_INSET))
             .p(px(TILE_INSET))
             .rounded(cx.theme().radius_lg)
@@ -1567,7 +1664,7 @@ impl Render for Library {
         let empty = grid.sections.is_empty() && grid.unstacked.is_empty();
         let empty_text = self.empty_text(cx);
         let details = self.details_shown.then(|| self.render_details(&grid, cx));
-        let rows = Rc::new(grid.rows(&self.collapsed, self.across()));
+        let rows = Rc::new(grid.rows(&self.collapsed, self.across(), self.tile_width));
         debug_assert!(
             rows.iter().map(Row::key).eq(self.rows.iter().cloned()),
             "the list's rows follow the grid as it changes"
@@ -1595,18 +1692,45 @@ impl Render for Library {
                     .child(div().pt_8().text_sm().text_color(muted).child(empty_text)),
                 false => el.child(list(self.list.clone(), row).size_full().pt_4()),
             });
+        let border = cx.theme().border;
+        let footer = (!empty).then(|| {
+            h_flex()
+                .h(px(32.0))
+                .px_4()
+                .gap_2()
+                .flex_shrink_0()
+                .items_center()
+                .justify_end()
+                .border_t_1()
+                .border_color(border)
+                .child(Icon::new(IconName::ZoomOut).xsmall().text_color(muted))
+                .child(
+                    div()
+                        .w(px(116.0))
+                        .debug_selector(|| "library-tile-size".into())
+                        .child(Slider::new(&self.tile_slider)),
+                )
+                .child(Icon::new(IconName::ZoomIn).xsmall().text_color(muted))
+        });
         h_flex()
             .size_full()
             .relative()
             .child(left)
             .child(
-                div()
+                v_flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .relative()
-                    .child(grid)
-                    .scrollbar(&self.list, ScrollbarAxis::Vertical),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .relative()
+                            .child(grid)
+                            .scrollbar(&self.list, ScrollbarAxis::Vertical),
+                    )
+                    .children(footer),
             )
             .children(details)
             .children(preview)

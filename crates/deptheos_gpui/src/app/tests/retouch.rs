@@ -393,6 +393,9 @@ fn retouchs_keys_fit_the_inspector(cx: &mut TestAppContext) {
     wait_until(cx, "Retouch", |cx| paint_state(cx, &app).open.is_some());
     let mut vcx = gpui::VisualTestContext::from_window(window, cx);
     vcx.run_until_parked();
+    let toggle = vcx.debug_bounds("retouch-shortcuts").expect("the shortcuts disclosure");
+    vcx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
     let panel = vcx.debug_bounds("inspector").expect("the inspector");
     let mut above: Option<gpui::Bounds<gpui::Pixels>> = None;
     for row in 0..8 {

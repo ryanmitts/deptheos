@@ -266,7 +266,12 @@ pub struct Viewer {
     tracking: Rc<Cell<bool>>,
     /// The pointer over the viewport, in window coordinates.
     pointer: Rc<Cell<Option<Point<Pixels>>>>,
+    /// Whether the pointer is hovering the split compare divider.
+    divider_hovered: Rc<Cell<bool>>,
     tool: Tool,
+    /// One-shot Retouch pick mode: the next left click picks the sharpest frame
+    /// under the pointer instead of starting a brush stroke.
+    pick_sharpest: bool,
     ring: Ring,
     /// The pointer over the viewport, in window coordinates.
     hover: Option<Point<Pixels>>,
@@ -327,7 +332,9 @@ impl Viewer {
             held: Rc::default(),
             tracking: Rc::default(),
             pointer: Rc::default(),
+            divider_hovered: Rc::default(),
             tool: Tool::Pan,
+            pick_sharpest: false,
             ring: Ring { radius: 30.0, hardness: 0.8 },
             hover: None,
             held_keys: HeldKeys::default(),
@@ -555,9 +562,26 @@ impl Viewer {
         if tool != self.tool {
             self.end_crop_drag(cx);
         }
+        if tool != Tool::Paint {
+            self.pick_sharpest = false;
+        }
         self.tool = tool;
         self.sync_tracking();
         cx.notify();
+    }
+
+    /// Whether the next left click in Retouch picks the sharpest frame.
+    pub fn pick_sharpest(&self) -> bool {
+        self.pick_sharpest
+    }
+
+    /// Arm or disarm one-shot sharpest-frame picking in Retouch.
+    pub fn set_pick_sharpest(&mut self, on: bool, cx: &mut Context<Self>) {
+        let on = on && self.tool == Tool::Paint;
+        if self.pick_sharpest != on {
+            self.pick_sharpest = on;
+            cx.notify();
+        }
     }
 
     /// Adjust's tool on the photo; the sliders outside Adjust.

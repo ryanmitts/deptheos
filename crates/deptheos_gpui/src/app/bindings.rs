@@ -105,7 +105,13 @@ impl AppView {
                     this.renders.update(cx, |r, cx| r.toggle_active_pick(window, cx))
                 }
             }))
-            .on_action(cx.listener(|this, _: &LeavePaint, _, cx| this.leave_paint(cx)))
+            .on_action(cx.listener(|this, _: &LeavePaint, _, cx| {
+                if this.viewer.read(cx).pick_sharpest() {
+                    this.viewer.update(cx, |v, cx| v.set_pick_sharpest(false, cx));
+                } else {
+                    this.leave_paint(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &PeekSource, _, cx| this.peek_source(true, cx)))
             .when(can_undo, |el| {
                 el.on_action(cx.listener(|this, _: &Undo, _, cx| {

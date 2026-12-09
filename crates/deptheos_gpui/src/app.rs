@@ -48,7 +48,7 @@ mod sequence;
 mod sheet;
 mod sidebar;
 pub(crate) use sheet::{ModalDialog, Sheet};
-use sidebar::SidebarResize;
+use sidebar::{InspectorResize, SidebarResize};
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -226,6 +226,10 @@ pub struct AppView {
     quitting: quit::Quitting,
     /// The sidebar's width, set by dragging its edge.
     sidebar_width: Pixels,
+    /// The right inspector's width, set by dragging its edge.
+    inspector_width: Pixels,
+    /// Retouch's Shortcuts disclosure in the inspector.
+    retouch_shortcuts_open: bool,
     /// The panels, Focus Mode and window width. Changed only by
     /// [`Self::set_chrome`].
     chrome: WorkspaceChrome,
@@ -262,9 +266,6 @@ pub(crate) enum Screen {
     /// The frames, the photo and its settings.
     Stacking,
 }
-
-/// The inspector's width, in points.
-const INSPECTOR_WIDTH: f32 = 272.0;
 
 impl AppView {
     /// The window's view over `engine` and the Library `opened`: the list
@@ -418,6 +419,8 @@ impl AppView {
             update_check: None,
             quitting: quit::Quitting::Staying,
             sidebar_width: px(ui_state(cx).sidebar_width()),
+            inspector_width: px(ui_state(cx).inspector_width()),
+            retouch_shortcuts_open: false,
             rail: scrubber::Rail::default(),
             chrome: WorkspaceChrome::restored(
                 ui_state(cx).sidebar_hidden,
@@ -881,6 +884,11 @@ impl Render for AppView {
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<SidebarResize>, window, cx| {
                 this.resize_sidebar(event.event.position.x, window, cx)
             }))
+            .on_drag_move(cx.listener(
+                |this, event: &DragMoveEvent<InspectorResize>, window, cx| {
+                    this.resize_inspector(event.event.position.x, window, cx)
+                },
+            ))
             // Every move of a drag from outside the window.
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
                 if this.file_drag.is_none() {
@@ -933,6 +941,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let retouch_labels = self.render_retouch_labels(cx);
+        let adjust_labels = self.render_adjust_labels(cx);
         let progress_card = self.render_progress_card(cx);
         let welcome = self.is_empty(cx).then(|| self.render_welcome(window, cx));
         let sidebar = self.render_sidebar(cx);
@@ -974,6 +983,7 @@ impl AppView {
                             .flex_col()
                             .child(self.viewer.clone())
                             .children(retouch_labels)
+                            .children(adjust_labels)
                             .children(welcome)
                             .children(info_over_photo)
                             // A run's card over the bar; the bar shows
@@ -1008,16 +1018,17 @@ impl AppView {
             .when(self.chrome.shows_inspector(true), |el| {
                 let panel = div()
                     .debug_selector(|| "inspector".into())
+                    .relative()
                     .h_full()
                     .flex_shrink_0()
-                    .w(px(INSPECTOR_WIDTH));
+                    .w(self.inspector_width);
                 if self.cramped() {
                     // Over the photo and the strip.
                     el.child(
                         panel.absolute().top_0().right_0().occlude().shadow_lg().child(inspector),
                     )
                 } else {
-                    el.child(panel.child(inspector))
+                    el.child(panel.child(inspector).child(self.render_inspector_handle(cx)))
                 }
             })
             .into_any_element()

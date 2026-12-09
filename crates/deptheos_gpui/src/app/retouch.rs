@@ -7,20 +7,27 @@ use deptheos_app::frames::names::file_label;
 use deptheos_app::library::history::RenderId;
 use deptheos_app::paint::SourceKind;
 use gpui::prelude::*;
-use gpui::{App, Context, FontWeight, SharedString, Window, div, px};
+use gpui::{
+    App, Context, DispatchPhase, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, SharedString, Window, canvas, div, px,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Escape as InputEscape, IndentInline, Input, OutdentInline};
+use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 
 use super::AppView;
 use super::actions::*;
-use crate::form::{Segment, Segmented};
+use crate::form::{Segment, Segmented, disclosure};
 use crate::look::{Fill, Pickable as _, overlay_surface};
-use crate::paint::SourcesTab;
-use crate::params::labeled_slider;
+use crate::paint::{BrushKnob, SourcesTab};
 use crate::renders::{render_line, render_title, thumb_box};
+use crate::r#type::TypeStyled as _;
 use crate::viewer::ViewMode;
 use crate::words::{DesktopWords, Wording as _, say};
 
@@ -125,60 +132,6 @@ impl AppView {
         super::toolbar::title_block()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().text_xs().text_color(muted).text_ellipsis().child(what))
-    }
-
-    /// Undo and Redo, Retouch (selected), Export, Done and the inspector toggle.
-    pub(super) fn render_retouch_actions(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let ctx = Some(PAINT_KEY_CONTEXT);
-        let paint = self.paint.read(cx);
-        let [undo, redo] = paint.steps();
-        let labels = paint.state().map(|s| [s.doc.undo_label.clone(), s.doc.redo_label.clone()]);
-        let [undo_label, redo_label] = labels.unwrap_or_default();
-        let undo_tip = undo_tip(undo_label.as_deref(), undo, cx);
-        let redo_tip = redo_tip(redo_label.as_deref(), redo, cx);
-        let can_export = self.can_export(cx);
-        let no_drag = super::toolbar::no_drag;
-        h_flex()
-            .gap_1p5()
-            .flex_shrink_0()
-            .child(no_drag(
-                "retouch-undo",
-                Button::new("retouch-undo")
-                    .icon(IconName::Undo2)
-                    .ghost()
-                    .disabled(undo == 0)
-                    .tooltip_with_action(undo_tip, &Undo, ctx)
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.with_paint(cx, |p, cx| p.undo(cx))),
-                    ),
-            ))
-            .child(no_drag(
-                "retouch-redo",
-                Button::new("retouch-redo")
-                    .icon(IconName::Redo2)
-                    .ghost()
-                    .disabled(redo == 0)
-                    .tooltip_with_action(redo_tip, &Redo, ctx)
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.with_paint(cx, |p, cx| p.redo(cx))),
-                    ),
-            ))
-            // Export and Done sit at the bar's trailing end; Done is the single
-            // clear exit from Retouch.
-            .child(self.export_button(say!(cx, "retouch-export-tooltip"), can_export, ctx, cx))
-            .child(no_drag(
-                "retouch-done",
-                Button::new("retouch-done")
-                    .icon(IconName::Check)
-                    .label(say!(cx, "retouch-done"))
-                    .primary()
-                    .tooltip_with_action(say!(cx, "retouch-done-tooltip"), &LeavePaint, ctx)
-                    .on_click(cx.listener(|this, _, _, cx| this.leave_paint(cx))),
-            ))
-            .child(self.inspector_toggle(ctx, cx))
     }
 
     /// "Paint from · Click a frame", over the frames/renders switch (`tab`
@@ -425,29 +378,69 @@ impl AppView {
         self.viewer.update(cx, |v, cx| v.set_peek(peek, cx));
     }
 
-    /// The brush: Brush or Eraser, sliders, Only Where Colors Match and keys
-    /// (Undo, Redo and Done are in the title bar).
+    /// The brush inspector: header with Undo/Redo, Brush/Eraser + Source Peek &
+    /// Sharpest Frame buttons, sliders, Only Where Colors Match, and collapsible
+    /// shortcuts.
     pub(super) fn render_paint_panel(
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let ctx = Some(PAINT_KEY_CONTEXT);
         let paint = self.paint.read(cx);
         let brush = paint.current_brush(cx);
-        let b = &paint.brush;
-        let (size, hardness, opacity, flow, tolerance) = (
-            b.size.clone(),
-            b.hardness.clone(),
-            b.opacity.clone(),
-            b.flow.clone(),
-            b.tolerance.clone(),
-        );
-        let tolerance_on = b.tolerance_on;
+        let tolerance_on = paint.brush.tolerance_on;
         let erasing = paint.source() == Some(&deptheos_app::paint::SourceKind::Original);
+        let [undo, redo] = paint.steps();
+        let labels = paint.state().map(|s| [s.doc.undo_label.clone(), s.doc.redo_label.clone()]);
+        let [undo_label, redo_label] = labels.unwrap_or_default();
+        let undo_tip = undo_tip(undo_label.as_deref(), undo, cx);
+        let redo_tip = redo_tip(redo_label.as_deref(), redo, cx);
+        let peeking = self.viewer.read(cx).peeking();
+        let picking_sharpest = self.viewer.read(cx).pick_sharpest();
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.sidebar_border);
         let section = move || v_flex().gap_2().pb_3().border_b_1().border_color(border);
-        let percent = |v: f32| say!(cx, "unit-percent", value = format!("{:.0}", v * 100.0));
+        let w = cx.wording().clone();
+        let percent = |v: f32| say!(w, "unit-percent", value = format!("{:.0}", v * 100.0));
         let weak = cx.entity().downgrade();
+        let header = h_flex()
+            .justify_between()
+            .items_center()
+            .pb_2()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(say!(cx, "toolbar-retouch")),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("retouch-undo")
+                            .icon(IconName::Undo2)
+                            .xsmall()
+                            .ghost()
+                            .disabled(undo == 0)
+                            .tooltip_with_action(undo_tip, &Undo, ctx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.with_paint(cx, |p, cx| p.undo(cx))
+                            })),
+                    )
+                    .child(
+                        Button::new("retouch-redo")
+                            .icon(IconName::Redo2)
+                            .xsmall()
+                            .ghost()
+                            .disabled(redo == 0)
+                            .tooltip_with_action(redo_tip, &Redo, ctx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.with_paint(cx, |p, cx| p.redo(cx))
+                            })),
+                    ),
+            );
         let tool = |label: String, key: &'static str, cx: &App| {
             Segment::new(label).suffix(div().ml_1().child(key_cap(key, cx)))
         };
@@ -473,6 +466,245 @@ impl AppView {
                 })
                 .ok();
             });
+        let peek_button = div()
+            .id("paint-peek-source")
+            .debug_selector(|| "paint-peek-source".into())
+            .flex_1()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.peek_source(true, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.peek_source(false, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.peek_source(false, cx)),
+            )
+            .tooltip(|window, cx| {
+                Tooltip::new(say!(cx, "retouch-peek-source-tooltip"))
+                    .action(&PeekSource, Some(PAINT_KEY_CONTEXT))
+                    .build(window, cx)
+            })
+            .child(
+                Button::new("paint-peek-source-btn")
+                    .w_full()
+                    .icon(IconName::Eye)
+                    .label(say!(cx, "retouch-peek-source"))
+                    .small()
+                    .outline()
+                    .selected(peeking),
+            );
+        let sharpest_button = div().flex_1().debug_selector(|| "paint-pick-sharpest".into()).child(
+            Button::new("paint-pick-sharpest")
+                .w_full()
+                .icon(IconName::Crosshair)
+                .label(say!(cx, "retouch-pick-sharpest"))
+                .small()
+                .outline()
+                .selected(picking_sharpest)
+                .tooltip(say!(cx, "retouch-pick-sharpest-tooltip", key = ALT))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let on = !this.viewer.read(cx).pick_sharpest();
+                    this.viewer.update(cx, |v, cx| v.set_pick_sharpest(on, cx));
+                })),
+        );
+        let quick_actions = h_flex().gap_1p5().child(peek_button).child(sharpest_button);
+        let size_row = self.brush_slider_row(
+            BrushKnob::Size,
+            say!(cx, "sidebar-size"),
+            say!(cx, "unit-px", value = format!("{:.0}", brush.radius)),
+            say!(cx, "sidebar-size-tooltip"),
+            cx,
+        );
+        let hardness_row = self.brush_slider_row(
+            BrushKnob::Hardness,
+            say!(cx, "sidebar-hardness"),
+            percent(brush.hardness),
+            say!(cx, "sidebar-hardness-tooltip"),
+            cx,
+        );
+        let opacity_row = self.brush_slider_row(
+            BrushKnob::Opacity,
+            say!(cx, "sidebar-opacity"),
+            percent(brush.opacity),
+            say!(cx, "sidebar-opacity-tooltip"),
+            cx,
+        );
+        let flow_row = self.brush_slider_row(
+            BrushKnob::Flow,
+            say!(cx, "sidebar-flow"),
+            percent(brush.flow),
+            say!(cx, "sidebar-flow-tooltip"),
+            cx,
+        );
+        let within_row = tolerance_on.then(|| {
+            let t = brush.tolerance.unwrap_or_default();
+            self.brush_slider_row(
+                BrushKnob::Within,
+                say!(cx, "sidebar-within"),
+                percent(t),
+                say!(cx, "sidebar-within-tooltip"),
+                cx,
+            )
+        });
+        let shortcuts = self.render_retouch_keys(cx);
+        v_flex()
+            .gap_3()
+            .child(header)
+            .child(section().child(tools).child(quick_actions).child(
+                div().text_xs().text_color(muted).child(say!(cx, "sidebar-paint-tools-note")),
+            ))
+            .child(section().child(size_row).child(hardness_row).child(opacity_row).child(flow_row))
+            .child(
+                section()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(div().text_sm().child(say!(cx, "sidebar-colors-match")))
+                            .child(
+                                Switch::new("paint-tolerance")
+                                    .checked(tolerance_on)
+                                    .small()
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        let on = *checked;
+                                        this.paint.update(cx, |p, cx| p.set_tolerance_on(on, cx))
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(say!(cx, "sidebar-colors-match-note")),
+                    )
+                    .children(within_row),
+            )
+            .child(shortcuts)
+            .child(self.render_brush_number_drag())
+    }
+
+    fn brush_slider_row(
+        &self,
+        knob: BrushKnob,
+        label: String,
+        shown: String,
+        tooltip: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = knob.id();
+        let paint = self.paint.read(cx);
+        let state = paint.brush_slider(knob).clone();
+        let typing = paint.typing_brush(knob).cloned();
+        let hover_bg = cx.theme().list_hover;
+        let value_tip = say!(cx, "slider-value-tooltip");
+        let default_text = match knob {
+            BrushKnob::Size => {
+                say!(cx, "unit-px", value = format!("{:.0}", knob.default_display()))
+            }
+            _ => say!(cx, "unit-percent", value = format!("{:.0}", knob.default_display())),
+        };
+        let reset_tip = say!(cx, "settings-slider-reset-tooltip", value = default_text);
+        let value_el = match typing {
+            Some(input) => div()
+                .w(px(56.0))
+                .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
+                    this.paint.update(cx, |p, cx| p.finish_typing_brush(false, window, cx))
+                }))
+                .on_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                    this.paint.update(cx, |p, cx| p.finish_typing_brush(true, window, cx))
+                }))
+                .on_action(cx.listener(|this, _: &OutdentInline, window, cx| {
+                    this.paint.update(cx, |p, cx| p.finish_typing_brush(true, window, cx))
+                }))
+                .child(Input::new(&input).xsmall())
+                .into_any_element(),
+            None => div()
+                .id(SharedString::from(format!("{id}-value")))
+                .debug_selector(move || format!("{id}-value"))
+                .tabular()
+                .px_1p5()
+                .py_0p5()
+                .mr(px(-6.0))
+                .rounded(px(4.0))
+                .cursor_col_resize()
+                .hover(move |s| s.bg(hover_bg))
+                .tooltip(move |window, cx| Tooltip::new(value_tip.clone()).build(window, cx))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.paint.update(cx, |p, _| {
+                            p.press_brush_number(knob, f32::from(event.position.x))
+                        })
+                    }),
+                )
+                .child(shown)
+                .into_any_element(),
+        };
+        let name = div()
+            .id(SharedString::from(format!("{id}-label")))
+            .debug_selector(move || format!("{id}-label"))
+            .tooltip(move |window, cx| Tooltip::new(reset_tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    this.paint.update(cx, |p, cx| p.reset_brush_knob(knob, window, cx));
+                }
+            }))
+            .child(label);
+        v_flex()
+            .id(id)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .gap_0p5()
+            .child(h_flex().justify_between().items_center().text_xs().child(name).child(value_el))
+            .child(Slider::new(&state))
+    }
+
+    fn render_brush_number_drag(&self) -> impl IntoElement + use<> {
+        let paint = self.paint.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = paint.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let (x, shift) = (f32::from(event.position.x), event.modifiers.shift);
+                        let held = event.pressed_button == Some(MouseButton::Left);
+                        moved.update(cx, |p, cx| p.move_brush_number(x, shift, held, window, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        paint.update(cx, |p, cx| p.release_brush_number(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn render_retouch_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = self.retouch_shortcuts_open;
+        let muted = cx.theme().muted_foreground;
+        let header = disclosure(
+            "retouch-shortcuts",
+            say!(cx, "inspector-shortcuts"),
+            String::new(),
+            open,
+            None,
+            cx.listener(|this, _, _, cx| {
+                this.retouch_shortcuts_open = !this.retouch_shortcuts_open;
+                cx.notify();
+            }),
+            cx,
+        )
+        .debug_selector(|| "retouch-shortcuts".into());
+        let mut wrap = v_flex().gap_2().child(header);
+        if !open {
+            return wrap;
+        }
         let keys: [(&[&'static str], String); 8] = [
             (&["[", "]"], say!(cx, "sidebar-key-size")),
             (&["{", "}"], say!(cx, "sidebar-key-hardness")),
@@ -483,8 +715,6 @@ impl AppView {
             (&["Space"], say!(cx, "sidebar-key-pan")),
             (&["Esc"], say!(cx, "sidebar-key-done")),
         ];
-        // One key per row: caps in their own column (two caps or "Esc"
-        // fit), the hint beside, wrapping.
         let key_row = |ix: usize, caps: &[&'static str], what: String, cx: &App| {
             h_flex()
                 .gap_2()
@@ -510,86 +740,8 @@ impl AppView {
         for (ix, (caps, what)) in keys.into_iter().enumerate() {
             grid = grid.child(key_row(ix, caps, what, cx));
         }
-        v_flex()
-            .gap_3()
-            .child(section().child(tools).child(
-                div().text_xs().text_color(muted).child(say!(cx, "sidebar-paint-tools-note")),
-            ))
-            .child(
-                section()
-                    .child(labeled_slider(
-                        "brush-size",
-                        say!(cx, "sidebar-size"),
-                        say!(cx, "unit-px", value = format!("{:.0}", brush.radius)),
-                        say!(cx, "sidebar-size-tooltip"),
-                        &size,
-                    ))
-                    .child(labeled_slider(
-                        "brush-hardness",
-                        say!(cx, "sidebar-hardness"),
-                        percent(brush.hardness),
-                        say!(cx, "sidebar-hardness-tooltip"),
-                        &hardness,
-                    ))
-                    .child(labeled_slider(
-                        "brush-opacity",
-                        say!(cx, "sidebar-opacity"),
-                        percent(brush.opacity),
-                        say!(cx, "sidebar-opacity-tooltip"),
-                        &opacity,
-                    ))
-                    .child(labeled_slider(
-                        "brush-flow",
-                        say!(cx, "sidebar-flow"),
-                        percent(brush.flow),
-                        say!(cx, "sidebar-flow-tooltip"),
-                        &flow,
-                    )),
-            )
-            .child(
-                section()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(div().text_sm().child(say!(cx, "sidebar-colors-match")))
-                            .child(
-                                Switch::new("paint-tolerance")
-                                    .checked(tolerance_on)
-                                    .small()
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        let on = *checked;
-                                        this.paint.update(cx, |p, cx| p.set_tolerance_on(on, cx))
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(say!(cx, "sidebar-colors-match-note")),
-                    )
-                    .when(tolerance_on, |el| {
-                        let t = brush.tolerance.unwrap_or_default();
-                        el.child(labeled_slider(
-                            "brush-within",
-                            say!(cx, "sidebar-within"),
-                            percent(t),
-                            say!(cx, "sidebar-within-tooltip"),
-                            &tolerance,
-                        ))
-                    }),
-            )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(say!(cx, "sidebar-keys")),
-                    )
-                    .child(grid),
-            )
+        wrap = wrap.child(grid);
+        wrap
     }
 
     /// "12 strokes from 3 frames" (or the source loading) and Reset….

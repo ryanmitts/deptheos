@@ -461,6 +461,7 @@ fn recently_deleted_selects_a_range(cx: &mut TestAppContext) {
     vcx.simulate_click(first, gpui::Modifiers::none());
     let last = at(&mut vcx, &titles[2]);
     vcx.simulate_click(last, gpui::Modifiers::shift());
+    vcx.run_until_parked();
     let restore = vcx.debug_bounds("deleted-restore").expect("Restore").center();
     vcx.simulate_click(restore, gpui::Modifiers::none());
     wait_until(cx, "the restore", |cx| idle(cx) && listed(cx).is_some_and(|l| l.is_empty()));

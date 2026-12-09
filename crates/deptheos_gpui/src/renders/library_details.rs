@@ -24,7 +24,7 @@ impl Library {
         };
         let Some(tile) = grid.tile_of(&stack).cloned() else { return pane.into_any_element() };
         match tile.kind {
-            Kind::Unstacked { frames, folder } => {
+            Kind::Unstacked { frames, folder, .. } => {
                 self.details_of_unstacked(pane, &stack, tile.title, frames, folder, cx)
             }
             Kind::Failed { failure } => self.details_of_failed(pane, &stack, &failure, cx),
@@ -250,6 +250,15 @@ impl Library {
                     .child(div().text_xs().child(text)),
             )
         })
+        .child(
+            Button::new("library-open-render")
+                .debug_selector(|| "library-open-render".into())
+                .label(say!(w, "library-details-open"))
+                .primary()
+                .small()
+                .w_full()
+                .on_click(cx.listener(|this, _, _, cx| this.open_selected(cx))),
+        )
         .child(
             h_flex()
                 .gap_2()

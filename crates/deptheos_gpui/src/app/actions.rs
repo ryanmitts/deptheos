@@ -526,7 +526,7 @@ pub(crate) fn bar_menus(state: &MenuState, words: &DesktopWords) -> Vec<(BarMenu
         action: if s.painting { Box::new(RetouchLayout(look)) } else { action },
         os_action: None,
         checked: s.layout == Some(ix),
-        disabled: !s.has_result || (s.painting && look == Look::Flicker),
+        disabled: !s.has_result || s.adjusting || (s.painting && look == Look::Flicker),
     };
     let revert_item = match s.revert {
         RevertItem::None => MenuItem::action(say!(w, "menu-revert"), RevertWorking).disabled(true),
@@ -740,8 +740,9 @@ pub(crate) fn bar_menus(state: &MenuState, words: &DesktopWords) -> Vec<(BarMenu
                 MenuItem::action(say!(w, "files-keep-every-nth"), KeepEveryNth).disabled(!s.frames),
                 MenuItem::separator(),
                 MenuItem::action(say!(w, "menu-previous-frame"), PreviousFrame)
-                    .disabled(!s.has_result),
-                MenuItem::action(say!(w, "menu-next-frame"), NextFrame).disabled(!s.has_result),
+                    .disabled(!s.has_result || s.adjusting),
+                MenuItem::action(say!(w, "menu-next-frame"), NextFrame)
+                    .disabled(!s.has_result || s.adjusting),
             ]),
         ),
         // macOS adds Fill, Center, Move & Resize and the window list.

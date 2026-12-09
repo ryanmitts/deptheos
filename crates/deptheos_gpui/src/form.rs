@@ -194,15 +194,42 @@ type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
 /// One choice of a [`Segmented`] control.
 pub struct Segment {
-    label: SharedString,
+    prefix: Option<AnyElement>,
+    label: Option<SharedString>,
     suffix: Option<AnyElement>,
     disabled: bool,
     tooltip: Option<TooltipBuilder>,
+    debug_selector: Option<&'static str>,
 }
 
 impl Segment {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), suffix: None, disabled: false, tooltip: None }
+        Self {
+            prefix: None,
+            label: Some(label.into()),
+            suffix: None,
+            disabled: false,
+            tooltip: None,
+            debug_selector: None,
+        }
+    }
+
+    /// An icon-only segment (for compact toolbars).
+    pub fn icon(icon: impl IntoElement) -> Self {
+        Self {
+            prefix: Some(icon.into_any_element()),
+            label: None,
+            suffix: None,
+            disabled: false,
+            tooltip: None,
+            debug_selector: None,
+        }
+    }
+
+    /// Drawn before the label: an icon.
+    pub fn prefix(mut self, prefix: impl IntoElement) -> Self {
+        self.prefix = Some(prefix.into_any_element());
+        self
     }
 
     /// Dimmed, and passed over by a click and the arrow keys.
@@ -219,6 +246,12 @@ impl Segment {
 
     pub fn tooltip(mut self, build: impl Fn(&mut Window, &mut App) -> AnyView + 'static) -> Self {
         self.tooltip = Some(Rc::new(build));
+        self
+    }
+
+    /// Override the segment's debug selector (default `{id}-{ix}`).
+    pub fn debug_selector(mut self, name: &'static str) -> Self {
+        self.debug_selector = Some(name);
         self
     }
 }
@@ -303,7 +336,8 @@ impl RenderOnce for Segmented {
             .read(cx)
             .clone();
         let theme = cx.theme();
-        let (track, raised) = (theme.tab_bar_segmented, theme.tab_active);
+        let (track, raised, hover) =
+            (theme.tab_bar_segmented, theme.tab_active, theme.secondary_hover);
         let (text, quiet, ring) = (theme.tab_active_foreground, theme.tab_foreground, theme.ring);
         let (radius, inner) = (theme.radius_lg, theme.radius);
         let enabled: Vec<bool> = self.segments.iter().map(|s| !s.disabled).collect();
@@ -341,13 +375,16 @@ impl RenderOnce for Segmented {
             .children(self.segments.into_iter().enumerate().map(|(ix, segment)| {
                 let is_selected = selected == Some(ix);
                 let pick = on_click.clone().filter(|_| !segment.disabled && !is_selected);
-                let selector = format!("{id}-{ix}");
+                let selector =
+                    segment.debug_selector.map_or_else(|| format!("{id}-{ix}"), str::to_string);
                 h_flex()
                     .id(ix)
                     .debug_selector(move || selector.clone())
                     .when(self.full_width, |el| el.flex_1())
                     .h_full()
-                    .px_3()
+                    .px_2p5()
+                    .gap_1()
+                    .items_center()
                     .justify_center()
                     .rounded(inner)
                     .text_sm()
@@ -355,13 +392,17 @@ impl RenderOnce for Segmented {
                     .map(|el| match (is_selected, segment.disabled) {
                         (true, _) => el.bg(raised).shadow_sm().text_color(text),
                         (false, true) => el.text_color(quiet).opacity(0.5),
-                        (false, false) => el.text_color(quiet).cursor_pointer(),
+                        (false, false) => el
+                            .text_color(quiet)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover).text_color(text)),
                     })
                     .when_some(segment.tooltip, |el, build| el.tooltip(move |w, cx| build(w, cx)))
                     .when_some(pick, |el, pick| {
                         el.on_click(move |_, window, cx| pick(&ix, window, cx))
                     })
-                    .child(segment.label)
+                    .children(segment.prefix)
+                    .children(segment.label)
                     .children(segment.suffix)
             }))
     }

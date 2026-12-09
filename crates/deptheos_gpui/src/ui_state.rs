@@ -16,12 +16,22 @@ use serde::{Deserialize, Serialize};
 pub const SIDEBAR_WIDTH: f32 = 300.0;
 pub const SIDEBAR_RANGE: (f32, f32) = (240.0, 560.0);
 
+/// The right inspector's width, and the range a drag keeps it in.
+pub const INSPECTOR_WIDTH: f32 = 272.0;
+pub const INSPECTOR_RANGE: (f32, f32) = (240.0, 380.0);
+
+/// The Library grid's tile width, and the range its slider keeps it in.
+pub const LIBRARY_TILE_WIDTH: f32 = 180.0;
+pub const LIBRARY_TILE_RANGE: (f32, f32) = (120.0, 280.0);
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiState {
     /// The main window, as it was last placed.
     pub window: Option<SavedWindow>,
     pub sidebar_width: Option<f32>,
+    pub inspector_width: Option<f32>,
+    pub library_tile_width: Option<f32>,
     /// The sidebar or the inspector was hidden.
     pub sidebar_hidden: bool,
     pub inspector_hidden: bool,
@@ -89,6 +99,16 @@ impl SavedWindow {
 impl UiState {
     pub fn sidebar_width(&self) -> f32 {
         self.sidebar_width.unwrap_or(SIDEBAR_WIDTH).clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1)
+    }
+
+    pub fn inspector_width(&self) -> f32 {
+        self.inspector_width.unwrap_or(INSPECTOR_WIDTH).clamp(INSPECTOR_RANGE.0, INSPECTOR_RANGE.1)
+    }
+
+    pub fn library_tile_width(&self) -> f32 {
+        self.library_tile_width
+            .unwrap_or(LIBRARY_TILE_WIDTH)
+            .clamp(LIBRARY_TILE_RANGE.0, LIBRARY_TILE_RANGE.1)
     }
 
     /// Read `path`; anything missing or unreadable is the defaults.
@@ -183,6 +203,8 @@ mod tests {
                 maximized: true,
             }),
             sidebar_width: Some(360.0),
+            inspector_width: Some(320.0),
+            library_tile_width: Some(200.0),
             sidebar_hidden: false,
             inspector_hidden: true,
             open_dir: Some("/photos/bug".into()),

@@ -94,6 +94,7 @@ impl AppView {
             // Read off this thread as the sheet opens.
             adjusted: false,
             reframe: deptheos_app::Reframe::NONE,
+            picture: deptheos_app::reframe::Size { width: stack.width, height: stack.height },
             adjusted_in_srgb: stack.profile().is_some_and(deptheos_app::adjusted_in_srgb),
             frames_dir: stack.paths.first().and_then(|p| p.parent()).map(Path::to_path_buf),
             last_dir,
@@ -179,10 +180,12 @@ impl AppView {
     ) {
         let p = prefs(cx);
         let format = p.save_format_for(info.color.is_linear());
-        let (sixteen, place, reveal) = (p.export.sixteen_bit, p.export_place, p.reveal_export);
+        let (quality, sixteen, place, reveal) =
+            (p.export.jpeg_quality, p.export.sixteen_bit, p.export_place, p.reveal_export);
         let space = p.export.space;
-        let dialog =
-            cx.new(|cx| ExportDialog::new(info, format, sixteen, space, place, reveal, window, cx));
+        let dialog = cx.new(|cx| {
+            ExportDialog::new(info, format, quality, sixteen, space, place, reveal, window, cx)
+        });
         let on_event = move |this: &mut Self,
                              event: &ExportDialogEvent,
                              window: &mut Window,
@@ -215,7 +218,8 @@ impl AppView {
             self.save_result(window, cx);
             return;
         };
-        let (sixteen_bit, place, reveal) = (p.export.sixteen_bit, p.export_place, p.reveal_export);
+        let (jpeg_quality, sixteen_bit, place, reveal) =
+            (p.export.jpeg_quality, p.export.sixteen_bit, p.export_place, p.reveal_export);
         // The free name is found off this thread (shares can take seconds),
         // the latest Export Again winning; written only if the same render is
         // still shown and exportable.
@@ -233,7 +237,16 @@ impl AppView {
                 }
                 let name = file_label(&path);
                 let space = prefs(cx).export.space;
-                let choice = ExportChoice { format, sixteen_bit, space, place, name, dir, reveal };
+                let choice = ExportChoice {
+                    format,
+                    jpeg_quality,
+                    sixteen_bit,
+                    space,
+                    place,
+                    name,
+                    dir,
+                    reveal,
+                };
                 this.write_export(choice, ExportOf::Shown, window, cx);
             })
             .ok();
@@ -314,6 +327,9 @@ impl AppView {
         let sixteen_bit_source = info.is_none_or(|info| info.sixteen_bit_source);
         update_prefs(cx, |p| {
             p.remember_save_format(linear, choice.format);
+            if choice.format == deptheos_app::library::export::ExportFormat::Jpeg {
+                p.export.jpeg_quality = choice.jpeg_quality;
+            }
             // JPEG, DNG and 8-bit stacks fix the depth; the choice for others stays.
             if !choice.format.is_depth_fixed(sixteen_bit_source) {
                 p.export.sixteen_bit = choice.sixteen_bit;
@@ -326,6 +342,7 @@ impl AppView {
             p.save_dir = Some(choice.dir.clone());
         });
         let mut options = prefs(cx).save_options();
+        options.jpeg_quality = choice.jpeg_quality;
         options.sixteen_bit = choice.sixteen_bit;
         options.space = choice.space;
         let path: PathBuf = choice.path();

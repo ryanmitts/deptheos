@@ -421,7 +421,7 @@ fn the_rail_is_the_key_to_a_running_stack(cx: &mut TestAppContext) {
     for absent in ["view-home", "view-compare", "contribution", "view-paint-from"] {
         assert!(bar_part(cx, window, absent).is_none(), "{absent} waits for a result");
     }
-    let progress = app.read_with(cx, |app, cx| app.render_progress_card(cx).is_some());
+    let progress = app.update(cx, |app, cx| app.render_progress_card(cx).is_some());
     assert!(progress, "the card stays");
 
     // Taken in, frame by frame.

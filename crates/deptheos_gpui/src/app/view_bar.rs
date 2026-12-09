@@ -41,7 +41,8 @@ const PAINT_FROM_MIN: f32 = 112.0;
 /// room for glyph and caret.
 const PAINT_FROM_COMPACT_MIN: f32 = 48.0;
 
-/// What leads the bar, derived each time from the stacking model and Retouch.
+/// What leads the bar, derived each time from the stacking model, Retouch and
+/// Adjust.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Lead {
     /// Nothing to look through yet: zoom and focus mode alone.
@@ -52,6 +53,8 @@ enum Lead {
     Home,
     /// Retouch, with Paint From.
     PaintFrom(PaintFrom),
+    /// Adjust: Before (hold), Clipping and Crop controls, then zoom and focus mode.
+    Adjust,
 }
 
 /// Paint From's title: the source kind, derived from
@@ -154,7 +157,7 @@ impl AppView {
             .items_center();
         // With a rail the bar spans the photo; the rail takes the room left.
         let rail = match lead {
-            Lead::Bare => None,
+            Lead::Bare | Lead::Adjust => None,
             Lead::Run | Lead::Home | Lead::PaintFrom(_) => self.render_rail_and_readout(cx),
         };
         let bar = bar.when(rail.is_some(), |bar| bar.flex_1());
@@ -174,6 +177,7 @@ impl AppView {
                     .child(self.render_paint_from(from, cx))
                     .children(rail),
             ),
+            Lead::Adjust => bar.child(self.render_adjust_bar_controls(cx)).child(divider()),
         };
         let bar = match lenses {
             false => bar,
@@ -182,11 +186,83 @@ impl AppView {
         bar.child(zoom_group).child(divider()).child(focus_mode)
     }
 
-    /// What leads now: a run's rail while the stack on screen runs, else the
-    /// result's with home control or Paint From.
+    /// Adjust's view bar controls: Before (hold), Clipping (J) and Crop (C).
+    fn render_adjust_bar_controls(&self, cx: &mut Context<Self>) -> Div {
+        let ctx = Some(ADJUST_KEY_CONTEXT);
+        let held = self.viewer.read(cx).holding_before();
+        let clipping = self.adjust.read(cx).clipping_shown();
+        let cropping = self.crop_aspect(cx).is_some();
+        let ready = self.adjust.read(cx).is_ready();
+        let before = div()
+            .id("view-bar-before")
+            .debug_selector(|| "view-bar-before".into())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.hold_before(true, cx)),
+            )
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.hold_before(false, cx)),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.hold_before(false, cx)),
+            )
+            .tooltip(|window, cx| {
+                Tooltip::new(say!(cx, "adjust-before-tooltip"))
+                    .action(&HoldBefore, Some(ADJUST_KEY_CONTEXT))
+                    .build(window, cx)
+            })
+            .child(
+                Button::new("view-bar-before-button")
+                    .icon(IconName::Eye)
+                    .label(say!(cx, "adjust-before"))
+                    .small()
+                    .ghost()
+                    .selected(held),
+            );
+        let clip_tip = if clipping {
+            say!(cx, "adjust-clipping-hide")
+        } else {
+            say!(cx, "adjust-clipping-show")
+        };
+        let clip_btn = Button::new("view-bar-clipping")
+            .icon(IconName::TriangleAlert)
+            .when(!self.narrow(), |b| b.label(say!(cx, "view-bar-clipping")))
+            .small()
+            .ghost()
+            .selected(clipping)
+            .disabled(!ready)
+            .tooltip_with_action(clip_tip, &ToggleClipping, ctx)
+            .on_click(
+                cx.listener(|this, _, _, cx| this.with_adjust(cx, |a, _| a.toggle_clipping())),
+            );
+        let crop_btn = Button::new("view-bar-crop")
+            .icon(IconName::Crop)
+            .when(!self.narrow(), |b| b.label(say!(cx, "adjust-crop")))
+            .small()
+            .ghost()
+            .selected(cropping)
+            .disabled(!ready)
+            .tooltip_with_action(say!(cx, "adjust-crop-tooltip"), &ToggleCrop, ctx)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_crop(cx)));
+        h_flex()
+            .flex_shrink_0()
+            .gap_0p5()
+            .items_center()
+            .child(before)
+            .child(div().debug_selector(|| "view-bar-clipping".into()).child(clip_btn))
+            .child(div().debug_selector(|| "view-bar-crop".into()).child(crop_btn))
+    }
+
+    /// What leads now: a run's rail while the stack on screen runs, Adjust's
+    /// controls in Adjust, else the result's with home control or Paint From.
     fn lead(&self, cx: &App) -> Lead {
         if self.stacking.read(cx).taken().is_some() {
             return Lead::Run;
+        }
+        if self.adjusting().is_some() {
+            return Lead::Adjust;
         }
         if !self.has_result(cx) {
             return Lead::Bare;
@@ -721,7 +797,7 @@ impl AppView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_result(cx) {
+        if self.has_result(cx) && self.adjusting().is_none() {
             self.scrub_by(delta, window, cx);
         }
     }
@@ -736,10 +812,13 @@ impl AppView {
 }
 
 impl AppView {
-    /// The strip is under the photo: not in an empty window, Focus Mode, or
-    /// Retouch (where renders are Paint From's).
+    /// The strip is under the photo: not in an empty window, Focus Mode,
+    /// Retouch (where renders are Paint From's), or when the stack has no
+    /// renders and none is running.
     pub(crate) fn strip_shown(&self, cx: &App) -> bool {
-        !self.chrome.is_focus() && !self.is_empty(cx) && !self.is_retouching()
+        let has_content = self.renders.read(cx).has_renders(&self.stack)
+            || matches!(self.hold_in(cx), crate::renders::Hold::Running { .. });
+        !self.chrome.is_focus() && !self.is_empty(cx) && !self.is_retouching() && has_content
     }
 
     /// Render Info over the photo while open and the strip isn't drawn (Focus

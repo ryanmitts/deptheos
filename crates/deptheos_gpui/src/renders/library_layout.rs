@@ -18,7 +18,7 @@ pub(super) enum Kind {
     /// A batch stack that didn't finish, with no render.
     Failed { failure: RenderId },
     /// Frames and settings, never stacked.
-    Unstacked { frames: usize, folder: String },
+    Unstacked { frames: usize, folder: String, first: Option<PathBuf> },
 }
 
 /// A tile, read out of the history before drawing: one stack.
@@ -32,6 +32,8 @@ pub(super) struct Tile {
     pub(super) detail: String,
     /// Its count badge ([`library::Tile::badge`]).
     pub(super) badge: Option<String>,
+    /// The cover render is starred.
+    pub(super) starred: bool,
     pub(super) thumbnail: Option<Arc<RenderImage>>,
     /// Its working version has edits not stacked.
     pub(super) edited: bool,
@@ -91,19 +93,25 @@ impl Grid {
     /// The grid as list rows: unstacked stacks under their heading, then each
     /// day with its tiles `across` a row and its batch runs as a header and
     /// rows, unless folded.
-    pub(super) fn rows(self, collapsed: &HashSet<String>, across: Across) -> Vec<Row> {
+    pub(super) fn rows(
+        self,
+        collapsed: &HashSet<String>,
+        across: Across,
+        tile_width: f32,
+    ) -> Vec<Row> {
+        let tile_px = tile_width.round() as u16;
         let mut rows = Vec::new();
         if !self.unstacked.is_empty() {
-            rows.push(Row::new(Item::Unstacked { count: self.unstacked.len() }, Above::None));
-            push_tiles(&mut rows, self.unstacked, across.loose, false);
+            rows.push(Row::new(Item::Unstacked { count: self.unstacked.len() }, Above::None, 0));
+            push_tiles(&mut rows, self.unstacked, across.loose, false, tile_px);
             end_section(&mut rows);
         }
         for section in self.sections {
             let day = Item::Day { day: section.day, count: section.count };
-            rows.push(Row::new(day, Above::None));
+            rows.push(Row::new(day, Above::None, 0));
             for run in section.runs {
                 match run {
-                    Run::Tiles(tiles) => push_tiles(&mut rows, tiles, across.loose, false),
+                    Run::Tiles(tiles) => push_tiles(&mut rows, tiles, across.loose, false, tile_px),
                     Run::Batch { batch, tiles, started, failed } => {
                         let folded = collapsed.contains(&batch.id);
                         let header = BatchHeader {
@@ -123,11 +131,11 @@ impl Grid {
                             failed,
                             collapsed: folded,
                         };
-                        let mut row = Row::new(Item::Batch(header), Above::Run);
+                        let mut row = Row::new(Item::Batch(header), Above::Run, 0);
                         row.place.boxed = Some(folded);
                         rows.push(row);
                         if !folded {
-                            push_tiles(&mut rows, tiles, across.boxed, true);
+                            push_tiles(&mut rows, tiles, across.boxed, true, tile_px);
                         }
                     }
                 }
@@ -155,12 +163,13 @@ pub(super) struct Across {
 }
 
 impl Across {
-    /// Tiles that fit in `window` beside the bar (and pane); at least one.
-    pub(super) fn of(window: Pixels, details: bool) -> Self {
+    /// Tiles of `tile_width` that fit in `window` beside the bar (and pane);
+    /// at least one.
+    pub(super) fn of(window: Pixels, details: bool, tile_width: f32) -> Self {
         let pane = if details { DETAILS_WIDTH } else { 0.0 };
         let grid = f32::from(window) - LEFT_BAR_WIDTH - pane - 2.0 * GRID_MARGIN;
         let fit =
-            |width: f32| (((width + TILE_GAP) / (TILE_WIDTH + TILE_GAP)).floor() as usize).max(1);
+            |width: f32| (((width + TILE_GAP) / (tile_width + TILE_GAP)).floor() as usize).max(1);
         Self { loose: fit(grid), boxed: fit(grid - 2.0 * BATCH_INSET) }
     }
 }
@@ -205,6 +214,8 @@ pub(super) struct Place {
     pub(super) boxed: Option<bool>,
     /// The last row of its day: the gap before the next day under it.
     pub(super) last: bool,
+    /// Tile width for tile rows (0 for headings), so resizing tiles re-measures rows.
+    pub(super) tile_width: u16,
 }
 
 /// The space above a row.
@@ -219,8 +230,8 @@ pub(super) enum Above {
 }
 
 impl Row {
-    fn new(item: Item, above: Above) -> Self {
-        Self { item, place: Place { above, boxed: None, last: false } }
+    fn new(item: Item, above: Above, tile_width: u16) -> Self {
+        Self { item, place: Place { above, boxed: None, last: false, tile_width } }
     }
 
     /// The list's key for the row; equal keys mean equal heights.
@@ -285,7 +296,7 @@ impl RowKey {
 
 /// `tiles` as rows of `across`, boxed when `boxed`: the first spaced as a
 /// run is, the rest as tile rows.
-fn push_tiles(rows: &mut Vec<Row>, tiles: Vec<Tile>, across: usize, boxed: bool) {
+fn push_tiles(rows: &mut Vec<Row>, tiles: Vec<Tile>, across: usize, boxed: bool, tile_width: u16) {
     let mut tiles = tiles.into_iter();
     let mut above = Above::Run;
     loop {
@@ -293,7 +304,7 @@ fn push_tiles(rows: &mut Vec<Row>, tiles: Vec<Tile>, across: usize, boxed: bool)
         if row.is_empty() {
             break;
         }
-        let mut row = Row::new(Item::Tiles(row), above);
+        let mut row = Row::new(Item::Tiles(row), above, tile_width);
         row.place.boxed = boxed.then_some(tiles.len() == 0);
         rows.push(row);
         above = Above::Tiles;
@@ -527,6 +538,7 @@ impl Library {
                         title,
                         detail,
                         badge,
+                        starred: cover.picked,
                         thumbnail: renders.thumbnail(&cover.id),
                         edited: self.is_edited(renders, stack, decoder_choice),
                         kind: Kind::Renders { cover: cover.id.clone(), total: *total },
@@ -542,6 +554,7 @@ impl Library {
                         title: label,
                         detail: say!(w, "library-tile-failed-detail"),
                         badge,
+                        starred: false,
                         thumbnail: None,
                         edited: false,
                         kind: Kind::Failed { failure: failure.clone() },
@@ -575,17 +588,23 @@ impl Library {
             .iter()
             .map(|&i| {
                 let u = &unstacked[i];
+                let thumbnail = u.first.as_deref().and_then(|path| match self.thumbs.get(path) {
+                    Some(crate::thumbs::Thumb::Ready(img)) => Some(img.clone()),
+                    _ => None,
+                });
                 Tile {
                     stack: u.stack.clone(),
                     preview_title: u.name.clone(),
                     title: u.name.clone(),
                     detail: say!(cx, "frames-count", n = u.frames),
                     badge: None,
-                    thumbnail: None,
+                    starred: false,
+                    thumbnail,
                     edited: false,
                     kind: Kind::Unstacked {
                         frames: u.frames,
                         folder: folder_text(u.first.as_deref()),
+                        first: u.first.clone(),
                     },
                 }
             })
@@ -755,12 +774,15 @@ mod tests {
     /// least one.
     #[test]
     fn a_row_holds_what_fits_across() {
-        // 1280 - 200 - 272 - 48 = 760 px: 4 tiles of 140 with 3 gaps of 16.
-        assert_eq!(Across::of(px(1280.0), true), Across { loose: 4, boxed: 4 });
-        // 608 px: 4 tiles take 608; in a batch's box, 582 px, 3.
-        assert_eq!(Across::of(px(1128.0), true), Across { loose: 4, boxed: 3 });
-        assert_eq!(Across::of(px(1280.0), false), Across { loose: 6, boxed: 6 });
-        assert_eq!(Across::of(px(300.0), true), Across { loose: 1, boxed: 1 });
+        let w = crate::ui_state::LIBRARY_TILE_WIDTH;
+        // 1280 - 200 - 272 - 48 = 760 px: 3 tiles of 180 with 2 gaps of 16 (572 px).
+        assert_eq!(Across::of(px(1280.0), true, w), Across { loose: 3, boxed: 3 });
+        // 768 px fits 4 tiles of 180 (768 px); in a batch's box, 742 px fits 3.
+        assert_eq!(Across::of(px(1288.0), true, w), Across { loose: 4, boxed: 3 });
+        assert_eq!(Across::of(px(1280.0), false, w), Across { loose: 5, boxed: 5 });
+        assert_eq!(Across::of(px(300.0), true, w), Across { loose: 1, boxed: 1 });
+        // Smaller tile size fits more tiles across.
+        assert_eq!(Across::of(px(1280.0), true, 120.0), Across { loose: 5, boxed: 5 });
     }
 
     /// Of a long Library, only the drawn rows' covers and as many below and

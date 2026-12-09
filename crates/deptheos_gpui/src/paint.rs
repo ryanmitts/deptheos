@@ -22,7 +22,11 @@ use deptheos_app::view::Retouched;
 use deptheos_app::{CompletedStack, Engine, Explain, Moves, PresentedImage, RenderId};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, Window};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, SharedString,
+    Subscription, Task, Window,
+};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 
 use crate::images::TiledImage;
@@ -126,6 +130,70 @@ pub enum SourcesTab {
     Renders,
 }
 
+/// One of the brush inspector's sliders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrushKnob {
+    Size,
+    Hardness,
+    Opacity,
+    Flow,
+    Within,
+}
+
+impl BrushKnob {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Size => "brush-size",
+            Self::Hardness => "brush-hardness",
+            Self::Opacity => "brush-opacity",
+            Self::Flow => "brush-flow",
+            Self::Within => "brush-within",
+        }
+    }
+
+    /// Default value in display units (px for Size, 0..=100 for percentages).
+    pub fn default_display(self) -> f32 {
+        let d = Brush::default();
+        match self {
+            Self::Size => d.radius,
+            Self::Hardness => d.hardness * 100.0,
+            Self::Opacity => d.opacity * 100.0,
+            Self::Flow => d.flow * 100.0,
+            Self::Within => DEFAULT_TOLERANCE * 100.0,
+        }
+    }
+
+    fn display_range(self) -> (f32, f32) {
+        match self {
+            Self::Size => (*RADIUS_RANGE.start(), *RADIUS_RANGE.end()),
+            Self::Hardness => (*HARDNESS_RANGE.start() * 100.0, *HARDNESS_RANGE.end() * 100.0),
+            Self::Opacity => (*OPACITY_RANGE.start() * 100.0, *OPACITY_RANGE.end() * 100.0),
+            Self::Flow => (*FLOW_RANGE.start() * 100.0, *FLOW_RANGE.end() * 100.0),
+            Self::Within => (*TOLERANCE_RANGE.start() * 100.0, *TOLERANCE_RANGE.end() * 100.0),
+        }
+    }
+}
+
+struct TypingBrush {
+    knob: BrushKnob,
+    input: Entity<InputState>,
+    shown: String,
+    _events: Subscription,
+}
+
+/// Pointer press/scrub state on a brush slider's numeric readout.
+///
+/// Lifecycle: `Idle`, `Pressed`, or `Scrubbing`, held by [`Paint`].
+/// `Idle` → `Pressed` on mouse-down over a value; `Pressed` → `Scrubbing` once
+/// dragged past the scrub threshold; `Pressed` → `Idle` starts inline typing on
+/// release; `Scrubbing` → `Idle` finishes scrubbing on release.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ScrubBrush {
+    Idle,
+    Pressed { knob: BrushKnob, x: f32 },
+    Scrubbing { knob: BrushKnob, start_value: f32, start_x: f32 },
+}
+
 pub struct Paint {
     session: PaintSession,
     engine: Arc<Engine>,
@@ -139,6 +207,8 @@ pub struct Paint {
     /// next opening (ADR-149).
     retouched: Retouched<RenderId>,
     pub brush: BrushControls,
+    typing: Option<TypingBrush>,
+    scrub: ScrubBrush,
     _reports: Task<()>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -188,6 +258,8 @@ impl Paint {
             canvas: None,
             retouched: Retouched::default(),
             brush,
+            typing: None,
+            scrub: ScrubBrush::Idle,
             _reports,
             _subscriptions,
         }
@@ -501,6 +573,133 @@ impl Paint {
     pub fn set_tolerance_on(&mut self, on: bool, cx: &mut Context<Self>) {
         self.brush.tolerance_on = on;
         cx.notify();
+    }
+
+    pub fn brush_slider(&self, knob: BrushKnob) -> &Entity<SliderState> {
+        match knob {
+            BrushKnob::Size => &self.brush.size,
+            BrushKnob::Hardness => &self.brush.hardness,
+            BrushKnob::Opacity => &self.brush.opacity,
+            BrushKnob::Flow => &self.brush.flow,
+            BrushKnob::Within => &self.brush.tolerance,
+        }
+    }
+
+    pub fn typing_brush(&self, knob: BrushKnob) -> Option<&Entity<InputState>> {
+        self.typing.as_ref().filter(|t| t.knob == knob).map(|t| &t.input)
+    }
+
+    /// Current value of `knob` in display units (px for Size, 0..=100 for percentages).
+    pub fn brush_knob_display(&self, knob: BrushKnob, cx: &App) -> f32 {
+        match knob {
+            BrushKnob::Size => 2.0_f32.powf(self.brush.size.read(cx).value().start()),
+            BrushKnob::Hardness => self.brush.hardness.read(cx).value().start() * 100.0,
+            BrushKnob::Opacity => self.brush.opacity.read(cx).value().start() * 100.0,
+            BrushKnob::Flow => self.brush.flow.read(cx).value().start() * 100.0,
+            BrushKnob::Within => self.brush.tolerance.read(cx).value().start() * 100.0,
+        }
+    }
+
+    /// Set `knob` from display units (px for Size, 0..=100 for percentages).
+    pub fn set_brush_knob_display(
+        &mut self,
+        knob: BrushKnob,
+        display: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (min, max) = knob.display_range();
+        let clamped = display.clamp(min, max);
+        let raw = match knob {
+            BrushKnob::Size => clamped.log2(),
+            _ => clamped / 100.0,
+        };
+        let state = self.brush_slider(knob).clone();
+        state.update(cx, |s, cx| s.set_value(raw, window, cx));
+        self.sync_ring(cx);
+        cx.notify();
+    }
+
+    /// Reset `knob` to its default value.
+    pub fn reset_brush_knob(
+        &mut self,
+        knob: BrushKnob,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_brush_knob_display(knob, knob.default_display(), window, cx);
+    }
+
+    pub fn press_brush_number(&mut self, knob: BrushKnob, x: f32) {
+        self.scrub = ScrubBrush::Pressed { knob, x };
+    }
+
+    pub fn move_brush_number(
+        &mut self,
+        x: f32,
+        tenfold: bool,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (knob, start_value, start_x) = match self.scrub {
+            ScrubBrush::Idle => return,
+            _ if !held => {
+                self.scrub = ScrubBrush::Idle;
+                return;
+            }
+            ScrubBrush::Pressed { x: pressed, .. } if (x - pressed).abs() < 3.0 => return,
+            ScrubBrush::Pressed { knob, x: pressed } => {
+                self.finish_typing_brush(true, window, cx);
+                let start_value = self.brush_knob_display(knob, cx);
+                self.scrub = ScrubBrush::Scrubbing { knob, start_value, start_x: pressed };
+                (knob, start_value, pressed)
+            }
+            ScrubBrush::Scrubbing { knob, start_value, start_x } => (knob, start_value, start_x),
+        };
+        let step = if tenfold { 5.0 } else { 1.0 };
+        let delta = ((x - start_x) / 3.0) * step;
+        let next = (start_value + delta).round();
+        self.set_brush_knob_display(knob, next, window, cx);
+    }
+
+    pub fn release_brush_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match std::mem::replace(&mut self.scrub, ScrubBrush::Idle) {
+            ScrubBrush::Idle | ScrubBrush::Scrubbing { .. } => {}
+            ScrubBrush::Pressed { knob, .. } => self.start_typing_brush(knob, window, cx),
+        }
+    }
+
+    fn start_typing_brush(&mut self, knob: BrushKnob, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_typing_brush(true, window, cx);
+        let shown = format!("{:.0}", self.brush_knob_display(knob, cx));
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |i, cx| {
+            i.set_value(shown.clone(), window, cx);
+            i.select_all(window, cx);
+        });
+        let _events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                this.finish_typing_brush(true, window, cx)
+            }
+            _ => {}
+        });
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        self.typing = Some(TypingBrush { knob, input, shown, _events });
+        cx.notify();
+    }
+
+    pub fn finish_typing_brush(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(TypingBrush { knob, input, shown, .. }) = self.typing.take() else { return };
+        cx.notify();
+        let text = input.read(cx).value().trim().to_string();
+        let cleaned = text.trim_end_matches("px").trim_end_matches('%').trim();
+        if keep
+            && text != shown
+            && let Ok(parsed) = cleaned.parse::<f32>()
+        {
+            self.set_brush_knob_display(knob, parsed, window, cx);
+        }
     }
 
     // ------------------------------------------------------------------

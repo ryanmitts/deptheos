@@ -443,9 +443,10 @@ impl Library {
         let days = history::deleted_days_left(crate::words::of(cx), item, now);
         let size = size_text(item.size, cx.wording().shared());
         let detail = say!(cx, "library-deleted-detail", days = days, size = size);
+        let tile_w = self.tile_width;
         let thumb = div()
-            .w(px(TILE_WIDTH))
-            .h(px(TILE_THUMB_HEIGHT))
+            .w(px(tile_w))
+            .h(px(tile_height(tile_w)))
             .rounded_md()
             .overflow_hidden()
             .border_2()
@@ -470,7 +471,7 @@ impl Library {
         v_flex()
             .id(SharedString::from(format!("deleted-{}", item.id.as_str())))
             .debug_selector(move || selector.clone())
-            .w(px(TILE_WIDTH + 2.0 * TILE_INSET))
+            .w(px(tile_w + 2.0 * TILE_INSET))
             .m(px(-TILE_INSET))
             .p(px(TILE_INSET))
             .rounded(theme.radius_lg)

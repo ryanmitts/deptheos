@@ -16,10 +16,15 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use super::actions::ClearFrames;
 use super::{AppView, Snapshot};
 use crate::form::{Segment, Segmented};
+use crate::look::Pickable as _;
 use crate::paint::SourcesTab;
-use crate::ui_state::{SIDEBAR_RANGE, SIDEBAR_WIDTH, update_ui_state};
+use crate::renders::{render_line, render_title, thumb_box};
+use crate::ui_state::{
+    INSPECTOR_RANGE, INSPECTOR_WIDTH, SIDEBAR_RANGE, SIDEBAR_WIDTH, update_ui_state,
+};
 use crate::words::{Wording as _, say};
 use deptheos_app::FrameOrder;
+use deptheos_app::library::history::RenderId;
 
 impl AppView {
     /// The list: header and tools, RAW or JPEG, missing files, rows.
@@ -36,6 +41,11 @@ impl AppView {
                 .child(self.render_paint_from_header(tab, cx))
                 .child(list)
                 .child(self.render_paint_from_footer(cx));
+        }
+
+        if let Some(adjusting) = self.adjusting() {
+            let active = adjusting.render.clone();
+            return self.render_adjust_sidebar(active, cx);
         }
 
         panel(cx)
@@ -492,6 +502,92 @@ impl AppView {
         );
     }
 
+    /// In Adjust mode, the left sidebar lists the stack's renders so clicking
+    /// any render switches Adjust to it, instead of showing inert Frames rows.
+    fn render_adjust_sidebar(&mut self, active: RenderId, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.theme();
+        let (muted, blank, border) = (theme.muted_foreground, theme.muted, theme.sidebar_border);
+        let renders: Vec<_> = {
+            let history = self.renders.read(cx);
+            let stack = history.find(&active).map_or(&self.stack, |r| &r.stack);
+            let mut list: Vec<_> =
+                history.renders().iter().filter(|r| r.stack == *stack).cloned().collect();
+            list.sort_by_key(|r| std::cmp::Reverse(r.number));
+            list
+        };
+        let unread: Vec<RenderId> = {
+            let history = self.renders.read(cx);
+            renders.iter().filter(|r| history.thumbnail(&r.id).is_none()).map(|r| r.id.clone())
+        }
+        .collect();
+        if !unread.is_empty() {
+            self.renders.update(cx, |r, cx| r.request_thumbnails(unread, cx));
+        }
+        let count = say!(cx, "renders-count", n = renders.len());
+        let header = h_flex()
+            .gap_1p5()
+            .items_center()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(say!(cx, "renders-strip-heading")),
+            )
+            .child(div().text_xs().text_color(muted).child(count));
+        let mut list = v_flex()
+            .id("adjust-renders")
+            .debug_selector(|| "adjust-renders".into())
+            .flex_1()
+            .min_h_0()
+            .gap_0p5()
+            .overflow_y_scroll();
+        for render in renders {
+            let selected = render.id == active;
+            let aspect =
+                if render.height == 0 { 1.5 } else { render.width as f32 / render.height as f32 };
+            let thumb_h = 36.0;
+            let width = (thumb_h * aspect).clamp(thumb_h, 2.0 * thumb_h);
+            let thumbnail = self.renders.read(cx).thumbnail(&render.id);
+            let title = render_title(cx.wording(), &render);
+            let settings = render.config.summary(crate::words::of(cx));
+            let id = render.id.clone();
+            list =
+                list.child(
+                    h_flex()
+                        .id(gpui::SharedString::from(format!("adjust-render-{}", id.as_str())))
+                        .gap_2()
+                        .p_1()
+                        .items_center()
+                        .rounded_md()
+                        .pickable(selected, true, cx)
+                        .child(
+                            thumb_box(thumbnail, blank)
+                                .flex_shrink_0()
+                                .w(px(width))
+                                .h(px(thumb_h))
+                                .rounded_sm(),
+                        )
+                        .child(
+                            v_flex().flex_1().min_w_0().gap_0p5().child(render_line(title)).child(
+                                div().text_xs().text_color(muted).truncate().child(settings),
+                            ),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.renders.update(cx, |r, cx| r.click_tile(&id, window, cx))
+                        })),
+                );
+        }
+        let footer = h_flex()
+            .pt_2()
+            .items_center()
+            .border_t_1()
+            .border_color(border)
+            .text_xs()
+            .text_color(muted)
+            .child(say!(cx, "adjust-sidebar-hint"));
+        panel(cx).border_r_1().child(header).child(list).child(footer)
+    }
+
     pub(super) fn resize_sidebar(
         &mut self,
         x: Pixels,
@@ -531,12 +627,65 @@ impl AppView {
                 }
             }))
     }
+
+    pub(super) fn resize_inspector(
+        &mut self,
+        x: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = window.viewport_size().width;
+        let max = (viewport - px(480.0)).min(px(INSPECTOR_RANGE.1));
+        let width = (viewport - x).min(max).max(px(INSPECTOR_RANGE.0));
+        if width != self.inspector_width {
+            self.set_inspector_width(width, cx);
+        }
+    }
+
+    fn set_inspector_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        self.inspector_width = width;
+        update_ui_state(cx, |s| s.inspector_width = Some(width.into()));
+        cx.notify();
+    }
+
+    /// The inspector's left-edge resize handle; double-click for the default
+    /// width.
+    pub(super) fn render_inspector_handle(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let hover = cx.theme().drag_border;
+        div()
+            .id("inspector-resize")
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px(5.0))
+            .h_full()
+            .cursor_col_resize()
+            .hover(move |s| s.bg(hover))
+            .on_drag(InspectorResize, |_, _, _, cx| cx.new(|_| InspectorResize))
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.set_inspector_width(px(INSPECTOR_WIDTH), cx);
+                }
+            }))
+    }
 }
 
 /// The sidebar edge being dragged.
 pub(super) struct SidebarResize;
 
 impl Render for SidebarResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The right inspector edge being dragged.
+pub(super) struct InspectorResize;
+
+impl Render for InspectorResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::Empty
     }

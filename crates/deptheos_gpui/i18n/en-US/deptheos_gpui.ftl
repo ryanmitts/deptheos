@@ -835,8 +835,10 @@ sidebar-colors-match-note = Skips pixels where the source differs a lot from the
 # The slider of how close the colors must be.
 sidebar-within = Within
 sidebar-within-tooltip = How far the source's color may differ from the result's and still be painted
-# The heading of the key list, and what each key does.
-sidebar-keys = Keys
+# Collapsible keyboard shortcuts disclosure heading in Retouch and Adjust.
+inspector-shortcuts = Shortcuts
+# Hover tooltip on scrubbable / editable slider readouts.
+slider-value-tooltip = Drag to scrub · Click to type
 sidebar-key-size = brush size
 # { and }, which are Shift-[ and Shift-] on most keyboards.
 sidebar-key-hardness = brush hardness
@@ -1143,6 +1145,8 @@ view-bar-actual-size = Actual Size
 view-bar-zoom-out = Zoom Out
 view-bar-zoom-in = Zoom In
 view-bar-focus-mode = Focus Mode: only the picture and the bars
+# Adjust view bar toggle for the highlight/shadow clipping overlay.
+view-bar-clipping = Clipping
 
 ## The title bar (app/toolbar.rs), in Stacking and in the Library.
 
@@ -1156,6 +1160,11 @@ toolbar-retouch = Retouch
 toolbar-retouch-tooltip = Paint over the result from a frame or another render
 toolbar-adjust = Adjust
 toolbar-adjust-tooltip = Set the render's color, tone and sharpness
+# The workspace switcher's Stacking segment tooltip.
+toolbar-mode-stack-tooltip = View frames, compare, and edit stack settings
+# Star button in the workspace toolbar.
+toolbar-star-tooltip = Star this render
+toolbar-unstar-tooltip = Remove star from this render
 toolbar-export = Export
 toolbar-export-tooltip = Export the result: format, name and folder
 toolbar-stack = Stack
@@ -1324,9 +1333,13 @@ batch-turntable-fault = The turntable sequence wasn't written. { $fault }
 
 export-format = Format
 export-format-note-tiff = TIFF keeps 16 bits per channel, lossless.
-export-format-note-jpeg = JPEG is 8 bits per channel, at the quality set in Settings ▸ Export: for sharing.
+export-format-note-jpeg = JPEG is 8 bits per channel, lossy: for sharing.
 export-format-note-png = PNG keeps 16 bits per channel too, lossless, in larger files than TIFF.
 export-format-note-dng = DNG keeps the linear camera data, for your RAW editor to develop.
+# Inline JPEG quality slider row when JPEG format is selected.
+export-jpeg-quality = Quality
+# Output dimensions shown in the Export sheet header. $width and $height: pixel dimensions.
+export-dimensions = { $width } × { $height } px
 # Why DNG is dimmed, under the format's note.
 export-no-dng = DNG is only for stacks of RAW or DNG frames.
 export-bit-depth = Bit depth
@@ -1897,8 +1910,12 @@ retouch-title-detail = { $stack } · { $strokes ->
 }
 # The Export button's tooltip while retouching.
 retouch-export-tooltip = Export the retouched result
-retouch-done = Done
-retouch-done-tooltip = Go back to Stacking
+# Mouse/tablet buttons in the Retouch brush section.
+retouch-peek-source = Source
+retouch-peek-source-tooltip = Hold to see the source painted from
+retouch-pick-sharpest = Sharpest
+# $key: Option on macOS, Alt elsewhere.
+retouch-pick-sharpest-tooltip = Click the photo to pick its sharpest frame, or { $key }-click anytime
 # Undo's tooltip. $step: what it takes back ("Paint"); $n: how many steps
 # there are to undo.
 retouch-undo-tooltip = Undo { $step } · { $n ->
@@ -1972,11 +1989,12 @@ adjust-title-render = Adjusting #{ $number }
 adjust-title = Adjusting
 # What Undo and Redo take back or put back in Adjust ("Undo Adjustment").
 adjust-step = Adjustment
-# The Adjust button's tooltip while Adjust is open.
-adjust-leave-tooltip = Done Adjusting
 adjust-export-tooltip = Export the render as adjusted
-adjust-done = Done
-adjust-done-tooltip = Go back to Stacking
+# Footer hint in the left sidebar while in Adjust mode.
+adjust-sidebar-hint = Choose a render to adjust, or switch to Stack for frames.
+# Reset button on an edited Adjust slider group header.
+adjust-group-reset = Reset
+adjust-group-reset-tooltip = Reset every slider in this group
 # Over the sliders while the render opens in Adjust.
 adjust-opening = Opening the render…
 # Over the sliders while the window is away and Adjust has let go of the GPU.

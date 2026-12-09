@@ -15,40 +15,62 @@ use crate::engine::present::PixelRect;
 /// Dabs covering more pixels than this split across threads.
 const PARALLEL_PIXELS: u32 = 1 << 16;
 
-/// Match Tone's low-frequency blur sigma bounds, in image pixels.
-const MATCH_TONE_SIGMA_MIN: f32 = 8.0;
-const MATCH_TONE_SIGMA_MAX: f32 = 48.0;
-/// Number of separable box passes approximating the Match Tone Gaussian.
+/// Match tone's blur, in image pixels: half the brush radius, within
+/// these.
+const MATCH_TONE_SIGMA: std::ops::RangeInclusive<f32> = 8.0..=48.0;
+/// Box passes approximating Match tone's Gaussian.
 const MATCH_TONE_BOX_PASSES: usize = 3;
+/// Match tone's delta is kept every this many pixels, read between them
+/// bilinearly: it is smooth at the least sigma.
+const TONE_STEP: u32 = 4;
+/// Samples of a tile's tone grid along a side, its far edge (the next
+/// tile's first) included, so neighbors agree at their seam.
+const TONE_SIDE: usize = (TILE / TONE_STEP) as usize + 1;
 
-/// Per-pass box radius for a 3-pass separable box blur matching `brush.radius`.
+/// Per-pass radius of Match tone's box blur for `brush_radius`.
 fn match_tone_box_radius(brush_radius: f32) -> u32 {
-    let sigma = (brush_radius * 0.5).clamp(MATCH_TONE_SIGMA_MIN, MATCH_TONE_SIGMA_MAX);
-    // 3 symmetric box passes of radius r have variance r*(r+1) ≈ (r + 0.5)^2.
+    let sigma = (brush_radius * 0.5).clamp(*MATCH_TONE_SIGMA.start(), *MATCH_TONE_SIGMA.end());
+    // Three box passes of radius r have variance r(r + 1) ≈ (r + 0.5)².
     (sigma - 0.5).round().max(1.0) as u32
 }
 
-#[inline]
-fn linear_to_srgb(c: f32) -> f32 {
-    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+/// Match tone's working space, of 0 to 1: sRGB-encoded for a linear
+/// stack, so dark and light tones weigh alike; a standard stack's own.
+#[derive(Clone, Copy)]
+struct Work {
+    linear: bool,
 }
 
-#[inline]
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
+/// sRGB encoding of each linear `u16`.
+static TO_SRGB: std::sync::LazyLock<Box<[f32]>> = std::sync::LazyLock::new(|| {
+    (0..=u16::MAX)
+        .map(|v| {
+            let c = f32::from(v) / 65535.0;
+            if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+        })
+        .collect()
+});
 
-#[inline]
-fn u16_to_work(v: u16, is_linear: bool) -> f32 {
-    let x = f32::from(v) / 65535.0;
-    if is_linear { linear_to_srgb(x) } else { x }
-}
+/// The linear `u16` of each sRGB value in steps of 1/65535.
+static FROM_SRGB: std::sync::LazyLock<Box<[u16]>> = std::sync::LazyLock::new(|| {
+    (0..=u16::MAX)
+        .map(|v| {
+            let c = f32::from(v) / 65535.0;
+            let l = if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            (l * 65535.0 + 0.5) as u16
+        })
+        .collect()
+});
 
-#[inline]
-fn work_to_u16(x: f32, is_linear: bool) -> u16 {
-    let x = x.clamp(0.0, 1.0);
-    let v = if is_linear { srgb_to_linear(x) } else { x };
-    (v * 65535.0 + 0.5) as u16
+impl Work {
+    fn to(self, v: u16) -> f32 {
+        if self.linear { TO_SRGB[usize::from(v)] } else { f32::from(v) / 65535.0 }
+    }
+
+    fn from(self, x: f32) -> u16 {
+        let v = (x.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16;
+        if self.linear { FROM_SRGB[usize::from(v)] } else { v }
+    }
 }
 
 /// 1-D sliding-window box blur of radius `r` with edge replication, on
@@ -74,6 +96,25 @@ fn box_blur_1d_rgb(src: &[f32], dst: &mut [f32], len: usize, r: usize) {
         sum[0] += src[add] - src[rem];
         sum[1] += src[add + 1] - src[rem + 1];
         sum[2] += src[add + 2] - src[rem + 2];
+    }
+}
+
+/// A tile's Match tone delta, `blur(canvas - source)` in [`Work`] space,
+/// every [`TONE_STEP`] pixels ([`TONE_SIDE`]² samples, RGB).
+struct ToneGrid(Box<[f32]>);
+
+impl ToneGrid {
+    /// The delta at tile pixel (`x`, `y`), between its four samples.
+    fn at(&self, x: u32, y: u32) -> [f32; 3] {
+        let (sx, sy) = ((x / TONE_STEP) as usize, (y / TONE_STEP) as usize);
+        let step = TONE_STEP as f32;
+        let (fx, fy) = ((x % TONE_STEP) as f32 / step, (y % TONE_STEP) as f32 / step);
+        let g = |sx: usize, sy: usize, c: usize| self.0[3 * (sy * TONE_SIDE + sx) + c];
+        std::array::from_fn(|c| {
+            let top = g(sx, sy, c) + (g(sx + 1, sy, c) - g(sx, sy, c)) * fx;
+            let bottom = g(sx, sy + 1, c) + (g(sx + 1, sy + 1, c) - g(sx, sy + 1, c)) * fx;
+            top + (bottom - top) * fy
+        })
     }
 }
 
@@ -110,9 +151,8 @@ struct Touched {
     before: Option<Arc<TileData>>,
     /// The stroke's coverage so far.
     c: Box<[f32]>,
-    /// Precomputed low-frequency `blur(dst - src)` in perceptual work space
-    /// for this tile (`3 * TILE_PIXELS`) when `brush.match_tone` is enabled.
-    tone_delta: Option<Box<[f32]>>,
+    /// Match tone's delta over the tile, with Match tone on.
+    tone: Option<ToneGrid>,
 }
 
 /// A stroke in progress.
@@ -180,22 +220,21 @@ impl Stroke {
             && let StrokeSource::Image { pixels, .. } = &self.source
         {
             let r = match_tone_box_radius(self.brush.radius);
-            let is_linear = canvas.stack().is_linear();
-            let compute =
-                |id: TileId| (id, self.compute_tile_tone_delta(canvas, pixels, id, r, is_linear));
-            let deltas: Vec<(TileId, Box<[f32]>)> = if newly_touched.len() > 1 {
-                newly_touched.into_par_iter().map(compute).collect()
+            let work = Work { linear: canvas.stack().is_linear() };
+            let grid = |id: TileId| (id, self.tone_grid(canvas, pixels, id, r, work));
+            let grids: Vec<(TileId, ToneGrid)> = if newly_touched.len() > 1 {
+                newly_touched.into_par_iter().map(grid).collect()
             } else {
-                newly_touched.into_iter().map(compute).collect()
+                newly_touched.into_iter().map(grid).collect()
             };
-            for (id, delta) in deltas {
+            for (id, grid) in grids {
                 let i = (id.y * self.cols + id.x) as usize;
-                self.touched[i].as_mut().expect("touched above").tone_delta = Some(delta);
+                self.touched[i].as_mut().expect("touched above").tone = Some(grid);
             }
         }
 
         let stack = canvas.stack().clone();
-        let is_linear = stack.is_linear();
+        let work = Work { linear: stack.is_linear() };
         let (width, cols) = (stack.width as usize, canvas.grid()[0] as usize);
         let (tile_cols, tile_rows) = Canvas::tile_span(rect);
         let (tx0, tx1) = (*tile_cols.start(), *tile_cols.end());
@@ -211,7 +250,7 @@ impl Stroke {
         let paint = Paint {
             brush: &self.brush,
             phi: self.phi,
-            is_linear,
+            work,
             base: &stack.pixels,
             width,
             source: match &self.source {
@@ -284,7 +323,7 @@ impl Stroke {
             None => canvas.base_tile(id),
         };
         canvas.replace(id, Some(Arc::new(tile)));
-        self.touched[i] = Some(Touched { before, c: self.pool.take(), tone_delta: None });
+        self.touched[i] = Some(Touched { before, c: self.pool.take(), tone: None });
         self.order.push(id);
         true
     }
@@ -312,78 +351,66 @@ impl Stroke {
         }
     }
 
-    /// Low-frequency `blur(dst - src)` in work space for tile `id`, padded
-    /// by `3 * r` so adjacent tiles agree bit-for-bit at tile boundaries.
-    fn compute_tile_tone_delta(
+    /// Tile `id`'s Match tone delta: `blur(canvas - source)` of the
+    /// stroke's start, from a window padded by the blur's reach, so the
+    /// samples a neighbor shares come out alike.
+    fn tone_grid(
         &self,
         canvas: &Canvas,
         source: &[u16],
         id: TileId,
         r: u32,
-        is_linear: bool,
-    ) -> Box<[f32]> {
-        let (img_w, img_h) = (canvas.width(), canvas.height());
-        let (ox, oy) = (id.x * TILE, id.y * TILE);
-        let tw = TILE.min(img_w - ox) as usize;
-        let th = TILE.min(img_h - oy) as usize;
+        work: Work,
+    ) -> ToneGrid {
+        let (w, h) = (canvas.width() as isize, canvas.height() as isize);
+        let (ox, oy) = ((id.x * TILE) as isize, (id.y * TILE) as isize);
         let pad = MATCH_TONE_BOX_PASSES * r as usize;
-        let pw = tw + 2 * pad;
-        let ph = th + 2 * pad;
+        // The window reaches the far edge's samples, past the tile.
+        let span = TILE as usize + 1 + 2 * pad;
+        let step = TONE_STEP as usize;
 
-        // 1. Sample `(dst_work - src_work)` on the padded window and blur
-        // horizontally 3 times, keeping only the interior `tw` columns.
-        let mut row_a = vec![0.0f32; pw * 3];
-        let mut row_b = vec![0.0f32; pw * 3];
-        // Column-major layout `[x][y][c]` for cache-friendly vertical blur.
-        let mut cols = vec![0.0f32; tw * ph * 3];
-        let max_x = img_w as isize - 1;
-        let max_y = img_h as isize - 1;
-        let width_usize = img_w as usize;
-
-        for py in 0..ph {
-            let gy = (oy as isize - pad as isize + py as isize).clamp(0, max_y) as u32;
-            let row_base = gy as usize * width_usize;
-            for px in 0..pw {
-                let gx = (ox as isize - pad as isize + px as isize).clamp(0, max_x) as u32;
+        // Rows of the difference, blurred across; the sampled columns kept
+        // column by column, for the blur down.
+        let mut row_a = vec![0.0f32; span * 3];
+        let mut row_b = vec![0.0f32; span * 3];
+        let mut cols = vec![0.0f32; TONE_SIDE * span * 3];
+        for py in 0..span {
+            let gy = (oy - pad as isize + py as isize).clamp(0, h - 1) as u32;
+            for px in 0..span {
+                let gx = (ox - pad as isize + px as isize).clamp(0, w - 1) as u32;
                 let dst = self.before_rgb(canvas, gx, gy);
-                let sat = 3 * (row_base + gx as usize);
-                let o = px * 3;
-                row_a[o] = u16_to_work(dst[0], is_linear) - u16_to_work(source[sat], is_linear);
-                row_a[o + 1] =
-                    u16_to_work(dst[1], is_linear) - u16_to_work(source[sat + 1], is_linear);
-                row_a[o + 2] =
-                    u16_to_work(dst[2], is_linear) - u16_to_work(source[sat + 2], is_linear);
+                let at = 3 * (gy as usize * w as usize + gx as usize);
+                for c in 0..3 {
+                    row_a[px * 3 + c] = work.to(dst[c]) - work.to(source[at + c]);
+                }
             }
             for _ in 0..MATCH_TONE_BOX_PASSES {
-                box_blur_1d_rgb(&row_a, &mut row_b, pw, r as usize);
+                box_blur_1d_rgb(&row_a, &mut row_b, span, r as usize);
                 std::mem::swap(&mut row_a, &mut row_b);
             }
-            for x in 0..tw {
-                let src_at = (pad + x) * 3;
-                let dst_at = (x * ph + py) * 3;
-                cols[dst_at..dst_at + 3].copy_from_slice(&row_a[src_at..src_at + 3]);
+            for sx in 0..TONE_SIDE {
+                let from = (pad + sx * step) * 3;
+                let to = (sx * span + py) * 3;
+                cols[to..to + 3].copy_from_slice(&row_a[from..from + 3]);
             }
         }
 
-        // 2. Blur each interior column vertically 3 times and write into
-        // tile layout (`3 * TILE_PIXELS`).
-        let mut delta = vec![0.0f32; 3 * TILE_PIXELS].into_boxed_slice();
-        let mut col_a = vec![0.0f32; ph * 3];
-        let mut col_b = vec![0.0f32; ph * 3];
-        for x in 0..tw {
-            let start = x * ph * 3;
-            col_a.copy_from_slice(&cols[start..start + ph * 3]);
+        let mut grid = vec![0.0f32; TONE_SIDE * TONE_SIDE * 3].into_boxed_slice();
+        let mut col_a = vec![0.0f32; span * 3];
+        let mut col_b = vec![0.0f32; span * 3];
+        for sx in 0..TONE_SIDE {
+            col_a.copy_from_slice(&cols[sx * span * 3..(sx + 1) * span * 3]);
             for _ in 0..MATCH_TONE_BOX_PASSES {
-                box_blur_1d_rgb(&col_a, &mut col_b, ph, r as usize);
+                box_blur_1d_rgb(&col_a, &mut col_b, span, r as usize);
                 std::mem::swap(&mut col_a, &mut col_b);
             }
-            for y in 0..th {
-                let src_at = (pad + y) * 3;
-                let dst_at = 3 * (y * TILE as usize + x);
-                delta[dst_at..dst_at + 3].copy_from_slice(&col_a[src_at..src_at + 3]);
+            for sy in 0..TONE_SIDE {
+                let from = (pad + sy * step) * 3;
+                let to = 3 * (sy * TONE_SIDE + sx);
+                grid[to..to + 3].copy_from_slice(&col_a[from..from + 3]);
             }
         }
-        delta
+        ToneGrid(grid)
     }
 }
 
@@ -391,7 +418,7 @@ impl Stroke {
 struct Paint<'a> {
     brush: &'a Brush,
     phi: f32,
-    is_linear: bool,
+    work: Work,
     /// The original result, as interleaved RGB.
     base: &'a [u16],
     /// The image width, in pixels.
@@ -427,32 +454,20 @@ impl Paint<'_> {
 
                 let at = 3 * (gy as usize * self.width + gx as usize);
                 let original: [u16; 3] = self.base[at..at + 3].try_into().unwrap();
-                let (sid, raw_src) = match self.source {
+                let (sid, src) = match self.source {
                     Some((sid, pixels)) => (sid, pixels[at..at + 3].try_into().unwrap()),
                     None => (ORIGINAL, original),
                 };
-                let tol = brush.tolerance.map_or(1.0, |tol| tolerance(tol, raw_src, original));
-                let alpha = brush.opacity * *c * tol;
-                let src = match &t.tone_delta {
-                    Some(delta) => {
-                        let d = &delta[3 * i..3 * i + 3];
-                        [
-                            work_to_u16(
-                                u16_to_work(raw_src[0], self.is_linear) + d[0],
-                                self.is_linear,
-                            ),
-                            work_to_u16(
-                                u16_to_work(raw_src[1], self.is_linear) + d[1],
-                                self.is_linear,
-                            ),
-                            work_to_u16(
-                                u16_to_work(raw_src[2], self.is_linear) + d[2],
-                                self.is_linear,
-                            ),
-                        ]
+                // Toned first, so the colors matched are the ones painted.
+                let src = match &t.tone {
+                    Some(grid) => {
+                        let d = grid.at(gx - ox, gy - oy);
+                        std::array::from_fn(|c| self.work.from(self.work.to(src[c]) + d[c]))
                     }
-                    None => raw_src,
+                    None => src,
                 };
+                let tol = brush.tolerance.map_or(1.0, |tol| tolerance(tol, src, original));
+                let alpha = brush.opacity * *c * tol;
 
                 let (before, cov_before, sid_before) = match &t.before {
                     Some(b) => {
@@ -710,6 +725,53 @@ pub(crate) mod tests {
             // Zero seam across the 128 px tile boundary.
             assert_eq!(left_even[c], right_even[c], "tile seam at c={c}");
         }
+    }
+
+    /// With Only where colors match on, the toned source is compared: a
+    /// brighter source whose detail matches still paints.
+    #[test]
+    fn match_tone_compares_the_toned_source() {
+        let (w, h) = (256u32, 256u32);
+        let mut canvas = Canvas::new(Arc::new(CompletedStack::srgb(
+            w,
+            h,
+            vec![20000; (3 * w * h) as usize],
+            Vec::new(),
+        )));
+        let src = (0..w * h)
+            .flat_map(|i| {
+                let v = if (i % w + i / w) % 2 == 0 { 40400 } else { 39600 };
+                [v; 3]
+            })
+            .collect();
+        let brush = Brush {
+            radius: 40.0,
+            hardness: 1.0,
+            tolerance: Some(0.1),
+            match_tone: true,
+            ..Brush::default()
+        };
+        let source = StrokeSource::Image { id: 1, pixels: Arc::new(src) };
+        let mut s = Stroke::new(&canvas, brush, source, CoveragePool::default());
+        s.dab(&mut canvas, Dab { x: 128.0, y: 128.0, pressure: 1.0 });
+        s.finish(&mut canvas);
+        let even = canvas.read(PixelRect { x: 128, y: 128, width: 1, height: 1 });
+        let odd = canvas.read(PixelRect { x: 129, y: 128, width: 1, height: 1 });
+        assert!(even[0].abs_diff(20400) <= 50, "{}", even[0]);
+        assert!(odd[0].abs_diff(19600) <= 50, "{}", odd[0]);
+    }
+
+    /// A linear stack's values come back from Match tone's working space
+    /// within the tables' rounding.
+    #[test]
+    fn match_tone_work_space_round_trips() {
+        let work = Work { linear: true };
+        for v in (0..=u16::MAX).step_by(97) {
+            let back = work.from(work.to(v));
+            assert!(back.abs_diff(v) <= 2, "{v} came back {back}");
+        }
+        let plain = Work { linear: false };
+        assert_eq!(plain.from(plain.to(12345)), 12345);
     }
 
     #[test]

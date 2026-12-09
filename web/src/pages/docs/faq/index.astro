@@ -1,5 +1,5 @@
 ---
-import { TESTFLIGHT } from "../../../data/site.ts";
+import { ANDROID_BETA, TESTFLIGHT } from "../../../data/site.ts";
 import DocsLayout from "../../../layouts/DocsLayout.astro";
 ---
 
@@ -62,9 +62,15 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <h3 id="ios">Is there an iPhone or iPad app?</h3>
       <p>
         It is in public beta on <a href={TESTFLIGHT}>TestFlight</a>, and coming to the App Store, with the same engine, a camera for shooting brackets, and Apple
-        Pencil for retouching on iPad. It needs iPhone 15 Pro or newer, or an iPad with an M-series or A17 Pro
-        chip or newer, on iOS 26 or iPadOS 26; TestFlight and the App Store offer it only on those devices. <a href="/iphone/">Deptheos for iPhone and iPad</a> has the
-        details.
+        Pencil for retouching on iPad. It needs an iPhone or iPad with an A12 Bionic chip or newer, on iOS 26 or
+        iPadOS 26. <a href="/iphone/">Deptheos for iPhone and iPad</a> has the details.
+      </p>
+
+      <h3 id="android">Is there an Android app?</h3>
+      <p>
+        Yes, in a closed beta: <a href={ANDROID_BETA}>email to join it</a>. It has the same engine, stacking,
+        retouching, Adjust, Batch and a camera for brackets and bursts, and needs Android 13 or newer on a 64-bit
+        ARM phone or tablet with a Vulkan GPU.
       </p>
     </div>
   </section>

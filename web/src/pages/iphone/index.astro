@@ -9,9 +9,9 @@ import Measured from "../../components/Measured.astro";
 <BaseLayout
   navKey="iphone"
   title="Deptheos for iPhone and iPad"
-  description="The Deptheos GPU focus-stacking engine on iPhone and iPad: Pyramid, Depth, and Wavelet, automatic alignment, linear RAW/DNG, and Apple Pencil retouching."
+  description="The Deptheos GPU focus-stacking engine on iPhone and iPad: Pyramid, Depth, and Wavelet, automatic alignment, linear RAW/DNG, Adjust, Live Stack, and Apple Pencil retouching."
   ogImage="https://deptheos.com/media/shots/ipad-stacking.jpg"
-  ogImageAlt="Deptheos on iPad Pro showing a stacked hornet render with the Frames sidebar and view bar"
+  ogImageAlt="Deptheos on iPad Pro showing a stacked hornet render with its renders and frames in the side bar"
   bodyClass="ios-page"
 >
   <header class="ios-hero">
@@ -19,20 +19,19 @@ import Measured from "../../components/Measured.astro";
       <p class="eyebrow">iPhone and iPad · public beta</p>
       <h1>The desktop stacking engine, on iPhone and iPad</h1>
       <p class="lede">
-        Stack 45 MP brackets on the device, with nothing uploaded, on modern Apple silicon
-        with Pyramid, Depth, and Wavelet, automatic alignment, linear RAW to DNG, and Apple Pencil retouching on
-        iPad.
+        Stack 45 MP brackets on the device, with nothing uploaded, with Pyramid, Depth, and Wavelet, automatic
+        alignment, linear RAW to DNG, Adjust, and Apple Pencil retouching on iPad.
       </p>
       <div class="hero-cta">
         <a class="btn primary" href={TESTFLIGHT}>Join the beta on TestFlight</a>
       </div>
       <p class="ios-badge-note">
-        In public beta on TestFlight, free like the desktop app, and coming to the App Store. Requires iPhone 15
-        Pro or newer, or an iPad with an M-series or A17 Pro chip (iOS 26 / iPadOS 26); TestFlight and the App Store offer it only on those devices.
+        In public beta on TestFlight, free like the desktop app, and coming to the App Store. Requires an iPhone
+        or iPad with an A12 Bionic chip or newer (iOS 26 / iPadOS 26).
       </p>
     </div>
     <figure class="device-shot phone-frame">
-      <Shot name="iphone-result" width="1206" height="2622" fetchpriority="high" alt="Deptheos on iPhone showing the stacked hornet result with the focus rail and view bar along the bottom." />
+      <Shot name="iphone-result" width="1206" height="2622" fetchpriority="high" alt="Deptheos on iPhone showing the stacked hornet result, with the focus rail and the Stack, Retouch and Adjust tools along the bottom." />
       <figcaption>Finished 66-frame hornet render on iPhone.</figcaption>
     </figure>
   </header>
@@ -48,8 +47,8 @@ import Measured from "../../components/Measured.astro";
       <p class="more"><a href="/docs/methods/">Choosing a method</a> · <a href="/docs/batch/">Batch</a></p>
     </div>
     <figure class="device-shot ipad-frame">
-      <Shot name="ipad-stacking" width="2752" height="2064" loading="lazy" alt="Deptheos on iPad Pro in landscape: Frames sidebar on the left, the stacked hornet in the viewer, and the focus rail and view controls along the bottom." />
-      <figcaption>The Stacking screen on iPad Pro in landscape.</figcaption>
+      <Shot name="ipad-stacking" width="2752" height="2064" loading="lazy" alt="Deptheos on iPad Pro in landscape: renders and frames in the side bar, the stacked hornet in the viewer, and the focus rail with the Stack, Retouch and Adjust tools along the bottom." />
+      <figcaption>A stack's workspace on iPad Pro in landscape.</figcaption>
     </figure>
   </section>
 
@@ -125,8 +124,28 @@ import Measured from "../../components/Measured.astro";
       <p class="more"><a href="/docs/retouching/#ios">Retouching on iPhone and iPad</a></p>
     </div>
     <figure class="device-shot ipad-frame">
-      <Shot name="ipad-retouch" width="2752" height="2064" loading="lazy" alt="Retouch on iPad Pro showing the hornet with brush controls and the focus rail." />
+      <Shot name="ipad-retouch" width="2752" height="2064" loading="lazy" alt="Retouch on iPad Pro over the hornet render, with the brush controls." />
       <figcaption>Retouching with Apple Pencil on iPad Pro.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="adjust" aria-labelledby="adjust-h">
+    <div>
+      <h2 id="adjust-h">Adjust, crop and straighten</h2>
+      <p>
+        Finish the render on the device: white balance, exposure, tone, color, texture, clarity, sharpening and
+        vignette, with a live histogram and clipping shown on the photo. Tap a slider's value to type one, and
+        hold Before to see the render as stacked.
+      </p>
+      <p>
+        Crop to a ratio over thirds, a grid or the golden section, and straighten by dragging outside the crop.
+        Adjustments are kept beside the render and drawn into every export.
+      </p>
+      <p class="more"><a href="/docs/adjust/">Adjust</a></p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="iphone-adjust" width="1206" height="2622" loading="lazy" alt="Adjust on iPhone over the hornet render, with a group of sliders under the photo." />
+      <figcaption>Adjusting the hornet render on iPhone.</figcaption>
     </figure>
   </section>
 
@@ -146,12 +165,12 @@ import Measured from "../../components/Measured.astro";
     </div>
     <div class="ios-pair">
       <figure class="device-shot phone-frame">
-        <Shot name="iphone-frames-sheet" width="1206" height="2622" loading="lazy" alt="The Frames sheet on iPhone showing 66 of 66 frames included over the hornet render." />
-        <figcaption>Frames and renders in one sheet.</figcaption>
+        <Shot name="iphone-frames-sheet" width="1206" height="2622" loading="lazy" alt="The Sources sheet on iPhone listing the hornet's frames under the result, with the camera and Add buttons." />
+        <figcaption>A stack's frames in the Sources sheet.</figcaption>
       </figure>
       <figure class="device-shot phone-frame">
-        <Shot name="iphone-add" width="1206" height="2622" loading="lazy" alt="The Add menu on iPhone: Take Burst, Add from Photos, Add from Files, Add Folder." />
-        <figcaption>Add from camera, Photos, Files or a folder.</figcaption>
+        <Shot name="iphone-add" width="1206" height="2622" loading="lazy" alt="The Add menu on iPhone: Add from Photos, Add from Files, Add Folder." />
+        <figcaption>Add from Photos, Files or a folder.</figcaption>
       </figure>
     </div>
   </section>
@@ -184,7 +203,7 @@ import Measured from "../../components/Measured.astro";
       </p>
     </div>
     <figure class="device-shot phone-frame">
-      <Shot name="iphone-export" width="1206" height="2622" loading="lazy" alt="The Export sheet on iPhone showing JPEG, Quality 92, and buttons for Save to Photos, Share, and Save to Files." />
+      <Shot name="iphone-export" width="1206" height="2622" loading="lazy" alt="The Export sheet on iPhone over the hornet render, with its format and the buttons to save or share." />
       <figcaption>Exporting from iPhone.</figcaption>
     </figure>
   </section>
@@ -199,11 +218,12 @@ import Measured from "../../components/Measured.astro";
       </p>
       <p>
         Tap to lock exposure for the full burst, choose your lens, add a 2- or 5-second timer, and capture in RAW
-        or HEIC.
+        or HEIC. With <strong>Live Stack</strong> on, a burst is stacked as it is shot, and the stack so far shows
+        in the corner or full screen while you shoot.
       </p>
     </div>
     <figure class="device-shot phone-frame">
-      <Shot name="iphone-library" width="1206" height="2622" loading="lazy" alt="The Library on iPhone showing the stacked hornet card with its method and frame count." />
+      <Shot name="iphone-library" width="1206" height="2622" loading="lazy" alt="The Library on iPhone with the stacked hornet card." />
       <figcaption>Stacks kept in the Library, ready to open and export.</figcaption>
     </figure>
   </section>
@@ -212,9 +232,10 @@ import Measured from "../../components/Measured.astro";
     <div class="prose">
       <h2>Supported devices</h2>
       <p>
-        Focus stacking holds several full-resolution frames in GPU memory at once, so Deptheos requires a modern
-        device: iPhone 15 Pro or newer, or an iPad with an M-series or A17 Pro chip or newer, running iOS 26 or
-        iPadOS 26. Stacks that exceed available memory are stopped cleanly before starting.
+        Deptheos runs on an iPhone or iPad with an A12 Bionic chip or newer, on iOS 26 or iPadOS 26. Focus
+        stacking holds full-resolution frames in GPU memory, so how large a stack fits depends on the memory the
+        device has free; a stack too large for it is stopped cleanly before it starts. <em>Faster stacking</em>
+        in Settings reads two frames at once where they fit.
       </p>
     </div>
 

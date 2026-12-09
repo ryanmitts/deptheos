@@ -1,5 +1,5 @@
 ---
-import { TESTFLIGHT } from "../../data/site.ts";
+import { ANDROID_BETA, TESTFLIGHT } from "../../data/site.ts";
 import Shot from "../../components/Shot.astro";
 import "../../site/home.css";
 import BaseLayout from "../../layouts/BaseLayout.astro";
@@ -9,18 +9,18 @@ import Measured from "../../components/Measured.astro";
 
 <BaseLayout
   navKey="features"
-  title="Features: GPU focus stacking, RAW & retouching"
-  description="Pyramid, Depth, and Wavelet GPU focus stacking, automatic alignment, linear RAW to 16-bit DNG, non-destructive retouching, batch processing, and CLI."
+  title="Features: GPU focus stacking, RAW, retouching & adjustments"
+  description="Pyramid, Depth, and Wavelet GPU focus stacking, automatic alignment, linear RAW to 16-bit DNG, non-destructive retouching and adjustments, batch processing, and CLI."
   bodyClass="features-page"
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow">macOS (Apple silicon) · Windows · Linux preview · iPhone &amp; iPad beta</p>
+      <p class="eyebrow">macOS (Apple silicon) · Windows · Linux preview · iPhone &amp; iPad beta · Android beta</p>
       <h1>Features</h1>
     </div>
     <p class="lede">
       GPU-accelerated focus stacking with three methods, precision alignment, linear RAW and DNG support,
-      non-destructive retouching, batch processing, and a full command-line tool.
+      non-destructive retouching and adjustments, batch processing, and a full command-line tool.
     </p>
   </header>
 
@@ -36,11 +36,11 @@ import Measured from "../../components/Measured.astro";
       </div>
       <div>
         <dt>Workflow &amp; Automation</dt>
-        <dd><strong>Non-destructive retouching</strong>, 100% split comparison, Library history, Batch, sequences, and CLI.</dd>
+        <dd><strong>Non-destructive retouching and adjustments</strong>, 100% split comparison, Library history, Batch, sequences, and CLI.</dd>
       </div>
       <div>
         <dt>Native GPU Engine</dt>
-        <dd><strong>Metal, DirectX 12, Vulkan</strong> on macOS, Windows, and Linux, with iPhone &amp; iPad in beta. Free under GPL-3.0.</dd>
+        <dd><strong>Metal, DirectX 12, Vulkan</strong> on macOS, Windows, and Linux, with iPhone, iPad and Android in beta. Free under GPL-3.0.</dd>
       </div>
     </dl>
   </section>
@@ -126,6 +126,24 @@ import Measured from "../../components/Measured.astro";
       <figure class="shot"><Shot name="paint-edge" width="2880" height="1800" loading="lazy" alt="Retouch at 100% on the hornet with brush settings in the inspector." /><figcaption>Retouching from a source frame at 100%.</figcaption></figure>
     </section>
 
+    <section class="feature-row" id="highlight-adjust">
+      <div class="feature-text">
+        <h2>Adjust</h2>
+        <p>
+          Finish the render without leaving Deptheos: white balance, exposure, contrast, highlights and shadows,
+          whites and blacks, vibrance and saturation, texture, clarity, sharpening and vignette. Click the
+          picture with the eyedropper to set a neutral gray, and hold Before to see the render as stacked.
+        </p>
+        <p>
+          Crop to a ratio over thirds, a grid or the golden section, straighten up to 45° either way, turn and
+          flip. A histogram shows clipping, and J marks it on the photo. Adjustments are kept beside the render,
+          never written into its pixels, and Copy and Paste Adjustments carry them to the next stack.
+        </p>
+        <p class="more"><a href="/docs/adjust/">Adjust</a></p>
+      </div>
+      <figure class="shot"><Shot name="adjust" width="2880" height="1800" loading="lazy" alt="Adjust open on the hornet render, with the histogram and sliders in the inspector." /><figcaption>Adjusting a stacked render.</figcaption></figure>
+    </section>
+
     <section class="feature-row" id="highlight-compare">
       <div class="feature-text">
         <h2>Viewing and comparison</h2>
@@ -186,6 +204,7 @@ import Measured from "../../components/Measured.astro";
       <li><a href="#export">Export</a></li>
       <li><a href="#compare">Viewing and comparing</a></li>
       <li><a href="#paint">Retouching</a></li>
+      <li><a href="#adjust">Adjust</a></li>
       <li><a href="#batch">Batch</a></li>
       <li><a href="#sequences">Grow and turntable sequences</a></li>
       <li><a href="#history">Frames and renders</a></li>
@@ -194,6 +213,7 @@ import Measured from "../../components/Measured.astro";
       <li><a href="#the-app">The app</a></li>
       <li><a href="#not-in-version">Not in this version</a></li>
       <li><a href="#ios">iPhone and iPad</a></li>
+      <li><a href="#android">Android</a></li>
     </ol>
   </nav>
 
@@ -269,7 +289,21 @@ import Measured from "../../components/Measured.astro";
         <div><dt>Paint from a frame or another render</dt><dd>Paint onto the result from any source frame or another render of the same stack, or paint the stacked result back with the Eraser. <a href="/docs/retouching/">Retouching</a></dd></div>
         <div><dt>Pick the frame from the picture</dt><dd>⌥-click (Alt-click) picks the frame the result took that spot from. Inside the brush ring you see the source before you paint. <a href="/docs/retouching/#sources">What you can paint from</a></dd></div>
         <div><dt>The brush</dt><dd>Size, Hardness, Opacity and Flow. <em>Only where colors match</em> skips pixels where the source differs from the result. <a href="/docs/retouching/#brush">The brush</a></dd></div>
+        <div><dt>Match tone</dt><dd>Paints the source's fine detail at the result's own brightness and color, so a patch from a brighter or tinted frame blends in without a seam. <a href="/docs/retouching/#brush">The brush</a></dd></div>
         <div><dt>Saved with the render</dt><dd>The painting is saved with the render from the first stroke, and its exports include it. Undo and redo go back through the strokes made since Deptheos started. <a href="/docs/retouching/#undo">Undo and what is saved</a></dd></div>
+      </dl>
+    </section>
+
+    <section id="adjust">
+      <h2>Adjust</h2>
+      <dl>
+        <div><dt>White balance, tone and color</dt><dd>Temperature and Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Vibrance and Saturation. On a RAW stack, white balance is in kelvin from as shot. <a href="/docs/adjust/#sliders">The sliders</a></dd></div>
+        <div><dt>Detail and vignette</dt><dd>Texture, Clarity, Sharpening with Radius, Detail and Masking, and a vignette centered on the crop. <a href="/docs/adjust/#sliders">The sliders</a></dd></div>
+        <div><dt>Eyedropper</dt><dd>Click something that should be neutral gray to set the white balance from it. <a href="/docs/adjust/#white-balance">Setting the white balance from the picture</a></dd></div>
+        <div><dt>Crop and straighten</dt><dd>Free, Original, 1:1, 4:5, 5:7, 4:3, 3:2, 16:10, 16:9 or a ratio you type, with thirds, a grid, the golden section or diagonals over it. Straighten up to 45° either way, turn by quarters and flip. <a href="/docs/adjust/#crop">Crop, straighten, turn and flip</a></dd></div>
+        <div><dt>Histogram and clipping</dt><dd>A live histogram whose end marks light when highlights or shadows clip; J or a click on a mark shows the clipped pixels on the photo. <a href="/docs/adjust/#open">Opening Adjust</a></dd></div>
+        <div><dt>Kept beside the render</dt><dd>Nothing is written into the render's pixels. A new render of the stack starts from its base render's adjustments, and Copy and Paste Adjustments move them between renders. <a href="/docs/adjust/#copy">Copy and Paste Adjustments</a></dd></div>
+        <div><dt>In every export</dt><dd>Exports draw the adjustments; an adjusted RAW stack exports in sRGB, Display P3, Adobe RGB or ProPhoto RGB, and a DNG keeps its crop and white balance as tags. <a href="/docs/adjust/#export">What exports keep</a></dd></div>
       </dl>
     </section>
 
@@ -339,7 +373,7 @@ import Measured from "../../components/Measured.astro";
       <li><strong>A Lightroom plug-in.</strong> Add the RAW files or export TIFFs to Deptheos, and bring the linear DNG or TIFF back. <a href="/docs/faq/#lightroom">With Lightroom</a></li>
       <li><strong>Slabs.</strong> Stacking a deep bracket in overlapping groups, to retouch from the groups.</li>
       <li><strong>Camera or rail control.</strong> Shoot with your camera's own focus bracketing or your rail's controller.</li>
-      <li><strong>Tone, color and crop tools.</strong> Deptheos stacks and retouches. Develop the result in your editor.</li>
+      <li><strong>Local adjustments, masks and presets.</strong> Adjust works on the whole picture. For local edits, develop the result in your editor.</li>
       <li><strong>Dust maps, scale bars and text on the picture.</strong></li>
       <li><strong>Stereo pairs and 3D models.</strong></li>
       <li><strong>Languages other than English.</strong></li>
@@ -359,14 +393,29 @@ import Measured from "../../components/Measured.astro";
           and retouch with Apple Pencil on iPad.
         </p>
         <p>
-          Requires iPhone 15 Pro or newer, or an iPad with an M-series or A17 Pro chip or newer, on iOS 26 or
-          iPadOS 26. TestFlight and the App Store offer it only on those devices.
+          Requires an iPhone or iPad with an A12 Bionic chip or newer, on iOS 26 or iPadOS 26. How large a
+          stack fits depends on the device's memory.
         </p>
         <p class="more"><a href={TESTFLIGHT}>Join the beta on TestFlight</a> · <a href="/iphone/">Deptheos for iPhone and iPad</a></p>
       </div>
       <figure class="device-shot ipad-frame">
         <Shot name="iphone-duo-open" width="2853" height="2007" loading="lazy" alt="Deptheos on iPhone Duo in open mode showing the stacked 66-frame hornet render with its focus rail." />
       </figure>
+    </div>
+  </section>
+
+  <section class="chapter" id="android" aria-labelledby="android-h">
+    <div class="prose">
+      <p class="eyebrow">Android · closed beta</p>
+      <h2 id="android-h">Android</h2>
+      <p>
+        The same engine on Android phones and tablets with a Vulkan GPU, on Android 13 or newer (64-bit ARM).
+        Stack with Pyramid, Depth, or Wavelet, retouch, adjust and export, add frames from the Photo Picker,
+        files or a card reader, and shoot brackets and bursts with the built-in camera.
+      </p>
+      <p>
+        The Android app is in a closed beta. <a href={ANDROID_BETA}>Email to join it</a>.
+      </p>
     </div>
   </section>
 </BaseLayout>

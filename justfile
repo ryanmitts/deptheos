@@ -299,6 +299,16 @@ web-build:
 web-deploy:
     cd web && npm run deploy
 
+# The desktop app's website screenshots into ~/DeptheosShots, on a scratch HOME (screen unlocked); then `web/scripts/make-shots.sh`
+[group('release')]
+shots-desktop:
+    SHOTS_SCRATCH="${SHOTS_SCRATCH:-${TMPDIR:-/tmp}/deptheos-shots}" web/scripts/shots/desktop.sh
+
+# The iPhone and iPad website screenshots into ~/DeptheosShots on the Shots simulators (`just ios-engine` first): `just shots-ios iphone-adjust`
+[group('release')]
+shots-ios *names:
+    web/scripts/shots/ios.sh {{names}}
+
 # Apply .github/labels.tsv to the public repository's issue labels (makes or updates; removes none)
 [group('release')]
 labels repo="ryanmitts/deptheos":

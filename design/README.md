@@ -120,7 +120,7 @@ The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbo
 | Undo, Redo | `arrow.uturn.backward`, `arrow.uturn.forward` | `Undo2`, `Redo2` | `ic_undo`, `ic_redo` | |
 | Revert | `arrow.counterclockwise` | — | `ic_restore` | Not Undo's glyph. The desktop's Revert is a menu item. |
 | Rename | `pencil` | — | `ic_edit` | A menu item on the desktop. |
-| Star, Unstar | `star`, `star.slash`; a starred tile shows `star.fill` | `Star` | `ic_star_border`, `ic_star` | Desktop shows a corner Star badge on starred Library tiles and a Star toggle in the workspace bar. |
+| Star, Unstar | `star`, `star.slash`; a starred tile shows `star.fill` | `Star`; `StarFill` when starred | `ic_star_border`, `ic_star` | Desktop shows a corner Star badge on starred Library tiles and a Star toggle in the workspace bar. |
 | Delete | `trash` | — | `ic_delete` | A menu item on the desktop. |
 | Add | `plus` | `Plus` | `ic_add` | |
 | Camera (Take Burst) | `camera` | — | `ic_camera` | The desktop has no camera; its RAW settings page uses `Camera`. |

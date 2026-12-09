@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -11,6 +12,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +22,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,9 +51,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,11 +76,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -87,21 +97,25 @@ import com.deptheos.app.model.PaintCanvasState
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.PickedInto
 import com.deptheos.app.model.RenderMode
+import com.deptheos.app.model.SourcesTab
 import com.deptheos.app.model.WorkTab
 import com.deptheos.app.model.blockedText
 import com.deptheos.app.model.canSelect
 import com.deptheos.app.model.goBack
+import com.deptheos.app.model.renderInfoRender
 import com.deptheos.app.model.selectTab
 import com.deptheos.app.model.sidebarTab
+import com.deptheos.app.model.stackRenders
 import com.deptheos.app.model.workTab
 import com.deptheos.app.ui.DeletedNotice
 import com.deptheos.app.ui.DeptheosDarkTheme
 import com.deptheos.app.ui.FramePickers
+import com.deptheos.app.ui.FramesPage
 import com.deptheos.app.ui.HudBackground
 import com.deptheos.app.ui.HudBorder
 import com.deptheos.app.ui.HudText
 import com.deptheos.app.ui.SheetPresentations
-import com.deptheos.app.ui.SourcesSheet
+import com.deptheos.app.ui.SourcesSheetContent
 import com.deptheos.app.ui.SourcesSidebar
 import com.deptheos.app.ui.StackNotice
 import com.deptheos.app.ui.ViewerBackground
@@ -111,17 +125,19 @@ import com.deptheos.app.ui.adjust.AdjustPanel
 import com.deptheos.app.ui.adjust.AdjustPhoto
 import com.deptheos.app.ui.adjust.BeforeButton
 import com.deptheos.app.ui.kit.Kit
+import com.deptheos.app.ui.kit.KitIconButton
 import com.deptheos.app.ui.kit.KitPill
 import com.deptheos.app.ui.kit.KitTab
 import com.deptheos.app.ui.kit.KitTabs
+import com.deptheos.app.ui.kit.KitVerticalTabs
 import com.deptheos.app.ui.kit.kitPanel
 import com.deptheos.app.ui.kit.rememberReducedMotion
 import com.deptheos.app.ui.rememberFramePickers
 import com.deptheos.app.ui.retouch.RetouchNotices
 import com.deptheos.app.ui.retouch.RetouchPanel
 import com.deptheos.app.ui.retouch.RetouchPhoto
-import com.deptheos.app.ui.viewer.ViewPanel
 import com.deptheos.app.ui.viewer.Viewer
+import com.deptheos.app.ui.viewer.ViewerStrip
 import kotlinx.coroutines.delay
 import uniffi.deptheos_ffi.AdjustPhase
 import uniffi.deptheos_ffi.Tool
@@ -133,9 +149,10 @@ import uniffi.deptheos_ffi.Tool
  * over the tabs Stack, View, Retouch and Adjust (`AppModel.workTab`).
  * The panel folds to the tabs, and a tap on the photo hides everything
  * (`Panel`). On a phone held sideways the panel and tabs are a column
- * beside the full-height photo; in a window with room, the frames and
- * renders are a side bar, else a sheet. The shape is the window's, not
- * what the keyboard leaves, so typing a value never moves anything.
+ * beside the full-height photo. In a window with room the frames and
+ * renders are a side bar; elsewhere they are the Frames page, pushed in
+ * over the bar and tray. The shape is the window's, not what the
+ * keyboard leaves, so typing a value never moves anything.
  */
 @Composable
 fun Workspace(model: AppModel) {
@@ -147,17 +164,15 @@ fun Workspace(model: AppModel) {
     var previewing by remember { mutableStateOf(false) }
     DeptheosDarkTheme {
         val shape = rememberShape()
-        LaunchedEffect(shape.roomy) { model.windowChanged(shape.roomy) }
+        LaunchedEffect(shape.roomy, shape.short) { model.windowChanged(shape.roomy, shape.short) }
         val controls = model.panel.controls
         val side = model.sidebarTab
         Row(Modifier.fillMaxSize().background(ViewerBackground)) {
             if (controls && side != null) SourcesSidebar(model, side, pickers, Modifier.width(SIDEBAR).fillMaxHeight())
             PhotoArea(model, shape, pickers, choices, toast, previewing, { previewing = it }, Modifier.weight(1f).fillMaxHeight())
-            if (shape.short && controls) SideColumn(model, shape, pickers, choices, toast) { previewing = it }
         }
         SystemBars(shown = controls)
-        if (!shape.roomy) SourcesSheet(model, pickers)
-        if (model.panel !is Panel.Sources) SheetPresentations(model)
+        SheetPresentations(model)
     }
 }
 
@@ -182,7 +197,8 @@ internal val ChromeInsets: WindowInsets
 /**
  * The photo as the mode shows it, with what floats over it. `clear` is
  * what the bar and the tray cover, measured while they show, so hiding
- * them doesn't refit the photo; zoomed in, it drags clear of them.
+ * them doesn't refit the photo; zoomed in, it drags clear of them. The
+ * Frames page covers it as it was.
  */
 @Composable
 private fun PhotoArea(
@@ -206,8 +222,13 @@ private fun PhotoArea(
     // The home swipe's strip, which stays with the bars hidden.
     val swipe = WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     val beside = model.sidebarTab != null
-    val barHeight = with(density) { bar.toDp() }
-    val trayHeight = if (shape.short) foot else with(density) { tray.toDp() }
+    val page = model.panel as? Panel.Sources
+    val toolColumn = shape.short && model.workTab != null && page == null
+    val landscapeSources = shape.short && page != null
+    val columnWidth = (shape.width * 0.4f).coerceIn(280.dp, 330.dp)
+    val sourcesColumnWidth = (shape.width * 0.42f).coerceIn(320.dp, 400.dp)
+    val barHeight = if (landscapeSources) ChromeInsets.asPaddingValues().calculateTopPadding() else with(density) { bar.toDp() }
+    val trayHeight = if (toolColumn || landscapeSources) foot else with(density) { tray.toDp() }
     // Crop's handles stay clear of the screen's edges, where a swipe is the system's.
     val cropping = model.mode is RenderMode.Adjusting && model.viewer.adjustView?.tool is Tool.Crop
     val gestures = WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal).asPaddingValues()
@@ -221,10 +242,16 @@ private fun PhotoArea(
     val adjusting = model.mode is RenderMode.Adjusting
     val gutter = if (adjusting && (shape.short || shape.roomy)) with(density) { before.width.toDp() } else 0.dp
     val headroom = if (adjusting && gutter == 0.dp) with(density) { before.height.toDp() } else 0.dp
+    val trailingColumn = when {
+        landscapeSources -> sourcesColumnWidth
+        toolColumn -> columnWidth + RAIL_WIDTH + Kit.gap
+        shape.short -> RAIL_WIDTH
+        else -> 0.dp
+    }
     val clear = PaddingValues(
         start = side(sides.calculateStartPadding(direction), gestures.calculateStartPadding(direction), !beside),
         top = barHeight + headroom,
-        end = side(sides.calculateEndPadding(direction), gestures.calculateEndPadding(direction), !shape.short) + gutter,
+        end = side(sides.calculateEndPadding(direction), gestures.calculateEndPadding(direction), trailingColumn == 0.dp) + trailingColumn + gutter,
         bottom = trayHeight + if (cropping && shape.short) CROP_EDGE else 0.dp,
     )
     Box(modifier) {
@@ -240,8 +267,8 @@ private fun PhotoArea(
             is RenderMode.Adjusting -> AdjustPhoto(model, Modifier.fillMaxSize(), clear) { model.toggleControls() }
         }
         if (model.mode is RenderMode.Adjusting) AdjustOverlays(model, controls, gutter, Modifier.padding(top = barHeight)) { before = it }
-        if (controls) {
-            WorkspaceBar(model, shape, toast, Modifier.align(Alignment.TopStart).fillMaxWidth().onSizeChanged { bar = it.height })
+        if (controls && !(page != null && shape.short)) {
+            WorkspaceBar(model, shape, Modifier.align(Alignment.TopStart).fillMaxWidth().onSizeChanged { bar = it.height })
         }
         Column(
             Modifier
@@ -251,26 +278,75 @@ private fun PhotoArea(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ToastPill(toast)
-            if (controls && model.panel == Panel.Folded) OpeningPill(model)
             when (val mode = model.mode) {
-                RenderMode.Viewing -> if (controls && model.running.stack == null) StackNotice(model)
+                RenderMode.Viewing -> if (controls && page == null && model.running.stack == null) StackNotice(model)
                 is RenderMode.Retouching -> RetouchNotices(model, mode.open)
                 is RenderMode.Adjusting -> Unit
             }
-            if (model.panel !is Panel.Sources) DeletedNotice(model)
+            if (page == null) DeletedNotice(model)
             if (!controls) KitPill(stringResource(R.string.workspace_show_controls), onClick = { model.showControls() }, icon = R.drawable.ic_visibility)
         }
-        if (controls && !shape.short) {
-            Tray(
+        if (controls && !toolColumn && !landscapeSources && page == null) {
+            Tray(model, shape, pickers, choices, toast, onPreviewBrush, Modifier.align(Alignment.BottomCenter).onSizeChanged { tray = it.height })
+        }
+        if (controls && shape.short && !landscapeSources) {
+            if (model.workTab == WorkTab.RETOUCH || model.workTab == WorkTab.ADJUST) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Start))
+                        .padding(top = barHeight + 8.dp, start = Kit.pad),
+                ) {
+                    UndoRedo(model, toast)
+                }
+            }
+            Row(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = barHeight)
+                    .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
+                    .padding(vertical = 6.dp, horizontal = Kit.gap),
+                horizontalArrangement = Arrangement.spacedBy(Kit.gap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (toolColumn) {
+                    SideColumn(model, columnWidth, pickers, choices, onPreviewBrush)
+                }
+                LandscapeRail(model, toast)
+            }
+        }
+        if (landscapeSources && page != null) {
+            FramesPage(
                 model,
-                shape,
+                page,
                 pickers,
-                choices,
-                toast,
-                onPreviewBrush,
-                Modifier.align(Alignment.BottomCenter).onSizeChanged { tray = it.height },
+                insets = ChromeInsets.only(WindowInsetsSides.End + WindowInsetsSides.Vertical),
+                modifier = Modifier.align(Alignment.CenterEnd).width(sourcesColumnWidth).fillMaxHeight(),
             )
         }
+        if (!shape.short && !shape.roomy && page != null) PortraitSourcesSheet(model, page, pickers)
+    }
+}
+
+/**
+ * Portrait Sources as a native Material 3 ModalBottomSheet: starts half-expanded
+ * over the live photo and drags up to full height for bulk frame management.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PortraitSourcesSheet(model: AppModel, page: Panel.Sources, pickers: FramePickers) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val needsFull = model.adding.showsPage || model.renderInfoRender != null
+    LaunchedEffect(needsFull) {
+        if (needsFull) sheetState.expand()
+    }
+    ModalBottomSheet(
+        onDismissRequest = { model.closeSources() },
+        sheetState = sheetState,
+        scrimColor = Color.Black.copy(alpha = 0.25f),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        SourcesSheetContent(model, page, pickers, Modifier.fillMaxWidth())
     }
 }
 
@@ -317,8 +393,9 @@ private fun AdjustOverlays(model: AppModel, controls: Boolean, gutter: Dp, modif
 }
 
 /**
- * The tray at the photo's foot, no wider than 560 dp: the panel with its
- * grabber, which a tap or a swipe down folds, over the tabs.
+ * At the photo's foot (max 560 dp): the Viewing Stage's slim strip (no
+ * card) when no tool is selected, or Undo/Redo over the active tool's
+ * tray, above the detached Sources button and 3-tool dock.
  */
 @Composable
 private fun Tray(
@@ -330,67 +407,133 @@ private fun Tray(
     onPreviewBrush: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
+    val tool = model.workTab
     val reduced = rememberReducedMotion()
     Column(
         modifier
             .fillMaxWidth()
             .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(horizontal = Kit.gap)
-            .padding(bottom = 4.dp),
+            .padding(start = Kit.gap, end = Kit.gap + if (shape.short) RAIL_WIDTH else 0.dp)
+            .padding(bottom = TRAY_BOTTOM),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Kit.gap),
     ) {
         AnimatedVisibility(
-            model.panel != Panel.Folded,
+            tool != null,
             enter = if (reduced) EnterTransition.None else expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
             exit = if (reduced) ExitTransition.None else shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
         ) {
-            Box(Modifier.widthIn(max = Kit.panelMaxWidth).fillMaxWidth().kitPanel()) {
-                Column {
-                    Grabber(model)
-                    Box(
-                        Modifier
-                            .heightIn(max = shape.height * PANEL_SHARE)
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = Kit.pad, end = Kit.pad, bottom = Kit.pad),
-                    ) {
-                        ToolPanel(model, pickers, choices, short = false, onPreviewBrush)
+            tool?.let { active ->
+                Column(
+                    Modifier.widthIn(max = Kit.panelMaxWidth).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Kit.gap),
+                ) {
+                    if (active == WorkTab.RETOUCH || active == WorkTab.ADJUST) {
+                        UndoRedo(model, toast)
+                    }
+                    Column(Modifier.fillMaxWidth().kitPanel()) {
+                        Grabber(model)
+                        Box(
+                            Modifier
+                                .heightIn(max = shape.height * PANEL_SHARE)
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = Kit.pad, end = Kit.pad, bottom = Kit.pad),
+                        ) {
+                            ToolPanel(model, active, pickers, choices, short = false, onPreviewBrush)
+                        }
                     }
                 }
             }
         }
-        WorkTabs(model, toast, collapsible = true, Modifier.widthIn(max = Kit.panelMaxWidth).fillMaxWidth())
+        if (tool == null) {
+            ViewerStrip(model, Modifier.widthIn(max = Kit.panelMaxWidth).fillMaxWidth())
+        }
+        if (!shape.short) {
+            Row(
+                Modifier.widthIn(max = Kit.panelMaxWidth).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Kit.gap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!shape.roomy) {
+                    SourcesDockButton(model)
+                }
+                WorkTabs(model, toast, collapsible = true, Modifier.weight(1f))
+            }
+        }
     }
 }
 
-/** A phone held sideways: the panel scrolling above the tabs, in a column beside the photo. */
+/** A phone held sideways with a tool open: the tool panel floats beside the vertical rail using the full height below the bar. */
 @Composable
-private fun SideColumn(model: AppModel, shape: Shape, pickers: FramePickers, choices: PanelChoices, toast: Toast, onPreviewBrush: (Boolean) -> Unit) {
-    val width = (shape.width * 0.4f).coerceIn(280.dp, 330.dp)
+private fun SideColumn(
+    model: AppModel,
+    width: Dp,
+    pickers: FramePickers,
+    choices: PanelChoices,
+    onPreviewBrush: (Boolean) -> Unit,
+) {
+    val tool = model.workTab ?: return
     Column(
         Modifier
             .width(width)
-            .fillMaxHeight()
-            .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
-            .padding(top = 6.dp, bottom = 6.dp, end = Kit.gap),
-        verticalArrangement = Arrangement.spacedBy(Kit.gap),
+            .kitPanel()
+            .verticalScroll(rememberScrollState())
+            .padding(Kit.pad),
     ) {
-        Box(Modifier.weight(1f).fillMaxWidth().kitPanel()) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(Kit.pad)) {
-                ToolPanel(model, pickers, choices, short = true, onPreviewBrush)
-            }
-        }
-        WorkTabs(model, toast, collapsible = false, Modifier.fillMaxWidth())
+        ToolPanel(model, tool, pickers, choices, short = true, onPreviewBrush)
     }
 }
 
-/** The chosen tab's panel, what it shows held in `choices`. */
+/** Trailing vertical icon rail on a sideways phone: Sources over Stack, Retouch and Adjust. */
 @Composable
-private fun ToolPanel(model: AppModel, pickers: FramePickers, choices: PanelChoices, short: Boolean, onPreviewBrush: (Boolean) -> Unit) {
+private fun LandscapeRail(model: AppModel, toast: Toast) {
+    val tabs = listOf(
+        Triple(WorkTab.STACK, R.string.stack, R.drawable.ic_layers),
+        Triple(WorkTab.RETOUCH, R.string.retouch, R.drawable.ic_brush),
+        Triple(WorkTab.ADJUST, R.string.adjust_button, R.drawable.ic_adjust),
+    )
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Kit.gap),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        SourcesDockButton(model)
+        KitVerticalTabs(
+            tabs.map { (tab, title, icon) -> KitTab(tab, stringResource(title), icon, enabled = model.canSelect(tab)) },
+            selection = model.workTab,
+            onSelect = { model.selectTab(it) },
+            onReselect = { model.selectTab(null) },
+            onBlocked = { toast.say(model.blockedText(it)) },
+        )
+    }
+}
+
+/** Detached 44 dp round icon button beside the 3-tool dock: opens Renders & Frames. */
+@Composable
+private fun SourcesDockButton(model: AppModel) {
+    val renders = model.stackRenders.count()
+    val frames = model.rows.size
+    val counts = if (renders > 0) {
+        stringResource(R.string.workspace_sources_counts, renders, frames)
+    } else {
+        stringResource(R.string.workspace_sources_frames_only, frames)
+    }
+    KitIconButton(
+        R.drawable.ic_photo_library,
+        stringResource(R.string.workspace_sources),
+        onClick = {
+            model.openSources(if (renders > 0) SourcesTab.RENDERS else SourcesTab.FRAMES)
+        },
+        checked = model.panel is Panel.Sources,
+        modifier = Modifier.semantics { stateDescription = counts }.testTag("stack-button"),
+    )
+}
+
+/** The active tool's panel, what it shows held in `choices`. */
+@Composable
+private fun ToolPanel(model: AppModel, tool: WorkTab, pickers: FramePickers, choices: PanelChoices, short: Boolean, onPreviewBrush: (Boolean) -> Unit) {
     val mode = model.mode
-    when (model.workTab) {
+    when (tool) {
         WorkTab.STACK -> StackPanel(model, pickers, short, choices)
-        WorkTab.VIEW -> ViewPanel(model, short)
         WorkTab.RETOUCH -> (mode as? RenderMode.Retouching)?.let {
             RetouchPanel(model, it.open, short, choices.retouchSetting, { to -> choices.retouchSetting = to }, onPreviewBrush)
         }
@@ -425,17 +568,16 @@ private fun Grabber(model: AppModel) {
 }
 
 /**
- * Stack, View, Retouch and Adjust. In the tray the chosen one carries a
- * chevron, and a tap on it folds or opens the panel; one that can't be
- * chosen yet says why.
+ * Stack, Retouch and Adjust. None selected is the Viewing Stage; tapping
+ * the active tool again closes it back to viewing.
  */
 @Composable
 private fun WorkTabs(model: AppModel, toast: Toast, collapsible: Boolean, modifier: Modifier) {
     BoxWithConstraints(modifier) {
-        val icons = maxWidth >= ICONS_FROM
+        val iconsOnly = !collapsible
+        val icons = iconsOnly || maxWidth >= ICONS_FROM
         val tabs = listOf(
             Triple(WorkTab.STACK, R.string.stack, R.drawable.ic_layers),
-            Triple(WorkTab.VIEW, R.string.viewer_view, R.drawable.ic_view_split),
             Triple(WorkTab.RETOUCH, R.string.retouch, R.drawable.ic_brush),
             Triple(WorkTab.ADJUST, R.string.adjust_button, R.drawable.ic_adjust),
         )
@@ -444,9 +586,10 @@ private fun WorkTabs(model: AppModel, toast: Toast, collapsible: Boolean, modifi
             selection = model.workTab,
             onSelect = { model.selectTab(it) },
             modifier = Modifier.fillMaxWidth(),
+            iconsOnly = iconsOnly,
             collapsible = collapsible,
-            collapsed = model.panel == Panel.Folded,
-            onReselect = { if (collapsible) model.toggleTray() },
+            collapsed = false,
+            onReselect = { model.selectTab(null) },
             onBlocked = { toast.say(model.blockedText(it)) },
         )
     }
@@ -541,11 +684,13 @@ private val SHORT = 560.dp
 /** At least this wide, and not short: room for the side bar. */
 private val ROOMY = 840.dp
 private val SIDEBAR = 300.dp
+private val RAIL_WIDTH = Kit.control + Kit.gap
 private val BEFORE_MARGIN = 12.dp
 /** Crop's handles this far inside the photo's sides, past the edges' Back swipe. */
 private val CROP_EDGE = 20.dp
 /** At least this wide, the tabs show their icons. */
 private val ICONS_FROM = 480.dp
+private val TRAY_BOTTOM = 4.dp
 /** The most of the window's height the tray's panel takes before it scrolls. */
 private const val PANEL_SHARE = 0.45f
 private const val TOAST_MS = 1_600L

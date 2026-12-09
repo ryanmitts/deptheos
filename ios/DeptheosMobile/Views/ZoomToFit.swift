@@ -7,14 +7,6 @@ import UIKit
 /// translucent chrome. It zooms in to 800% or 16 times fit, whichever is
 /// further (`maximumZoom`), and out to a quarter of fit (`belowFit`),
 /// centered. Fit is the range's minimum times that (`fitZoomScale`).
-///
-/// What the controls cover at a scroll view's bottom that its safe area
-/// doesn't: the tray's height over the safe area, or a low sheet's
-/// depth from the view's lower edge.
-enum Below: Equatable {
-    case row(CGFloat)
-    case sheet(depth: CGFloat)
-}
 
 extension UIScrollView {
     /// `raw` while the clear rect leaves the photo room (40% of the width,
@@ -124,7 +116,7 @@ extension UIScrollView {
 
     /// Center content inside the unoccluded clear rect (`fitInsets`) at fit,
     /// while keeping full-bleed scrolling underneath chrome and ramping in any
-    /// extra `panMargins` (such as a low sheet or short-screen fallback) as
+    /// extra `panMargins` (such as the short-screen fallback) as
     /// the user zooms in.
     func centerContent(fitInsets: UIEdgeInsets, panMargins: UIEdgeInsets) {
         let effective = effectiveFitInsets(fitInsets)

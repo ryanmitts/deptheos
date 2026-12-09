@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The sources: the stack's frames and renders, in the All Frames sheet or
+<!-- The sources: the stack's frames and renders, in the workspace's Frames page or
      the side bar of a wide window, as the iOS app's. Wording follows
      docs/terms-and-usage.md. -->
 <resources>
+    <!-- The Frames page's Back, which goes back to the workspace, spoken by TalkBack. -->
+    <string name="sources_back">Back</string>
     <!-- The sources' Frames and Renders switch: its side for the stack's frames. -->
     <string name="sheet_frames">Frames</string>
     <!-- The sources' Frames and Renders switch: its side for the stack's renders. -->

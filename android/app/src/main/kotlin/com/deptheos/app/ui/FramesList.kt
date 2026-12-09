@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -103,27 +105,34 @@ import uniffi.deptheos_ffi.Source
 /**
  * The working version's frames, in stacking order, under a head with how
  * many are included, where they are read from, Add and the list's other
- * commands. A tap shows a frame in the photo; its eye includes or
- * excludes it; a long press offers the frame's other commands.
+ * commands (left to the Frames page's bar where `commands` is false). A
+ * tap shows a frame in the photo; its eye includes or excludes it; a long
+ * press offers the frame's other commands. It opens scrolled to the frame
+ * shown.
  */
 @Composable
-fun FramesList(model: AppModel, pickers: FramePickers) {
+fun FramesList(model: AppModel, pickers: FramePickers, commands: Boolean = true) {
     val rows = model.rows
     val locate = rememberLocate(model)
+    val list = rememberLazyListState()
+    val added = model.frames.addedToExisting != null || model.frames.splitting.offer != null
+    val missing = model.frames.missing
+    val missingShown = missing.isNotEmpty() && model.frames.offlinePlace == null
+    val warning = model.orderWarning
+    val pairs = model.hasPairs
+    LaunchedEffect(Unit) {
+        val at = rows.indexOfFirst { it.file == model.shownFrame }
+        val banners = listOf(added, missingShown, warning != null, pairs).count { it }
+        if (at > 0) list.scrollToItem((banners + at - 2).coerceAtLeast(0))
+    }
     Column(Modifier.fillMaxWidth()) {
-        FramesHead(model, pickers)
+        FramesHead(model, pickers, commands)
         if (rows.isEmpty() && !model.adding.inList) return@Column EmptyFrames(model, pickers)
-        LazyColumn(Modifier.fillMaxWidth()) {
-            if (model.frames.addedToExisting != null || model.frames.splitting.offer != null) {
-                item(key = "added") { AddedBanner(model) }
-            }
-            val missing = model.frames.missing
-            if (missing.isNotEmpty() && model.frames.offlinePlace == null) {
-                item(key = "missing") { MissingBanner(model, missing.size, locate) }
-            }
-            val warning = model.orderWarning
+        LazyColumn(Modifier.fillMaxWidth(), state = list) {
+            if (added) item(key = "added") { AddedBanner(model) }
+            if (missingShown) item(key = "missing") { MissingBanner(model, missing.size, locate) }
             if (warning != null) item(key = "order") { OrderBanner(model, warning) }
-            if (model.hasPairs) item(key = "pairs") { PairsSwitch(model) }
+            if (pairs) item(key = "pairs") { PairsSwitch(model) }
             itemsIndexed(rows, key = { _, row -> row.file }) { index, row -> FrameRow(model, index + 1, row) }
             if (model.adding.inList) item(key = "reading") { ReadingRow() }
         }
@@ -140,12 +149,12 @@ internal fun rememberLocate(model: AppModel): () -> Unit {
     return { launcher.launch(null) }
 }
 
-/** "12 of 14 included", where the frames are, Add, and the list's other commands. */
+/** "12 of 14 included", where the frames are, and with `commands` Add and the list's other commands. */
 @Composable
-private fun FramesHead(model: AppModel, pickers: FramePickers) {
+private fun FramesHead(model: AppModel, pickers: FramePickers, commands: Boolean) {
     val rows = model.rows
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (rows.isNotEmpty()) {
@@ -157,8 +166,10 @@ private fun FramesHead(model: AppModel, pickers: FramePickers) {
             )
         }
         Box(Modifier.weight(1f).padding(horizontal = 8.dp)) { StorageBadge(model) }
-        AddMenu(model, pickers)
-        MoreMenu(model)
+        if (commands) {
+            AddMenu(model, pickers)
+            FramesMoreMenu(model)
+        }
     }
 }
 
@@ -204,7 +215,7 @@ private fun notConnected(place: Place): String =
 
 /** Include All, Exclude All, Keep Every Nth…, the sort order, Remove All Frames, New Stack. */
 @Composable
-private fun MoreMenu(model: AppModel) {
+internal fun FramesMoreMenu(model: AppModel) {
     var open by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var askNth by remember { mutableStateOf(false) }

@@ -38,11 +38,14 @@ struct BatchProgressBar: View {
     }
 }
 
-/// Every image added, included or excluded, in stacking order. Tap one to
-/// view it; Select to act on a few.
-struct ListScreen: View {
+/// Every image added, included or excluded, in stacking order, as the
+/// Frames section of the stack's list (`SourcesSidebar`), under "62 of 66
+/// included" with where they are and Select: the banners over the frames
+/// just added, missing or out of order, the RAW + JPEG picker, the rows,
+/// and frames on their way in. Tap one to view it; Select to act on a few.
+struct FramesSection: View {
     static let frames = LocalizedStringResource(
-        "Frames", comment: "The side of the Frames | Renders switch at the head of the stack's sources that lists its frames, and the title of the iPhone's sheet of them.")
+        "Frames", comment: "The stack's frames: in Retouch, the choice to paint from a frame, and the source chip's label then.")
     static let locate = LocalizedStringResource(
         "Locate…", comment: "Frames list banner button, and the Frames head's menu while their drive isn't connected: points the list and renders at a folder that moved.")
 
@@ -50,139 +53,110 @@ struct ListScreen: View {
         "Sort by Capture Time",
         comment: "Frames list: in its ••• menu and on the banner over frames out of order, puts each folder's frames in the order they were shot.")
 
+    /// The section's head, which the list scrolls to for its frames.
+    static let headID = "frames-head"
+
     @Environment(AppModel.self) private var model
-    @Environment(\.framePickers) private var pickers
-    @State private var locating = false
+    @Environment(\.phoneLayout) private var phoneLayout
+    /// Locate… from the missing frames' banner.
+    let locate: () -> Void
 
     var body: some View {
-        @Bindable var model = model
-        List(selection: selectionBinding) {
+        Section {
             if model.offersForAdded {
-                Section {
-                    AddedBanner()
-                        .disabled(busy)
-                }
+                AddedBanner()
+                    .disabled(fixed)
             }
             // Frames on a disconnected drive or server: the head says so,
             // with Locate….
             if !model.missing.isEmpty, model.offlinePlace == nil {
-                Section {
-                    MissingBanner { locating = true }
-                        .disabled(busy)
-                }
+                MissingBanner(locate: locate)
+                    .disabled(fixed)
             }
             if let warning = model.orderWarning {
-                Section {
-                    OrderBanner(warning: warning)
-                        .disabled(busy)
-                }
+                OrderBanner(warning: warning)
+                    .disabled(fixed)
             }
-            if !model.rows.isEmpty {
-                Section {
-                    if model.hasPairs {
-                        Picker(
-                            LocalizedStringResource(
-                                "RAW + JPEG pairs", comment: "Frames list: the picker for shots that have both a RAW and a JPEG file."),
-                            selection: Binding(
-                                get: { model.list.source },
-                                set: { source in Task { await model.setPairSource(source) } })
-                        ) {
-                            Text("Use RAW", comment: "Pairs picker: stack the RAW file of each shot that has both.").tag(Source.raw)
-                            Text("Use JPEG", comment: "Pairs picker: stack the JPEG file of each shot that has both.").tag(Source.standard)
+            if model.hasPairs {
+                Picker(
+                    LocalizedStringResource(
+                        "RAW + JPEG pairs", comment: "Frames list: the picker for shots that have both a RAW and a JPEG file."),
+                    selection: Binding(
+                        get: { model.list.source },
+                        set: { source in Task { await model.setPairSource(source) } })
+                ) {
+                    Text("Use RAW", comment: "Pairs picker: stack the RAW file of each shot that has both.").tag(Source.raw)
+                    Text("Use JPEG", comment: "Pairs picker: stack the JPEG file of each shot that has both.").tag(Source.standard)
+                }
+                .pickerStyle(.segmented)
+                .disabled(fixed)
+                .selectionDisabled()
+            }
+            ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
+                FrameRow(
+                    number: index + 1, row: row, editing: editing,
+                    viewed: model.selectedFile == row.file)
+                .swipeActions {
+                    if !fixed {
+                        Button(LocalizedStringResource(
+                            "Remove", comment: "Swipe action on a frame: takes it out of the list."), role: .destructive) { model.remove([row.file]) }
+                        Button(row.included ? FrameRow.exclude : FrameRow.include) {
+                            model.toggleIncluded(row)
                         }
-                        .pickerStyle(.segmented)
-                        .disabled(fixed)
                     }
-                    ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                        FrameRow(
-                            number: index + 1, row: row, editing: editing,
-                            viewed: model.selectedFile == row.file)
-                        .swipeActions {
-                            if !fixed {
-                                Button(LocalizedStringResource(
-                                    "Remove", comment: "Swipe action on a frame: takes it out of the list."), role: .destructive) { model.remove([row.file]) }
-                                Button(row.included ? FrameRow.exclude : FrameRow.include) {
-                                    model.toggleIncluded(row)
-                                }
-                            }
-                        }
-                        .contextMenu {
-                            if !fixed, !editing {
-                                ExcludeAround(files: [row.file])
-                            }
-                        }
+                }
+                .contextMenu {
+                    if !fixed, !editing {
+                        ExcludeAround(files: [row.file])
                     }
                 }
             }
             // Frames on their way in, no sheet up: a folder read in place,
             // or a copy on the device.
             if let names = model.adding.inList {
-                Section {
-                    ReadingRow(names: names)
-                }
+                ReadingRow(names: names)
+                    .selectionDisabled()
             }
-        }
-        .listStyle(.insetGrouped)
-        .environment(\.editMode, editMode)
-        .overlay {
+            // Renders kept, every frame removed.
             if model.rows.isEmpty, model.adding.inList == nil {
-                ContentUnavailableView {
-                    Label(
-                        LocalizedStringResource("No Frames", comment: "Frames list empty-state title."),
-                        systemImage: "photo.stack")
-                } description: {
-                    Text(
-                        "Take a burst, or add frames from Photos or Files.",
-                        comment: "Frames list empty-state text, over its Take Burst, Add from Photos…, Add from Files… and Add Folder… buttons.")
-                } actions: {
-                    Button(CameraView.takeBurst, systemImage: "camera") { model.present(.camera) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(busy)
-                    if let pickers {
-                        Button(FramePickers.addFromPhotos, systemImage: FramePickers.photosSymbol, action: pickers.photos)
-                            .buttonStyle(.glass)
-                            .disabled(busy || model.adding.isActive)
-                        // Frames still being read into the list come first,
-                        // as in the + menu.
-                        Button(FramePickers.addFromFiles, systemImage: FramePickers.filesSymbol, action: pickers.files)
-                            .buttonStyle(.glass)
-                            .disabled(busy || model.adding.isActive)
-                        Button(FramePickers.addFolder, systemImage: FramePickers.folderSymbol, action: pickers.folder)
-                            .buttonStyle(.glass)
-                            .disabled(busy || model.adding.isActive)
-                    }
-                }
+                Text("No Frames", comment: "Frames list empty-state title.")
+                    .foregroundStyle(.secondary)
+                    .selectionDisabled()
             }
+        } header: {
+            head
+                .id(Self.headID)
         }
-        .safeAreaBar(edge: .bottom) {
-            if editing {
-                FrameActions()
-            }
-        }
-        .locateImporter($locating)
     }
 
-    /// A stack or batch is running: browsable, not changeable.
-    private var busy: Bool { model.held }
+    /// "62 of 66 included", where they are, and Select on a phone.
+    private var head: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(LocalizedStringResource(
+                "\(model.includedRows.count) of \(model.rows.count) included",
+                comment: "Head of the Frames section of the stack's list: how many frames are included, of how many."))
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            StorageBadge()
+            // The side bar's bar has Select in its menu.
+            if phoneLayout, !model.rows.isEmpty {
+                Button(model.frameSelecting.isOn
+                       ? LocalizedStringResource("Done", comment: "iPhone Frames list head: stops selecting frames.")
+                       : LocalizedStringResource("Select", comment: "iPhone Frames list head: starts selecting frames.")) {
+                    withAnimation { model.setFrameSelecting(model.frameSelecting.isOn ? .off : .on([])) }
+                }
+                .disabled(model.held)
+            }
+        }
+        .sourcesHead()
+    }
 
     /// Nothing in the list changes while a stack runs or another opens.
     private var fixed: Bool { model.held }
 
     private var editing: Bool { model.frameSelecting.isOn }
-
-    private var editMode: Binding<EditMode> {
-        Binding(
-            get: { editing ? .active : .inactive },
-            set: { mode in
-                if mode.isEditing != editing { model.setFrameSelecting(mode.isEditing ? .on([]) : .off) }
-            })
-    }
-
-    private var selectionBinding: Binding<Set<String>> {
-        Binding(
-            get: { model.frameSelecting.selected },
-            set: { if editing { model.setFrameSelecting(.on($0)) } })
-    }
 }
 
 /// The last row while frames are read in (`Adding.inList`), named when one.
@@ -227,7 +201,7 @@ private struct MissingBanner: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Button(ListScreen.locate, action: locate)
+            Button(FramesSection.locate, action: locate)
                 .buttonStyle(.glass)
         }
     }
@@ -249,7 +223,7 @@ private struct OrderBanner: View {
             }
             .font(.subheadline)
             if warning.offersCaptureTime {
-                Button(ListScreen.sortByCaptureTime) { model.sortFrames(by: .captureTime) }
+                Button(FramesSection.sortByCaptureTime) { model.sortFrames(by: .captureTime) }
                     .buttonStyle(.glass)
             }
         }
@@ -339,6 +313,8 @@ struct FrameRow: View {
         "Exclude", comment: "Excludes a frame, or the frames selected, from the stack; it stays in the list.")
 
     @Environment(AppModel.self) private var model
+    @Environment(\.sourcesHost) private var host
+    @Environment(\.onSourcesReveal) private var onSourcesReveal
     /// Off in the 300-point side bar, whose rows are tighter so names fit.
     @Environment(\.phoneLayout) private var phoneLayout
     let number: Int
@@ -353,7 +329,8 @@ struct FrameRow: View {
             // A button, as a render's row, so a tap always shows the frame;
             // while selecting, taps go to the list.
             Button {
-                model.revealViewer()
+                onSourcesReveal?()
+                model.revealViewer(from: host)
                 Task { await model.select(row.file) }
             } label: {
                 HStack(spacing: gap) {

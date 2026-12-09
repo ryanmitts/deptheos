@@ -2,20 +2,20 @@ import SwiftUI
 @preconcurrency import DeptheosEngine
 
 /// The workspace's slim bar over the photo: Back to the Library, the
-/// stack's name over what is shown (its menu while viewing), Undo and Redo
-/// in Retouch and Adjust, the tool's More menu, and Export. It replaces the
-/// system's navigation bar, which would box the photo.
+/// leading side-bar toggle in wide windows, the stack's plain name over
+/// what is shown, Star while viewing, the tool's More menu, and Export. It
+/// replaces the system's navigation bar, which would box the photo.
 struct WorkspaceBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// A wide window: the subtitle says the method and frames too.
     let wide: Bool
+    /// The side-bar toggle after Back in wide windows; nil on phones.
+    let stackButton: StackButton?
     /// A fold across the bar, from its leading edge.
     let fold: FoldSplit?
     /// Rename Stack… picked.
     let rename: () -> Void
-    /// A short line over the photo, said by VoiceOver.
-    let toast: (LocalizedStringResource) -> Void
     @Binding var histogramShown: Bool
     @State private var confirmReset = false
 
@@ -28,7 +28,14 @@ struct WorkspaceBar: View {
                         "Shows every stack", comment: "VoiceOver hint of the back button to the Library."))
                     .help(LocalizedStringResource(
                         "Back to the Library", comment: "Pointer tooltip of the back button to the Library."))
-                    .accessibilityIdentifier("library")
+                    .accessibilityIdentifier("workspace-back")
+                if let stackButton {
+                    KitIconButton(
+                        StackButton.label, symbol: StackButton.sidebarSymbol,
+                        on: stackButton.selected, action: stackButton.action
+                    )
+                    .stackButtonWords()
+                }
                 titleBlock
                     .layoutPriority(1)
                 Spacer(minLength: 0)
@@ -38,8 +45,8 @@ struct WorkspaceBar: View {
             Color.clear.frame(width: fold?.gutter ?? Kit.gap, height: 1)
             HStack(spacing: Kit.gap) {
                 Spacer(minLength: 0)
-                if model.retouching || model.adjusting {
-                    undoRedo
+                if model.viewing, model.shownRender != nil {
+                    star
                 }
                 more
                 KitIconButton(Self.export, symbol: "square.and.arrow.up") { model.present(.export) }
@@ -71,40 +78,17 @@ struct WorkspaceBar: View {
         "Library", comment: "Back button at the leading edge of the workspace's bar: back to the Library.")
     static let export = LocalizedStringResource(
         "Export", comment: "Button at the trailing edge of the workspace's bar: opens the Export sheet for the result shown.")
+    static let renameStack = LocalizedStringResource(
+        "Rename Stack…", comment: "Stack menu item: asks for a new name for the stack.")
 
     // MARK: The title
 
-    @ViewBuilder
+    /// Plain stack identity over what is shown; Rename Stack… and Render
+    /// Info live in More, and renders live in Sources.
     private var titleBlock: some View {
-        if model.viewing {
-            Menu {
-                StackTitleMenu(rename: rename)
-            } label: {
-                titleLabel(chevron: true)
-            }
-            // Plain: a menu's label otherwise takes the tint, so the title
-            // reads the same with a menu as without.
-            .buttonStyle(.plain)
-            .tint(.primary)
-            .accessibilityIdentifier("stack-title")
-        } else {
-            titleLabel(chevron: false)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-        }
-    }
-
-    private func titleLabel(chevron: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                title
-                    .font(.headline)
-                if chevron {
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            title
+                .font(.headline)
             // The longest subtitle that fits, so it never runs under the
             // buttons.
             ViewThatFits(in: .horizontal) {
@@ -116,7 +100,9 @@ struct WorkspaceBar: View {
         .lineLimit(1)
         .foregroundStyle(.primary)
         .frame(minHeight: Kit.control)
-        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("stack-title")
     }
 
     /// The stack's name.
@@ -141,50 +127,21 @@ struct WorkspaceBar: View {
         }
     }
 
-    // MARK: Undo and Redo
+    // MARK: Star
 
     @ViewBuilder
-    private var undoRedo: some View {
-        KitIconButton(Self.undo, symbol: "arrow.uturn.backward") { undo() }
-            .disabled(!canUndo)
-            .keyboardShortcut("z", modifiers: .command)
-            .accessibilityIdentifier(model.adjusting ? "adjust-undo" : "retouch-undo")
-        KitIconButton(Self.redo, symbol: "arrow.uturn.forward") { redo() }
-            .disabled(!canRedo)
-            .keyboardShortcut("z", modifiers: [.command, .shift])
-            .accessibilityIdentifier(model.adjusting ? "adjust-redo" : "retouch-redo")
-    }
-
-    static let undo = LocalizedStringResource(
-        "Undo", comment: "Button in the workspace's bar in Retouch and Adjust: takes back the last stroke or adjustment.")
-    static let redo = LocalizedStringResource(
-        "Redo", comment: "Button in the workspace's bar in Retouch and Adjust: puts back what Undo took back.")
-
-    private var canUndo: Bool {
-        model.retouching ? model.paint.undoCount > 0 : (model.adjust.status?.undo ?? 0) > 0
-    }
-
-    private var canRedo: Bool {
-        model.retouching ? model.paint.redoCount > 0 : (model.adjust.status?.redo ?? 0) > 0
-    }
-
-    private func undo() {
-        if model.retouching {
-            model.paint.undo()
-            toast(LocalizedStringResource("Stroke undone", comment: "A short notice over the photo after Undo in Retouch."))
-        } else {
-            model.adjust.undo()
-            toast(LocalizedStringResource("Adjustment undone", comment: "A short notice over the photo after Undo in Adjust."))
-        }
-    }
-
-    private func redo() {
-        if model.retouching {
-            model.paint.redo()
-            toast(LocalizedStringResource("Stroke redone", comment: "A short notice over the photo after Redo in Retouch."))
-        } else {
-            model.adjust.redo()
-            toast(LocalizedStringResource("Adjustment redone", comment: "A short notice over the photo after Redo in Adjust."))
+    private var star: some View {
+        if let render = model.shownRender {
+            let starred = render.picked
+            KitIconButton(
+                starred
+                    ? LocalizedStringResource("Unstar", comment: "Render menu item: takes the star off the render.")
+                    : LocalizedStringResource("Star", comment: "Render menu item: marks the render to keep."),
+                symbol: starred ? "star.fill" : "star", on: starred
+            ) {
+                Task { await model.history.togglePicked(render) }
+            }
+            .accessibilityIdentifier("star")
         }
     }
 
@@ -197,7 +154,7 @@ struct WorkspaceBar: View {
                 model.fitRequest += 1
             }
             switch model.tab {
-            case .stack, .view: viewingItems
+            case nil, .stack: viewingItems
             case .retouch: retouchItems
             case .adjust: adjustItems
             }
@@ -226,9 +183,7 @@ struct WorkspaceBar: View {
                 if let id = model.result?.renderID { model.present(.renderInfo(id)) }
             }
             .disabled(model.shownRender == nil)
-            Button(
-                LocalizedStringResource("Rename Stack…", comment: "Stack menu item: asks for a new name for the stack."),
-                systemImage: "pencil", action: rename)
+            Button(Self.renameStack, systemImage: "pencil", action: rename)
                 .disabled(!model.canRenameStack)
             let showing = model.showing
             if let revert = showing.revert {
@@ -334,41 +289,6 @@ struct WorkspaceBar: View {
             ) { model.adjust.resetAll() }
                 .disabled(model.adjust.value?.isNeutral() ?? true)
         }
-    }
-}
-
-/// The title's menu while viewing: Rename Stack…, Render Info, then every
-/// render newest first, the one shown checked. Picking another shows it;
-/// the one shown leaves a frame or the depth map.
-struct StackTitleMenu: View {
-    @Environment(AppModel.self) private var model
-    let rename: () -> Void
-
-    var body: some View {
-        Section {
-            Button(
-                LocalizedStringResource("Rename Stack…", comment: "Stack menu item: asks for a new name for the stack."),
-                systemImage: "pencil", action: rename)
-                .disabled(!model.canRenameStack)
-            Button(RenderInfoView.title, systemImage: "info.circle") {
-                if let id = model.result?.renderID { model.present(.renderInfo(id)) }
-            }
-            .disabled(model.shownRender == nil)
-        }
-        Section(ViewWords.rendersSection) {
-            ForEach(model.stackRenders, id: \.id) { render in
-                Toggle(
-                    isOn: Binding(
-                        get: { model.showsRenderShown && model.result?.renderID == render.id },
-                        set: { _ in Task { await model.open(render) } })
-                ) {
-                    Label { Text(render.menuTitle) } icon: { Image(systemName: RenderInfo.symbol) }
-                }
-                .accessibilityLabel(Text(verbatim: render.spokenLabel))
-            }
-        }
-        // Another render picked while one loads is shown instead.
-        .disabled(model.held)
     }
 }
 

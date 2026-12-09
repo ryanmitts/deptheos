@@ -269,7 +269,7 @@ extension AppModel {
         dropAdded()
         // The run's progress is the Stack tab's, over the live map.
         leaveMode()
-        setViewingTab(.stack)
+        setViewingStack(true)
         showTray()
         saveList()
         // Both files of a pair, so the render's list brings the pair back.
@@ -279,7 +279,7 @@ extension AppModel {
         {
         case .saved:
             // A finished run lands on its render.
-            if viewing { setViewingTab(.view) }
+            if viewing { setViewingStack(false) }
             return true
         case .canceled: return false
         case .failed(let message):

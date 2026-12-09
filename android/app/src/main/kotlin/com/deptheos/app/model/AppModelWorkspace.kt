@@ -10,30 +10,31 @@ import uniffi.deptheos_ffi.ViewState
 import uniffi.deptheos_ffi.WorkMode
 import uniffi.deptheos_ffi.enabledNow
 
-// The workspace's four tabs over one stack: Stack and View while viewing
-// (`ViewingTab`), Retouch and Adjust the render modes, each entered and
-// left through its own paths.
+// The workspace's three tools over the Viewing Stage: Stack (`viewingStack`),
+// Retouch and Adjust (`RenderMode`). `workTab == null` is the Viewing Stage.
 
-/** The tab shown: the mode's, else the viewing tab. */
-val AppModel.workTab: WorkTab
+/** The active tool, or `null` for the Viewing Stage. A running stack shows Stack's progress. */
+val AppModel.workTab: WorkTab?
     get() = when (mode) {
         is RenderMode.Retouching -> WorkTab.RETOUCH
         is RenderMode.Adjusting -> WorkTab.ADJUST
-        RenderMode.Viewing -> when (viewingTab) {
-            ViewingTab.STACK -> WorkTab.STACK
-            ViewingTab.VIEW -> WorkTab.VIEW
-        }
+        RenderMode.Viewing -> if (running !is Running.Idle || viewingStack) WorkTab.STACK else null
     }
 
 /** Retouch and Adjust could open on the render shown once the mode open has left. */
 private val AppModel.editable: Boolean
     get() = enabledNow(now.copy(mode = WorkMode.VIEWING)).edit
 
-/** `tab` can be chosen now: Stack always, the others with a result and no stack running. */
-fun AppModel.canSelect(tab: WorkTab): Boolean = when (tab) {
-    WorkTab.STACK -> true
-    WorkTab.VIEW -> photo.shown != null && running is Running.Idle
-    WorkTab.RETOUCH, WorkTab.ADJUST -> workTab == tab || editable
+/**
+ * `tab` can be chosen now: Stack always, Retouch and Adjust with a result
+ * and no stack running, and not while the Add Frames page asks.
+ */
+fun AppModel.canSelect(tab: WorkTab): Boolean {
+    val asking = adding.showsPage && panel is Panel.Sources
+    return when (tab) {
+        WorkTab.STACK -> true
+        WorkTab.RETOUCH, WorkTab.ADJUST -> !asking && (workTab == tab || editable)
+    }
 }
 
 /** Why `tab` can't be chosen now, for its notice. */
@@ -47,25 +48,25 @@ fun AppModel.blockedText(tab: WorkTab): String = string(
 )
 
 /**
- * Choose `tab`. Stack and View leave Retouch or Adjust as Done did; Retouch
- * and Adjust open once the mode open has left, if no other tab was chosen
- * meanwhile.
+ * Choose `tab`, or `null` to return to the Viewing Stage. Leaving Retouch
+ * or Adjust runs what Done did; switching between tools happens in one tap.
  */
-fun AppModel.selectTab(tab: WorkTab) {
-    if (tab == workTab || !canSelect(tab)) return
-    stateLog.debug { "tab: $workTab → $tab" }
+fun AppModel.selectTab(tab: WorkTab?) {
+    if (tab == workTab) return
+    if (tab != null && !canSelect(tab)) return
+    stateLog.debug { "tab: ${workTab ?: "view"} → ${tab ?: "view"}" }
     tabSwitch?.cancel()
     tabSwitch = null
     when (tab) {
-        WorkTab.STACK -> setViewingTab(ViewingTab.STACK)
-        // Retouch and Adjust leave to View, whatever ends them.
-        WorkTab.VIEW, WorkTab.RETOUCH, WorkTab.ADJUST -> setViewingTab(ViewingTab.VIEW)
+        null -> setViewingStack(false)
+        WorkTab.STACK -> setViewingStack(true)
+        WorkTab.RETOUCH, WorkTab.ADJUST -> setViewingStack(false)
     }
     closeSources()
-    if (panel == Panel.Folded) setPanel(Panel.Open)
+    showControls()
     leaveMode()
     val open: (() -> Unit) = when (tab) {
-        WorkTab.STACK, WorkTab.VIEW -> return
+        null, WorkTab.STACK -> return
         WorkTab.RETOUCH -> ({ paint.start() })
         WorkTab.ADJUST -> ({ startAdjusting() })
     }
@@ -79,7 +80,7 @@ fun AppModel.selectTab(tab: WorkTab) {
 }
 
 /** Retouch or Adjust left the way Done left them. */
-private fun AppModel.leaveMode() {
+internal fun AppModel.leaveMode() {
     when (mode) {
         is RenderMode.Adjusting -> stopAdjusting()
         is RenderMode.Retouching -> paint.done()
@@ -89,8 +90,8 @@ private fun AppModel.leaveMode() {
 
 /**
  * Back: the crop tool (its reframe put back), the eyedropper, Sharpest
- * Frame and hidden controls close first; then the Library, Retouch or
- * Adjust left as Done left them. Never back through the tabs.
+ * Frame and hidden controls close first; then Sources closes; then an open
+ * tool closes back to the Viewing Stage; then the Library.
  */
 fun AppModel.goBack() {
     val crop = viewer.adjustView?.tool is Tool.Crop
@@ -98,7 +99,9 @@ fun AppModel.goBack() {
         adjust.eyedropping -> adjust.eyedropping = false
         adjusting && crop -> adjust.cancelCrop()
         paint.open?.touch == PaintTouch.PICKS_FRAME -> paint.toggleFramePicker()
-        panel == Panel.PhotoOnly -> showControls()
+        panel is Panel.PhotoOnly -> showControls()
+        panel is Panel.Sources -> closeSources()
+        workTab != null && running is Running.Idle -> selectTab(null)
         else -> leaveForLibrary()
     }
 }
@@ -111,9 +114,9 @@ fun AppModel.leaveForLibrary() {
     showLibrary()
 }
 
-/** All Frames or Renders: in the sheet, or with room the side bar shown on `tab` or hidden. */
+/** Opens Sources on `tab`, or toggles the wide-window side bar. */
 fun AppModel.showSources(tab: SourcesTab) {
-    if (sidebar == Sidebar.None) setPanel(Panel.Sources(tab, Panel.Height.LOW)) else toggleSidebar(tab)
+    if (sidebar == Sidebar.None) openSources(tab) else toggleSidebar(tab)
 }
 
 /** The side bar's tab while it shows: with room, viewing (Retouch and Adjust hide it, as on iOS). */
@@ -136,18 +139,18 @@ internal val AppModel.tapHidesControls: Boolean
 
 /** The stack's run began: its progress is Stack's. */
 internal fun AppModel.runStarted() {
-    setViewingTab(ViewingTab.STACK)
+    setViewingStack(true)
     closeSources()
     showControls()
 }
 
-/** The tab a stack opens on: View with a render to show and nothing running, else Stack. */
-internal val AppModel.landingTab: ViewingTab
-    get() = if (working.base != null && running is Running.Idle) ViewingTab.VIEW else ViewingTab.STACK
+/** Whether a stack opens with the Stack tool open: true before the first render, else false (Viewing Stage). */
+internal val AppModel.landingStack: Boolean
+    get() = working.base == null || running !is Running.Idle
 
-/** Compare with Result from a render's menu: on View, where the compare and its controls show. */
+/** Compare with Result from a render's menu: closes Sources and lands on the Viewing Stage comparing. */
 fun AppModel.compareWithRender(id: String) {
-    revealViewer()
-    if (mode == RenderMode.Viewing && canSelect(WorkTab.VIEW)) setViewingTab(ViewingTab.VIEW)
+    closeSources()
+    if (mode == RenderMode.Viewing) setViewingStack(false)
     viewer.compareWithRender(id)
 }

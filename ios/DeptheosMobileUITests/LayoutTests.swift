@@ -6,7 +6,10 @@ import XCTest
 /// landscape, or a fold partly open faked (`-FakeFold`) down its middle.
 /// The bar and the tabs keep clear of each. A layout that feeds its own
 /// reading never settles, and the test fails to find the app idle
-/// (ADR-169). Run by `just ios-layout`.
+/// (ADR-169). In a window too narrow for a side bar, the strip's frame
+/// count and the stack button, in the bar or beside the tabs, open the
+/// Frames page, with no sheet or tabs, and the workspace's Back goes to the
+/// Library (ADR-178). Run by `just ios-layout`.
 final class LayoutTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -45,6 +48,76 @@ final class LayoutTests: XCTestCase {
         }
     }
 
+    /// The Stack panel's frame count opens the native Sources sheet; Close
+    /// returns to the workspace.
+    @MainActor
+    func testAllFramesOpensSourcesSheet() throws {
+        let app = launch(["-Tool", "stack"])
+        let tabs = try narrowWorkspace(app)
+        let allFrames = app.buttons["all-frames"].firstMatch
+        XCTAssert(allFrames.waitForExistence(timeout: 5), "the Stack panel's frame count")
+        allFrames.tap()
+
+        let close = try assertSourcesSheet(app)
+        close.tap()
+        XCTAssert(close.waitForNonExistence(timeout: 5), "Close leaves Sources")
+        XCTAssert(tabs.waitForExistence(timeout: 5), "the dock again")
+    }
+
+    /// The detached Sources button beside the 3-tool dock opens the native
+    /// Sources sheet (leaving any active tool first), and Close returns to
+    /// the Viewing Stage.
+    @MainActor
+    func testSourcesButtonOpensSourcesSheet() throws {
+        let app = launch(["-Tool", "stack"])
+        let tabs = try narrowWorkspace(app)
+        let stackTab = tabs.buttons["Stack"].firstMatch
+        let chosen = NSPredicate(format: "isSelected == true")
+        expectation(for: chosen, evaluatedWith: stackTab)
+        waitForExpectations(timeout: 10)
+        let button = app.buttons["stack-button"].firstMatch
+        XCTAssert(button.waitForExistence(timeout: 5), "the Sources button")
+        button.tap()
+
+        let close = try assertSourcesSheet(app)
+        close.tap()
+        XCTAssert(close.waitForNonExistence(timeout: 5), "Close leaves Sources")
+        XCTAssert(tabs.waitForExistence(timeout: 5), "the dock again")
+        XCTAssertFalse(stackTab.isSelected, "returned to the Viewing Stage")
+    }
+
+    /// The workspace's Back goes to the Library.
+    @MainActor
+    func testWorkspaceBackShowsTheLibrary() throws {
+        let app = launch([])
+        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        XCTAssert(tabs.waitForExistence(timeout: 30), "the tabs")
+        let back = app.buttons["workspace-back"].firstMatch
+        XCTAssert(back.waitForExistence(timeout: 5), "the workspace's Back")
+        back.tap()
+        XCTAssert(app.navigationBars["Library"].waitForExistence(timeout: 5), "the Library")
+        XCTAssert(tabs.waitForNonExistence(timeout: 5), "no workspace")
+    }
+
+    /// The workspace's tabs, in a window too narrow for a side bar.
+    @MainActor
+    private func narrowWorkspace(_ app: XCUIApplication) throws -> XCUIElement {
+        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        XCTAssert(tabs.waitForExistence(timeout: 30), "the tabs")
+        if app.windows.firstMatch.frame.width >= 900 {
+            throw XCTSkip("a wide window shows the list as its side bar")
+        }
+        return tabs
+    }
+
+    /// The native Sources sheet is up: its Close button.
+    @MainActor
+    private func assertSourcesSheet(_ app: XCUIApplication) throws -> XCUIElement {
+        let close = app.buttons["sources-close"].firstMatch
+        XCTAssert(close.waitForExistence(timeout: 5), "Sources sheet's Close")
+        return close
+    }
+
     /// `region` places the faked `flag`'s rectangle from the viewer's frame
     /// on screen. The controls may reach 8 points into a camera, past
     /// their own padding, but never across a fold.
@@ -81,7 +154,7 @@ final class LayoutTests: XCTestCase {
     /// The tabs and the bar's Back, title and Export.
     @MainActor
     private func assertControls(in app: XCUIApplication, clearOf region: CGRect) {
-        for id in ["workspace-tabs", "library", "stack-title", "export"] {
+        for id in ["workspace-tabs", "workspace-back", "stack-title", "export"] {
             let element = app.descendants(matching: .any)[id].firstMatch
             XCTAssert(element.waitForExistence(timeout: 5), id)
             XCTAssertFalse(element.frame.intersects(region), "\(id) at \(element.frame) clear of \(region)")

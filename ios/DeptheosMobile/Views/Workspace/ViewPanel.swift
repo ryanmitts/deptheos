@@ -1,54 +1,71 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// The View tab's panel: the stack's renders as a strip, newest first,
-/// with the star; the layouts as chips (Result, the compare layouts with
-/// Flip in Flicker, Contribution, Depth Map) and what the result is
-/// compared with; and the focus rail. In Result a frame scrubbed to shows
-/// alone, its label over the photo a way back (ADR-149).
-struct ViewPanel: View {
+/// The Viewing Stage's lightweight bottom strip (no card container):
+/// a slim Focus Rail beside a Compare toggle. Tapping Compare (or having
+/// a compare layout, depth map or contribution active) reveals one
+/// scrollable row of layout chips right above the rail.
+struct ViewerStrip: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    let compact: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var compareOpen = false
 
     var body: some View {
         let frames = model.railFrames
-        VStack(spacing: compact ? Kit.gap : Kit.pad) {
-            HStack(spacing: Kit.gap) {
-                RenderStrip()
-                star
+        VStack(spacing: Kit.gap) {
+            if showsLayouts {
+                layouts
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
-            layouts
-            if !frames.isEmpty {
-                rail(frames)
+            if !frames.isEmpty || hasResult {
+                HStack(spacing: Kit.gap) {
+                    if !frames.isEmpty {
+                        rail(frames)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if hasResult {
+                        compareButton
+                    }
+                }
             }
         }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showsLayouts)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .onChange(of: hasResult) { _, has in
+            if !has { compareOpen = false }
+        }
         .onChange(of: announced) { _, text in
             guard voiceOver, let text else { return }
             AccessibilityNotification.Announcement(text.string).post()
         }
     }
 
-    /// A result is shown, to compare and look into.
     private var hasResult: Bool { model.result?.display != nil }
 
-    // MARK: The star
+    private var compareActive: Bool {
+        model.comparing || model.showsDepthMap || model.contributionChosen
+    }
 
-    @ViewBuilder
-    private var star: some View {
-        let render = model.shownRender
-        let starred = render?.picked == true
+    private var showsLayouts: Bool {
+        hasResult && (compareOpen || compareActive)
+    }
+
+    private var compareButton: some View {
         KitIconButton(
-            starred
-                ? LocalizedStringResource("Unstar", comment: "Render menu item: takes the star off the render.")
-                : LocalizedStringResource("Star", comment: "Render menu item: marks the render to keep."),
-            symbol: starred ? "star.fill" : "star", on: starred
+            ViewWords.compareLabel,
+            symbol: "square.split.2x1",
+            on: showsLayouts
         ) {
-            if let render { Task { await model.history.togglePicked(render) } }
+            if compareActive && !compareOpen {
+                withAnimation(.snappy) { model.showResultAlone() }
+            } else {
+                compareOpen.toggle()
+            }
         }
-        .disabled(render == nil)
-        .accessibilityIdentifier("star")
+        .accessibilityIdentifier("viewer-compare")
+        .help(ViewWords.compareLabel)
     }
 
     // MARK: Layouts
@@ -59,7 +76,10 @@ struct ViewPanel: View {
         return ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 KitChip(CompareLayout.resultLabel, on: model.viewState.isResultAlone) {
-                    withAnimation(.snappy) { model.showResultAlone() }
+                    withAnimation(.snappy) {
+                        model.showResultAlone()
+                        compareOpen = false
+                    }
                 }
                 .disabled(!hasResult)
                 ForEach(CompareLayout.Kind.allCases, id: \.self) { kind in
@@ -192,83 +212,5 @@ struct ViewPanel: View {
         return .app(LocalizedStringResource(
             "Comparing with \(name.string)",
             comment: "VoiceOver announcement when what the result is compared with changes. The placeholder is a frame, such as 'Frame 23'."))
-    }
-}
-
-/// The stack's renders, newest first: a tap shows one, the one shown
-/// ringed; each has the Renders list's menu (`renderMenu`).
-private struct RenderStrip: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 6) {
-                    ForEach(model.stackRenders, id: \.id) { render in
-                        cell(render).id(render.id)
-                    }
-                }
-                .padding(.trailing, 12)
-            }
-            .scrollIndicators(.hidden)
-            .kitScrollFade()
-            .frame(height: Kit.control)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onChange(of: model.result?.renderID) { _, id in
-                guard let id else { return }
-                withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-            }
-        }
-        .disabled(model.held)
-    }
-
-    /// A thumbnail with its number on it, as tall as the star beside.
-    private func cell(_ render: RenderInfo) -> some View {
-        let shown = model.result?.renderID == render.id
-        let loading = model.opening?.target.render == render.id
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button {
-            Task { await model.open(render) }
-        } label: {
-            Group {
-                if let image = model.history.thumbnails[render.id] {
-                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                } else {
-                    Color.white.opacity(0.08)
-                }
-            }
-            .frame(width: 56, height: 38)
-            .clipShape(shape)
-            .overlay(alignment: .bottomLeading) {
-                Text(render.numberLabel)
-                    .font(.caption2.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .padding(3)
-            }
-            .overlay(alignment: .topTrailing) {
-                if render.picked {
-                    Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow)
-                        .padding(3).shadow(color: .black, radius: 1)
-                }
-            }
-            .overlay {
-                if shown {
-                    shape.strokeBorder(Kit.on, lineWidth: 2.5)
-                }
-                if loading { ProgressView().controlSize(.small) }
-            }
-            .frame(height: Kit.control)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(KitPress())
-        .showsThumbnail(of: render.id)
-        .renderMenu(render)
-        .accessibilityLabel(Text(verbatim: render.spokenLabel))
-        .accessibilityAddTraits(shown ? .isSelected : [])
     }
 }

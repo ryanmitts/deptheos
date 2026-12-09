@@ -12,9 +12,11 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -198,10 +200,11 @@ internal data class KitTab<T>(
 @Composable
 internal fun <T> KitTabs(
     tabs: List<KitTab<T>>,
-    selection: T,
+    selection: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     equal: Boolean = true,
+    iconsOnly: Boolean = false,
     collapsible: Boolean = false,
     collapsed: Boolean = false,
     onReselect: () -> Unit = {},
@@ -250,6 +253,7 @@ internal fun <T> KitTabs(
                             }
                         }
                         .semantics {
+                            if (iconsOnly) contentDescription = tab.title
                             val states = listOfNotNull(folded.takeIf { on && collapsible && collapsed }, editedWord.takeIf { tab.edited })
                             if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
                         }
@@ -257,8 +261,8 @@ internal fun <T> KitTabs(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
-                    if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(16.dp), tint = tint)
-                    Text(tab.title, style = strong, color = tint, maxLines = 1)
+                    if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(if (iconsOnly) 20.dp else 16.dp), tint = tint)
+                    if (!iconsOnly) Text(tab.title, style = strong, color = tint, maxLines = 1)
                     if (tab.edited) Box(Modifier.size(5.dp).background(if (on) tint else Edited, CircleShape))
                     if (on && collapsible) {
                         Icon(
@@ -268,6 +272,64 @@ internal fun <T> KitTabs(
                             tint = tint.copy(alpha = 0.8f),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Vertical icon-only tool rail for landscape phones, on the trailing edge. */
+@Composable
+internal fun <T> KitVerticalTabs(
+    tabs: List<KitTab<T>>,
+    selection: T?,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    onReselect: () -> Unit = {},
+    onBlocked: (T) -> Unit = {},
+) {
+    val reduced = rememberReducedMotion()
+    val density = LocalDensity.current
+    val bounds = remember { mutableStateMapOf<Int, Pair<Dp, Dp>>() }
+    val chosen = tabs.indexOfFirst { it.id == selection }
+    val target = bounds[chosen]
+    val spec = tween<Dp>(if (reduced) 0 else 220)
+    val top by animateDpAsState(target?.first ?: 0.dp, spec, label = "kitVTabTop")
+    val height by animateDpAsState(target?.second ?: 0.dp, spec, label = "kitVTabHeight")
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.width(Kit.control).clip(CircleShape).background(Kit.fill).padding(vertical = 4.dp)) {
+        if (target != null) {
+            Box(
+                Modifier
+                    .offset { IntOffset(0, top.roundToPx()) }
+                    .fillMaxWidth()
+                    .height(height)
+                    .padding(horizontal = 4.dp)
+                    .background(colors.secondaryContainer, CircleShape),
+            )
+        }
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            tabs.forEachIndexed { index, tab ->
+                val on = index == chosen
+                val tint = if (on) colors.onSecondaryContainer else HudText
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .onPlaced { with(density) { bounds[index] = it.boundsInParent().top.toDp() to it.size.height.toDp() } }
+                        .clip(CircleShape)
+                        .alpha(if (tab.enabled) 1f else Kit.DISABLED)
+                        .selectable(selected = on, role = Role.Tab) {
+                            when {
+                                !tab.enabled -> onBlocked(tab.id)
+                                on -> onReselect()
+                                else -> onSelect(tab.id)
+                            }
+                        }
+                        .semantics { contentDescription = tab.title },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = tint)
                 }
             }
         }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The stack's renders in the sources sheet, their menu and Render Info, as the iOS app's.
+<!-- The stack's renders in the sources, their menu and Render Info, as the iOS app's.
      Render names, method summaries and Render Info's rows are the engine's.
      Wording follows docs/terms-and-usage.md. -->
 <resources>

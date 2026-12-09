@@ -3,19 +3,18 @@ import Foundation
 
 private let stateLog = AppLog(category: "state")
 
-/// The workspace's tools, one tab each. Derived, never kept: Retouch and
-/// Adjust are `RenderMode`'s cases, Stack and View the `ViewingTab` while
-/// viewing (`AppModel.tab`).
+/// The workspace's three tools: Stack, Retouch and Adjust. None selected
+/// (`AppModel.tab == nil`) is the Viewing Stage. Derived, never kept:
+/// Retouch and Adjust are `RenderMode`'s cases, Stack is `viewingStack`
+/// while viewing.
 enum WorkspaceTab: String, CaseIterable, Hashable {
     case stack
-    case view
     case retouch
     case adjust
 
     var label: LocalizedStringResource {
         switch self {
         case .stack: LocalizedStringResource("Stack", comment: "Workspace tab: the frames, the method and its settings, and Stack.")
-        case .view: LocalizedStringResource("View", comment: "Workspace tab: the stack's renders, the compare layouts, the depth map and the focus rail.")
         case .retouch: LocalizedStringResource("Retouch", comment: "Workspace tab: paints the result back from a frame or another render.")
         case .adjust: LocalizedStringResource("Adjust", comment: "Workspace tab: the result's light, color, crop and turn.")
         }
@@ -24,33 +23,20 @@ enum WorkspaceTab: String, CaseIterable, Hashable {
     var symbol: String {
         switch self {
         case .stack: "square.3.layers.3d"
-        case .view: "square.split.2x1"
         case .retouch: "paintbrush.pointed"
         case .adjust: "slider.horizontal.3"
         }
     }
 }
 
-/// Stack or View: which of the two tabs shows while nothing is done to the
-/// render (`RenderMode.viewing`); it changes only what the tray shows.
-///
-/// Lifecycle: stack or view. Changed only by `AppModel.setViewingTab`:
-///
-///     stack ──the View, Retouch or Adjust tab, a stack finishing, a stack with a render opened──▶ view
-///     view ──the Stack tab, Stack, a stack never stacked opened, a burst taken, a failed stack tried again──▶ stack
-enum ViewingTab {
-    case stack
-    case view
-}
-
 extension AppModel {
-    /// The tab chosen: Retouch's and Adjust's are their modes, and a run
-    /// shows Stack's progress.
-    var tab: WorkspaceTab {
+    /// The active tool, or `nil` for the Viewing Stage. A running stack
+    /// always shows Stack's progress.
+    var tab: WorkspaceTab? {
         switch mode {
         case .retouching: .retouch
         case .adjusting: .adjust
-        case .viewing: viewingTab == .view && canView ? .view : .stack
+        case .viewing: (stacking != nil || batchRun != nil || viewingStack) ? .stack : nil
         }
     }
 
@@ -62,7 +48,6 @@ extension AppModel {
     func tabEnabled(_ tab: WorkspaceTab) -> Bool {
         switch tab {
         case .stack: true
-        case .view: canView
         // One edit tool leads to the other through viewing.
         case .retouch: retouching || adjusting || canPaint
         case .adjust: adjusting || retouching || canAdjust
@@ -83,28 +68,32 @@ extension AppModel {
         return nil
     }
 
-    /// A tab tapped: Retouch and Adjust open through their own ways in,
-    /// Stack and View leave either through its way out (what Done did), and
-    /// the tray opens on the tool.
-    func selectTab(_ new: WorkspaceTab) {
-        guard tabEnabled(new) else { return }
+    /// A tool chosen, or `nil` to return to the Viewing Stage: Retouch and
+    /// Adjust open through their own ways in, leaving either runs what Done
+    /// did. Not while Files' questions hold Sources.
+    func selectTab(_ new: WorkspaceTab?) {
+        guard !sourcesHeld else { return }
+        if let new, !tabEnabled(new) { return }
         let old = tab
         switch new {
-        case .stack, .view:
+        case nil:
             leaveMode()
-            setViewingTab(new == .stack ? .stack : .view)
+            setViewingStack(false)
+        case .stack:
+            leaveMode()
+            setViewingStack(true)
         case .retouch where !retouching:
             leaveMode()
-            setViewingTab(.view)
+            setViewingStack(false)
             startPainting()
         case .adjust where !adjusting:
             leaveMode()
-            setViewingTab(.view)
+            setViewingStack(false)
             startAdjusting()
         case .retouch, .adjust:
             break
         }
-        stateLog.debug("tab: \(old.rawValue, privacy: .public) → \(self.tab.rawValue, privacy: .public) (asked \(new.rawValue, privacy: .public))")
+        stateLog.debug("tab: \(old?.rawValue ?? "view", privacy: .public) → \(self.tab?.rawValue ?? "view", privacy: .public) (asked \(new?.rawValue ?? "view", privacy: .public))")
         showTray()
     }
 
@@ -114,8 +103,9 @@ extension AppModel {
         setScreen(.library)
     }
 
-    /// The tab a stack opens on: View once it has a render, else Stack.
+    /// Where a stack lands on open: the Viewing Stage once it has a render,
+    /// else Stack.
     func landOnTab() {
-        setViewingTab(baseRender != nil || !stackRenders.isEmpty ? .view : .stack)
+        setViewingStack(baseRender == nil && stackRenders.isEmpty)
     }
 }

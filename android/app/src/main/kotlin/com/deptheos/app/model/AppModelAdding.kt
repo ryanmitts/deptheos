@@ -141,7 +141,7 @@ data class ReadRequest(
 
 /**
  * Frames on their way into the list. The Add Frames page is up in the
- * sources sheet only for a choice, a copy, or a failure (`showsSheet`);
+ * sources only for a choice, a copy, or a failure (`showsPage`);
  * planning and reading are said in the Frames list (`inList`).
  *
  * Lifecycle: none, planning, asking (the plan), fetching (its progress
@@ -182,7 +182,7 @@ sealed interface Adding {
             Planning, is Asking, is Fetching, is Failed -> true
         }
 
-    val showsSheet: Boolean
+    val showsPage: Boolean
         get() = when (this) {
             None, Planning, is Reading -> false
             is Asking, is Fetching, is Failed -> true
@@ -308,7 +308,6 @@ fun AppModel.takeSplitOffer() {
     followSplitOffer()
     val offer = frames.splitting.offer ?: return
     frames.dropAdded()
-    closeSources()
     present(Presented.Batch(BatchSheetModel(this, offer.folder)))
 }
 

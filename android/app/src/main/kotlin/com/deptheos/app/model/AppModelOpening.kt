@@ -161,7 +161,7 @@ private suspend fun AppModel.land(base: String, request: Int) {
  */
 internal fun AppModel.slideIn(panel: Panel) {
     setPanel(Panel.Open)
-    setViewingTab(landingTab)
+    setViewingStack(landingStack)
     val stack = working.stack
     setScreen(Screen.Stacking)
     if (panel == Panel.Open) return
@@ -242,7 +242,7 @@ fun AppModel.retry(failure: FailureInfo) {
     if (busy) return
     launch {
         switchStack(failure.stack, Opening.Target.Failure(failure.id), failureWorking(failure)) {
-            slideIn(Panel.Sources(SourcesTab.FRAMES, Panel.Height.LOW))
+            slideIn(Panel.Sources(SourcesTab.FRAMES))
             showFirstFrame()
         }
     }

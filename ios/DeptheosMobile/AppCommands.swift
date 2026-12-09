@@ -44,14 +44,14 @@ struct AppCommands: Commands {
             Button(model.adjusting
                    ? LocalizedStringResource("Done Adjusting", comment: "Menu bar item in Adjust: leaves it for the View tab (key A).")
                    : LocalizedStringResource("Adjust", comment: "Menu bar item: opens Adjust on the result (key A).")) {
-                model.selectTab(model.adjusting ? .view : .adjust)
+                model.selectTab(model.adjusting ? nil : .adjust)
             }
             .keyboardShortcut("a", modifiers: [])
             .disabled(!onStacking || typing || !model.tabEnabled(.adjust))
             Button(model.retouching
                    ? LocalizedStringResource("Done Retouching", comment: "Menu bar item in Retouch: leaves it for the View tab (key P).")
                    : LocalizedStringResource("Retouch", comment: "Menu bar item: opens Retouch on the result (key P).")) {
-                model.selectTab(model.retouching ? .view : .retouch)
+                model.selectTab(model.retouching ? nil : .retouch)
             }
             .keyboardShortcut("p", modifiers: [])
             .disabled(!onStacking || typing || !model.tabEnabled(.retouch))
@@ -142,7 +142,7 @@ struct AppCommands: Commands {
                 model.toggleControls(voiceOver: UIAccessibility.isVoiceOverRunning)
             }
         }
-        .disabled(!onStacking || !model.viewing || model.panel.isSheet || UIAccessibility.isVoiceOverRunning)
+        .disabled(!onStacking || !model.viewing || model.panel.showsSources || UIAccessibility.isVoiceOverRunning)
         Divider()
         Button(Self.stepTitle(-1, renders: model.stepsRenders)) {
             Task { await model.retouching ? model.stepPaintSource(by: -1) : model.step(by: -1) }

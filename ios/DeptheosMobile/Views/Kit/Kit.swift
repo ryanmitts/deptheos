@@ -233,10 +233,11 @@ struct KitTab<ID: Hashable>: Identifiable {
     }
 }
 
-/// One of a few, the choice sliding between them.
+/// One of a few, the choice sliding between them (or none selected when
+/// `selection` is `nil`).
 struct KitTabs<ID: Hashable>: View {
     let tabs: [KitTab<ID>]
-    @Binding var selection: ID
+    @Binding var selection: ID?
     /// Every tab as wide as the next, filling the row.
     var equal = true
     /// Only symbols: the titles are VoiceOver's.
@@ -244,6 +245,8 @@ struct KitTabs<ID: Hashable>: View {
     /// A chevron on the chosen tab, whose tap folds or opens a panel.
     var collapsible = false
     var collapsed = false
+    /// Where every title doesn't fit, only the chosen tab's shows.
+    var compactsToFit = false
     /// A tap on the tab already chosen.
     var onReselect: () -> Void = {}
     /// A tap on a tab that is off, so the screen can say why.
@@ -251,11 +254,54 @@ struct KitTabs<ID: Hashable>: View {
     @Namespace private var space
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(
+        tabs: [KitTab<ID>], selection: Binding<ID?>, equal: Bool = true, iconsOnly: Bool = false,
+        collapsible: Bool = false, collapsed: Bool = false, compactsToFit: Bool = false,
+        onReselect: @escaping () -> Void = {}, onBlocked: @escaping (ID) -> Void = { _ in }
+    ) {
+        self.tabs = tabs
+        self._selection = selection
+        self.equal = equal
+        self.iconsOnly = iconsOnly
+        self.collapsible = collapsible
+        self.collapsed = collapsed
+        self.compactsToFit = compactsToFit
+        self.onReselect = onReselect
+        self.onBlocked = onBlocked
+    }
+
+    init(
+        tabs: [KitTab<ID>], selection: Binding<ID>, equal: Bool = true, iconsOnly: Bool = false,
+        collapsible: Bool = false, collapsed: Bool = false, compactsToFit: Bool = false,
+        onReselect: @escaping () -> Void = {}, onBlocked: @escaping (ID) -> Void = { _ in }
+    ) {
+        self.init(
+            tabs: tabs,
+            selection: Binding<ID?>(get: { selection.wrappedValue }, set: { if let v = $0 { selection.wrappedValue = v } }),
+            equal: equal, iconsOnly: iconsOnly, collapsible: collapsible, collapsed: collapsed,
+            compactsToFit: compactsToFit, onReselect: onReselect, onBlocked: onBlocked)
+    }
+
     var body: some View {
-        let layout = equal ? AnyLayout(EqualTabsLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
-        layout {
+        if compactsToFit {
+            ViewThatFits(in: .horizontal) {
+                row(chosenTitleOnly: false)
+                row(chosenTitleOnly: true)
+            }
+        } else {
+            row(chosenTitleOnly: false)
+        }
+    }
+
+    private func row(chosenTitleOnly: Bool) -> some View {
+        // Measured at the sum of the tabs' widths, for `ViewThatFits`.
+        let layout = equal
+            ? AnyLayout(EqualTabsLayout(spacing: 2, idealIsSum: compactsToFit))
+            : AnyLayout(HStackLayout(spacing: 2))
+        return layout {
             ForEach(tabs) { tab in
                 let on = tab.id == selection
+                let iconsOnly = iconsOnly || (chosenTitleOnly && !on && tab.symbol != nil)
                 Button {
                     if !tab.enabled {
                         onBlocked(tab.id)
@@ -311,10 +357,70 @@ struct KitTabs<ID: Hashable>: View {
     }
 }
 
+/// Vertical icon-only tool rail for landscape phones: sits on the trailing
+/// edge so horizontal tool panels get the full height below the top bar.
+struct KitVerticalTabs<ID: Hashable>: View {
+    let tabs: [KitTab<ID>]
+    @Binding var selection: ID?
+    var onReselect: () -> Void = {}
+    var onBlocked: (ID) -> Void = { _ in }
+    @Namespace private var space
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                let on = tab.id == selection
+                Button {
+                    if !tab.enabled {
+                        onBlocked(tab.id)
+                    } else if on {
+                        onReselect()
+                    } else if reduceMotion {
+                        selection = tab.id
+                    } else {
+                        withAnimation(.snappy(duration: 0.22)) { selection = tab.id }
+                    }
+                } label: {
+                    Group {
+                        if let symbol = tab.symbol {
+                            Image(systemName: symbol).font(.callout.weight(.medium))
+                        }
+                    }
+                    .frame(width: Kit.control - 8, height: Kit.control - 4)
+                    .foregroundStyle(on ? Color.white : .primary)
+                    .background {
+                        if on {
+                            if reduceMotion {
+                                Capsule().fill(Kit.on)
+                            } else {
+                                Capsule().fill(Kit.on).matchedGeometryEffect(id: "on", in: space)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(KitPress())
+                .opacity(tab.enabled ? 1 : 0.35)
+                .accessibilityLabel(Text(tab.title))
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .help(Text(tab.title))
+            }
+        }
+        .padding(.vertical, 4)
+        .background(Kit.fill, in: Capsule())
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
 /// Tabs of equal width, but for any whose content needs more (the chosen
 /// one with its chevron), which takes what it needs from the rest.
 struct EqualTabsLayout: Layout {
     var spacing: CGFloat
+    /// Unconstrained, as wide as the tabs together rather than each as the
+    /// widest.
+    var idealIsSum = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let widths = widths(proposal.width, subviews)
@@ -336,7 +442,7 @@ struct EqualTabsLayout: Layout {
 
     private func widths(_ total: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
         let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
-        guard let total, !subviews.isEmpty else { return ideals.map { _ in ideals.max() ?? 0 } }
+        guard let total, !subviews.isEmpty else { return idealIsSum ? ideals : ideals.map { _ in ideals.max() ?? 0 } }
         let room = max(total - spacing * CGFloat(subviews.count - 1), 0)
         var wide = Set<Int>()
         while true {

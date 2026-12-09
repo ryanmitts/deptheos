@@ -37,7 +37,7 @@ extension AppModel {
                 let before = self.viewGeneration
                 await self.showResult(of: id)
                 // Only while nothing else was asked for meanwhile.
-                guard reopen, self.viewGeneration == before + 1, self.viewing, self.tab == .view,
+                guard reopen, self.viewGeneration == before + 1, self.viewing, self.tab == nil,
                       self.result?.renderID == id
                 else { return }
                 self.startPainting()

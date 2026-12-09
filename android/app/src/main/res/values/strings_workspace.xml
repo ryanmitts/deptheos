@@ -14,6 +14,14 @@
     <string name="workspace_all_frames">All Frames</string>
     <!-- More item that shows the stack's renders, in a sheet or a side bar. -->
     <string name="workspace_renders">Renders</string>
+    <!-- Button beside the 3-tool dock (or after Back on wide windows): opens the stack's renders and frames. -->
+    <string name="workspace_sources">Renders and Frames</string>
+    <!-- TalkBack state of the Sources button when renders exist. -->
+    <string name="workspace_sources_counts">%1$d renders, %2$d frames</string>
+    <!-- TalkBack state of the Sources button before the first render. -->
+    <string name="workspace_sources_frames_only">%1$d frames</string>
+    <!-- Compare toggle in the Viewing Stage strip beside the Focus Rail. -->
+    <string name="workspace_compare">Compare</string>
     <!-- More item that hides every control over the photo; a tap on the photo shows them again. -->
     <string name="workspace_hide_controls">Hide Controls</string>
     <!-- Button over the photo while its controls are hidden. -->

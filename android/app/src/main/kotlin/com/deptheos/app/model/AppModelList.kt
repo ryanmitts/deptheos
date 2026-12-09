@@ -70,7 +70,7 @@ fun AppModel.setPairSource(source: Source) {
     viewer.reselect(listOf(selected.file), now.file)
 }
 
-/** A frame tapped in the list: shown through the viewer (alone, compared with or lit), the sheet dropping low. */
+/** A frame tapped in the list: shown through the viewer (alone, compared with or lit), the Frames page closing. */
 fun AppModel.showFrame(file: String) {
     if (held) return
     revealViewer()

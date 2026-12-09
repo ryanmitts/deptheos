@@ -43,7 +43,7 @@ import uniffi.deptheos_ffi.RenderInfo
 import uniffi.deptheos_ffi.SetupRowInfo
 
 /**
- * Render Info, a render's record, read-only, in the sources sheet in
+ * Render Info, a render's record, read-only, in the Frames page in
  * place of the renders, with Back to them (ADR-142, ADR-163): its
  * thumbnail, when it was stacked, its star and the change line, then the
  * engine's sections (method and sliders, alignment, RAW decoder, frames,

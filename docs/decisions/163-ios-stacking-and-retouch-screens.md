@@ -1,4 +1,4 @@
-# ADR-163: iOS Stacking and Retouch: the sources behind one Frames | Renders switch, one sheet at a time that covers the photo, and Retouch with the source beside the canvas
+# ADR-163: iOS Stacking and Retouch: the sources in one list of renders and frames, one presentation at a time that covers the photo, and Retouch with the source beside the canvas
 
 ## Status
 
@@ -15,9 +15,9 @@ Retouch paints a render back from one of its frames, another render of the stack
 ### The workspace and the sources
 
 - **One workspace** (ADR-178): the photo full bleed under a slim bar and a floating tray whose tabs are Stack, View, Retouch and Adjust. The workspace is dark locally so the Library beneath keeps the user's theme; showing a render draws no extra overlay (ADR-142).
-- **Tap to hide controls, no Focus Mode.** Tapping the photo hides the bar, the tray, the status bar and the home indicator (kept visible under VoiceOver), never while painting, splitting or cropping. The desktop's Focus Mode would duplicate it.
-- **One Frames | Renders source view.** `SourcesSidebar` is the 300-point side bar in a wide window and the All Frames sheet elsewhere. Its header identifies external frame storage and offers Copy Frames into Deptheos for in-place folders (ADR-145).
-- **One sheet at a time, covering the photo.** Only one modal presentation is up at a time (`Presented`); sub-flows push onto the open sheet while Export and the camera close it first. The topmost presentation owns the error alert. Sheets cover the photo without rescaling it.
+- **Tap to hide controls, no Focus Mode.** Tapping the photo hides the bar, the tray, the status bar and the home indicator (kept visible under VoiceOver), never while painting, splitting or cropping, or from the Frames page. The desktop's Focus Mode would duplicate it.
+- **One list of the stack's renders and frames.** `SourcesSidebar` is a Renders section over a Frames section, the 300-point side bar in a wide window and the Frames page elsewhere, its list over the whole page, reached by the stack button, in the bar after Back or as a circle beside the tabs as a debug setting picks, and by the counts ending the Stack and View panels' strips (ADR-178). Its header identifies external frame storage and offers Copy Frames into Deptheos for in-place folders (ADR-145).
+- **One presentation at a time, covering the photo.** Only one modal presentation is up at a time (`Presented`); the sources' sub-flows (Render Info, Files' questions) push inside the Frames page rather than presenting. The topmost presentation owns the error alert. Sheets and the Frames page cover the photo without rescaling it (ADR-178).
 
 ### Fold and opening
 
@@ -47,12 +47,12 @@ Separate control layouts duplicate the UI without letting the user compare sourc
 ## Consequences
 
 - Controls over the photo stay inside the safe area and contribute to the viewer's pan margins.
-- Views spanning the viewer or Library read `ReservedAreas`, and flows push onto the open sheet rather than stacking modals.
+- Views spanning the viewer or Library read `ReservedAreas`, and the sources' flows push inside the Frames page, or onto an open sheet, rather than stacking modals.
 - iOS and the desktop diverge on Focus Mode; Retouch and Adjust share `RenderMode` so only one editing mode opens at a time.
 
 ## Code
 
-- `ios/DeptheosMobile/Views/Workspace/WorkspaceView.swift` (the shell: bar, tray, landscape column, side bar, sheets), `ios/DeptheosMobile/Views/Workspace/WorkspaceBar.swift`, `ios/DeptheosMobile/Views/Workspace/StackPanel.swift`, `ios/DeptheosMobile/Views/Workspace/ViewPanel.swift`, `ios/DeptheosMobile/Views/ViewerView.swift`, `ios/DeptheosMobile/Views/ReservedAreas.swift`, `ios/DeptheosMobile/Views/ContentView.swift`.
+- `ios/DeptheosMobile/Views/Workspace/WorkspaceView.swift` (the shell: bar, Viewing Stage, tool trays, landscape column, side bar, native Sources sheet), `ios/DeptheosMobile/Views/Workspace/WorkspaceBar.swift`, `ios/DeptheosMobile/Views/Workspace/StackButton.swift`, `ios/DeptheosMobile/Views/Workspace/StackPanel.swift`, `ios/DeptheosMobile/Views/Workspace/ViewPanel.swift`, `ios/DeptheosMobile/Views/ViewerView.swift`, `ios/DeptheosMobile/Views/ReservedAreas.swift`, `ios/DeptheosMobile/Views/ContentView.swift`.
 - `ios/DeptheosMobile/Views/SourcesSidebar.swift`, `ios/DeptheosMobile/Views/RendersList.swift`, `ios/DeptheosMobile/Views/FramesList.swift`, `ios/DeptheosMobile/Views/InspectorView.swift`, `ios/DeptheosMobile/Model/FileSource.swift`.
 - `ios/DeptheosMobile/Model/Panel.swift`, `ios/DeptheosMobile/Model/AppModel+Tabs.swift` (the tabs over `RenderMode` and `ViewingTab`), `ios/DeptheosMobile/Model/AppModel.swift`, `ios/DeptheosMobile/Model/AppModel+Mode.swift`, `ios/DeptheosMobile/Model/AppModel+Opening.swift`, `ios/DeptheosMobile/Model/PaintModel.swift`, `ios/DeptheosMobile/Model/AppModel+Retouch.swift`.
 - `ios/DeptheosMobile/Views/Workspace/RetouchPanel.swift`, `ios/DeptheosMobile/Views/RetouchPanes.swift`, `ios/DeptheosMobile/Views/PaintControls.swift`, `ios/DeptheosMobile/Views/PaintCanvas.swift`, `crates/deptheos_ffi/src/paint.rs`.

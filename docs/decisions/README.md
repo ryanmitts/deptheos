@@ -80,7 +80,7 @@ of a record, cites only records in this folder.
 - [160](160-website-and-design-tokens.md) The website is static Astro pages with the engine's numbers and the app's renders; one tokens file for the apps
 - [161](161-the-apps-words.md) One page of terms governs every string; English only, in Fluent files, a String Catalog, Android string resources and the CLI's code
 - [162](162-ios-camera.md) The iOS camera shoots stacks itself: focus-locked bursts, a layout from the screen's shape, its own focus peaking
-- [163](163-ios-stacking-and-retouch-screens.md) iOS Stacking and Retouch: the photo full bleed, one Frames | Renders switch, one sheet at a time, one Retouch deck
+- [163](163-ios-stacking-and-retouch-screens.md) iOS Stacking and Retouch: the photo full bleed, one list of renders and frames, one sheet at a time, one Retouch deck
 - [164](164-ios-pictures-memory-and-device-floor.md) iOS shows the full image through one tiled view, holds only what is on screen, and requires A12 or newer with live memory sizing
 - [165](165-ios-background-gpu-work.md) iOS stacks go on in the background under BGContinuedProcessingTask
 - [166](166-diagnostic-log-file.md) Every front end logs through tracing; the apps keep a file users send with bug reports

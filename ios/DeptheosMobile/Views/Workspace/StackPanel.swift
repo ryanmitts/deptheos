@@ -2,15 +2,16 @@ import SwiftUI
 @preconcurrency import DeptheosEngine
 
 /// The Stack tab's panel: the method and its main setting, the frames as a
-/// strip with Add, All Frames, the rest of the settings under a disclosure
+/// strip with Add and their count, which opens the Frames page (or the side
+/// bar), the rest of the settings under a disclosure
 /// (`StackSettingsList`), and Stack. While a stack runs, its progress and
 /// the live map's key, with Cancel until it saves.
 struct StackPanel: View {
     @Environment(AppModel.self) private var model
     /// A phone on its side: the panel is a column's, tighter.
     let compact: Bool
-    /// A wide window, whose side bar lists the frames: All Frames shows
-    /// or hides it.
+    /// A wide window, whose side bar lists the frames: the strip's count
+    /// shows or hides it.
     let sidebar: Binding<Bool>?
     @State private var picker: FramePicker?
     /// The settings beyond the method's main one, open under the panel
@@ -46,23 +47,20 @@ struct StackPanel: View {
             .accessibilityIdentifier("stack-method")
         primarySetting(settings)
             .disabled(model.held)
-        if !sidebarShown {
-            HStack(spacing: 6) {
-                addMenu
-                strip
-            }
-        }
-        // Stack on the counts' row where it fits whole, else under it.
+        // Add, frames link, settings gear, and Stack on one row where they
+        // fit, else Stack on the line beneath.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Kit.gap) {
-                counts.fixedSize()
+                addMenu
+                framesButton.fixedSize()
                 Spacer(minLength: 0)
                 frameButtons
                 StackPill().fixedSize()
             }
             VStack(alignment: .trailing, spacing: Kit.gap) {
                 HStack(spacing: Kit.gap) {
-                    counts
+                    addMenu
+                    framesButton
                     Spacer(minLength: 0)
                     frameButtons
                 }
@@ -77,10 +75,9 @@ struct StackPanel: View {
         }
     }
 
-    /// All Frames and the settings' button.
+    /// The settings' button.
     @ViewBuilder
     private var frameButtons: some View {
-        allFrames
         KitIconButton(Self.settingsTitle, symbol: "gearshape", on: settingsOpen) {
             withAnimation(.snappy(duration: 0.22)) { settingsOpen.toggle() }
         }
@@ -124,46 +121,49 @@ struct StackPanel: View {
         }
     }
 
-    /// "62 of 66 frames", and why Stack is off when it is.
-    private var counts: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(model.stackedFrames)
-                .font(Kit.value)
-            if let hint = model.stackHint {
-                Text(hint)
+    /// "62 of 66 frames ›": opens Sources scrolled to Frames (or toggles
+    /// the wide-window side bar).
+    private var framesButton: some View {
+        Button {
+            if let sidebar {
+                withAnimation(.snappy(duration: 0.25)) { sidebar.wrappedValue.toggle() }
+            } else {
+                model.showSources(.frames)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(model.stackedFrames)
+                        .font(Kit.value)
+                    Image(systemName: "chevron.forward")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                if let hint = model.stackHint {
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if model.showing.changeLine != nil {
+                    HStack(spacing: 4) {
+                        EditedDot().accessibilityHidden(true)
+                        Text(AppModel.editedLabel)
+                    }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-            } else if model.showing.changeLine != nil {
-                HStack(spacing: 4) {
-                    EditedDot().accessibilityHidden(true)
-                    Text(AppModel.editedLabel)
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
             }
+            .foregroundStyle(.primary)
+            .lineLimit(2)
+            .frame(minHeight: Kit.control)
+            .contentShape(Rectangle())
         }
-        .lineLimit(2)
+        .buttonStyle(KitPress())
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("all-frames")
+        .help(LocalizedStringResource(
+            "Show all frames and renders",
+            comment: "Pointer tooltip of the frame count in the Stack panel."))
     }
-
-    /// The sources' frames: the side bar shown or hidden in a wide window,
-    /// else the sheet.
-    @ViewBuilder
-    private var allFrames: some View {
-        if let sidebar {
-            KitIconButton(Self.allFrames, symbol: "sidebar.left", on: sidebar.wrappedValue) {
-                withAnimation(.snappy(duration: 0.25)) { sidebar.wrappedValue.toggle() }
-            }
-            .accessibilityIdentifier("all-frames")
-        } else {
-            KitIconButton(Self.allFrames, symbol: "list.bullet") { model.showSources(.frames) }
-                .accessibilityIdentifier("all-frames")
-        }
-    }
-
-    static let allFrames = LocalizedStringResource(
-        "All Frames",
-        comment: "Button in the Stack panel: the stack's frames and renders as a list, in a sheet or the side bar.")
 
     // MARK: Add
 
@@ -192,42 +192,6 @@ struct StackPanel: View {
         .accessibilityIdentifier("add-frames")
     }
 
-    // MARK: The strip
-
-    /// Every frame in stacking order, a tap shows it alone; its menu
-    /// includes, excludes or removes it.
-    private var strip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 3) {
-                    ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                        FrameStripCell(number: index + 1, row: row)
-                            .id(row.file)
-                    }
-                }
-                .padding(.trailing, 12)
-            }
-            .scrollIndicators(.hidden)
-            .kitScrollFade()
-            .frame(height: Kit.control)
-            .onChange(of: model.selectedFile) { _, file in
-                guard let file else { return }
-                withAnimation(.snappy) { proxy.scrollTo(file, anchor: .center) }
-            }
-        }
-        .overlay {
-            if model.rows.isEmpty {
-                Text(LocalizedStringResource(
-                    "Take a burst, or add frames from Photos or Files.",
-                    comment: "In the Stack panel's empty strip of frames, beside its + menu."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
     // MARK: While a run
 
     /// Under a running stack's progress.
@@ -250,66 +214,6 @@ struct StackPanel: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A frame in the Stack panel's strip: its thumbnail, dimmed and marked
-/// while excluded, ringed while shown alone, warned while unreadable.
-private struct FrameStripCell: View {
-    @Environment(AppModel.self) private var model
-    let number: Int
-    let row: ListRow
-
-    var body: some View {
-        let shown = model.showsFrameAlone && model.selectedFile == row.file
-        let state = model.unavailable[row.file]
-        Button {
-            Task { await model.select(row.file) }
-        } label: {
-            Thumbnail(image: model.frameThumbnail(row.file), side: Kit.control)
-                .opacity(row.included ? 1 : 0.3)
-                .overlay {
-                    if !row.included {
-                        Image(systemName: "eye.slash").font(.caption).foregroundStyle(.white)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if state != nil {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                            .padding(2)
-                    }
-                }
-                .overlay {
-                    if shown {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Kit.on, lineWidth: 2.5)
-                    }
-                }
-        }
-        .buttonStyle(KitPress())
-        .contextMenu {
-            Button(row.included ? FrameRow.exclude : FrameRow.include, systemImage: row.included ? "eye.slash" : "eye") {
-                model.toggleIncluded(row)
-            }
-            .disabled(model.held)
-            ExcludeAround(files: [row.file])
-                .disabled(model.held)
-            Button(
-                LocalizedStringResource("Remove", comment: "Swipe action on a frame: takes it out of the list."),
-                systemImage: "minus.circle", role: .destructive
-            ) { model.remove([row.file]) }
-                .disabled(model.held)
-        }
-        .accessibilityLabel(LocalizedStringResource(
-            "Frame \(number), \(row.name)",
-            comment: "VoiceOver label of a frame in the list. The placeholders are its number and its file's name."))
-        .accessibilityValue(row.included ? .empty : LocalizedStringResource(
-            "Excluded", comment: "VoiceOver value of a frame in the list that is excluded from the stack."))
-        .accessibilityAddTraits(shown ? .isSelected : [])
-        .accessibilityAction(named: Text(row.included ? FrameRow.exclude : FrameRow.include)) {
-            model.toggleIncluded(row)
-        }
     }
 }
 

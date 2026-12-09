@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Frames picked in Files, asked about as a sheet beside the side bar (the
-/// All Frames sheet pushes `AddFrames` instead).
+/// Frames page pushes `AddFrames` instead).
 struct AddSheet: View {
     var body: some View {
         NavigationStack {
@@ -42,7 +42,7 @@ struct AddFrames: View {
         } message: { problem in
             Text(problem)
         }
-        .navigationTitle(Text("Add Frames", comment: "The title of the sheet for frames picked with Add from Files, and of the page it is in the Frames sheet."))
+        .navigationTitle(Text("Add Frames", comment: "The title of the sheet for frames picked with Add from Files, and of the page pushed for them in the Frames page."))
         .navigationBarTitleDisplayMode(.inline)
         // Cancel takes its place.
         .navigationBarBackButtonHidden()

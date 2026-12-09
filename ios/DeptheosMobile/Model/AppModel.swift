@@ -113,9 +113,9 @@ final class AppModel {
     /// What is over the workspace's photo (`Panel`), changed only by
     /// `setPanel` and its kin.
     private(set) var panel = Panel.open
-    /// Stack or View, the tab while viewing (`ViewingTab`), changed only by
-    /// `setViewingTab`.
-    private(set) var viewingTab = ViewingTab.stack
+    /// Whether the Stack tool is open while viewing (`false` = Viewing Stage),
+    /// changed only by `setViewingStack`.
+    private(set) var viewingStack = true
     /// Which screen (`AppScreen`), changed only by `setScreen`.
     private(set) var screen = AppScreen.library
     /// Changed only by `present` and `dismiss`.
@@ -205,7 +205,8 @@ final class AppModel {
     var litMap = MapLighting.whole
     /// Bumped to fit the photo to the view again.
     var fitRequest = 0
-    /// Bumped to show the frames in the side bar (a wide window).
+    /// Bumped to scroll the list in the side bar or Frames page to its
+    /// frames.
     var framesRequest = 0
     /// A text field is being edited: the menu bar's single-key shortcuts
     /// are off.
@@ -805,11 +806,11 @@ extension AppModel {
         mode = .adjusting(open)
     }
 
-    /// The one place `viewingTab` changes, logged.
-    func setViewingTab(_ new: ViewingTab) {
-        guard new != viewingTab else { return }
-        stateLog.debug("viewing tab: \(String(describing: self.viewingTab), privacy: .public) → \(String(describing: new), privacy: .public)")
-        viewingTab = new
+    /// The one place `viewingStack` changes, logged.
+    func setViewingStack(_ new: Bool) {
+        guard new != viewingStack else { return }
+        stateLog.debug("viewing stack: \(String(describing: self.viewingStack), privacy: .public) → \(String(describing: new), privacy: .public)")
+        viewingStack = new
     }
 
     /// The one place `panel` changes, logged.
@@ -836,8 +837,8 @@ extension AppModel {
         fitPictures()
     }
 
-    /// The one place `screen` changes. The Library closes the sheet and
-    /// leaves the tray open for the next stack.
+    /// The one place `screen` changes. The Library closes the Frames page
+    /// and leaves the tray open for the next stack.
     func setScreen(_ new: AppScreen) {
         if screen != new { appLog.debug("screen: \(String(describing: new), privacy: .public)") }
         screen = new
@@ -888,17 +889,12 @@ extension AppModel {
         sampleCopy = state
     }
 
-    /// The one place `presented` changes. Export, New Batch and the camera
-    /// close the sources' sheet first; Render Info in a narrow window is
-    /// pushed onto it instead (`WorkspaceView`).
+    /// The one place `presented` changes. Render Info in a narrow window
+    /// is pushed inside the Frames page instead (`WorkspaceView`).
     func present(_ new: Presented) {
         guard new != presented else { return }
         stateLog.debug("presented: \(self.presented.name, privacy: .public) → \(new.name, privacy: .public)")
         presented = new
-        switch new {
-        case .export, .batch, .camera: closeSheet()
-        case .none, .renderInfo, .revert: break
-        }
     }
 
     /// `shown` closed, if it is still the one up.
@@ -906,36 +902,66 @@ extension AppModel {
         if presented == shown { present(.none) }
     }
 
-    /// The chosen tab tapped again, or the grabber: the tool's panel folds
-    /// away or opens; anything else over the photo gives way to the tray.
+    /// The active tool tapped again, or its grabber: closes the tool back
+    /// to the Viewing Stage; anything else over the photo gives way to it.
     func toggleTray() {
-        setPanel(panel == .open ? .folded : .open)
+        if panel.showsSources {
+            closeSources()
+        } else if tab != nil {
+            selectTab(nil)
+        } else {
+            setPanel(.open)
+        }
     }
 
-    /// The tray open, whatever was over the photo: a stack starting, a
-    /// tab chosen, a stack opened.
+    /// The workspace's controls shown, whatever was over the photo.
     func showTray() {
         setPanel(.open)
     }
 
-    /// The sources' sheet closed, the tray left as it was under it.
-    func closeSheet() {
-        if panel.isSheet { setPanel(.open) }
+    /// Sources closed, back to the workspace; not while Files' questions
+    /// ask, unless `force`d by a wide window, whose side bar asks them.
+    func closeSources(force: Bool = false) {
+        guard case .sources = panel, force || !sourcesHeld else { return }
+        setPanel(.open)
     }
 
-    /// The stack's frames or renders: the sheet in a narrow window, which a
-    /// wide one turns into its side bar (`WorkspaceView`).
-    func showSources(_ tab: SourcesTab, at height: Panel.Height = .low) {
-        setPanel(.sources(tab, height))
+    /// The landscape column's way back: a selection of frames ends first,
+    /// then the column closes onto the workspace.
+    func pageBack() {
+        if frameSelecting.isOn {
+            setFrameSelecting(.off)
+        } else {
+            closeSources()
+        }
     }
 
-    /// A tap on the photo hides or shows its controls; never under
-    /// VoiceOver, which would leave nothing to find, or with a sheet open.
+    /// Opens the stack's renders and frames at the top, leaving any active
+    /// tool first so a native sheet never sits over a tool tray.
+    func showStackList() {
+        showSources(.top)
+    }
+
+    /// Files' questions are pushed onto Sources, which stays until
+    /// they're answered.
+    var sourcesHeld: Bool { panel.showsSources && adding.showsSheet }
+
+    /// The stack's renders and frames, opened at `place`: a native sheet
+    /// upright, a trailing column on a phone on its side, or the side bar
+    /// in a wide window (`WorkspaceView`). Any open tool closes first.
+    func showSources(_ place: SourcesPlace) {
+        if !viewing { leaveMode() }
+        setViewingStack(false)
+        setPanel(.sources(place))
+    }
+
+    /// A tap on the photo hides or shows its controls, never under
+    /// VoiceOver, which would leave nothing to find, nor while Sources is up.
     func toggleControls(voiceOver: Bool) {
         switch panel {
-        case .open where !voiceOver, .folded where !voiceOver: setPanel(.photoOnly)
+        case .open where !voiceOver: setPanel(.photoOnly)
         case .photoOnly: setPanel(.open)
-        case .open, .folded, .sources: break
+        case .open, .sources: break
         }
     }
 
@@ -944,9 +970,14 @@ extension AppModel {
         if panel == .photoOnly { setPanel(.open) }
     }
 
-    /// Something to look at was picked: a tall sheet drops low.
-    func revealViewer() {
-        if panel.height == .tall { setPanel(panel.at(.low)) }
+    /// Something to look at was picked in the list: the landscape column
+    /// closes onto it; the native sheet (at medium detent) and the side bar
+    /// stay so the user can browse renders and frames live.
+    func revealViewer(from host: SourcesHost) {
+        switch host {
+        case .column: closeSources()
+        case .sheet, .sidebar: break
+        }
     }
 }
 
@@ -957,7 +988,7 @@ extension AppModel {
 /// `AppModel.setFrameSelecting`.
 ///
 ///     off ──Select──▶ on([]) ──rows tapped──▶ on(files)
-///     on ──Done, Stack These, the Renders side, the list emptied, another stack opened──▶ off
+///     on ──Done, Back, Stack These, the list emptied, another stack opened──▶ off
 enum FrameSelecting: Equatable {
     case off
     case on(Set<String>)

@@ -29,8 +29,8 @@ class TiledZoomView: UIScrollView, UIScrollViewDelegate {
     /// zoom 1.
     private(set) var shownWindow = CGRect.zero
     private(set) weak var sync: ZoomSync?
-    /// What the controls cover at the bottom past the safe area.
-    private(set) var below = Below.row(0)
+    /// The tray's height over the bottom of the safe area.
+    private(set) var below: CGFloat = 0
     /// Extra chrome depth past the safe area (e.g., Retouch's top bar or
     /// landscape side rails).
     private(set) var extraChromeInsets = UIEdgeInsets.zero
@@ -40,7 +40,7 @@ class TiledZoomView: UIScrollView, UIScrollViewDelegate {
     private var lastLayoutSafeArea = UIEdgeInsets.zero
 
     /// The clear-rect insets that fit frames inside: `safeAreaInsets` plus
-    /// non-sheet chrome, or `.zero` when controls are hidden.
+    /// the chrome, or `.zero` when controls are hidden.
     var fitInsets: UIEdgeInsets {
         guard !controlsHidden else { return .zero }
         var insets = safeAreaInsets
@@ -48,30 +48,25 @@ class TiledZoomView: UIScrollView, UIScrollViewDelegate {
         insets.left += extraChromeInsets.left
         insets.bottom += extraChromeInsets.bottom
         insets.right += extraChromeInsets.right
-        if case .row(let height) = below {
-            insets.bottom += height
-        }
+        insets.bottom += below
         return insets
     }
 
-    /// Full pan clearance when zoomed in (includes a low sheet's depth).
+    /// Full pan clearance when zoomed in.
     var panMargins: UIEdgeInsets {
         var margins = safeAreaInsets
         margins.top += extraChromeInsets.top
         margins.left += extraChromeInsets.left
         margins.bottom += extraChromeInsets.bottom
         margins.right += extraChromeInsets.right
-        switch below {
-        case .row(let height): margins.bottom += height
-        case .sheet(let depth): margins.bottom = max(margins.bottom, depth)
-        }
+        margins.bottom += below
         return margins
     }
 
     /// Update chrome insets and photo-only state. Call inside `context.animate`
     /// so fit-framing transitions smoothly with SwiftUI chrome animations.
     func updateChrome(
-        below: Below, extraInsets: UIEdgeInsets = .zero, controlsHidden: Bool = false
+        below: CGFloat, extraInsets: UIEdgeInsets = .zero, controlsHidden: Bool = false
     ) {
         guard below != self.below || extraInsets != extraChromeInsets || controlsHidden != self.controlsHidden
         else { return }
@@ -347,9 +342,9 @@ final class ZoomSync {
 /// `keepsFrame`, a new image of another size keeps a zoomed-in view's
 /// relative zoom and place (a frame in the result's place, Flicker).
 /// `onHold` reports a hold. With `split`, `overlay` covers left of it; with
-/// `sync`, zoom follows the others. `below` is what the controls cover
-/// at the bottom past the safe area (`ZoomToFit.swift`). A new view starts at `remembered` for the same
-/// image and reports to `onZoom` as it settles.
+/// `sync`, zoom follows the others. `below` is the tray's height over
+/// the bottom of the safe area. A new view starts at `remembered` for the
+/// same image and reports to `onZoom` as it settles.
 struct ZoomableImage: UIViewRepresentable {
     let picture: PanePicture
     var keepsFrame = false
@@ -358,7 +353,7 @@ struct ZoomableImage: UIViewRepresentable {
     var split: CGFloat?
     var fitRequest = 0
     var sync: ZoomSync?
-    var below = Below.row(0)
+    var below: CGFloat = 0
     var extraChromeInsets = UIEdgeInsets.zero
     var controlsHidden = false
     var remembered: ViewerZoom?

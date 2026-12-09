@@ -22,9 +22,9 @@ extension AppModel {
     /// Select the first frame the result on screen left out.
     func showLeftOut() async {
         guard let first = leftOutRows.first else { return }
-        // The sheet's frames, or the side bar's in a wide window, where the
+        // The Frames page, or the side bar in a wide window, where the
         // reason is under its name.
-        if panel.isSheet { showSources(.frames) }
+        showSources(.frames)
         framesRequest += 1
         await select(first.file)
     }

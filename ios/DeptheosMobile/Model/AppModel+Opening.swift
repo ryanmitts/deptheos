@@ -103,7 +103,7 @@ extension AppModel {
             fallback: failureWorking(failure: failure)
         ) { _ in
             history.shownFailure = failure.id
-            setViewingTab(.stack)
+            setViewingStack(true)
             setScreen(.stacking)
             showSources(.frames)
             await loadSourcePreview()

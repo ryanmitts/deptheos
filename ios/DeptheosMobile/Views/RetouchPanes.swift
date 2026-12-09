@@ -11,9 +11,9 @@ import UIKit
 struct RetouchPhoto: View {
     @Environment(AppModel.self) private var model
     @Environment(\.layoutDirection) private var layoutDirection
-    /// What the controls cover at the bottom past the safe area, which a
-    /// zoomed canvas or pane drags clear of (`ZoomToFit.swift`).
-    let below: Below
+    /// The tray's height over the bottom of the safe area, which a zoomed
+    /// canvas or pane drags clear of.
+    let below: CGFloat
     /// The bar and the side column past the safe area.
     var extraChromeInsets: UIEdgeInsets = .zero
     /// The brush ring in the middle of the photo, while Size or Hardness
@@ -98,7 +98,7 @@ struct RetouchPhoto: View {
                     ZoomableImage(
                         picture: picture, sync: sync,
                         // Above, the tray is over the other pane.
-                        below: layout == .sideBySide ? below : .row(0),
+                        below: layout == .sideBySide ? below : 0,
                         extraChromeInsets: extraChromeInsets)
                         .accessibilityPhoto(.app(sourceLabel))
                         // A tap here doesn't hide the controls.

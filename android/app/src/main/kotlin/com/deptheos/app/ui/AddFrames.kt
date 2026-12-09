@@ -167,7 +167,7 @@ private fun AddButton(label: Int, icon: Int, enabled: Boolean, onClick: () -> Un
 }
 
 /**
- * The Add Frames page, in the sources sheet in place of the frames while
+ * The Add Frames page, in the Frames page in place of the frames while
  * `AppModel.adding` asks, copies or failed: what was picked, copied in or
  * used where it is, then the copy's progress, with Cancel and Add; a
  * failure is said here until OK.

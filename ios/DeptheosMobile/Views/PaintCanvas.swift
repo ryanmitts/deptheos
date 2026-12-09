@@ -11,9 +11,9 @@ struct PaintCanvas: UIViewRepresentable {
     let paint: PaintModel
     /// Fit is asked for each time this changes.
     var fitRequest = 0
-    /// What the controls cover at the bottom past the safe area, which a
-    /// zoomed render drags clear of (`ZoomToFit.swift`).
-    var below = Below.row(0)
+    /// The tray's height over the bottom of the safe area, which a zoomed
+    /// render drags clear of.
+    var below: CGFloat = 0
     /// Extra chrome insets past safeArea (e.g., Retouch's side rails or top bar).
     var extraChromeInsets = UIEdgeInsets.zero
     /// Shows the brush ring centered in the clear rect while scrubbing Size or

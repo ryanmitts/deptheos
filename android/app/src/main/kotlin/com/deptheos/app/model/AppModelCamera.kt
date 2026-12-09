@@ -642,10 +642,9 @@ class CameraModel internal constructor(private val model: AppModel) {
 val AppModel.canTakeBurst: Boolean
     get() = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
-/** Take Burst: the camera over the app, the All Frames sheet closed. */
+/** Take Burst: the camera over the app. */
 fun AppModel.openCamera() {
     if (presented != Presented.None || engine == null || held || !canTakeBurst) return
-    closeSources()
     val camera = CameraModel(this)
     present(Presented.Camera(camera))
     camera.open()

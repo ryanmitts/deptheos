@@ -67,12 +67,11 @@ import uniffi.deptheos_ffi.Words
 /**
  * The stack's renders, newest first: thumbnail, "#4 ★ · sharper", "Depth
  * · R8 S5 B3", and for an edited base Edited and the engine's count ("2
- * changes"). A tap shows that render, nothing else, the sheet dropping
- * low; the one shown has the ring, and one on its way shows progress. A
+ * changes"). A tap shows that render, nothing else, the Frames page
+ * closing to show it; the one shown has the ring, and one on its way shows progress. A
  * long press or the row's button opens its menu (`RenderMenu`, the View
  * panel's strip's too). The notice after a delete, with Undo, is at the
- * head, since the sheet's foot is off screen at its low height (ADR-140,
- * ADR-142).
+ * head (ADR-140, ADR-142).
  */
 @Composable
 fun RendersList(model: AppModel) {
@@ -121,7 +120,6 @@ private fun RenderRow(model: AppModel, words: Words, render: RenderInfo, edits: 
             .combinedClickable(
                 enabled = !model.held,
                 onClick = {
-                    // The photo shows above the sheet.
                     model.revealViewer()
                     model.showStackRender(render.id)
                 },

@@ -75,6 +75,7 @@ A stack opens in one workspace on both phones (ADR-178): the photo full bleed, a
 - **Panels** have a 22-point corner and are at most 560 wide. iOS draws them in glass, or the `hud` fill and edge with Reduce Transparency; Android draws them solid in `hud` with a 1 dp `hud-border` edge.
 - **Controls**: a round icon button, a pill, a chip (a name, its value, and an `edited` dot once changed), capsule tabs, and a hold control (on while held; a tap toggles it under VoiceOver or TalkBack). Each has at least a 44-point (48 dp) target, even where it draws smaller.
 - **One accent fill a screen.** `accent-fill` (iOS) or the theme's `primary` (Android) is for the screen's one primary action: Stack in the Stack panel, Photos in Export. A chosen chip or toggle is a neutral raised fill with a thin light edge, never the accent fill.
+- **The stack's list is renders, then frames**, the side bar in a wide window and elsewhere the Frames page over the whole page under its own bar (Back, the stack's name, Add, More); tapping a row goes to the workspace showing it. On iOS a stack button opens it, as a debug setting places it: a round button after the bar's Back (Bar), or a circle of the render shown with its count at the leading end of the tabs, the page zooming from it (Dock); Stack's strip of frames ends in their count ("66 ›"), which opens it at its frames, and View's strip of renders in theirs ("3 ›"); in a wide window each shows or hides the side bar. Android still has the Frames | Renders switch and the All Frames button.
 - **Sliders** (`ParamSlider`): the platform's track for settings (the stack's, the brush's, Export's quality), a tick ruler under chips for Adjust and Straighten. A double tap on the name resets; a tap on the value types one.
 
 ## Segmented controls
@@ -112,6 +113,8 @@ The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbo
 | Zoom In, Zoom Out | — (pinch; Zoom to Fit is words, except in Retouch's toolbar, at every width: `arrow.up.left.and.down.right.magnifyingglass`) | `Plus`, `Minus` | — (pinch; Zoom to Fit in More: `ic_fit_screen`) | |
 | Previous frame, next frame | — | — | — | No arrows on either app: the focus rail, ← and → step the frames (ADR-149, ADR-163). |
 | Back to the Library | `chevron.backward` | `ChevronLeft`, with the word "Library" | `ic_arrow_back` | On iOS the symbol alone, in the bar's cancellation placement; its title is for the overflow menu, VoiceOver and the pointer. |
+| Back (the Frames page) | `chevron.backward` | — | `ic_arrow_back` | At the leading end of the Frames page's bar: back to the workspace as it was (ADR-178). |
+| The stack's renders and frames (iOS's stack button) | `rectangle.stack` | — | — | A round button after the bar's Back (Bar), or a circle beside the tabs showing the render shown and a count (Dock), as a debug setting picks; drawn selected while a wide window's side bar shows (ADR-178). |
 | Close (an iOS sheet) | the system's (`Button(role: .close)`) | — | `ic_close` | In the sheet's cancellation placement, as every sheet's. |
 | Undo, Redo | `arrow.uturn.backward`, `arrow.uturn.forward` | `Undo2`, `Redo2` | `ic_undo`, `ic_redo` | |
 | Revert | `arrow.counterclockwise` | — | `ic_restore` | Not Undo's glyph. The desktop's Revert is a menu item. |

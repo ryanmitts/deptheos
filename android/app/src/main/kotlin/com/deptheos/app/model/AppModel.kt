@@ -119,12 +119,16 @@ class AppModel(internal val context: Context) {
     private val panelState = mutableStateOf<Panel>(Panel.Open)
     /** What is over the workspace's photo. */
     val panel: Panel get() = panelState.value
-    private val viewingTabState = mutableStateOf(ViewingTab.STACK)
-    /** Stack or View, while viewing (`workTab`). */
-    val viewingTab: ViewingTab get() = viewingTabState.value
+    private val viewingStackState = mutableStateOf(true)
+    /** Whether the Stack tool is open while viewing (`false` = Viewing Stage). */
+    val viewingStack: Boolean get() = viewingStackState.value
     private val sidebarState = mutableStateOf<Sidebar>(Sidebar.None)
     /** The frames and renders beside the photo, in a window with room for them. */
     val sidebar: Sidebar get() = sidebarState.value
+
+    /** The workspace's window is a phone held sideways, where the Frames page is a column beside the photo. */
+    var windowShort by mutableStateOf(false)
+        private set
     /** The tab asked for while the tool open leaves (`selectTab`). */
     internal var tabSwitch: Job? = null
     private val modeState = mutableStateOf<RenderMode>(RenderMode.Viewing)
@@ -320,24 +324,24 @@ class AppModel(internal val context: Context) {
 
     // ------------------------------------------------------------ over the photo
 
-    /** The grabber, or the chosen tab tapped again: the tray's panel folds or opens. */
+    /** The grabber, or the active tool tapped again: closes the tool back to the Viewing Stage. */
     fun toggleTray() {
         when (panel) {
-            Panel.Open -> setPanel(Panel.Folded)
-            Panel.Folded -> setPanel(Panel.Open)
-            is Panel.Sources, Panel.PhotoOnly -> Unit
+            Panel.Open -> if (workTab != null) selectTab(null)
+            is Panel.Sources -> closeSources()
+            Panel.PhotoOnly -> setPanel(Panel.Open)
         }
     }
 
     /**
-     * A tap on the photo hides or shows its controls: never with a sheet
-     * open, nor while painting, splitting, cropping or with TalkBack on.
+     * A tap on the photo hides or shows its controls: never under Sources,
+     * nor while painting, splitting, cropping or with TalkBack on.
      */
     fun toggleControls() {
         when (panel) {
-            Panel.Open, Panel.Folded -> if (tapHidesControls) setPanel(Panel.PhotoOnly)
-            Panel.PhotoOnly -> setPanel(Panel.Open)
+            Panel.Open -> if (tapHidesControls) setPanel(Panel.PhotoOnly)
             is Panel.Sources -> Unit
+            Panel.PhotoOnly -> showControls()
         }
     }
 
@@ -346,25 +350,32 @@ class AppModel(internal val context: Context) {
         if (panel == Panel.PhotoOnly) setPanel(Panel.Open)
     }
 
-    /** Retouch or Adjust couldn't open: the tray opens, folded or hidden, so its Retry shows. */
+    /** Retouch or Adjust couldn't open: ensure controls are visible so Retry shows. */
     internal fun openTray() {
-        if (panel == Panel.Folded || panel == Panel.PhotoOnly) setPanel(Panel.Open)
+        if (panel == Panel.PhotoOnly) setPanel(Panel.Open)
     }
 
-    /** The sources sheet closes, if open. */
+    /** Opens Sources on `tab`, closing any active tool first so a sheet never sits over a tool tray. */
+    fun openSources(tab: SourcesTab) {
+        if (mode != RenderMode.Viewing) leaveMode()
+        setViewingStack(false)
+        setPanel(Panel.Sources(tab))
+    }
+
+    /** Closes Sources back to the Viewing Stage, unless the Add Frames page asks. */
     fun closeSources() {
-        if (panel is Panel.Sources) setPanel(Panel.Open)
+        if (panel !is Panel.Sources) return
+        if (!adding.showsPage) setPanel(Panel.Open)
     }
 
-    /** Something to look at was picked: a tall sheet drops low. */
+    /** Something to look at was picked: the native bottom sheet stays open at half height for live browsing; landscape closes its column. */
     fun revealViewer() {
-        val sources = panel as? Panel.Sources ?: return
-        if (sources.height == Panel.Height.TALL) setPanel(sources.copy(height = Panel.Height.LOW))
+        if (panel is Panel.Sources && windowShort) closeSources()
     }
 
     /** What a stack opens with: an empty one's frames, to add some; else the tray. */
     val landingPanel: Panel
-        get() = if (working.base == null && rows.isEmpty()) Panel.Sources(SourcesTab.FRAMES, Panel.Height.TALL) else Panel.Open
+        get() = if (working.base == null && rows.isEmpty()) Panel.Sources(SourcesTab.FRAMES) else Panel.Open
 
     // ------------------------------------------------------------ transitions
 
@@ -373,7 +384,7 @@ class AppModel(internal val context: Context) {
         engineStateState.value = state
     }
 
-    /** The one place `screen` changes. The Library closes the sources sheet. */
+    /** The one place `screen` changes. The Library closes the sources. */
     fun setScreen(to: Screen) {
         if (screen != to) stateLog.debug { "screen: $screen → $to" }
         screenState.value = to
@@ -406,11 +417,11 @@ class AppModel(internal val context: Context) {
         sourcesChanged()
     }
 
-    /** The one place `viewingTab` changes. */
-    fun setViewingTab(to: ViewingTab) {
-        if (to == viewingTab) return
-        stateLog.debug { "viewing tab: $viewingTab → $to" }
-        viewingTabState.value = to
+    /** The one place `viewingStack` changes. */
+    fun setViewingStack(to: Boolean) {
+        if (to == viewingStack) return
+        stateLog.debug { "viewing stack: $viewingStack → $to" }
+        viewingStackState.value = to
     }
 
     /** The one place `sidebar` changes; it takes no tab in a window without room. */
@@ -423,10 +434,11 @@ class AppModel(internal val context: Context) {
 
     /**
      * The workspace's window has room for the sources beside the photo
-     * (`roomy`), or not: widening shows them there, on the sheet's tab
-     * if one was up, and closes the sheet.
+     * (`roomy`), or not, and is `short` or not: widening shows them there, on the Frames page's
+     * tab if it was up, and the tray goes back to its panel.
      */
-    fun windowChanged(roomy: Boolean) {
+    fun windowChanged(roomy: Boolean, short: Boolean) {
+        windowShort = short
         if (roomy == (sidebar != Sidebar.None)) return
         val to = if (roomy) Sidebar.Shown((panel as? Panel.Sources)?.tab ?: SourcesTab.FRAMES) else Sidebar.None
         stateLog.debug { "sidebar: ${sidebar.logName} → ${to.logName} (window)" }
@@ -493,13 +505,13 @@ class AppModel(internal val context: Context) {
         openingState.value = to
     }
 
-    /** The one place `adding` changes. The Add Frames page is in the sources, which open on the frames for it. */
+    /** The one place `adding` changes. The Add Frames page is in the Frames page, which opens on the frames for it. */
     internal fun setAdding(to: Adding) {
         if (adding.name != to.name) stateLog.debug { "adding: ${adding.name} → ${to.name}" }
         addingState.value = to
         val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES || sidebar == Sidebar.Shown(SourcesTab.FRAMES)
-        if (to.showsSheet && screen == Screen.Stacking && !onFrames) {
-            setPanel(Panel.Sources(SourcesTab.FRAMES, (panel as? Panel.Sources)?.height ?: Panel.Height.LOW))
+        if (to.showsPage && screen == Screen.Stacking && !onFrames) {
+            openSources(SourcesTab.FRAMES)
         }
     }
 

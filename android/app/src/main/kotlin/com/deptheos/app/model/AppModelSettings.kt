@@ -208,7 +208,7 @@ val AppModel.leftOutRows: List<ListRow> get() = rows.filter { leftOutReason(it) 
 fun AppModel.showLeftOut() {
     if (held) return
     val first = leftOutRows.firstOrNull() ?: return
-    setPanel(Panel.Sources(SourcesTab.FRAMES, Panel.Height.LOW))
+    openSources(SourcesTab.FRAMES)
     viewer.select(first.file)
 }
 

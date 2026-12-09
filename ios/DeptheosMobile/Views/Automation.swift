@@ -88,7 +88,7 @@ enum Automation {
         // `-OpenRender <n>`: open the nth render, newest first.
         if let index = Automation.integer("OpenRender"),
            model.history.renders.indices.contains(index) {
-            model.setViewingTab(.view)
+            model.setViewingStack(false)
             model.setScreen(.stacking)
             automationLog.debug("automation: opening render \(index)")
             await model.open(model.history.renders.reversed()[index])
@@ -208,7 +208,7 @@ enum Automation {
                     }
                 }
                 model.setResult(AutomationStackResult.shownResult(image, frames: files))
-                model.setViewingTab(.view)
+                model.setViewingStack(false)
                 if model.rows.count > 1 { await model.select(model.rows[1].file) }
                 model.backToResult()
             }
@@ -313,31 +313,32 @@ extension View {
 }
 
 extension View {
-    /// The workspace's automation once it appears: `wide` whether the
-    /// window has a side bar as each runs, `sidebarTab` its side. Nothing
-    /// in a release build.
-    func workspaceAutomation(
-        _ model: AppModel, wide: @escaping @autoclosure () -> Bool, sidebarTab: Binding<SourcesTab>
-    ) -> some View {
-        // `-Tool stack`, `view`, `retouch` or `adjust`: that tab, once the
-        // stack is on screen.
+    /// The workspace's automation once it appears. Nothing in a release
+    /// build.
+    func workspaceAutomation(_ model: AppModel) -> some View {
+        // `-Tool stack`, `view`, `retouch` or `adjust`: that tool (or the
+        // Viewing Stage for `view`), once the stack is on screen.
         automation(Automation.string("Tool") != nil, after: .seconds(2)) {
-            if let tab = Automation.string("Tool").flatMap(WorkspaceTab.init(rawValue:)) { model.selectTab(tab) }
+            if let raw = Automation.string("Tool") {
+                if raw == "view" {
+                    model.selectTab(nil)
+                } else if let tab = WorkspaceTab(rawValue: raw) {
+                    model.selectTab(tab)
+                }
+            }
         }
         // In Adjust (`-Tool adjust` or `-Adjust YES`), `-AdjustCrop YES`
         // then opens Crop.
         .automation(Automation.flag("AdjustCrop"), after: .seconds(4)) {
             if model.adjusting { model.openCrop() }
         }
-        // `-ShowPanel Frames` (`FramesTall`: the whole screen) or `Renders`
-        // opens the sources; `Folded` folds the tray.
+        // `-ShowPanel List` opens Sources at its top, `Frames` at its frames;
+        // `Folded` returns to the Viewing Stage.
         .automation(Automation.string("ShowPanel") != nil, after: .seconds(1)) {
             switch Automation.string("ShowPanel") {
+            case "List": model.showSources(.top)
             case "Frames": model.showSources(.frames)
-            case "FramesTall": model.showSources(.frames, at: .tall)
-            case "Renders":
-                if wide() { sidebarTab.wrappedValue = .renders } else { model.showSources(.renders) }
-            case "Folded": model.setPanel(.folded)
+            case "Folded": model.selectTab(nil)
             default: break
             }
         }

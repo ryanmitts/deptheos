@@ -24,9 +24,8 @@ sealed interface Screen {
 /**
  * What is presented over the screen, one at a time, each modal.
  *
- * Rename Render and Revert's question are drawn by the workspace, or by
- * its sources sheet while that is up; Render Info goes into the sources
- * in place of the renders.
+ * Rename Render and Revert's question are drawn by the workspace; Render
+ * Info goes into the Frames page in place of the renders.
  *
  * Lifecycle: none, renaming a stack (its id and the name it starts with),
  * renaming a render (likewise), Render Info (the render's id), asking
@@ -39,10 +38,10 @@ sealed interface Screen {
  *     none ──Rename Render… (a render's menu)──▶ renameRender(render)
  *     none ──Render Info (a render's menu, the workspace's title)──▶ renderInfo(render), the sources on the renders
  *     none ──Revert that would lose changes──▶ confirmRevert(revert)
- *     none ──Export (the workspace's bar, a tile's menu once its render loads)──▶ export(sheet), the sources sheet closed
+ *     none ──Export (the workspace's bar, a tile's menu once its render loads)──▶ export(sheet)
  *     none ──New Batch… (the Library's menu)──▶ batch(sheet)
- *     none ──Split into N Stacks (the added notice)──▶ batch(sheet), the sources sheet closed
- *     none ──Take Burst (the Library, the Frames list, Add)──▶ camera(model), the sources sheet closed
+ *     none ──Split into N Stacks (the added notice)──▶ batch(sheet)
+ *     none ──Take Burst (the Library, the Frames list, Add)──▶ camera(model)
  *     camera ──closed, or its burst opened as a stack──▶ none
  *     any ──its buttons, Back, dismissed──▶ none
  *     export ──the file saved──▶ none
@@ -73,41 +72,35 @@ sealed interface Presented {
 }
 
 /**
- * What is over the workspace's photo: the tray, its panel open or folded
- * to its tabs; the stack's frames and renders in a sheet; or nothing, a
- * tap or Hide Controls having hidden it all. A window with room shows the
- * frames and renders beside the photo instead (`Sidebar`), so a sheet
- * asked for there opens them there and leaves the tray open.
+ * What is over the workspace's photo: the workspace's controls (the
+ * Viewing Stage or the active tool's tray), the stack's renders and frames
+ * (a Material 3 bottom sheet upright, a trailing column held sideways), or
+ * nothing (a tap or Hide Controls hid everything). A window with room
+ * shows the sources in a leading side bar instead (`Sidebar`).
  *
- * Lifecycle: open, folded, sources (`SourcesTab`, `Height`) or
- * photoOnly. Changed only by `AppModel.setPanel` and its kin
- * (`toggleTray`, `toggleControls`, `showControls`, `revealViewer`,
- * `closeSources`).
+ * Lifecycle: open, sources (`SourcesTab`) or photoOnly. Changed only by
+ * `AppModel.setPanel` and its kin (`toggleControls`, `showControls`,
+ * `openSources`, `closeSources`, `revealViewer`).
  *
- *     open ◀──the grabber tapped or swiped down, the chosen tab tapped again──▶ folded
- *     open, folded ──All Frames, Add Frames' page, left-out frames' Show, Render Info──▶ sources(tab, height)
- *     sources(frames) ◀──the sheet's switch──▶ sources(renders)
- *     low ◀──dragged · a frame or render tapped (tall → low)──▶ tall
- *     sources ──dragged down, Back, Stack, Retouch, Adjust, Export, the Library──▶ open
- *     open, folded ──a tap on the photo, Hide Controls──▶ photoOnly
- *     photoOnly ──a tap, Back, Show Controls, a sheet opened, another stack──▶ open, or the sheet
+ *     open, photoOnly ──Sources, 66 of 66 frames, Add Frames' page, left-out frames' Show, Render Info──▶ sources(tab)
+ *     sources(frames) ◀──the switch in the sheet/column──▶ sources(renders)
+ *     sources ──Back, swipe down (not while Add Frames' page asks)──▶ open
+ *     sources ──a tool chosen, a run started, the Library──▶ open
+ *     open ──a tap on the photo, Hide Controls──▶ photoOnly
+ *     photoOnly ──a tap, Back, Show Controls──▶ open
  */
 sealed interface Panel {
     data object Open : Panel
-    data object Folded : Panel
-    /** The stack's frames or renders, as the switch at their head shows. */
-    data class Sources(val tab: SourcesTab, val height: Height) : Panel
-    /** Every control over the photo hidden. */
+    /** The Sources sheet (portrait) or trailing column (landscape) on `tab`. */
+    data class Sources(val tab: SourcesTab) : Panel
+    /** Every control over the photo hidden; a tap brings the controls back. */
     data object PhotoOnly : Panel
 
-    /** How much of the screen the sheet takes: partly or fully expanded. */
-    enum class Height { LOW, TALL }
-
-    /** The bar and tray show. */
-    val controls: Boolean get() = this != PhotoOnly
+    /** The bar and bottom chrome show. */
+    val controls: Boolean get() = this !is PhotoOnly
 }
 
-/** Frames or renders, as the switch heading the sources picks. */
+/** Frames or renders, as the Frames page's switch picks. */
 enum class SourcesTab { FRAMES, RENDERS }
 
 /**
@@ -115,11 +108,11 @@ enum class SourcesTab { FRAMES, RENDERS }
  * them (ADR-178). They show only while viewing with the controls up;
  * Retouch and Adjust have the photo to themselves, as on iOS.
  *
- * Lifecycle: none (a window without room: the sources are the sheet,
- * `Panel.Sources`), shown (`SourcesTab`) or hidden. Changed only by
+ * Lifecycle: none (a window without room: the sources are the Frames
+ * page, `Panel.Sources`), shown (`SourcesTab`) or hidden. Changed only by
  * `AppModel.setSidebar` and its kin (`windowChanged`, `toggleSidebar`).
  *
- *     none ──the window widens──▶ shown(frames), or the sheet's tab, the sheet closed
+ *     none ──the window widens──▶ shown(frames), or the Frames page's tab, the tray open
  *     shown, hidden ──the window narrows──▶ none
  *     shown(tab) ──All Frames, or Renders, on the tab shown──▶ hidden
  *     hidden ──All Frames, Renders, Render Info, Add Frames' page──▶ shown(tab)
@@ -138,22 +131,8 @@ sealed interface Sidebar {
         }
 }
 
-/** The workspace's tabs: Retouch and Adjust are `RenderMode`'s, Stack and View `ViewingTab`'s. */
-enum class WorkTab { STACK, VIEW, RETOUCH, ADJUST }
-
-/**
- * Which of Stack and View the workspace shows while viewing; Retouch and
- * Adjust are `RenderMode`'s own.
- *
- * Lifecycle: stack or view. Changed only by `AppModel.setViewingTab`.
- *
- *     stack ◀──the tabs──▶ view
- *     stack ──Retouch, Adjust (left to view), a render's Compare with Result──▶ view
- *     view ──the stack's last render deleted──▶ stack
- *     any ──a stack opened──▶ view with a render shown, else stack
- *     view ──Stack (the run starts)──▶ stack ──its render kept and shown──▶ view
- */
-enum class ViewingTab { STACK, VIEW }
+/** The workspace's three tools: Stack, Retouch and Adjust (`null` = Viewing Stage). */
+enum class WorkTab { STACK, RETOUCH, ADJUST }
 
 /**
  * What is being done to the render shown (ADR-163, ADR-171).

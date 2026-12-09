@@ -164,7 +164,7 @@ internal suspend fun AppModel.keep(made: StackResult, listed: List<String>, stac
         if (picture != null) {
             setPhoto(Latest.Loaded(Photo(photoLoads.ticket(), render.id, made, picture)))
             // The run lands on View.
-            setViewingTab(ViewingTab.VIEW)
+            setViewingStack(false)
         } else {
             made.destroy()
         }

@@ -49,7 +49,7 @@ extension AppModel {
         }
         let burst = newWorking(captured.files, settings: settings)
         let switched = await switchStack(to: burst.stack, opening: .capture(burst.stack), fallback: burst) { _ in
-            setViewingTab(.stack)
+            setViewingStack(true)
             setScreen(.stacking)
             showTray()
             await loadSourcePreview()
@@ -120,7 +120,7 @@ extension AppModel {
             return false
         }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        if viewing { setViewingTab(.view) }
+        if viewing { setViewingStack(false) }
         return true
     }
 

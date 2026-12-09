@@ -1,53 +1,45 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// The stack's renders, newest first: thumbnail, "#4 ★ · sharper",
-/// "Depth · R8 S5 B3", and for an edited base the engine's count ("2
-/// changes") and Edited. A tap shows that render, nothing else; the one
-/// shown has the ring, and one on its way shows progress (a tap on another
-/// meanwhile shows that one).
-struct RendersList: View {
+/// The stack's renders, newest first, heading its list: thumbnail, "#4 ★ ·
+/// sharper" over the method and its main setting ("Pyramid · S4"), and for
+/// an edited base the engine's count ("2 changes") and Edited; the render
+/// shown checked. A tap shows that render, nothing else; one on its way
+/// shows progress (a tap on another meanwhile shows that one). Absent
+/// before the first render.
+struct RendersSection: View {
     static let title = LocalizedStringResource(
-        "Renders", comment: "The side of the Frames | Renders switch at the head of the stack's sources that lists its renders.")
+        "Renders", comment: "Head of the section of the stack's list (the Frames page, the side bar) that lists its renders, newest first.")
 
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // Asked once for the list: the base's row says it whatever is shown.
-        let base = model.showing(of: model.base)
-        List {
-            ForEach(model.stackRenders, id: \.id) { render in
-                RenderRow(
-                    render: render,
-                    edits: render.id == model.base && base.edited ? base.baseTileLine ?? "" : nil)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .disabled(model.held)
-        // What was just deleted, with Undo, where the delete was asked.
-        .safeAreaBar(edge: .bottom) {
-            DeletedNoticeBar()
-                .animation(.snappy, value: model.deleteUndo)
-        }
-        .overlay {
-            if model.stackRenders.isEmpty {
-                ContentUnavailableView {
-                    Label(
-                        LocalizedStringResource("No Renders", comment: "The Renders list's empty-state title: the stack was never stacked."),
-                        systemImage: RenderInfo.symbol)
-                } description: {
-                    Text(
-                        "Each Stack makes a render, kept here with its frames and settings.",
-                        comment: "The Renders list's empty-state text.")
+        if !model.stackRenders.isEmpty {
+            // Asked once for the list: the base's row says it whatever is shown.
+            let base = model.showing(of: model.base)
+            Section {
+                ForEach(model.stackRenders, id: \.id) { render in
+                    RenderRow(
+                        render: render,
+                        edits: render.id == model.base && base.edited ? base.baseTileLine ?? "" : nil)
+                    // Selecting is for frames.
+                    .selectionDisabled()
                 }
+            } header: {
+                Text(Self.title)
+                    .foregroundStyle(.secondary)
+                    .sourcesHead()
             }
+            .disabled(model.held)
         }
     }
 }
 
-/// A render's row, with its menu (`renderMenu`).
+/// A render's row, with its swipe actions and menu (`renderMenu`).
 private struct RenderRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.sourcesHost) private var host
+    @Environment(\.onSourcesReveal) private var onSourcesReveal
     let render: RenderInfo
     /// The edited base's count ("2 changes") and "• Edited"; `nil` for any
     /// other row.
@@ -56,24 +48,51 @@ private struct RenderRow: View {
     var body: some View {
         let shown = model.result?.renderID == render.id
         Button {
-            // In a narrow window the list is a sheet: the photo shows above
-            // it.
-            model.revealViewer()
+            onSourcesReveal?()
+            model.revealViewer(from: host)
             Task { await model.open(render) }
         } label: {
             RenderCard(
-                render: render, selected: shown,
+                render: render,
                 loading: model.opening?.target.render == render.id,
                 badge: edits != nil ? AppModel.editedLabel : nil,
                 // The engine's words.
                 lines: [AppWords.words.algorithmSummary(algorithm: render.settings.algorithm)]
-                    + (edits.map { [$0] } ?? []))
+                    + (edits.map { [$0] } ?? [])
+            ) {
+                if shown {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .buttonStyle(.plain)
         // The engine's words: "Render 4, Pyramid, starred".
         .accessibilityLabel(Text(verbatim: render.spokenLabel))
         .accessibilityValue(edits != nil ? AppModel.editedLabel : .empty)
         .accessibilityAddTraits(shown ? .isSelected : [])
+        .swipeActions(edge: .leading) {
+            Button(
+                render.picked ? RenderMenu.unstar : RenderMenu.star,
+                systemImage: render.picked ? "star.slash" : "star"
+            ) {
+                Task { await model.history.togglePicked(render) }
+            }
+            .tint(.yellow)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(RenderMenu.delete, systemImage: "trash", role: .destructive) {
+                let id = render.id
+                Task { await model.deleteRenders([id]) }
+            }
+            .disabled(model.busy)
+            Button(RenderInfoView.title, systemImage: "info.circle") {
+                model.present(.renderInfo(render.id))
+            }
+            .tint(.blue)
+        }
         .renderMenu(render)
     }
 }
@@ -88,7 +107,14 @@ extension View {
 }
 
 private struct RenderMenu: ViewModifier {
+    static let star = LocalizedStringResource("Star", comment: "Render menu item and swipe action: marks the render to keep.")
+    static let unstar = LocalizedStringResource("Unstar", comment: "Render menu item and swipe action: takes the star off the render.")
+    static let delete = LocalizedStringResource(
+        "Delete Render", comment: "Render menu item and swipe action: moves the render to Recently Deleted.")
+
     @Environment(AppModel.self) private var model
+    @Environment(\.sourcesHost) private var host
+    @Environment(\.onSourcesReveal) private var onSourcesReveal
     let render: RenderInfo
     /// Asking to be confirmed.
     @State private var asking: RevertInfo?
@@ -108,10 +134,10 @@ private struct RenderMenu: ViewModifier {
                 Button(
                     LocalizedStringResource(
                         "Compare with Result",
-                        comment: "Render menu item, in the Renders list: lays the render out with the render shown, the result."),
+                        comment: "Render menu item, in the stack's list: lays the render out with the render shown, the result."),
                     systemImage: "square.split.2x1"
                 ) {
-                    model.revealViewer()
+                    model.closeSources()
                     model.compare(withRender: render.id)
                 }
                 .disabled(model.busy)
@@ -136,18 +162,13 @@ private struct RenderMenu: ViewModifier {
                 renaming = true
             }
             Button(
-                render.picked
-                    ? LocalizedStringResource("Unstar", comment: "Render menu item: takes the star off the render.")
-                    : LocalizedStringResource("Star", comment: "Render menu item: marks the render to keep."),
+                render.picked ? Self.unstar : Self.star,
                 systemImage: render.picked ? "star.slash" : "star"
             ) {
                 Task { await model.history.togglePicked(render) }
             }
             Divider()
-            Button(
-                LocalizedStringResource("Delete Render", comment: "Render menu item: moves the render to Recently Deleted."),
-                systemImage: "trash", role: .destructive
-            ) {
+            Button(Self.delete, systemImage: "trash", role: .destructive) {
                 let id = render.id
                 Task { await model.deleteRenders([id]) }
             }
@@ -183,16 +204,15 @@ private struct RenderMenu: ViewModifier {
     private func otherRendersItem(_ render: RenderInfo) -> LocalizedStringResource {
         LocalizedStringResource(
             "Delete \(model.history.others(of: render).count) Other Renders",
-            comment: "Menu item on a render in the Renders list: moves the stack's other unstarred renders to Recently Deleted. The placeholder is how many; zero reads 'Delete Other Renders'.")
+            comment: "Menu item on a render in the stack's list: moves the stack's other unstarred renders to Recently Deleted. The placeholder is how many; zero reads 'Delete Other Renders'.")
     }
 }
 
-/// Its thumbnail (ringed when `selected`, with `badge`, progress while
-/// `loading`), "#4 ★ · sharper" over `lines`, and `trailing`.
+/// Its thumbnail (with `badge`, progress while `loading`), "#4 ★ ·
+/// sharper" over `lines`, and `trailing`.
 struct RenderCard<Trailing: View>: View {
     @Environment(AppModel.self) private var model
     let render: RenderInfo
-    let selected: Bool
     var loading = false
     var badge: LocalizedStringResource?
     let lines: [String]
@@ -200,9 +220,7 @@ struct RenderCard<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            TileImage(
-                image: model.history.thumbnails[render.id], selected: selected,
-                loading: loading, badge: badge)
+            TileImage(image: model.history.thumbnails[render.id], loading: loading, badge: badge)
             VStack(alignment: .leading, spacing: 2) {
                 TileTitle(render: render)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -215,15 +233,9 @@ struct RenderCard<Trailing: View>: View {
             Spacer(minLength: 8)
             trailing()
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
         .contentShape(.rect)
         .showsThumbnail(of: render.id)
-    }
-}
-
-extension RenderCard where Trailing == EmptyView {
-    init(render: RenderInfo, selected: Bool, loading: Bool = false, badge: LocalizedStringResource? = nil, lines: [String]) {
-        self.init(render: render, selected: selected, loading: loading, badge: badge, lines: lines) { EmptyView() }
     }
 }
 
@@ -252,11 +264,12 @@ private struct TileTitle: View {
     }
 }
 
-/// Its picture, ring when selected, a badge, and progress while on its way
-/// to the viewer.
+/// Its picture, a badge, and progress while on its way to the viewer.
 private struct TileImage: View {
+    /// Off in the 300-point side bar, whose thumbnails are smaller so the
+    /// lines fit.
+    @Environment(\.phoneLayout) private var phoneLayout
     let image: CGImage?
-    let selected: Bool
     var loading = false
     var badge: LocalizedStringResource?
 
@@ -269,7 +282,7 @@ private struct TileImage: View {
                     Rectangle().fill(.white.opacity(0.08))
                 }
             }
-            .frame(width: 96, height: 54)
+            .frame(width: phoneLayout ? 96 : 64, height: phoneLayout ? 54 : 36)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             if let badge {
                 HStack(spacing: 4) {
@@ -290,9 +303,5 @@ private struct TileImage: View {
                     .hudPill()
             }
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
-                .padding(-2))
     }
 }

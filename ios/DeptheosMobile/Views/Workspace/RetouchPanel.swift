@@ -214,7 +214,7 @@ struct RetouchPanel: View {
             pickTaps += 1
             paint.useFrames()
         })) {
-            Label { Text(ListScreen.frames) } icon: { Image(systemName: Self.framesSymbol) }
+            Label { Text(FramesSection.frames) } icon: { Image(systemName: Self.framesSymbol) }
         }
         .disabled(paint.frames.isEmpty)
         if !model.paintRenders.isEmpty {
@@ -377,7 +377,7 @@ private struct PaintFromLabel: View {
 
     private var text: UserText {
         switch source {
-        case .frame?, nil: .app(ListScreen.frames)
+        case .frame?, nil: .app(FramesSection.frames)
         case .render?, .original?: model.paint.label(of: source, renders: renders)
         }
     }

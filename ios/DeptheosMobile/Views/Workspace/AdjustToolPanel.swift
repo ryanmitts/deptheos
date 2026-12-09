@@ -103,7 +103,7 @@ struct AdjustKeys: View {
             adjust.commit()
             model.view(.tool(tool: .sliders))
         case .sliders:
-            model.selectTab(.view)
+            model.selectTab(nil)
         }
     }
 }

@@ -127,7 +127,7 @@ struct ViewerView: View {
     private var edges: UIEdgeInsets {
         let rtl = layoutDirection == .rightToLeft
         let extra = chrome.hidden ? .zero : chrome.extra
-        let below: CGFloat = chrome.hidden ? 0 : (chrome.below.row ?? 0)
+        let below: CGFloat = chrome.hidden ? 0 : chrome.below
         return UIEdgeInsets(
             top: safeArea.top + extra.top, left: (rtl ? safeArea.trailing : safeArea.leading) + extra.left,
             bottom: safeArea.bottom + below, right: (rtl ? safeArea.leading : safeArea.trailing) + extra.right)
@@ -344,12 +344,12 @@ struct ViewerView: View {
                     "Take a burst, or add a focus bracket from Photos or Files.",
                     comment: "Viewer empty-state text under No Frames.")
             } actions: {
-                if !model.panel.isSheet {
+                if !model.panel.showsSources {
                     Button(
                         LocalizedStringResource(
                             "Add Frames", comment: "Button under the viewer's No Frames: opens the frames list, which adds them."),
                         systemImage: "plus"
-                    ) { model.showSources(.frames, at: .tall) }
+                    ) { model.showSources(.frames) }
                         .buttonStyle(.glass)
                 }
             }
@@ -482,14 +482,12 @@ struct PhotoLabel: View {
 
 /// The result laid out with its compare: split, side by side, above and
 /// below, or flicked. Panes zoom and pan together. Labels sit above the
-/// tray and the divider spans between the bar and the tray (`chrome`); a
-/// low sheet covers them, moving neither.
+/// tray and the divider spans between the bar and the tray (`chrome`).
 private struct CompareView: View {
     @Environment(AppModel.self) private var model
     let result: PanePicture
-    /// What the controls cover at the bottom past the safe area
-    /// (`ZoomToFit.swift`).
-    let below: Below
+    /// The tray's height over the bottom of the safe area.
+    let below: CGFloat
     /// The bar and the side column past the safe area.
     let extra: UIEdgeInsets
     /// True in photo-only mode so fit expands edge to edge.
@@ -571,7 +569,7 @@ private struct CompareView: View {
                 pane(
                     swapped ? result : compare?.pane, label: swapped ? .app(model.resultLabel) : compareLabel,
                     // The tray is over the other pane.
-                    below: .row(0), insets: clear(leading: true))
+                    below: 0, insets: clear(leading: true))
                     .frame(height: fold?.top)
                 pane(
                     swapped ? compare?.pane : result, label: swapped ? compareLabel : .app(model.resultLabel),
@@ -623,7 +621,7 @@ private struct CompareView: View {
             : text
     }
 
-    private func pane(_ picture: PanePicture?, label: UserText, below: Below, insets: EdgeInsets) -> some View {
+    private func pane(_ picture: PanePicture?, label: UserText, below: CGFloat, insets: EdgeInsets) -> some View {
         Group {
             if let picture {
                 ZoomableImage(

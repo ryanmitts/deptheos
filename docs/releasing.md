@@ -202,9 +202,10 @@ iOS, on a device (the iPhone 15 Pro row for the memory and timing checks):
 - [ ] Add from Photos…, Add from Files… and Add Folder…, from the Frames
       list's +, the empty Frames list and the empty Library (a new stack
       there), each add their frames, and Cancel closes each.
-- [ ] Select (from ••• and the iPhone sheet's head), Remove from List,
-      Stack These and Done work; closing the sheet while selecting, opening
-      another stack and reopening Frames shows nothing selected.
+- [ ] Select (from ••• and the head of the iPhone's Frames page), Remove
+      from List, Stack These and Done work; Back while selecting ends the
+      selection, and opening another stack and reopening Frames shows
+      nothing selected.
 - [ ] Render Info, the Library grid and the Stack hint update when what
       they show changes, and a thumbnail that failed is tried again once
       its file changes.

@@ -3,7 +3,6 @@ package com.deptheos.app.ui.workspace
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -33,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -58,6 +55,7 @@ import com.deptheos.app.model.adjustTitle
 import com.deptheos.app.model.copyAdjustments
 import com.deptheos.app.model.leaveForLibrary
 import com.deptheos.app.model.named
+import com.deptheos.app.model.namedRender
 import com.deptheos.app.model.pasteAdjustments
 import com.deptheos.app.model.retouchTitle
 import com.deptheos.app.model.showRenderInfo
@@ -66,6 +64,7 @@ import com.deptheos.app.model.shownRender
 import com.deptheos.app.model.stackName
 import com.deptheos.app.model.stackRenders
 import com.deptheos.app.model.strokesText
+import com.deptheos.app.model.togglePicked
 import com.deptheos.app.model.viewerSubtitle
 import com.deptheos.app.model.workTab
 import com.deptheos.app.ui.HudText
@@ -74,28 +73,51 @@ import com.deptheos.app.ui.kit.KitIconButton
 import com.deptheos.app.ui.progressLabel
 
 /**
- * The workspace's bar over the photo: Back to the Library; the stack's
- * name, whose tap while viewing has Rename Stack… and Render Info, over
- * what is shown;
- * Undo and Redo of the tool open (Retouch's strokes, Adjust's changes),
- * each said for a moment; More, with the tab's other commands; and
- * Export, once there is a result.
+ * The workspace's bar over the photo: Back to the Library; the wide-window
+ * side-bar toggle when roomy; the stack's plain name over what is shown;
+ * Star while viewing; More, with the tool's other commands; and Export.
  */
 @Composable
-internal fun WorkspaceBar(model: AppModel, shape: Shape, toast: Toast, modifier: Modifier) {
+internal fun WorkspaceBar(model: AppModel, shape: Shape, modifier: Modifier) {
     var askReset by remember { mutableStateOf(false) }
-    val sides = if (shape.short) WindowInsetsSides.Start else WindowInsetsSides.Horizontal
     Row(
         modifier
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))
-            .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Top + sides))
+            .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = Kit.pad, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Kit.gap),
     ) {
         KitIconButton(R.drawable.ic_arrow_back, stringResource(R.string.back_to_library), onClick = { model.leaveForLibrary() })
+        if (shape.roomy) {
+            val shown = model.sidebar is Sidebar.Shown
+            KitIconButton(
+                R.drawable.ic_photo_library,
+                stringResource(R.string.workspace_sources),
+                onClick = {
+                    if (shown) {
+                        model.setSidebar(Sidebar.Hidden)
+                    } else {
+                        model.showSources(if (model.stackRenders.isNotEmpty()) SourcesTab.RENDERS else SourcesTab.FRAMES)
+                    }
+                },
+                checked = shown,
+                modifier = Modifier.testTag("stack-button"),
+            )
+        }
         Title(model, Modifier.weight(1f))
-        UndoRedo(model, toast)
+        if (model.mode == RenderMode.Viewing) {
+            model.namedRender?.let { render ->
+                KitIconButton(
+                    if (render.picked) R.drawable.ic_star else R.drawable.ic_star_border,
+                    stringResource(R.string.render_star),
+                    onClick = { model.togglePicked(render) },
+                    checked = render.picked,
+                    enabled = !model.held,
+                    modifier = Modifier.testTag("star"),
+                )
+            }
+        }
         MoreMenu(model) { askReset = true }
         KitIconButton(
             R.drawable.ic_upload,
@@ -121,46 +143,19 @@ internal fun WorkspaceBar(model: AppModel, shape: Shape, toast: Toast, modifier:
     }
 }
 
-/**
- * The stack's name over what is shown; while viewing, a tap has Rename
- * Stack…, offered once the stack has a render as the Library's tile does,
- * and Render Info.
- */
+/** Plain stack name over what is shown; Rename Stack… and Render Info live in More. */
 @Composable
 private fun Title(model: AppModel, modifier: Modifier) {
-    var menu by remember { mutableStateOf(false) }
-    val viewing = model.mode == RenderMode.Viewing
-    val shown = model.shownRender
-    val renamable = model.stackRenders.isNotEmpty()
-    Box(modifier) {
-        Column(
-            Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = viewing && (renamable || shown != null), onClickLabel = stringResource(R.string.workspace_stack_menu)) { menu = true }
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        ) {
-            Text(
-                model.named(model.stackName),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = HudText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val lines = subtitles(model)
-            if (lines.isNotEmpty()) Fitting(lines, MaterialTheme.typography.bodySmall, HudText.copy(alpha = 0.75f))
-        }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-            MenuItem(R.string.tile_rename_stack, R.drawable.ic_edit, enabled = renamable) {
-                menu = false
-                model.present(Presented.RenameStack(model.working.stack, model.named(model.stackName)))
-            }
-            if (shown != null) {
-                MenuItem(R.string.render_info, R.drawable.ic_info, enabled = !model.held) {
-                    menu = false
-                    model.showRenderInfo(shown)
-                }
-            }
-        }
+    Column(modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+        Text(
+            model.named(model.stackName),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = HudText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val lines = subtitles(model)
+        if (lines.isNotEmpty()) Fitting(lines, MaterialTheme.typography.bodySmall, HudText.copy(alpha = 0.75f))
     }
 }
 
@@ -190,39 +185,43 @@ private fun Fitting(lines: List<String>, style: TextStyle, color: Color) {
     }
 }
 
-/** Undo and Redo of the tool open, each said for a moment and read out. */
+/** Undo and Redo of the tool open, anchored above the tool tray's leading edge. */
 @Composable
-private fun UndoRedo(model: AppModel, toast: Toast) {
+internal fun UndoRedo(model: AppModel, toast: Toast) {
     when (model.workTab) {
         WorkTab.RETOUCH -> {
             val paint = model.paint
             val painting = paint.open?.stage == RetouchStage.Painting
             val undid = stringResource(R.string.workspace_undid_stroke)
             val redid = stringResource(R.string.workspace_redid_stroke)
-            KitIconButton(R.drawable.ic_undo, stringResource(R.string.retouch_undo), onClick = {
-                paint.undo()
-                toast.say(undid)
-            }, enabled = painting && paint.undoCount > 0)
-            KitIconButton(R.drawable.ic_redo, stringResource(R.string.retouch_redo), onClick = {
-                paint.redo()
-                toast.say(redid)
-            }, enabled = painting && paint.redoCount > 0)
+            Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
+                KitIconButton(R.drawable.ic_undo, stringResource(R.string.retouch_undo), onClick = {
+                    paint.undo()
+                    toast.say(undid)
+                }, enabled = painting && paint.undoCount > 0)
+                KitIconButton(R.drawable.ic_redo, stringResource(R.string.retouch_redo), onClick = {
+                    paint.redo()
+                    toast.say(redid)
+                }, enabled = painting && paint.redoCount > 0)
+            }
         }
         WorkTab.ADJUST -> {
             val adjust = model.adjust
             val status = adjust.status
             val undid = stringResource(R.string.workspace_undid_adjustment)
             val redid = stringResource(R.string.workspace_redid_adjustment)
-            KitIconButton(R.drawable.ic_undo, stringResource(R.string.adjust_undo), onClick = {
-                adjust.undo()
-                toast.say(undid)
-            }, enabled = (status?.undo ?: 0u) > 0u)
-            KitIconButton(R.drawable.ic_redo, stringResource(R.string.adjust_redo), onClick = {
-                adjust.redo()
-                toast.say(redid)
-            }, enabled = (status?.redo ?: 0u) > 0u)
+            Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap)) {
+                KitIconButton(R.drawable.ic_undo, stringResource(R.string.adjust_undo), onClick = {
+                    adjust.undo()
+                    toast.say(undid)
+                }, enabled = (status?.undo ?: 0u) > 0u)
+                KitIconButton(R.drawable.ic_redo, stringResource(R.string.adjust_redo), onClick = {
+                    adjust.redo()
+                    toast.say(redid)
+                }, enabled = (status?.redo ?: 0u) > 0u)
+            }
         }
-        WorkTab.STACK, WorkTab.VIEW -> Unit
+        null, WorkTab.STACK -> Unit
     }
 }
 
@@ -244,9 +243,19 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
                 model.viewerZoom.fitAnimated(scope)
             }
             when (model.workTab) {
-                WorkTab.STACK, WorkTab.VIEW -> {
-                    SourcesItem(model, SourcesTab.FRAMES, R.string.workspace_all_frames, R.drawable.ic_photo_library, close)
-                    SourcesItem(model, SourcesTab.RENDERS, R.string.workspace_renders, R.drawable.ic_layers, close)
+                null, WorkTab.STACK -> {
+                    val shown = model.shownRender
+                    val renamable = model.stackRenders.isNotEmpty()
+                    if (shown != null) {
+                        MenuItem(R.string.render_info, R.drawable.ic_info, enabled = !model.held) {
+                            close()
+                            model.showRenderInfo(shown)
+                        }
+                    }
+                    MenuItem(R.string.tile_rename_stack, R.drawable.ic_edit, enabled = renamable) {
+                        close()
+                        model.present(Presented.RenameStack(model.working.stack, model.named(model.stackName)))
+                    }
                 }
                 WorkTab.RETOUCH -> RetouchItems(model, close, askReset)
                 WorkTab.ADJUST -> AdjustItems(model, close)
@@ -258,20 +267,6 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
             }
         }
     }
-}
-
-/** All Frames or Renders: the sheet, or with room the side bar on `tab`, checked while it shows it, a tap hiding it. */
-@Composable
-private fun SourcesItem(model: AppModel, tab: SourcesTab, @StringRes label: Int, @DrawableRes icon: Int, close: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(label)) },
-        leadingIcon = { Icon(painterResource(icon), null) },
-        trailingIcon = if (model.sidebar == Sidebar.None) null else ({ Checkbox(checked = model.sidebar == Sidebar.Shown(tab), onCheckedChange = null) }),
-        onClick = {
-            close()
-            model.showSources(tab)
-        },
-    )
 }
 
 /** Painted, Split, Side by Side and Top and Bottom, the one on screen checked; Reset Retouching…. */

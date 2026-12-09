@@ -97,11 +97,10 @@ class ExportModel internal constructor(private val model: AppModel) {
     /** In the engine's rules (`AppModel.enabled`): between a batch's stacks too. */
     val canExport: Boolean get() = model.enabled.export
 
-    /** The workspace bar's Export: the sheet for the render shown, the All Frames sheet closed first. */
+    /** The workspace bar's Export: the sheet for the render shown. */
     fun exportShown() {
         val shown = model.photo.shown ?: return
         if (!canExport) return
-        model.closeSources()
         present(ExportTarget(shown.result, shown.render, owned = false))
     }
 

@@ -17,23 +17,22 @@ enum AppScreen: Hashable {
 }
 
 /// What is presented over the screen, one at a time, each modal: Export,
-/// Render Info (a sheet in a wide window, pushed onto the sources' renders
-/// in a narrow one), the menu bar's Revert confirmation, New Batch on a folder
-/// just added (the Library presents its own), or the camera. Export, New
-/// Batch and the camera close the sources' sheet first.
+/// Render Info (a sheet in a wide window, pushed inside the Frames page in
+/// a narrow one), the menu bar's Revert confirmation, New Batch on a folder
+/// just added (the Library presents its own), or the camera.
 ///
 /// Lifecycle: none, export, renderInfo (its render), revert (what it
 /// reverts to), batch (its folder) or camera. Changed only by `present` and
 /// `dismiss`.
 ///
-///     none ──Export (bar, ⌘E)──▶ export, the sheet closed
-///     none ──Render Info (title menu, More, a render's menu, ⌘I)──▶ renderInfo(id)
+///     none ──Export (bar, ⌘E)──▶ export
+///     none ──Render Info (title menu, More, a render's menu or swipe, ⌘I)──▶ renderInfo(id)
 ///     none ──Stack ▸ Revert to #n, More, when it would lose changes──▶ revert
-///     none ──Split into N Stacks (the added notice)──▶ batch(folder), the sheet closed
-///     none ──Take Burst (Library, Add, sources, ⇧⌘N)──▶ camera, the sheet closed
+///     none ──Split into N Stacks (the added notice)──▶ batch(folder)
+///     none ──Take Burst (Library, Add, sources, ⇧⌘N)──▶ camera
 ///     any ──another of these, from the menu bar──▶ that one
 ///     export ──Done, dragged down──▶ none
-///     renderInfo ──Close, its way back, the sources' sheet closed or turned to the frames──▶ none
+///     renderInfo ──Close, its way back, the Frames page closed──▶ none
 ///     revert ──Revert, Cancel──▶ none
 ///     batch ──Start, Cancel, dragged down──▶ none
 ///     camera ──closed, a burst taken──▶ none
@@ -63,60 +62,45 @@ struct BatchFolder: Identifiable, Equatable {
     var id: String { path }
 }
 
-/// What is over the workspace's photo besides its top bar: the tray (the
-/// tool's panel over the tabs, or the tabs alone, folded), the stack's
-/// sources as a sheet in a window too narrow for a side bar (All Frames),
-/// or nothing (a tap hid every control). The sheet covers without
-/// rescaling the photo; a low one's depth only limits how far a zoomed
-/// photo drags clear. A wide window shows the sources in a side bar
-/// instead (`WorkspaceView`), so it never holds `sources` for long.
+/// What is over the workspace's photo besides its top bar: the workspace's
+/// controls (the Viewing Stage, or the active tool's tray), the stack's
+/// renders and frames (a native sheet upright, a trailing column on a phone
+/// on its side), or nothing (a tap hid every control). A wide window shows
+/// the list in a permanent leading side bar instead (`WorkspaceView`), so
+/// it never holds `sources` for long.
 ///
-/// Lifecycle: open, folded, sources (`SourcesTab`, with its `Height`) or
-/// photoOnly. Changed only by `setPanel` and its kin in
-/// `Model/AppModel.swift` (`toggleTray`, `showTray`, `closeSheet`,
+/// Lifecycle: open, sources (where its list opens) or photoOnly. Changed
+/// only by `setPanel` and its kin in `Model/AppModel.swift` (`toggleTray`,
+/// `showTray`, `showSources`, `showStackList`, `closeSources`, `pageBack`,
 /// `revealViewer`, `toggleControls`, `showControls`):
 ///
-///     open ──the chosen tab again, the grabber tapped or swiped down──▶ folded
-///     folded ──a tab, the grabber──▶ open
-///     open, folded ──All Frames, No Frames' Add Frames, Show (frames left out), Render Info or Files' questions in a narrow window──▶ sources
-///     sources(frames) ◀──the sources' switch──▶ sources(renders)
-///     sources ──Close, dragged down, Stack, the camera, Export, the Library, a wide window──▶ open
-///     low ◀──dragged · a frame or render tapped (tall → low)──▶ tall
-///     open, folded ──a tap on the photo, View ▸ Hide Controls (not while VoiceOver runs)──▶ photoOnly
-///     photoOnly ──a tap, View ▸ Show Controls, VoiceOver, another stack, a notice, a tab──▶ open
+///     open, photoOnly ──Sources, 66 of 66 frames, No Frames' Add Frames, Show (frames left out), Render Info or Files' questions in a narrow window──▶ sources
+///     sources ──Close, swipe down, Esc, a batch started, a wide window──▶ open
+///     any ──the Library──▶ open
+///     open ──a tap on the photo, View ▸ Hide Controls (not while VoiceOver runs)──▶ photoOnly
+///     photoOnly ──a tap, View ▸ Show Controls, VoiceOver, another stack, a notice, a tool──▶ open
+///
+/// Back ends a selection of frames before it leaves the column. While Files'
+/// questions ask (`adding.showsSheet`), the sheet or column stays until
+/// Cancel, Add or OK.
 enum Panel: Equatable {
-    /// The tray with its tool's panel over the tabs.
+    /// The workspace's controls over the photo (Viewing Stage or active tool).
     case open
-    /// The tabs alone.
-    case folded
-    /// The stack's frames or renders, as the switch at their head shows.
-    case sources(SourcesTab, Height)
-    /// Every control over the photo hidden: bar, tray and labels.
+    /// The stack's renders and frames, opened at `SourcesPlace`.
+    case sources(SourcesPlace)
+    /// Every control over the photo hidden: bar, bottom chrome and labels.
     case photoOnly
 
-    /// How much of the screen the sheet takes.
-    enum Height: Equatable {
-        /// Covers the photo's lower half; the photo above stays in use.
-        case low
-        case tall
+    var showsSources: Bool {
+        if case .sources = self { true } else { false }
     }
-
-    var isSheet: Bool { height != nil }
 
     var hidesControls: Bool { self == .photoOnly }
-
-    var height: Height? {
-        if case .sources(_, let height) = self { height } else { nil }
-    }
-
-    func at(_ height: Height) -> Panel {
-        if case .sources(let tab, _) = self { .sources(tab, height) } else { self }
-    }
 }
 
-/// Frames or renders, as the switch heading the sources picks, in the
-/// side bar or the All Frames sheet.
-enum SourcesTab: Equatable {
+/// Where the stack's list opens: at its top, the renders first, or at its
+/// frames (the Stack panel's frame count, Files' questions, frames left out).
+enum SourcesPlace: Equatable {
+    case top
     case frames
-    case renders
 }

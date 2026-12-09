@@ -805,7 +805,7 @@
       "comment" : "Message of the camera's Bracket Cut Short alert. The placeholders are the frames taken and the frames the bracket was to take."
     },
     "%lld of %lld included" : {
-      "comment" : "Under the switch at the head of the Frames list: how many frames are included, of how many.",
+      "comment" : "Head of the Frames section of the stack's list: how many frames are included, of how many.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -986,7 +986,7 @@
       "comment" : "New Batch: the button that picks folders in Files, each stacked."
     },
     "Add Frames" : {
-      "comment" : "The title of the sheet for frames picked with Add from Files, and of the page it is in the Frames sheet.\nButton under the viewer's No Frames: opens the frames list, which adds them.\nVoiceOver label of the Stack panel's + menu: Take a Burst, Add from Photos…, Add from Files…, Add Folder…."
+      "comment" : "The title of the sheet for frames picked with Add from Files, and of the page pushed for them in the Frames page.\nButton under the viewer's No Frames: opens the frames list, which adds them.\nVoiceOver label of the Stack panel's + menu: Take a Burst, Add from Photos…, Add from Files…, Add Folder…."
     },
     "Add from Files…" : {
       "comment" : "Add menu item, and a button of the empty Frames list and of the empty Library (there into a new stack): picks single frames in Files, which are copied into Deptheos."
@@ -1044,8 +1044,11 @@
     "Alignment" : {
       "comment" : "Settings: the page on Grid search's limits and exposure compensation, its row and title.\nSettings: the section header over the alignment settings."
     },
-    "All Frames" : {
-      "comment" : "Button in the Stack panel: the stack's frames and renders as a list, in a sheet or the side bar."
+    "All Frames, %lld" : {
+      "comment" : "VoiceOver label of the count at the end of the Stack panel's strip of frames, which opens the stack's list at its frames (or shows the side bar). The placeholder is how many frames."
+    },
+    "All Renders, %lld" : {
+      "comment" : "VoiceOver label of the count at the end of the View panel's strip of renders, which opens the stack's list at its renders (or shows the side bar). The placeholder is how many renders."
     },
     "All Stacks" : {
       "comment" : "Library filter (iPhone picker): every stack.\niPad Library: title and sidebar row of the filter showing every stack."
@@ -1073,6 +1076,9 @@
     },
     "Available once nothing is stacking, opening or being retouched." : {
       "comment" : "Settings ▸ Storage: the footer under Delete Library… while a stack, batch, open or Retouch holds the app."
+    },
+    "Back" : {
+      "comment" : "Button at the leading end of the Frames page's bar: back to the workspace, or out of selecting frames first."
     },
     "Back 10 Frames" : {
       "comment" : "VoiceOver action of the focus rail under the photo: shows the frame ten back in the stack."
@@ -1203,7 +1209,7 @@
       "comment" : "A menu in the View panel: the frame on the rail and the stack's other renders, one of which the result is compared with."
     },
     "Compare with Result" : {
-      "comment" : "Render menu item, in the Renders list: lays the render out with the render shown, the result."
+      "comment" : "Render menu item, in the stack's list: lays the render out with the render shown, the result."
     },
     "Comparing with %@" : {
       "comment" : "VoiceOver announcement when what the result is compared with changes. The placeholder is a frame, such as 'Frame 23'."
@@ -1450,7 +1456,7 @@
       }
     },
     "Delete %lld Other Renders" : {
-      "comment" : "Menu item on a render in the Renders list: moves the stack's other unstarred renders to Recently Deleted. The placeholder is how many; zero reads 'Delete Other Renders'.",
+      "comment" : "Menu item on a render in the stack's list: moves the stack's other unstarred renders to Recently Deleted. The placeholder is how many; zero reads 'Delete Other Renders'.",
       "localizations" : {
         "en" : {
           "variations" : {
@@ -1534,7 +1540,7 @@
       "comment" : "Settings ▸ Storage: the button that asks before deleting every stack and render in the Library."
     },
     "Delete Render" : {
-      "comment" : "Render menu item: moves the render to Recently Deleted."
+      "comment" : "Render menu item and swipe action: moves the render to Recently Deleted."
     },
     "Delete Stack" : {
       "comment" : "Library tile menu item: moves the stack with every render to Recently Deleted."
@@ -1635,9 +1641,6 @@
     },
     "Drive Not Connected" : {
       "comment" : "The badge at the head of the Frames list: the drive with no name its frames are on isn't connected."
-    },
-    "Each Stack makes a render, kept here with its frames and settings." : {
-      "comment" : "The Renders list's empty-state text."
     },
     "Edited" : {
       "comment" : "Under the stack's name after the number of the render shown, on the base render's tile, and on the stack's Library tile: the stack's working version has changed since its base render."
@@ -1966,7 +1969,7 @@
       "comment" : "The viewer's title on iPhone while comparing a frame with the result. The placeholder is the result's render number."
     },
     "Frames" : {
-      "comment" : "Settings ▸ Storage: the header of the sections on where frames are read from and the copies Deptheos keeps.\nThe camera screen's menu of how many frames a bracket takes.\nThe side of the Frames | Renders switch at the head of the stack's sources that lists its frames, and the title of the iPhone's sheet of them.\nVoiceOver label of the focus rail, which steps through the stack's frames; its value is the frame shown."
+      "comment" : "Settings ▸ Storage: the header of the sections on where frames are read from and the copies Deptheos keeps.\nThe camera screen's menu of how many frames a bracket takes.\nThe stack's frames: in Retouch, the choice to paint from a frame, and the source chip's label then.\nVoiceOver label of the focus rail, which steps through the stack's frames; its value is the frame shown."
     },
     "Frames picked one by one are always copied. To use them where they are, add their folder instead." : {
       "comment" : "Add Frames sheet: the footer under the line about single frames picked in Files, from more than one folder."
@@ -2180,9 +2183,6 @@
     },
     "No Frames" : {
       "comment" : "Frames list empty-state title.\nViewer empty-state title: the stack has no frames."
-    },
-    "No Renders" : {
-      "comment" : "The Renders list's empty-state title: the stack was never stacked."
     },
     "No Result Yet" : {
       "comment" : "Viewer empty-state title: the stack has not been stacked yet."
@@ -2460,7 +2460,10 @@
       "comment" : "The viewer's title on iPhone while comparing a render with the result. The placeholder is the result's render number."
     },
     "Renders" : {
-      "comment" : "The side of the Frames | Renders switch at the head of the stack's sources that lists its renders."
+      "comment" : "Head of the section of the stack's list (the Frames page, the side bar) that lists its renders, newest first."
+    },
+    "Renders and Frames" : {
+      "comment" : "VoiceOver label of the stack button (in the workspace's bar, or a circle beside the tabs): opens the stack's list of renders and frames, or in a wide window shows or hides it beside the photo."
     },
     "Renders of This Stack" : {
       "comment" : "Header of the menu section listing the stack's other renders, in the title menu and Compare With."
@@ -2634,7 +2637,13 @@
       "comment" : "Button in Retouch's panel (VoiceOver label): the next tap on the photo paints from the frame sharpest there."
     },
     "Show" : {
-      "comment" : "Settings button: shows the frames the stack left out in the list.\nVoiceOver label of the Frames | Renders switch at the head of the stack's sources.\niPhone Library: the filter picker's label (hidden; read by VoiceOver)."
+      "comment" : "Settings button: shows the frames the stack left out in the list.\niPhone Library: the filter picker's label (hidden; read by VoiceOver)."
+    },
+    "Show all frames and renders" : {
+      "comment" : "Pointer tooltip of the count at the end of the Stack panel's strip of frames."
+    },
+    "Show all renders and frames" : {
+      "comment" : "Pointer tooltip of the count at the end of the View panel's strip of renders."
     },
     "Show Controls" : {
       "comment" : "Menu bar View item while the controls over the photo are hidden: shows them again."
@@ -2680,6 +2689,9 @@
     },
     "Shows the stack in the viewer" : {
       "comment" : "VoiceOver hint of the iPhone bar with a batch's progress."
+    },
+    "Shows the stack's renders and frames" : {
+      "comment" : "VoiceOver hint of the stack button, in the workspace's bar or beside its tabs."
     },
     "Shutter" : {
       "comment" : "VoiceOver label of the camera screen's shutter button."
@@ -2769,7 +2781,7 @@
       "comment" : "Camera status pill after a burst that is stacked as it is shot, while its last frames are stacked. The placeholders are the frames stacked so far and how many the burst has."
     },
     "Star" : {
-      "comment" : "Library tile menu item: stars the stack's one render.\nRender menu item: marks the render to keep."
+      "comment" : "Library tile menu item: stars the stack's one render.\nRender menu item and swipe action: marks the render to keep.\nRender menu item: marks the render to keep."
     },
     "Star #%u" : {
       "comment" : "Library tile menu item: stars the render the tile shows. The placeholder is its number."
@@ -3060,7 +3072,7 @@
       "comment" : "Button of the notice after a delete: puts back what was just deleted.\nButton in the workspace's bar in Retouch and Adjust: takes back the last stroke or adjustment."
     },
     "Unstar" : {
-      "comment" : "Library tile menu item: takes the star off the stack's one render.\nRender menu item: takes the star off the render."
+      "comment" : "Library tile menu item: takes the star off the stack's one render.\nRender menu item and swipe action: takes the star off the render.\nRender menu item: takes the star off the render."
     },
     "Unstar #%u" : {
       "comment" : "Library tile menu item: takes the star off the render the tile shows. The placeholder is its number."

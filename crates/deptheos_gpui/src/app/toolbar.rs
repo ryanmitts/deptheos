@@ -273,7 +273,10 @@ impl AppView {
             };
             let star_color = crate::params::edited_color(cx);
             let button = Button::new("star-render")
-                .icon(Icon::new(IconName::Star).when(picked, |i| i.text_color(star_color)))
+                .icon(match picked {
+                    true => Icon::new(IconName::StarFill).text_color(star_color),
+                    false => Icon::new(IconName::Star),
+                })
                 .ghost()
                 .selected(picked)
                 .tooltip_with_action(tip, &TogglePick, Some(KEY_CONTEXT))

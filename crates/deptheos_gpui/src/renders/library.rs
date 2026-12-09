@@ -1310,7 +1310,7 @@ impl Library {
                         .top_1()
                         .right_1()
                         .debug_selector(move || star_selector.clone())
-                        .child(Icon::new(IconName::Star).xsmall().text_color(edited)),
+                        .child(Icon::new(IconName::StarFill).xsmall().text_color(edited)),
                 )
             })
             // How many renders the stack holds, when it is more than one.

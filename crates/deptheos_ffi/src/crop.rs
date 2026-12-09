@@ -165,6 +165,12 @@ impl CropFrame {
         self.frame.area().into()
     }
 
+    /// The picture's four corners as shown, in order around it: past
+    /// them, at an angle, the canvas is empty.
+    pub fn picture_corners(&self) -> Vec<PicturePoint> {
+        self.frame.picture_corners().map(|(x, y)| PicturePoint { x, y }).to_vec()
+    }
+
     /// The handle under `x`, `y` within `reach` shown pixels, if any.
     pub fn handle_at(&self, area: CropArea, x: f64, y: f64, reach: f64) -> Option<CropHandle> {
         self.frame.handle_at(area.into(), (x, y), reach).map(Into::into)

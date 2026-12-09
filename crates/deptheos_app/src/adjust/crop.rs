@@ -476,6 +476,15 @@ impl CropFrame {
         }
     }
 
+    /// The picture's corners as shown, in order around it, tilted at an
+    /// angle: past them the canvas is empty, and the apps draw it as the
+    /// backdrop.
+    pub fn picture_corners(&self) -> [(f64, f64); 4] {
+        let picture = self.framing.picture();
+        let (w, h) = (f64::from(picture.width), f64::from(picture.height));
+        [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|p| self.framing.to_shown(p))
+    }
+
     /// The handle under shown point `p`, within `reach` shown pixels of an
     /// edge; inside it otherwise, or `None` outside.
     pub fn handle_at(&self, area: Area, p: (f64, f64), reach: f64) -> Option<Handle> {
@@ -1087,6 +1096,58 @@ mod tests {
                 }
                 assert_eq!(frame.rotated(at(30.0), at(30.0)), Some(start));
                 assert!(frame.rotated((cx, cy), (cx, cy)).is_some(), "at the center");
+            }
+        }
+    }
+
+    /// The picture's corners touch the canvas's four sides, the canvas's
+    /// own at angle 0, and hold the crop as it straightens.
+    #[test]
+    fn the_pictures_corners_hold_the_crop_as_it_straightens() {
+        let crop = Some(Rect { x: 40, y: 30, width: 320, height: 240 });
+        for of in every() {
+            for shown in [0.0, 3.0, -12.5, 30.0, 45.0] {
+                let Some(tilted) =
+                    CropFrame::of(PICTURE, Reframe { crop, ..of }).straightened(shown)
+                else {
+                    continue;
+                };
+                let frame = CropFrame::of(PICTURE, tilted);
+                let corners = frame.picture_corners();
+                let size = frame.shown();
+                let (w, h) = (f64::from(size.width), f64::from(size.height));
+                let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+                for (touches, case) in [
+                    (corners.iter().any(|p| near(p.0, 0.0)), "left"),
+                    (corners.iter().any(|p| near(p.0, w)), "right"),
+                    (corners.iter().any(|p| near(p.1, 0.0)), "top"),
+                    (corners.iter().any(|p| near(p.1, h)), "bottom"),
+                ] {
+                    assert!(touches, "{of:?} {shown}: {case} {corners:?} in {size:?}");
+                }
+                if shown == 0.0 && of.angle == 0.0 {
+                    let mut xs = corners.map(|p| p.0);
+                    xs.sort_by(f64::total_cmp);
+                    assert!(near(xs[0], 0.0) && near(xs[3], w), "{of:?} {corners:?}");
+                }
+                // Each crop corner is inside the picture's: on the same
+                // side of every edge, taken around the picture.
+                let area = frame.area();
+                let side = |a: (f64, f64), b: (f64, f64), p: (f64, f64)| {
+                    (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0)
+                };
+                for p in [
+                    (area.left, area.top),
+                    (area.right, area.top),
+                    (area.right, area.bottom),
+                    (area.left, area.bottom),
+                ] {
+                    let sides: Vec<f64> =
+                        (0..4).map(|i| side(corners[i], corners[(i + 1) % 4], p)).collect();
+                    let inside = sides.iter().all(|&s| s >= -1e-6 * w * h)
+                        || sides.iter().all(|&s| s <= 1e-6 * w * h);
+                    assert!(inside, "{of:?} {shown}: {p:?} off {corners:?}");
+                }
             }
         }
     }

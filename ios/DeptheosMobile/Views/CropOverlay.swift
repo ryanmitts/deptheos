@@ -1,10 +1,12 @@
+import SwiftUI
 import UIKit
 @preconcurrency import DeptheosEngine
 
 private let stateLog = AppLog(category: "state")
 
 /// The crop tool on the photo (ADR-171): the crop over the uncropped
-/// picture as shown, dimmed outside, with its handles. Every drag is the
+/// picture as shown, dimmed outside, with its handles; past the picture,
+/// at an angle, the backdrop rather than the canvas's black. Every drag is the
 /// engine's (`CropFrame.drag`, or `CropFrame.rotated` outside the crop);
 /// the app only draws its answer. `area` is on the value's own canvas.
 struct CropTool {
@@ -27,11 +29,16 @@ enum CropHold: Hashable {
 
 /// Drawn in the pixels of the canvas laid out, inside `windowView`.
 final class CropMarkView: UIView {
+    /// The canvas past the turned picture, drawn as the backdrop over the
+    /// dimming, as past the canvas.
+    private let empty = CAShapeLayer()
     private let dim = CAShapeLayer()
     private let border = CAShapeLayer()
     private let grid = CAShapeLayer()
     private let handles = CAShapeLayer()
     private var area: CropArea?
+    /// The picture's corners, at an angle a tilted quadrilateral.
+    private var corners: [CGPoint] = []
     private var guide = Guide.thirds
     /// What is dimmed around the crop.
     private var extent = CGRect.zero
@@ -40,6 +47,8 @@ final class CropMarkView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        empty.fillRule = .evenOdd
+        empty.fillColor = UIColor(Color.viewer).cgColor
         dim.fillRule = .evenOdd
         dim.fillColor = UIColor.black.withAlphaComponent(0.55).cgColor
         border.fillColor = nil
@@ -48,7 +57,7 @@ final class CropMarkView: UIView {
         grid.strokeColor = UIColor.white.withAlphaComponent(0.35).cgColor
         handles.fillColor = nil
         handles.strokeColor = UIColor.white.cgColor
-        for layer in [dim, grid, border, handles] { self.layer.addSublayer(layer) }
+        for layer in [dim, empty, grid, border, handles] { self.layer.addSublayer(layer) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -61,6 +70,9 @@ final class CropMarkView: UIView {
                 left: $0.area.left + offset.x, top: $0.area.top + offset.y,
                 right: $0.area.right + offset.x, bottom: $0.area.bottom + offset.y)
         }
+        corners = tool.map {
+            $0.frame.pictureCorners().map { CGPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
+        } ?? []
         if let tool { guide = tool.guide }
         self.extent = extent
         self.zoom = max(zoom, 0.0001)
@@ -74,6 +86,15 @@ final class CropMarkView: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let rect = CGRect(x: area.left, y: area.top, width: area.right - area.left, height: area.bottom - area.top)
+        let past = UIBezierPath(rect: extent)
+        if let first = corners.first {
+            let picture = UIBezierPath()
+            picture.move(to: first)
+            for corner in corners.dropFirst() { picture.addLine(to: corner) }
+            picture.close()
+            past.append(picture)
+        }
+        empty.path = past.cgPath
         let outside = UIBezierPath(rect: extent)
         outside.append(UIBezierPath(rect: rect))
         dim.path = outside.cgPath

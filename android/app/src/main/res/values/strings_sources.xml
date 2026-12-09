@@ -5,6 +5,8 @@
 <resources>
     <!-- The Frames page's Back, which goes back to the workspace, spoken by TalkBack. -->
     <string name="sources_back">Back</string>
+    <!-- Title of the unified Sources sheet, column and sidebar showing renders over frames. -->
+    <string name="sources_title">Sources</string>
     <!-- The sources' Frames and Renders switch: its side for the stack's frames. -->
     <string name="sheet_frames">Frames</string>
     <!-- The sources' Frames and Renders switch: its side for the stack's renders. -->

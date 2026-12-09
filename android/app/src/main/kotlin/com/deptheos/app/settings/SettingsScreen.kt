@@ -1,6 +1,6 @@
 package com.deptheos.app.settings
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -34,11 +34,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,6 +52,7 @@ import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.showLibrary
 import com.deptheos.app.ui.ScreenInsets
 import com.deptheos.app.ui.TopBarInsets
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Each lifecycle transition, one line. */
 internal val stateLog = AppLog("state")
@@ -111,10 +114,22 @@ class SettingsNavigation(private val leave: () -> Unit) {
 @Composable
 fun SettingsScreen(model: AppModel) {
     val navigation = remember { SettingsNavigation { model.showLibrary() } }
-    BackHandler { navigation.pop() }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            backProgress = 0f
+            navigation.pop()
+        } catch (e: CancellationException) {
+            backProgress = 0f
+            throw e
+        }
+    }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier
+            .nestedScroll(scroll.nestedScrollConnection)
+            .graphicsLayer { translationX = backProgress * size.width * 0.14f },
         // Clear of the keyboard too, so Export's file name stays in view as it is typed.
         contentWindowInsets = ScreenInsets,
         topBar = {

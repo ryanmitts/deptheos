@@ -27,6 +27,8 @@ struct PaintCanvas: UIViewRepresentable {
     func makeUIView(context: Context) -> PaintScrollView {
         let view = PaintScrollView(paint: paint)
         view.accessibilityIdentifier = "paint-canvas"
+        view.updateChrome(below: below, extraInsets: extraChromeInsets, controlsHidden: false)
+        view.setStandIn(paint.canvasState?.standIn, size: paint.renderSize)
         paint.attach(view)
         return view
     }
@@ -87,6 +89,7 @@ final class PaintScrollView: TiledZoomView, PaintCanvasSink, UIPencilInteraction
     init(paint: PaintModel) {
         self.paint = paint
         super.init(frame: .zero)
+        pendingZoom = paint.zoom
         pictureView.onFullTilesWanted = { [paint] in paint.fullTilesWantedChanged() }
 
         // The Pencil paints; fingers (and the trackpad) move the view.
@@ -178,7 +181,11 @@ final class PaintScrollView: TiledZoomView, PaintCanvasSink, UIPencilInteraction
         layOut(at: size)
         updateRingPath()
         pendingZoom = paint.zoom
-        setNeedsLayout()
+        if bounds.width > 0 {
+            settleZoom()
+        } else {
+            setNeedsLayout()
+        }
     }
 
     /// No stroke starts until ready. Opening again, the old tiles go and

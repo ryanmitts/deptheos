@@ -1,28 +1,20 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// What the Retouch panel's control row sets: the source, or one of the
-/// brush's settings.
-enum RetouchChip: String, CaseIterable, Hashable {
-    case source
-    case size
-    case hardness
-    case opacity
-    case flow
-    case tolerance
-}
-
-/// The Retouch tab's panel: Brush or Eraser, the eye (held, the source in
-/// the painted result's place) and Sharpest Frame; then a chip for the
-/// source and each brush setting, the chosen one's control under them. The
-/// Source rail scrubbed shows the frame (`WorkspaceView`). While the canvas
-/// opens, or after it failed, that in its place.
+/// Retouch's compact floating Liquid Glass brush bar: Brush/Eraser toggle,
+/// Source Focus Rail with Paint From menu, Eye peek, Sharpest Frame dropper,
+/// Brush Settings (native `.popover` on wide windows, compact `.sheet` on
+/// phones), and Done. No grabber pill, keeping the canvas unobstructed for
+/// finger and Apple Pencil painting.
 struct RetouchPanel: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding var chip: RetouchChip
-    /// Size or Hardness dragged: the brush ring on the photo.
+    /// Wide window (iPad / Duo inner): Brush Settings opens as a `.popover`.
+    let wide: Bool
+    /// Size or Hardness dragged: shows the centered brush ring on the canvas.
     let previewBrush: (Bool) -> Void
+    let onClose: () -> Void
+    /// Brush settings popover (wide) or compact sheet (phone).
+    @State private var brushSettingsOpen = false
     /// Bumped per Paint From pick, for its haptic.
     @State private var pickTaps = 0
 
@@ -39,7 +31,9 @@ struct RetouchPanel: View {
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: Kit.control)
+                .padding(.horizontal, 16)
+                .frame(minHeight: Kit.control)
+                .kitGlassCapsule(interactive: false)
             case .failed(let reason, _)?:
                 HStack(spacing: Kit.gap) {
                     Text(reason)
@@ -49,16 +43,30 @@ struct RetouchPanel: View {
                     Spacer(minLength: 0)
                     KitPill(Self.retry, prominent: true) { paint.retryOpen() }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: Kit.panelWidth)
+                .kitPanel()
             case .ready?, nil:
                 controls
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .sensoryFeedback(.impact(weight: .light), trigger: pickTaps)
-        .onChange(of: chip) { _, chip in
-            if chip != .size, chip != .hardness { previewBrush(false) }
+        .onChange(of: brushSettingsOpen) { _, open in
+            if !open { previewBrush(false) }
         }
         .onDisappear { previewBrush(false) }
+        .sheet(isPresented: Binding(
+            get: { !wide && brushSettingsOpen },
+            set: { if !$0 { brushSettingsOpen = false } })
+        ) {
+            BrushSettingsView(previewBrush: previewBrush, onDone: { brushSettingsOpen = false })
+                .presentationDetents([.height(340), .medium])
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(340)))
+                .preferredColorScheme(.dark)
+        }
     }
 
     static let openingLabel = LocalizedStringResource(
@@ -68,23 +76,23 @@ struct RetouchPanel: View {
 
     @ViewBuilder
     private var controls: some View {
-        // Brush and Eraser as symbols where their names don't fit.
-        ViewThatFits(in: .horizontal) {
-            toolRow(iconsOnly: false)
-            toolRow(iconsOnly: true)
+        if !model.railFrames.isEmpty {
+            GlassEffectContainer(spacing: Kit.gap) {
+                HStack(spacing: Kit.gap) {
+                    paintFrom
+                    rail
+                }
+            }
+            .frame(maxWidth: 460)
         }
-        chips
-        control
-            .frame(minHeight: Kit.control)
-    }
-
-    /// Brush or Eraser.
-    private func toolRow(iconsOnly: Bool) -> some View {
-        HStack(spacing: Kit.gap) {
-            brushEraser(iconsOnly: iconsOnly)
-            Spacer(minLength: 0)
-            eye
-            picker
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                brushEraser(iconsOnly: !wide)
+                brushSettingsButton
+                eye
+                picker
+                doneButton
+            }
         }
     }
 
@@ -99,85 +107,47 @@ struct RetouchPanel: View {
                 set: { $0 ? paint.useEraser() : paint.useBrush() }),
             equal: false, iconsOnly: iconsOnly)
             .fixedSize()
+            .kitGlassCapsule(interactive: false)
             .accessibilityIdentifier("retouch-brush-eraser")
+    }
+
+    private var brushSettingsButton: some View {
+        KitIconButton(Self.brushSettingsLabel, symbol: "slider.horizontal.3", on: brushSettingsOpen) {
+            brushSettingsOpen.toggle()
+        }
+        .accessibilityValue(Text(paint.radiusLabel))
+        .accessibilityIdentifier("retouch-brush-settings")
+        .help(Self.brushSettingsLabel)
+        .popover(isPresented: Binding(
+            get: { wide && brushSettingsOpen },
+            set: { if !$0 { brushSettingsOpen = false } })
+        ) {
+            BrushSettingsView(previewBrush: previewBrush, onDone: { brushSettingsOpen = false })
+                .frame(width: 320)
+                .preferredColorScheme(.dark)
+        }
+    }
+
+    private var doneButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "checkmark")
+                .font(.body.weight(.semibold))
+                .frame(width: Kit.symbolSide, height: Kit.symbolSide)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(Kit.cta)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(LocalizedStringResource(
+            "Done Retouching", comment: "Button in Retouch's floating brush bar: closes Retouch back to the Viewing Stage."))
+        .accessibilityIdentifier("retouch-done")
     }
 
     static let brush = LocalizedStringResource("Brush", comment: "Retouch's panel: the brush tool, which paints from the source.")
     static let eraser = LocalizedStringResource("Eraser", comment: "Retouch's panel: the eraser tool, which paints the render back as stacked.")
+    static let brushSettingsLabel = LocalizedStringResource(
+        "Brush Settings", comment: "Button in Retouch's brush bar: opens Size, Hardness, Opacity, Flow and Color Match.")
 
-    // MARK: Chips
-
-    private var chips: some View {
-        let ranges = paint.ranges
-        return ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                KitChip(title: .app(Self.source), value: sourceText, on: chip == .source, edited: false) { pick(.source) }
-                paramChip(.size, title: BrushWords.size, value: paint.sizeValue)
-                paramChip(.hardness, title: BrushWords.hardness, value: paint.hardnessValue)
-                paramChip(.opacity, title: BrushWords.opacity, value: paint.opacityValue)
-                paramChip(.flow, title: BrushWords.flow, value: paint.flowValue)
-                KitChip(
-                    Self.colorMatch,
-                    value: paint.toleranceOn ? PaintModel.percent(paint.tolerance) : String(localized: Self.off),
-                    on: chip == .tolerance,
-                    edited: paint.toleranceOn && paint.tolerance != ranges.tolerance.defaultValue
-                ) { pick(.tolerance) }
-            }
-            .padding(.trailing, 14)
-        }
-        .scrollIndicators(.hidden)
-        .kitScrollFade()
-    }
-
-    static let source = LocalizedStringResource(
-        "Source", comment: "A chip in Retouch's panel: what the brush paints from, a frame, another render or the original. Its value is the source.")
-    static let colorMatch = LocalizedStringResource(
-        "Color Match", comment: "A chip in Retouch's panel: paints only where the source's colors are close to the result's.")
-    static let off = LocalizedStringResource("Off", comment: "The value on Retouch's Color Match chip while it is off.")
-
-    /// "Frame 23", "#3", "Original".
-    private var sourceText: String {
-        paint.label(of: paint.selection, renders: model.history.renders).string
-    }
-
-    private func paramChip(_ param: RetouchChip, title: LocalizedStringResource, value: ParamValue) -> some View {
-        KitChip(title, value: value.text, on: chip == param, edited: !value.isDefault) { pick(param) }
-    }
-
-    private func pick(_ next: RetouchChip) {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { chip = next }
-    }
-
-    // MARK: The chosen chip's control
-
-    @ViewBuilder
-    private var control: some View {
-        @Bindable var paint = model.paint
-        switch chip {
-        case .source:
-            HStack(spacing: Kit.gap) {
-                paintFrom
-                rail
-            }
-        case .size:
-            ParamSlider(BrushWords.size, value: paint.sizeValue, onEditing: previewBrush)
-        case .hardness:
-            ParamSlider(BrushWords.hardness, value: paint.hardnessValue, onEditing: previewBrush)
-        case .opacity:
-            ParamSlider(BrushWords.opacity, value: paint.opacityValue)
-        case .flow:
-            ParamSlider(BrushWords.flow, value: paint.flowValue)
-        case .tolerance:
-            HStack(spacing: 10) {
-                Toggle(BrushWords.onlyWhereColorsMatch, isOn: $paint.toleranceOn)
-                    .labelsHidden()
-                    .tint(.accentColor)
-                ParamSlider(BrushWords.within, value: paint.toleranceValue)
-                    .disabled(!paint.toleranceOn)
-                    .opacity(paint.toleranceOn ? 1 : 0.4)
-            }
-        }
-    }
+    // MARK: Paint From and Source Rail
 
     /// The frames, a render, or the original.
     private var paintFrom: some View {
@@ -187,14 +157,12 @@ struct RetouchPanel: View {
             paintFromMenu
         } label: {
             PaintFromLabel(source: source, renders: renders)
-                .padding(.horizontal, 10)
-                .frame(height: Kit.chip)
-                .background(paint.sourceFrame == nil ? Kit.selected : Kit.fill, in: Capsule())
-                .frame(minHeight: Kit.control)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 6)
+                .frame(minHeight: Kit.symbolSide)
         }
+        .kitGlassButton(lit: paint.sourceFrame == nil)
+        .buttonBorderShape(.capsule)
         .fixedSize()
-        .tint(.primary)
         .accessibilityLabel(Self.paintFromTitle)
         .accessibilityValue(Text(verbatim: spoken(source, renders: renders)))
         .help(Self.paintFromTitle)
@@ -263,7 +231,7 @@ struct RetouchPanel: View {
                     if let index, frames.indices.contains(index) { paint.scrub(to: frames[index].path) }
                 }),
             marks: model.paintedMarks(in: frames))
-            .background(Kit.fill, in: Capsule())
+            .kitGlassCapsule(interactive: true)
             .frame(maxWidth: .infinity)
             .environment(\.automationLoupe, Automation.flag("RailLoupe"))
     }
@@ -302,6 +270,49 @@ struct RetouchPanel: View {
     static let pickHint = LocalizedStringResource(
         "Tap the photo to paint from the frame sharpest there",
         comment: "Retouch: the hint over the photo while Sharpest Frame is on, and that button's VoiceOver hint and pointer tooltip.")
+}
+
+/// Brush settings content for Retouch's native popover (iPad) or compact
+/// sheet (phone): Size, Hardness, Opacity, Flow, and Color Match.
+private struct BrushSettingsView: View {
+    @Environment(AppModel.self) private var model
+    let previewBrush: (Bool) -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        @Bindable var paint = model.paint
+        ScrollView {
+            VStack(spacing: 14) {
+                HStack {
+                    Text(RetouchPanel.brushSettingsLabel)
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                    Button(action: onDone) {
+                        Image(systemName: "xmark")
+                            .font(.footnote.weight(.bold))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.small)
+                    .accessibilityLabel(LocalizedStringResource(
+                        "Close Brush Settings", comment: "Button in Retouch's brush settings popover/sheet: closes it."))
+                }
+                ParamSlider(BrushWords.size, value: paint.sizeValue, onEditing: previewBrush)
+                ParamSlider(BrushWords.hardness, value: paint.hardnessValue, onEditing: previewBrush)
+                ParamSlider(BrushWords.opacity, value: paint.opacityValue)
+                ParamSlider(BrushWords.flow, value: paint.flowValue)
+                Divider().overlay(Color.white.opacity(0.12))
+                Toggle(BrushWords.onlyWhereColorsMatch, isOn: $paint.toleranceOn)
+                    .tint(.accentColor)
+                if paint.toleranceOn {
+                    ParamSlider(BrushWords.within, value: paint.toleranceValue)
+                }
+            }
+            .padding(16)
+        }
+        .font(.subheadline)
+    }
 }
 
 /// Retouch's keys, while retouching whether or not the panel shows: [ and

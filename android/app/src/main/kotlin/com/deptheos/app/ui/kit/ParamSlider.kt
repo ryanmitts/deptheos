@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -48,8 +49,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -136,6 +139,8 @@ internal fun ParamSlider(
     enabled: Boolean = true,
     /** A tick on the track at another value (the render shown's). */
     mark: Double? = null,
+    /** Color gradient stops `(fraction 0..1, Color)` drawn across the horizontal track, when set. */
+    trackGradient: List<Pair<Float, Color>>? = null,
     /** What each end does, under the track. */
     ends: Pair<String, String>? = null,
     onEditing: (Boolean) -> Unit = {},
@@ -244,7 +249,7 @@ internal fun ParamSlider(
         }
         when (style) {
             ParamStyle.Track -> Track(
-                scale, value, neutral, mark, enabled, dragging,
+                scale, value, neutral, mark, trackGradient, enabled, dragging,
                 onDragging = { now ->
                     if (now != dragging) {
                         dragging = now
@@ -278,7 +283,7 @@ internal fun ParamSlider(
     }
 }
 
-/** Material's slider over positions 0 to 1, filled from `neutral`'s. */
+/** Material's slider over positions 0 to 1, filled from `neutral`'s or drawn with `trackGradient`. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Track(
@@ -286,6 +291,7 @@ private fun Track(
     value: Double,
     neutral: Double?,
     mark: Double?,
+    trackGradient: List<Pair<Float, Color>>?,
     enabled: Boolean,
     dragging: Boolean,
     onDragging: (Boolean) -> Unit,
@@ -311,7 +317,11 @@ private fun Track(
         track = { state ->
             // Laid out between the thumb's ends, so its width is the range's.
             BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
-                if (zero > 0.001f) NeutralTrack(state, zero, enabled) else SliderDefaults.Track(state, enabled = enabled)
+                when {
+                    trackGradient != null -> ColoredTrack(state, zero, trackGradient, enabled)
+                    zero > 0.001f -> NeutralTrack(state, zero, enabled)
+                    else -> SliderDefaults.Track(state, enabled = enabled)
+                }
                 if (marked != null) {
                     // Not the edited color: it marks the render shown.
                     Box(
@@ -325,6 +335,58 @@ private fun Track(
             }
         },
     )
+}
+
+/**
+ * A muted opponent-color track for White Balance (`Temperature` and `Tint`),
+ * sharing `NeutralTrack`'s Material 3 segmented pill geometry and thumb gap
+ * with a neutral detent dot at `neutral`.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColoredTrack(
+    state: SliderState,
+    neutral: Float,
+    stops: List<Pair<Float, Color>>,
+    enabled: Boolean,
+) {
+    val alpha = if (enabled) 1f else 0.38f
+    Canvas(Modifier.fillMaxWidth().height(TRACK_HEIGHT)) {
+        val w = size.width
+        val h = size.height
+        val outer = CornerRadius(h / 2)
+        val inner = CornerRadius(TRACK_INSIDE_CORNER.toPx())
+        val gap = THUMB_GAP.toPx()
+        val thumb = state.coercedValueAsFraction * w
+        val brush = Brush.horizontalGradient(
+            colorStops = stops.map { (pos, color) -> pos to color.copy(alpha = color.alpha * alpha) }.toTypedArray(),
+            startX = 0f,
+            endX = w,
+        )
+        fun segment(from: Float, to: Float, left: CornerRadius, right: CornerRadius) {
+            if (to - from <= 0f) return
+            val path = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        from, 0f, to, h,
+                        topLeftCornerRadius = left, topRightCornerRadius = right,
+                        bottomRightCornerRadius = right, bottomLeftCornerRadius = left,
+                    ),
+                )
+            }
+            drawPath(path, brush)
+            drawPath(path, Color.White.copy(alpha = 0.14f * alpha), style = Stroke(width = 1.dp.toPx()))
+        }
+        segment(0f, thumb - gap, outer, inner)
+        segment(thumb + gap, w, inner, outer)
+        if (neutral in 0.001f..0.999f) {
+            val zeroX = neutral * w
+            val dot = TICK_SIZE.toPx() / 2
+            if (abs(zeroX - thumb) > gap + dot) {
+                drawCircle(Color.White.copy(alpha = 0.72f * alpha), dot, Offset(zeroX, h / 2))
+            }
+        }
+    }
 }
 
 /**

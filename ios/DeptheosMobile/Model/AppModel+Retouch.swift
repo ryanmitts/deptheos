@@ -108,8 +108,11 @@ extension AppModel {
     func startPainting() {
         guard canPaint, let result else { return }
         stopAdjusting()
+        let standIn = result.levelDisplay
+            ?? levelLoad.shown.flatMap { $0.display === result.display ? $0.base : nil }
+            ?? result.display
         paint.open(
-            result.stack, renderID: result.renderID, frame: selectedFile, standIn: result.levelDisplay,
+            result.stack, renderID: result.renderID, frame: selectedFile, standIn: standIn,
             lease: result.lease)
         guard paint.active else { return }
         // Retouch opens where the viewer was zoomed on this render.

@@ -22,6 +22,16 @@
     <string name="workspace_sources_frames_only">%1$d frames</string>
     <!-- Compare toggle in the Viewing Stage strip beside the Focus Rail. -->
     <string name="workspace_compare">Compare</string>
+    <!-- Right detached circular button in the Viewing Stage: opens the View and Compare menu. -->
+    <string name="workspace_view_options">View Options</string>
+    <!-- Action button closing the active tool back to the Viewing Stage. -->
+    <string name="workspace_done">Done</string>
+    <!-- Icon button closing a tool sheet or side column back to the Viewing Stage. -->
+    <string name="workspace_close">Close</string>
+    <!-- TalkBack action of a non-modal bottom sheet handle while at half height: expands it to full height. -->
+    <string name="workspace_expand_sheet">Expand sheet</string>
+    <!-- TalkBack action of a non-modal bottom sheet handle while at full height: collapses it to half height. -->
+    <string name="workspace_collapse_sheet">Collapse sheet</string>
     <!-- More item that hides every control over the photo; a tap on the photo shows them again. -->
     <string name="workspace_hide_controls">Hide Controls</string>
     <!-- Button over the photo while its controls are hidden. -->

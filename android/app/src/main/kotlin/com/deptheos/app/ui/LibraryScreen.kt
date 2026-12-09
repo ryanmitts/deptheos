@@ -16,12 +16,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -38,11 +42,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -70,8 +76,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -85,6 +93,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
@@ -116,12 +125,18 @@ internal const val SEPARATOR = " · "
 /** Tiles at least this wide, two columns at the least. */
 private val TILE_MIN = 150.dp
 private val GUTTER = 12.dp
+/** At least this wide, the Library shows a leading NavigationRail. */
+private val LIBRARY_WIDE = 840.dp
+/** Unfolded foldables and medium widths constrain the filter row to this width. */
+private val FILTER_MAX = 440.dp
 
 /**
  * The Library: every stack as a tile by its newest render's day, a
  * batch's stacks in a card, the stacks never stacked above them, and
  * Recently Deleted's row last (ADR-140). Tap opens a stack at its working
  * version; a long press shows its menu, whose Select starts selecting.
+ * Wide windows show a leading NavigationRail for filters, Recently
+ * Deleted and Settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -129,65 +144,149 @@ fun LibraryScreen(model: AppModel) {
     val library = model.library
     val selecting = library.selecting
     val search = library.search
+    val shown = library.shown
     BackHandler(selecting is LibrarySelecting.On) { library.setSelecting(LibrarySelecting.Off) }
     BackHandler(selecting is LibrarySelecting.Off && search != null) { library.setSearch(null) }
     // Another stack going on screen keeps the one it replaces: read them again on the way back.
     LaunchedEffect(Unit) { model.history.refreshUnstacked() }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        contentWindowInsets = ScreenInsets,
-        topBar = {
-            when {
-                selecting is LibrarySelecting.On -> SelectionBar(model, selecting)
-                search != null -> SearchBar(model, search)
-                else -> LargeTopAppBar(
-                    title = { Text(stringResource(R.string.library)) },
-                    actions = { LibraryActions(model) },
-                    windowInsets = TopBarInsets,
-                    scrollBehavior = scroll,
-                )
+    val density = LocalDensity.current
+    val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val wide = windowWidth >= LIBRARY_WIDE
+    val verticalFold = rememberVerticalFold()
+    val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
+    Row(Modifier.fillMaxSize()) {
+        if (wide) {
+            LibraryRail(model)
+        }
+        Scaffold(
+            modifier = Modifier.weight(1f).nestedScroll(scroll.nestedScrollConnection),
+            contentWindowInsets = if (wide) ScreenInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End) else ScreenInsets,
+            topBar = {
+                when {
+                    selecting is LibrarySelecting.On -> SelectionBar(model, selecting, wide)
+                    search != null -> SearchBar(model, search, wide)
+                    else -> TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    stringResource(R.string.library),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!library.isEmpty && shown != null) {
+                                    Text(
+                                        shown.tiles.countLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        },
+                        actions = { LibraryActions(model, showSettings = !wide) },
+                        windowInsets = if (wide) TopBarInsets.only(WindowInsetsSides.Top + WindowInsetsSides.End) else TopBarInsets,
+                        scrollBehavior = scroll,
+                    )
+                }
+            },
+            floatingActionButton = {
+                if (!wide && selecting is LibrarySelecting.Off && !library.isEmpty) {
+                    // A FAB has no disabled state: grayed as a disabled button while busy (`AppModel.newStack`).
+                    val enabled = model.engine != null && !model.busy
+                    val off = MaterialTheme.colorScheme.onSurface
+                    ExtendedFloatingActionButton(
+                        onClick = { if (enabled) model.newStack() },
+                        icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
+                        text = { Text(stringResource(R.string.library_new_stack)) },
+                        expanded = scroll.state.collapsedFraction < 0.5f,
+                        modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
+                        containerColor = if (enabled) FloatingActionButtonDefaults.containerColor else off.copy(alpha = 0.12f),
+                        contentColor = if (enabled) contentColorFor(FloatingActionButtonDefaults.containerColor) else off.copy(alpha = 0.38f),
+                    )
+                }
+            },
+            snackbarHost = { DeletedNotice(model) },
+            // A batch's progress shows in Stacking's viewer: the bar keeps it in view and goes there.
+            bottomBar = { LibraryBatchBar(model) },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                if (shown != null) LibraryGrid(model, shown, wide = wide, verticalFold = verticalFold)
+                if (model.sampleCopy is SampleCopy.Copying) CopyingSample()
             }
-        },
-        floatingActionButton = {
-            if (selecting is LibrarySelecting.Off && !library.isEmpty) {
-                // A FAB has no disabled state: grayed as a disabled button while busy (`AppModel.newStack`).
-                val enabled = model.engine != null && !model.busy
-                val off = MaterialTheme.colorScheme.onSurface
-                ExtendedFloatingActionButton(
-                    onClick = { if (enabled) model.newStack() },
-                    icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                    text = { Text(stringResource(R.string.library_new_stack)) },
-                    expanded = scroll.state.collapsedFraction < 0.5f,
-                    modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
-                    containerColor = if (enabled) FloatingActionButtonDefaults.containerColor else off.copy(alpha = 0.12f),
-                    contentColor = if (enabled) contentColorFor(FloatingActionButtonDefaults.containerColor) else off.copy(alpha = 0.38f),
-                )
-            }
-        },
-        snackbarHost = { DeletedNotice(model) },
-        // A batch's progress shows in Stacking's viewer: the bar keeps it in view and goes there.
-        bottomBar = { LibraryBatchBar(model) },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            val shown = library.shown
-            if (shown != null) LibraryGrid(model, shown)
-            if (model.sampleCopy is SampleCopy.Copying) CopyingSample()
         }
     }
 }
 
-/** Search, Settings, and the menu with New Batch…, Try a Sample Stack and Select. */
+/** Leading rail on wide tablets: New Stack, the filters, Recently Deleted and Settings. */
 @Composable
-private fun LibraryActions(model: AppModel) {
+private fun LibraryRail(model: AppModel) {
+    val library = model.library
+    val enabled = model.engine != null && !model.busy
+    val off = MaterialTheme.colorScheme.onSurface
+    NavigationRail(
+        modifier = Modifier.fillMaxHeight().windowInsetsPadding(ScreenInsets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)),
+        header = {
+            if (!library.isEmpty) {
+                FloatingActionButton(
+                    onClick = { if (enabled) model.newStack() },
+                    modifier = if (enabled) Modifier.padding(top = 8.dp) else Modifier.padding(top = 8.dp).semantics { disabled() },
+                    containerColor = if (enabled) FloatingActionButtonDefaults.containerColor else off.copy(alpha = 0.12f),
+                    contentColor = if (enabled) contentColorFor(FloatingActionButtonDefaults.containerColor) else off.copy(alpha = 0.38f),
+                ) {
+                    Icon(painterResource(R.drawable.ic_add), stringResource(R.string.library_new_stack))
+                }
+            }
+        },
+    ) {
+        NavigationRailItem(
+            selected = library.filter == LibraryFilter.ALL,
+            onClick = { library.setFilter(LibraryFilter.ALL) },
+            icon = { Icon(painterResource(R.drawable.ic_photo_library), null) },
+            label = { Text(stringResource(R.string.library_filter_all), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        )
+        NavigationRailItem(
+            selected = library.filter == LibraryFilter.STARRED,
+            onClick = { library.setFilter(LibraryFilter.STARRED) },
+            icon = { Icon(painterResource(R.drawable.ic_star), null) },
+            label = { Text(stringResource(R.string.library_filter_starred), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        )
+        NavigationRailItem(
+            selected = library.filter == LibraryFilter.FAILED,
+            onClick = { library.setFilter(LibraryFilter.FAILED) },
+            icon = { Icon(painterResource(R.drawable.ic_error_outline), null) },
+            label = { Text(stringResource(R.string.library_filter_failed), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        )
+        Spacer(Modifier.weight(1f))
+        NavigationRailItem(
+            selected = false,
+            onClick = { model.setScreen(Screen.RecentlyDeleted) },
+            icon = { Icon(painterResource(R.drawable.ic_delete), null) },
+            label = { Text(stringResource(R.string.recently_deleted), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        )
+        NavigationRailItem(
+            selected = false,
+            onClick = { model.setScreen(Screen.Settings) },
+            icon = { Icon(painterResource(R.drawable.ic_settings), null) },
+            label = { Text(stringResource(R.string.library_settings), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        )
+    }
+}
+
+/** Search, Settings (when not in the rail), and the menu with New Batch…, Try a Sample Stack and Select. */
+@Composable
+private fun LibraryActions(model: AppModel, showSettings: Boolean = true) {
     val library = model.library
     if (!library.isEmpty) {
         IconButton(onClick = { library.setSearch("") }) {
             Icon(painterResource(R.drawable.ic_search), stringResource(R.string.library_search))
         }
     }
-    IconButton(onClick = { model.setScreen(Screen.Settings) }) {
-        Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.library_settings))
+    if (showSettings) {
+        IconButton(onClick = { model.setScreen(Screen.Settings) }) {
+            Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.library_settings))
+        }
     }
     var menu by remember { mutableStateOf(MoreMenu.CLOSED) }
     Box {
@@ -240,10 +339,10 @@ private enum class MoreMenu { CLOSED, ACTIONS, SAMPLES }
 /** While selecting: how many, and Delete. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionBar(model: AppModel, selecting: LibrarySelecting.On) {
+private fun SelectionBar(model: AppModel, selecting: LibrarySelecting.On, wide: Boolean) {
     val count = selecting.stacks.size
     TopAppBar(
-        windowInsets = TopBarInsets,
+        windowInsets = if (wide) TopBarInsets.only(WindowInsetsSides.Top + WindowInsetsSides.End) else TopBarInsets,
         title = { Text(pluralStringResource(R.plurals.library_selected, count, count)) },
         navigationIcon = {
             IconButton(onClick = { model.library.setSelecting(LibrarySelecting.Off) }) {
@@ -264,11 +363,11 @@ private fun SelectionBar(model: AppModel, selecting: LibrarySelecting.On) {
 /** The search field in the bar's place; Back or × closes it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SearchBar(model: AppModel, query: String) {
+private fun SearchBar(model: AppModel, query: String, wide: Boolean) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     TopAppBar(
-        windowInsets = TopBarInsets,
+        windowInsets = if (wide) TopBarInsets.only(WindowInsetsSides.Top + WindowInsetsSides.End) else TopBarInsets,
         title = {
             TextField(
                 value = query,
@@ -326,24 +425,26 @@ private fun SampleItems(model: AppModel, picked: () -> Unit) {
     }
 }
 
-/** The filter, the count line, the stacks never stacked, each day's tiles and batches, then Recently Deleted. */
+/** The filter, the stacks never stacked, each day's tiles and batches, then Recently Deleted. */
 @Composable
-private fun LibraryGrid(model: AppModel, shown: LibraryShown) {
+private fun LibraryGrid(model: AppModel, shown: LibraryShown, wide: Boolean, verticalFold: Boolean) {
     val library = model.library
     val filter = library.filter
     val query = library.search?.trim().orEmpty()
     val unstacked = if (filter == LibraryFilter.ALL) shown.unstacked else emptyList()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Columns as wide as fit, at least two; a batch card's grid has as many.
-        val columns = maxOf(2, ((maxWidth - 32.dp + GUTTER) / (TILE_MIN + GUTTER)).toInt())
+        // Columns as wide as fit, at least two; an even count across a vertical fold so tiles never straddle the crease.
+        val rawColumns = maxOf(2, ((maxWidth - 32.dp + GUTTER) / (TILE_MIN + GUTTER)).toInt())
+        val columns = if (verticalFold && rawColumns % 2 != 0) maxOf(2, rawColumns - 1) else rawColumns
+        val horizontalPad = if (maxWidth >= 600.dp) 20.dp else 16.dp
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 4.dp, bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(GUTTER),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (!library.isEmpty) {
-                fullSpan("filter") { FilterRow(model, shown) }
+            if (!wide && !library.isEmpty) {
+                fullSpan("filter") { FilterRow(model) }
             }
             if (filter == LibraryFilter.FAILED && shown.days.isNotEmpty()) {
                 fullSpan("delete failed") {
@@ -363,10 +464,17 @@ private fun LibraryGrid(model: AppModel, shown: LibraryShown) {
                     }
                 }
             }
-            if (unstacked.isNotEmpty()) unstackedSection(model, unstacked)
-            for (day in shown.days) daySection(model, day, columns)
-            // Not under an empty filter's or search's state.
-            if (shown.days.isNotEmpty() || unstacked.isNotEmpty()) {
+            var firstHeading = true
+            if (unstacked.isNotEmpty()) {
+                unstackedSection(model, unstacked, first = firstHeading)
+                firstHeading = false
+            }
+            for (day in shown.days) {
+                daySection(model, day, columns, first = firstHeading)
+                firstHeading = false
+            }
+            // Not under an empty filter's or search's state, and the wide rail already links to Recently Deleted.
+            if (!wide && (shown.days.isNotEmpty() || unstacked.isNotEmpty())) {
                 fullSpan("recently deleted") { DeletedRow(model) }
             }
         }
@@ -378,55 +486,49 @@ private fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit)
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
 }
 
-/** All Stacks, Starred, Failed, and the engine's count line under them. */
+/** All Stacks, Starred and Failed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FilterRow(model: AppModel, shown: LibraryShown) {
+private fun FilterRow(model: AppModel) {
     val library = model.library
     val filters = listOf(
         LibraryFilter.ALL to R.string.library_filter_all,
         LibraryFilter.STARRED to R.string.library_filter_starred,
         LibraryFilter.FAILED to R.string.library_filter_failed,
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            filters.forEachIndexed { index, (filter, label) ->
-                SegmentedButton(
-                    selected = library.filter == filter,
-                    onClick = { library.setFilter(filter) },
-                    shape = SegmentedButtonDefaults.itemShape(index, filters.size),
-                ) {
-                    Text(stringResource(label), maxLines = 1)
-                }
+    SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = FILTER_MAX).fillMaxWidth()) {
+        filters.forEachIndexed { index, (filter, label) ->
+            SegmentedButton(
+                selected = library.filter == filter,
+                onClick = { library.setFilter(filter) },
+                shape = SegmentedButtonDefaults.itemShape(index, filters.size),
+            ) {
+                Text(stringResource(label), maxLines = 1)
             }
         }
-        // The engine's count line for the filter.
-        Text(
-            shown.tiles.countLine,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
 /** Stacks with frames and no render, above the days: tap to bring their frames and settings back. */
-private fun LazyGridScope.unstackedSection(model: AppModel, stacks: List<UnstackedInfo>) {
+private fun LazyGridScope.unstackedSection(model: AppModel, stacks: List<UnstackedInfo>, first: Boolean) {
     fullSpan("unstacked") {
         SectionHeading(
             stringResource(R.string.library_not_stacked_yet),
             pluralStringResource(R.plurals.stacks_count, stacks.size, stacks.size),
             MaterialTheme.typography.titleMedium,
+            first = first,
         )
     }
     items(stacks, key = { "u-${it.stack}" }) { UnstackedTile(model, it) }
 }
 
-private fun LazyGridScope.daySection(model: AppModel, day: LibraryDaySection, columns: Int) {
+private fun LazyGridScope.daySection(model: AppModel, day: LibraryDaySection, columns: Int, first: Boolean) {
     fullSpan("day-${day.day}") {
         SectionHeading(
             dayTitle(day.day),
             pluralStringResource(R.plurals.stacks_count, day.stackCount, day.stackCount),
             MaterialTheme.typography.titleLarge,
+            first = first,
         )
     }
     for (group in day.groups) {
@@ -440,9 +542,9 @@ private fun LazyGridScope.daySection(model: AppModel, day: LibraryDaySection, co
 }
 
 @Composable
-private fun SectionHeading(title: String, count: String, style: TextStyle) {
+private fun SectionHeading(title: String, count: String, style: TextStyle, first: Boolean = false) {
     Row(
-        Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) {},
+        Modifier.padding(top = if (first) 0.dp else 8.dp).semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {

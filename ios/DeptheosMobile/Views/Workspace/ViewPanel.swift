@@ -1,123 +1,114 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// The Viewing Stage's lightweight bottom strip (no card container):
-/// a slim Focus Rail beside a Compare toggle. Tapping Compare (or having
-/// a compare layout, depth map or contribution active) reveals one
-/// scrollable row of layout chips right above the rail.
-struct ViewerStrip: View {
+/// Centered upper row of the Viewing Stage: interactive Liquid Glass Focus
+/// Rail (when the stack has more than one frame) paired with a compact 1-tap
+/// Flip pill while Flicker is active.
+struct ViewerRailRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var compareOpen = false
+
+    private var hasResult: Bool { model.result?.display != nil }
+    private var showingFrameOverResult: Bool {
+        model.showsFrameAlone && hasResult && model.stacking == nil && !model.comparing
+    }
+    private var isFlicker: Bool {
+        guard model.comparing, case .flicker? = model.compareState?.layout else { return false }
+        return true
+    }
 
     var body: some View {
         let frames = model.railFrames
-        VStack(spacing: Kit.gap) {
-            if showsLayouts {
-                layouts
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
-            }
-            if !frames.isEmpty || hasResult {
+        let showRail = frames.count > 1
+        if showRail || isFlicker || showingFrameOverResult {
+            GlassEffectContainer(spacing: Kit.gap) {
                 HStack(spacing: Kit.gap) {
-                    if !frames.isEmpty {
+                    if showingFrameOverResult {
+                        resultPill
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+                    if showRail {
                         rail(frames)
+                            .frame(maxWidth: 320)
+                    }
+                    if isFlicker {
+                        flipPill
+                    }
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: showingFrameOverResult)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .onChange(of: announced) { _, text in
+                guard voiceOver, let text else { return }
+                AccessibilityNotification.Announcement(text.string).post()
+            }
+        }
+    }
+
+    /// Prominent 1-tap pill beside the Focus Rail while viewing a source frame:
+    /// jumps straight back to the stacked render without reaching for the top bar.
+    private var resultPill: some View {
+        Button {
+            withAnimation(.snappy) { model.showResultAlone() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.3.layers.3d.top.filled")
+                    .font(.footnote.weight(.semibold))
+                Text(ViewWords.resultLabel)
+                    .font(Kit.strong)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: Kit.symbolSide)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(Kit.cta)
+        .buttonBorderShape(.capsule)
+        .accessibilityLabel(LocalizedStringResource(
+            "Back to the Result", comment: "VoiceOver label of the Result pill beside the focus rail while viewing a frame: a tap shows the result again."))
+        .help(LocalizedStringResource(
+            "Show the result again", comment: "Pointer tooltip of the Result pill beside the focus rail."))
+        .accessibilityIdentifier("rail-back-to-result")
+    }
+
+    private func rail(_ frames: [RailFrame]) -> some View {
+        FocusRail(
+            frames: frames,
+            selection: Binding(
+                get: { model.railSelection(in: frames) },
+                set: { index in
+                    if let index, frames.indices.contains(index) {
+                        model.scrub(to: frames[index].path)
+                    } else if model.litFrame != nil {
+                        model.unlightMap()
                     } else {
-                        Spacer(minLength: 0)
-                    }
-                    if hasResult {
-                        compareButton
-                    }
-                }
-            }
-        }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showsLayouts)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .onChange(of: hasResult) { _, has in
-            if !has { compareOpen = false }
-        }
-        .onChange(of: announced) { _, text in
-            guard voiceOver, let text else { return }
-            AccessibilityNotification.Announcement(text.string).post()
-        }
-    }
-
-    private var hasResult: Bool { model.result?.display != nil }
-
-    private var compareActive: Bool {
-        model.comparing || model.showsDepthMap || model.contributionChosen
-    }
-
-    private var showsLayouts: Bool {
-        hasResult && (compareOpen || compareActive)
-    }
-
-    private var compareButton: some View {
-        KitIconButton(
-            ViewWords.compareLabel,
-            symbol: "square.split.2x1",
-            on: showsLayouts
-        ) {
-            if compareActive && !compareOpen {
-                withAnimation(.snappy) { model.showResultAlone() }
-            } else {
-                compareOpen.toggle()
-            }
-        }
-        .accessibilityIdentifier("viewer-compare")
-        .help(ViewWords.compareLabel)
-    }
-
-    // MARK: Layouts
-
-    private var layouts: some View {
-        let layout = model.comparing ? model.compareState?.layout.kind : nil
-        let canCompare = hasResult && model.compareFrame != nil
-        return ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                KitChip(CompareLayout.resultLabel, on: model.viewState.isResultAlone) {
-                    withAnimation(.snappy) {
                         model.showResultAlone()
-                        compareOpen = false
                     }
-                }
-                .disabled(!hasResult)
-                ForEach(CompareLayout.Kind.allCases, id: \.self) { kind in
-                    KitChip(kind.label, on: layout == kind) {
-                        withAnimation(.snappy) { model.setLayout(kind) }
-                    }
-                    .disabled(!canCompare)
-                    if kind == .flicker, layout == .flicker {
-                        flip
-                    }
-                }
-                if model.canShowContribution {
-                    KitChip(ViewWords.contributionLabel, on: model.contributionChosen) {
-                        withAnimation(.snappy) { model.toggleContribution() }
-                    }
-                }
-                if model.result?.map != nil {
-                    KitChip(ViewWords.depthMap, on: model.showsDepthMap) {
-                        withAnimation(.snappy) { model.toggleDepthMap() }
-                    }
-                    .accessibilityIdentifier("view-depth-map")
-                }
-                if !model.compareRenders.isEmpty, canCompare {
-                    compareWith
-                }
-            }
-            .padding(.trailing, 14)
-        }
-        .scrollIndicators(.hidden)
-        .kitScrollFade()
+                }),
+            homeBeforeFirst: hasResult && !model.comparing,
+            reselectClears: model.litFrame != nil || showingFrameOverResult)
+            .kitGlassCapsule(interactive: true)
+            .environment(\.automationLoupe, Automation.flag("RailLoupe"))
     }
 
-    /// Flicker's other side, lit while it shows.
-    private var flip: some View {
+    /// 1-tap Flicker flip pill beside the rail, tinted while showing the source.
+    private var flipPill: some View {
         let showing: Bool = if case .flicker(let showing)? = model.compareState?.layout { showing } else { false }
-        return KitIconButton(ViewWords.flipLabel, symbol: "arrow.left.arrow.right", on: showing) {
+        return Button {
             model.flip()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.footnote.weight(.semibold))
+                Text(ViewWords.flipLabel)
+                    .font(Kit.strong)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+            .frame(minHeight: Kit.symbolSide)
         }
+        .kitGlassButton(lit: showing)
+        .buttonBorderShape(.capsule)
         .accessibilityValue(showing
             ? LocalizedStringResource(
                 "Showing what it is compared with",
@@ -128,8 +119,121 @@ struct ViewerStrip: View {
             "Switch between the result and what it is compared with", comment: "Pointer tooltip of Flip in Flicker."))
     }
 
-    /// The frame on the rail, or another render, the result is compared with.
-    private var compareWith: some View {
+    /// Said by VoiceOver on change: "Comparing with Frame 23", "Comparing
+    /// with render 3" (a word, not "number 3").
+    private var announced: UserText? {
+        guard model.comparing, let target = model.compareWith else { return nil }
+        if let id = target.renderID, let number = model.history.renders.first(where: { $0.id == id })?.number {
+            return .app(LocalizedStringResource(
+                "Comparing with render \(number)",
+                comment: "VoiceOver announcement when the result is now compared with another render. The placeholder is the render's number in its stack."))
+        }
+        guard let file = target.framePath, let number = model.frameNumber(of: file) else { return nil }
+        let name = UserText.app(frameLabel(number))
+        return .app(LocalizedStringResource(
+            "Comparing with \(name.string)",
+            comment: "VoiceOver announcement when what the result is compared with changes. The placeholder is a frame, such as 'Frame 23'."))
+    }
+}
+
+/// Right-hand detached Liquid Glass circle in the Viewing Stage dock: opens a
+/// native `Menu` for Result, Compare layouts, Contribution, Depth Map, and
+/// Compare With, morphing its glyph to the active lens or layout when active.
+struct ViewMenuButton: View {
+    @Environment(AppModel.self) private var model
+
+    private var hasResult: Bool { model.result?.display != nil }
+    private var canCompare: Bool { hasResult && model.compareFrame != nil }
+
+    /// Active lens or compare mode's symbol and label; `nil` at rest.
+    private var active: (symbol: String, label: LocalizedStringResource)? {
+        if model.comparing, let layout = model.compareState?.layout.kind {
+            return (layout.systemImage, layout.label)
+        }
+        if model.showsDepthMap {
+            return (ViewWords.depthMapSymbol, ViewWords.depthMap)
+        }
+        if model.contributionChosen {
+            return (ViewWords.contributionSymbol, ViewWords.contributionLabel)
+        }
+        return nil
+    }
+
+    var body: some View {
+        let shown = active
+        let symbol = shown?.symbol ?? ViewWords.viewSymbol
+        Menu {
+            menuItems
+        } label: {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .frame(width: Kit.symbolSide, height: Kit.symbolSide)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .kitGlassButton(lit: shown != nil)
+        .buttonBorderShape(.circle)
+        .disabled(!hasResult)
+        .opacity(hasResult ? 1 : 0.4)
+        .accessibilityLabel(ViewWords.viewLabel)
+        .accessibilityValue(Text(shown?.label ?? CompareLayout.resultLabel))
+        .accessibilityAddTraits(shown != nil ? .isSelected : [])
+        .accessibilityIdentifier("viewer-compare")
+        .accessibilityShowsLargeContentViewer {
+            Label(ViewWords.viewLabel, systemImage: symbol)
+        }
+        .help(ViewWords.viewLabel)
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        let layout = model.comparing ? model.compareState?.layout.kind : nil
+        Section {
+            Toggle(isOn: Binding(
+                get: { model.viewState.isResultAlone },
+                set: { _ in withAnimation(.snappy) { model.showResultAlone() } })
+            ) {
+                Label(CompareLayout.resultLabel, systemImage: ViewWords.resultSymbol)
+            }
+            .disabled(!hasResult)
+        }
+        Section {
+            ForEach(CompareLayout.Kind.allCases, id: \.self) { kind in
+                Toggle(isOn: Binding(
+                    get: { layout == kind },
+                    set: { _ in withAnimation(.snappy) { model.setLayout(kind) } })
+                ) {
+                    Label(kind.label, systemImage: kind.systemImage)
+                }
+                .disabled(!canCompare)
+            }
+        }
+        if model.canShowContribution || model.result?.map != nil {
+            Section {
+                if model.canShowContribution {
+                    Toggle(isOn: Binding(
+                        get: { model.contributionChosen },
+                        set: { _ in withAnimation(.snappy) { model.toggleContribution() } })
+                    ) {
+                        Label(ViewWords.contributionLabel, systemImage: ViewWords.contributionSymbol)
+                    }
+                }
+                if model.result?.map != nil {
+                    Toggle(isOn: Binding(
+                        get: { model.showsDepthMap },
+                        set: { _ in withAnimation(.snappy) { model.toggleDepthMap() } })
+                    ) {
+                        Label(ViewWords.depthMap, systemImage: ViewWords.depthMapSymbol)
+                    }
+                    .accessibilityIdentifier("view-depth-map")
+                }
+            }
+        }
+        if !model.compareRenders.isEmpty, canCompare {
+            compareWithSubmenu
+        }
+    }
+
+    private var compareWithSubmenu: some View {
         let target = model.comparing ? model.compareWith : nil
         return Menu {
             if let frame = model.compareFrame {
@@ -158,59 +262,7 @@ struct ViewerStrip: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(ViewWords.compareWithLabel).font(Kit.strong)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .foregroundStyle(target?.renderID != nil ? Color.white : .primary)
-            .padding(.horizontal, 12)
-            .frame(height: Kit.chip)
-            .background(target?.renderID != nil ? Kit.selected : Kit.fill, in: Capsule())
-            .frame(minHeight: Kit.control)
-            .contentShape(Rectangle())
+            Label(ViewWords.compareWithLabel, systemImage: "rectangle.on.rectangle")
         }
-    }
-
-    // MARK: The rail
-
-    /// A scrubber: in Result a frame alone, in a compare what is compared
-    /// with, over the depth map its legend, where scrubbing lights a frame
-    /// and a tap on the lit one or a drag past the first shows the whole
-    /// map (VoiceOver: `DepthMapLabel`).
-    private func rail(_ frames: [RailFrame]) -> some View {
-        FocusRail(
-            frames: frames,
-            selection: Binding(
-                get: { model.railSelection(in: frames) },
-                set: { index in
-                    if let index, frames.indices.contains(index) {
-                        model.scrub(to: frames[index].path)
-                    } else if model.litFrame != nil {
-                        model.unlightMap()
-                    } else {
-                        model.showResultAlone()
-                    }
-                }),
-            homeBeforeFirst: hasResult && !model.comparing,
-            reselectClears: model.litFrame != nil)
-            .background(Kit.fill, in: Capsule())
-            .environment(\.automationLoupe, Automation.flag("RailLoupe"))
-    }
-
-    /// Said by VoiceOver on change: "Comparing with Frame 23", "Comparing
-    /// with render 3" (a word, not "number 3").
-    private var announced: UserText? {
-        guard model.comparing, let target = model.compareWith else { return nil }
-        if let id = target.renderID, let number = model.history.renders.first(where: { $0.id == id })?.number {
-            return .app(LocalizedStringResource(
-                "Comparing with render \(number)",
-                comment: "VoiceOver announcement when the result is now compared with another render. The placeholder is the render's number in its stack."))
-        }
-        guard let file = target.framePath, let number = model.frameNumber(of: file) else { return nil }
-        let name = UserText.app(frameLabel(number))
-        return .app(LocalizedStringResource(
-            "Comparing with \(name.string)",
-            comment: "VoiceOver announcement when what the result is compared with changes. The placeholder is a frame, such as 'Frame 23'."))
     }
 }

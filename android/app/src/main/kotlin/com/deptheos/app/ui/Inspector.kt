@@ -1,6 +1,6 @@
 package com.deptheos.app.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,10 +20,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,6 +44,7 @@ import com.deptheos.app.model.renderSetup
 import com.deptheos.app.model.showing
 import java.text.DateFormat
 import java.util.Date
+import kotlin.coroutines.cancellation.CancellationException
 import uniffi.deptheos_ffi.RenderInfo
 import uniffi.deptheos_ffi.SetupRowInfo
 
@@ -55,41 +61,53 @@ import uniffi.deptheos_ffi.SetupRowInfo
 fun RenderInfoPage(model: AppModel, render: RenderInfo) {
     val words = model.words ?: return
     val back = { model.dismiss(Presented.RenderInfo(render.id)) }
-    BackHandler(onBack = back)
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            backProgress = 0f
+            back()
+        } catch (e: CancellationException) {
+            backProgress = 0f
+            throw e
+        }
+    }
     DisposableEffect(render.id) {
         model.history.thumbnailAppeared(render.id)
         onDispose { model.history.thumbnailDisappeared(render.id) }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) {
-            Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.render_info_back))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.render_info), style = MaterialTheme.typography.titleLarge)
-            // "#3 · sharper", the engine's.
-            Text(
-                words.renderName(render.number, render.name, false),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-    val sections = model.renderSetup(render.id).orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { Head(model, render) }
-        for (section in sections) {
-            item(key = "title ${section.part}") {
-                // The engine's words.
+    Column(Modifier.fillMaxSize().graphicsLayer { translationX = backProgress * size.width * 0.2f }) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) {
+                Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.render_info_back))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.render_info), style = MaterialTheme.typography.titleLarge)
+                // "#3 · sharper", the engine's.
                 Text(
-                    section.title,
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    words.renderName(render.number, render.name, false),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            items(section.rows) { row -> SetupRow(row) }
+        }
+        val sections = model.renderSetup(render.id).orEmpty()
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            item { Head(model, render) }
+            for (section in sections) {
+                item(key = "title ${section.part}") {
+                    // The engine's words.
+                    Text(
+                        section.title,
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                items(section.rows) { row -> SetupRow(row) }
+            }
         }
     }
 }

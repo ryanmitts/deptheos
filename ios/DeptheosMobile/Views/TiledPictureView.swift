@@ -303,7 +303,9 @@ final class TiledPictureView: UIView {
     }
 
     private func dropUnderIfCovered(_ tiling: inout Tiling) {
-        guard !tiling.under.isEmpty, tiling.wanted.allSatisfy({ tiling.layers[$0] != nil }) else { return }
+        guard !tiling.under.isEmpty, !tiling.wanted.isEmpty,
+              tiling.wanted.allSatisfy({ tiling.layers[$0] != nil })
+        else { return }
         withoutAnimation {
             for layer in tiling.under { layer.removeFromSuperlayer() }
         }

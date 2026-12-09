@@ -212,6 +212,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-process:2.11.1")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
+    implementation("androidx.window:window:1.5.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

@@ -431,7 +431,7 @@ fun PhotoLabel(text: String) {
  * light out from it, since it can't aim a tap on the map.
  */
 @Composable
-private fun ClosingLabel(text: String, closeLabel: String, close: () -> Unit, wholeMap: (() -> Unit)? = null) {
+internal fun ClosingLabel(text: String, closeLabel: String, close: () -> Unit, wholeMap: (() -> Unit)? = null) {
     val whole = stringResource(R.string.viewer_show_whole_map)
     val press = remember { MutableInteractionSource() }
     TouchTarget(

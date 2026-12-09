@@ -42,6 +42,8 @@
     <string name="retouch_eraser">Eraser</string>
     <!-- The Retouch panel's Brush and Eraser switch: the brush, as against the eraser. -->
     <string name="retouch_brush_tool">Brush</string>
+    <!-- Button in the compact Retouch bar that opens the brush settings sliders. -->
+    <string name="retouch_brush_settings">Brush Settings</string>
 
     <!-- A chip of the Retouch panel and its slider's name: the brush's size. -->
     <string name="retouch_size">Size</string>

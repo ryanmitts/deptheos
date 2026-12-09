@@ -4,17 +4,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
-import com.deptheos.app.engine.AppLog
 import androidx.compose.ui.util.lerp
+import com.deptheos.app.engine.AppLog
 import java.lang.ref.WeakReference
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlinx.coroutines.CoroutineScope
@@ -22,9 +20,26 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * The viewer's zoom, as iOS's `ViewerZoom` and `ZoomSync`: a share of fit
- * (`relative`, 1 at fit) and the picture's point at the pane's middle as
- * fractions of its size. Panes given the same one show the same part of
+ * The viewer's zoom pose.
+ *
+ * Lifecycle: `Fitted` (filling the clear region between floating controls)
+ * or `Free` (zoomed or panned freely, with `relative` measured against the
+ * full pane so sheet and sidebar changes never shift or rescale it).
+ * Changed only by `ViewerZoom`'s methods.
+ *
+ *     fitted ──pinch, double tap──▶ free
+ *     free ──double tap, Zoom to Fit, new stack or picture──▶ fitted
+ */
+sealed interface ZoomPose {
+    data object Fitted : ZoomPose
+    data class Free(val relative: Float, val center: Offset) : ZoomPose
+}
+
+/**
+ * The viewer's zoom, as iOS's `ViewerZoom` and `ZoomSync`: either fitted
+ * into the clear area between controls, or zoomed freely by a share of
+ * full-pane fit (`relative`) and the picture's point at the pane's middle
+ * as fractions of its size. Panes given the same one show the same part of
  * their pictures, whatever their sizes. Held by the model, so it outlasts
  * a configuration change; main thread only.
  *
@@ -36,31 +51,58 @@ import kotlinx.coroutines.launch
  */
 @Stable
 class ViewerZoom {
-    var relative by mutableFloatStateOf(1f)
+    var pose: ZoomPose by mutableStateOf(ZoomPose.Fitted)
         private set
-    var center by mutableStateOf(Offset(0.5f, 0.5f))
-        private set
+
+    val isFitted: Boolean get() = pose is ZoomPose.Fitted
+
+    val relative: Float
+        get() = when (val p = pose) {
+            ZoomPose.Fitted -> 1f
+            is ZoomPose.Free -> p.relative
+        }
+
+    val center: Offset
+        get() = when (val p = pose) {
+            ZoomPose.Fitted -> Offset(0.5f, 0.5f)
+            is ZoomPose.Free -> p.center
+        }
 
     /** The picture last fitted for, by identity (`showing`), not kept from going. */
     private var shown = WeakReference<Any>(null)
     /** A double tap's, a fit's or a fling's. */
     private var motion: Job? = null
-    /** What `relative` and `center` are measured against. Not state: telling it redraws nothing. */
+    /** What `pose` is measured against. Not state: telling it redraws nothing. */
     private var terms: ZoomTerms = ZoomTerms.Pane(null, null)
+    /** Latest clear-fit target `(fitRelative, fitCenter)` for animated Zoom to Fit from the bar. */
+    private var lastFitTarget: Pair<Float, Offset> = 1f to Offset(0.5f, 0.5f)
 
-    /** Give or take rounding. */
-    val isFitted: Boolean get() = abs(relative - 1f) <= 0.002f
+    /** Where this zoom places the picture using `fitter`. */
+    fun place(fitter: ZoomToFit): Placement = when (val p = pose) {
+        ZoomPose.Fitted -> fitter.placeFitted()
+        is ZoomPose.Free -> fitter.place(p.relative, p.center, fitted = false)
+    }
 
     /** Fit at once. */
     fun fit() {
         stop()
-        set(1f, Offset(0.5f, 0.5f))
+        pose = ZoomPose.Fitted
         // Fit is fit in whatever shows it.
         terms = ZoomTerms.Pane(null, null)
     }
 
-    /** Fit, in an animation run in `scope`. */
-    fun fitAnimated(scope: CoroutineScope) = animate(scope, 1f, Offset(0.5f, 0.5f))
+    /** Fit, in an animation run in `scope` toward the latest pane's clear fit. */
+    fun fitAnimated(scope: CoroutineScope) {
+        if (isFitted) return
+        val (targetRelative, targetCenter) = lastFitTarget
+        animateTo(scope, targetRelative, targetCenter, endFitted = true)
+    }
+
+    /** Fit, in an animation run in `scope` toward `fitter`'s clear fit. */
+    fun fitAnimated(scope: CoroutineScope, fitter: ZoomToFit) {
+        if (isFitted) return
+        animateTo(scope, fitter.fitRelative, fitter.fitCenter, endFitted = true)
+    }
 
     /** Fitted for `picture` unless it is the one shown already. */
     fun showing(picture: Any) {
@@ -76,8 +118,7 @@ class ViewerZoom {
 
     /** What a gesture or a motion made it. */
     fun set(relative: Float, center: Offset) {
-        this.relative = relative
-        this.center = center
+        pose = ZoomPose.Free(relative, center)
     }
 
     /** The animation running, for a gesture taking over. */
@@ -88,17 +129,50 @@ class ViewerZoom {
 
     /** To `relative` and `center`: the zoom eased in its logarithm, so it reads as even. */
     fun animate(scope: CoroutineScope, relative: Float, center: Offset) {
+        animateTo(scope, relative, center, endFitted = false)
+    }
+
+    /** Double tap on `at` using `fitter`: fit → 100%, or zoomed → fit. */
+    fun toggleDoubleTap(scope: CoroutineScope, fitter: ZoomToFit, at: Offset) {
+        if (!isFitted) {
+            fitAnimated(scope, fitter)
+            return
+        }
+        val start = fitter.placeFitted()
+        val (targetRelative, targetCenter) = fitter.zoomedIn(start, at)
+        animateFrom(scope, fitter.fitRelative, fitter.fitCenter, targetRelative, targetCenter, endFitted = false)
+    }
+
+    private fun animateTo(scope: CoroutineScope, targetRelative: Float, targetCenter: Offset, endFitted: Boolean) {
+        val current = pose
+        val (fromRelative, fromCenter) = when (current) {
+            ZoomPose.Fitted -> lastFitTarget
+            is ZoomPose.Free -> current.relative to current.center
+        }
+        animateFrom(scope, fromRelative, fromCenter, targetRelative, targetCenter, endFitted)
+    }
+
+    private fun animateFrom(
+        scope: CoroutineScope,
+        fromRelative: Float,
+        fromCenter: Offset,
+        targetRelative: Float,
+        targetCenter: Offset,
+        endFitted: Boolean,
+    ) {
         stop()
-        val (fromRelative, fromCenter) = this.relative to this.center
+        val safeFrom = fromRelative.coerceAtLeast(0.01f)
+        val safeTarget = targetRelative.coerceAtLeast(0.01f)
         motion = scope.launch {
             val progress = Animatable(0f)
             progress.animateTo(1f, tween(ANIMATION_MS)) {
                 val t = value
-                set(
-                    exp(lerp(ln(fromRelative), ln(relative), t)),
-                    Offset(lerp(fromCenter.x, center.x, t), lerp(fromCenter.y, center.y, t)),
+                pose = ZoomPose.Free(
+                    exp(lerp(ln(safeFrom), ln(safeTarget), t)),
+                    Offset(lerp(fromCenter.x, targetCenter.x, t), lerp(fromCenter.y, targetCenter.y, t)),
                 )
             }
+            if (endFitted) pose = ZoomPose.Fitted
         }
     }
 
@@ -108,14 +182,17 @@ class ViewerZoom {
      * canvas's fitter for a picture of a size.
      */
     fun onCanvas(image: Size, fitter: (Size) -> ZoomToFit) {
+        val current = fitter(image)
+        if (current.hasSize) lastFitTarget = current.fitRelative to current.fitCenter
         val was = terms
         terms = ZoomTerms.Canvas
+        if (isFitted) return
         val pane = was as? ZoomTerms.Pane ?: return
         val from = pane.span
         if (from?.layout != null && from.angle != 0.0) return move(from, from.layout.level(), true, fitter)
         val window = pane.window ?: return
         val crop = Rect(window.left * image.width, window.top * image.height, window.right * image.width, window.bottom * image.height)
-        convert(fitter(crop.size), crop, fitter(image), Rect(Offset.Zero, image))
+        convert(fitter(crop.size), crop, current, Rect(Offset.Zero, image))
     }
 
     /**
@@ -129,6 +206,8 @@ class ViewerZoom {
         if (picture.width <= 0 || picture.height <= 0) return
         val size = Size(picture.width.toFloat(), picture.height.toFloat())
         val part = layout?.part ?: Rect(Offset.Zero, size)
+        val current = fitter(part.size)
+        if (current.hasSize) lastFitTarget = current.fitRelative to current.fitCenter
         val span = when (val canvas = layout?.canvas) {
             null -> ZoomSpan(angle, size, part, layout)
             else -> ZoomSpan(canvas, part.size, Rect(Offset.Zero, part.size), layout)
@@ -143,6 +222,10 @@ class ViewerZoom {
             }
             return
         }
+        if (isFitted) {
+            terms = ZoomTerms.Pane(window, span)
+            return
+        }
         if (layout != null && span.angle != 0.0) {
             terms = ZoomTerms.Pane(null, span)
             return move(layout.level(), span, true, fitter)
@@ -150,7 +233,7 @@ class ViewerZoom {
         // The whole picture, as the canvas measures it: a crop's pane may still convert.
         if (window == null) return
         terms = ZoomTerms.Pane(window, span)
-        convert(fitter(size), Rect(Offset.Zero, size), fitter(part.size), part)
+        convert(fitter(size), Rect(Offset.Zero, size), current, part)
     }
 
     /**
@@ -163,8 +246,9 @@ class ViewerZoom {
         val framing = (to.layout ?: from.layout)?.framing ?: return
         val (fitFrom, fitTo) = fitter(from.rect.size) to fitter(to.rect.size)
         if (!fitFrom.hasSize || !fitTo.hasSize) return
+        val free = pose as? ZoomPose.Free ?: return
         stop()
-        val placement = fitFrom.place(relative, center)
+        val placement = fitFrom.place(free.relative, free.center, fitted = false)
         val middle = fitFrom.centerOf(placement)
         val at = Offset(from.rect.left + middle.x * from.rect.width, from.rect.top + middle.y * from.rect.height)
         val on = if (from.layout != null && to.layout != null) {
@@ -177,7 +261,7 @@ class ViewerZoom {
             Offset(same.x / b.width * to.canvas.width, same.y / b.height * to.canvas.height)
         }
         set(
-            if (keepsScale) placement.scale / fitTo.fit else relative,
+            if (keepsScale) placement.scale / fitTo.viewFit else free.relative,
             Offset((on.x - to.rect.left) / to.rect.width, (on.y - to.rect.top) / to.rect.height),
         )
         zoomLog.debug { "zoom: measured on another angle's canvas" }
@@ -186,12 +270,13 @@ class ViewerZoom {
     /** The part `from` shows of `fromRect` (in the picture's pixels), at the same scale, measured by `to` over `toRect`. */
     private fun convert(from: ZoomToFit, fromRect: Rect, to: ZoomToFit, toRect: Rect) {
         if (!from.hasSize || !to.hasSize || toRect.width <= 0f || toRect.height <= 0f) return
+        val free = pose as? ZoomPose.Free ?: return
         stop()
-        val placement = from.place(relative, center)
+        val placement = from.place(free.relative, free.center, fitted = false)
         val middle = from.centerOf(placement)
         val x = fromRect.left + middle.x * fromRect.width - toRect.left
         val y = fromRect.top + middle.y * fromRect.height - toRect.top
-        set(placement.scale / to.fit, Offset(x / toRect.width, y / toRect.height))
+        set(placement.scale / to.viewFit, Offset(x / toRect.width, y / toRect.height))
         zoomLog.debug { "zoom: measured as ${terms.logName}" }
     }
 

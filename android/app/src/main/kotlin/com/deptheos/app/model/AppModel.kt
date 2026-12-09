@@ -509,7 +509,7 @@ class AppModel(internal val context: Context) {
     internal fun setAdding(to: Adding) {
         if (adding.name != to.name) stateLog.debug { "adding: ${adding.name} → ${to.name}" }
         addingState.value = to
-        val onFrames = (panel as? Panel.Sources)?.tab == SourcesTab.FRAMES || sidebar == Sidebar.Shown(SourcesTab.FRAMES)
+        val onFrames = panel is Panel.Sources || sidebar is Sidebar.Shown
         if (to.showsPage && screen == Screen.Stacking && !onFrames) {
             openSources(SourcesTab.FRAMES)
         }

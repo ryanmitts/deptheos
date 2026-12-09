@@ -62,18 +62,28 @@ extension UIScrollView {
         maximumZoomScale = maximumZoom(fitting: fitScale)
     }
 
-    /// For `layoutSubviews`: the range follows the view's size and clear rect,
-    /// and a fitted view stays fitted and centered in the clear rect.
+    /// For `layoutSubviews` and chrome updates: the range follows the view's
+    /// size and clear rect. A fitted view refits and centers in the clear rect;
+    /// a zoomed-in view keeps its zoom and position while gaining pan clearance
+    /// past sheets or inspector columns.
     func keepZoomRange(fitting size: CGSize, fitInsets: UIEdgeInsets, panMargins: UIEdgeInsets) {
         let fitScale = fittingScale(for: size, fitInsets: fitInsets)
         let wasFitted = isFitted
+        let savedOffset = contentOffset
         if abs(fitZoomScale - fitScale) > 0.0001 {
             setZoomRange(fitting: fitScale)
             if wasFitted { zoomScale = fitScale }
         }
-        centerContent(fitInsets: fitInsets, panMargins: panMargins)
+        centerContent(fitInsets: fitInsets, panMargins: panMargins, fitted: wasFitted)
         if wasFitted, size != .zero, bounds.width > 0 {
             contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        } else if !wasFitted, size != .zero, bounds.width > 0 {
+            let clamped = CGPoint(
+                x: min(max(savedOffset.x, -contentInset.left), max(contentSize.width - bounds.width + contentInset.right, -contentInset.left)),
+                y: min(max(savedOffset.y, -contentInset.top), max(contentSize.height - bounds.height + contentInset.bottom, -contentInset.top)))
+            if abs(clamped.x - contentOffset.x) > 0.5 || abs(clamped.y - contentOffset.y) > 0.5 {
+                contentOffset = clamped
+            }
         }
     }
 
@@ -81,7 +91,7 @@ extension UIScrollView {
         let fitScale = fittingScale(for: size, fitInsets: fitInsets)
         setZoomRange(fitting: fitScale)
         zoomScale = fitScale
-        centerContent(fitInsets: fitInsets, panMargins: panMargins)
+        centerContent(fitInsets: fitInsets, panMargins: panMargins, fitted: true)
         contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
     }
 
@@ -115,15 +125,25 @@ extension UIScrollView {
     }
 
     /// Center content inside the unoccluded clear rect (`fitInsets`) at fit,
-    /// while keeping full-bleed scrolling underneath chrome and ramping in any
-    /// extra `panMargins` (such as the short-screen fallback) as
-    /// the user zooms in.
-    func centerContent(fitInsets: UIEdgeInsets, panMargins: UIEdgeInsets) {
+    /// while keeping full-bleed scrolling underneath chrome. When zoomed in,
+    /// keep full-bounds centering on any axis smaller than the viewport so
+    /// opening a sheet or trailing column never shifts the zoomed photo.
+    func centerContent(fitInsets: UIEdgeInsets, panMargins: UIEdgeInsets, fitted: Bool = false) {
         let effective = effectiveFitInsets(fitInsets)
+        let fit = max(fitZoomScale, 0.0001)
+        if !fitted && zoomScale > fit * 1.002 {
+            let extraX = max((bounds.width - contentSize.width) / 2, 0)
+            let extraY = max((bounds.height - contentSize.height) / 2, 0)
+            contentInset = UIEdgeInsets(
+                top: max(panMargins.top, extraY),
+                left: max(panMargins.left, extraX),
+                bottom: max(panMargins.bottom, extraY),
+                right: max(panMargins.right, extraX))
+            return
+        }
         let clear = bounds.inset(by: effective)
         let extraX = max((clear.width - contentSize.width) / 2, 0)
         let extraY = max((clear.height - contentSize.height) / 2, 0)
-        let fit = max(fitZoomScale, 0.0001)
         let extraShare = min(max((zoomScale - fit) / (fit * 0.5), 0), 1)
         let extraTop = max(panMargins.top - effective.top, 0) * extraShare
         let extraLeft = max(panMargins.left - effective.left, 0) * extraShare

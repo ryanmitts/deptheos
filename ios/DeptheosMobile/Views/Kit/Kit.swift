@@ -1,38 +1,32 @@
 import SwiftUI
 
-/// The controls over the photo: one size, one fill and one hierarchy for
-/// every button, chip, tab and panel. `Color.accentFill` is a screen's one
-/// primary action; a selected chip or toggle gets a neutral raised fill.
+/// The controls over the photo: one size, authentic Liquid Glass materials
+/// (falling back to the solid HUD under Reduce Transparency) and one hierarchy
+/// for every button, chip, tab and panel. `Color.accentFill` is a screen's one
+/// primary action.
 enum Kit {
     static let gap: CGFloat = 8
     static let pad: CGFloat = 12
     /// A control's height, a round one's side, and every hit target's least.
     static let control: CGFloat = 44
+    /// Inner glyph frame inside a native `.buttonStyle(.glass)` circle so the
+    /// rendered target meets 44 pt.
+    static let symbolSide: CGFloat = 28
     static let chip: CGFloat = 34
     static let panelRadius: CGFloat = 22
-    /// The widest a panel over the photo grows.
+    /// The widest a bottom floating panel over the photo grows.
     static let panelWidth: CGFloat = 560
+    /// Trailing non-modal inspector column width on wide windows.
+    static let inspectorWidth: CGFloat = 320
     static let value = Font.subheadline.monospacedDigit()
     static let strong = Font.subheadline.weight(.semibold)
-    /// A control at rest, selected, its border selected, and the active tab.
+    /// Neutral translucent surfaces inside sheets and segmented controls.
     static let fill = Color.white.opacity(0.10)
     static let selected = Color.white.opacity(0.22)
     static let selectedBorder = Color.white.opacity(0.30)
     static let on = Color.accentColor
     /// The one primary action per screen.
     static let cta = Color.accentFill
-}
-
-/// Dims and shrinks a little while pressed; no shrinking with Reduce Motion.
-struct KitPress: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: configuration.isPressed)
-    }
 }
 
 private struct KitPanel: ViewModifier {
@@ -50,10 +44,45 @@ private struct KitPanel: ViewModifier {
     }
 }
 
+private struct KitGlassSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let interactive: Bool
+    let tinted: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(tinted ? Kit.on : Color.hud, in: shape)
+                .overlay(shape.strokeBorder(tinted ? Kit.on : Color.hudBorder, lineWidth: 1))
+        } else {
+            let glass: Glass = tinted ? .regular.tint(.accentColor) : .regular
+            content.glassEffect(interactive ? glass.interactive() : glass, in: shape)
+        }
+    }
+}
+
 extension View {
-    /// A panel over the photo: glass, or the solid HUD with Reduce
+    /// A panel over the photo: Liquid Glass, or the solid HUD with Reduce
     /// Transparency.
     func kitPanel() -> some View { modifier(KitPanel()) }
+
+    /// An interactive or static Liquid Glass capsule over the photo, falling
+    /// back cleanly to `Color.hud` under Reduce Transparency.
+    func kitGlassCapsule(interactive: Bool = true, tinted: Bool = false) -> some View {
+        modifier(KitGlassSurface(shape: Capsule(), interactive: interactive, tinted: tinted))
+    }
+
+    /// An interactive or static Liquid Glass circle over the photo, falling
+    /// back cleanly to `Color.hud` under Reduce Transparency.
+    func kitGlassCircle(interactive: Bool = true, tinted: Bool = false) -> some View {
+        modifier(KitGlassSurface(shape: Circle(), interactive: interactive, tinted: tinted))
+    }
+
+    /// Native Liquid Glass button style, tinted when active.
+    func kitGlassButton(lit: Bool = false, tint: Color = .accentColor) -> some View {
+        buttonStyle(.glass(lit ? .regular.tint(tint) : .regular))
+    }
 
     /// A trailing fade, for a row of chips that scrolls sideways.
     func kitScrollFade() -> some View {
@@ -67,8 +96,8 @@ extension View {
     }
 }
 
-/// A round symbol button; `on` gives it the raised fill, or the accent with
-/// `accent`.
+/// A round Liquid Glass symbol button; `on` tints it, or `accent` makes it
+/// prominent.
 struct KitIconButton: View {
     let title: UserText
     let symbol: String
@@ -93,28 +122,36 @@ struct KitIconButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.body.weight(.medium))
-                .foregroundStyle(on && accent ? Color.white : .primary)
-                .frame(width: Kit.control, height: Kit.control)
-                .background(on ? (accent ? Kit.on : Kit.selected) : Kit.fill, in: Circle())
-                .overlay {
-                    if on, !accent { Circle().strokeBorder(Kit.selectedBorder, lineWidth: 1) }
-                }
-                .contentShape(Circle())
+        Group {
+            if on && accent {
+                button
+                    .buttonStyle(.glassProminent)
+                    .tint(.accentColor)
+            } else {
+                button
+                    .kitGlassButton(lit: on, tint: accent ? .accentColor : .white.opacity(0.28))
+            }
         }
-        .buttonStyle(KitPress())
-        .opacity(enabled ? 1 : 0.35)
+        .buttonBorderShape(.circle)
+        .opacity(enabled ? 1 : 0.4)
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Label { Text(title) } icon: { Image(systemName: symbol) }
         }
     }
+
+    private var button: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .frame(width: Kit.symbolSide, height: Kit.symbolSide)
+        }
+    }
 }
 
-/// A capsule with words; `prominent` is the screen's one primary action.
+/// A Liquid Glass capsule with words; `prominent` is the screen's one primary
+/// action.
 struct KitPill: View {
     let title: UserText
     var symbol: String?
@@ -133,24 +170,34 @@ struct KitPill: View {
     }
 
     var body: some View {
+        Group {
+            if prominent {
+                button
+                    .buttonStyle(.glassProminent)
+                    .tint(Kit.cta)
+            } else {
+                button
+                    .buttonStyle(.glass)
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .opacity(enabled ? 1 : 0.4)
+    }
+
+    private var button: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let symbol { Image(systemName: symbol).font(.footnote.weight(.semibold)) }
                 Text(title).font(Kit.strong).lineLimit(1)
             }
-            .foregroundStyle(prominent ? Color.white : .primary)
-            .padding(.horizontal, 16)
-            .frame(height: Kit.control)
-            .background(prominent ? Kit.cta : Kit.fill, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.horizontal, 6)
+            .frame(minHeight: Kit.symbolSide)
         }
-        .buttonStyle(KitPress())
-        .opacity(enabled ? 1 : 0.35)
     }
 }
 
 /// One choice in a row of them: a name, its value, and a dot once what it
-/// stands for is changed. A 34 pt capsule in a 44 pt tall target.
+/// stands for is changed.
 struct KitChip: View {
     let title: UserText
     var value: String?
@@ -182,27 +229,24 @@ struct KitChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Text(title).font(Kit.strong)
+                Text(title).font(.footnote.weight(.semibold))
                 if let value {
-                    Text(verbatim: value).font(Kit.value).foregroundStyle(on ? Color.white.opacity(0.85) : .secondary)
+                    Text(verbatim: value)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(on ? Color.white.opacity(0.85) : .secondary)
                 }
                 if edited {
                     Circle().fill(on ? Color.white : Color.edited).frame(width: 5, height: 5)
                 }
             }
             .lineLimit(1)
-            .foregroundStyle(on ? Color.white : .primary)
-            .padding(.horizontal, 12)
-            .frame(height: Kit.chip)
-            .background(on ? Kit.selected : Kit.fill, in: Capsule())
-            .overlay {
-                if on { Capsule().strokeBorder(Kit.selectedBorder, lineWidth: 1) }
-            }
-            .frame(minHeight: Kit.control)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 4)
+            .frame(minHeight: 22)
         }
-        .buttonStyle(KitPress())
-        .opacity(enabled ? 1 : 0.35)
+        .kitGlassButton(lit: on)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .opacity(enabled ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityValue(spokenValue)
@@ -211,7 +255,7 @@ struct KitChip: View {
 
     private var spokenValue: Text {
         switch (value, edited) {
-        case (let value?, true): Text(verbatim: value + ", ") + Text(EditedDot.changed)
+        case (let value?, true): Text("\(value), \(Text(EditedDot.changed))")
         case (let value?, false): Text(verbatim: value)
         case (nil, true): Text(EditedDot.changed)
         case (nil, false): Text(verbatim: "")
@@ -242,9 +286,6 @@ struct KitTabs<ID: Hashable>: View {
     var equal = true
     /// Only symbols: the titles are VoiceOver's.
     var iconsOnly = false
-    /// A chevron on the chosen tab, whose tap folds or opens a panel.
-    var collapsible = false
-    var collapsed = false
     /// Where every title doesn't fit, only the chosen tab's shows.
     var compactsToFit = false
     /// A tap on the tab already chosen.
@@ -256,15 +297,13 @@ struct KitTabs<ID: Hashable>: View {
 
     init(
         tabs: [KitTab<ID>], selection: Binding<ID?>, equal: Bool = true, iconsOnly: Bool = false,
-        collapsible: Bool = false, collapsed: Bool = false, compactsToFit: Bool = false,
+        compactsToFit: Bool = false,
         onReselect: @escaping () -> Void = {}, onBlocked: @escaping (ID) -> Void = { _ in }
     ) {
         self.tabs = tabs
         self._selection = selection
         self.equal = equal
         self.iconsOnly = iconsOnly
-        self.collapsible = collapsible
-        self.collapsed = collapsed
         self.compactsToFit = compactsToFit
         self.onReselect = onReselect
         self.onBlocked = onBlocked
@@ -272,14 +311,14 @@ struct KitTabs<ID: Hashable>: View {
 
     init(
         tabs: [KitTab<ID>], selection: Binding<ID>, equal: Bool = true, iconsOnly: Bool = false,
-        collapsible: Bool = false, collapsed: Bool = false, compactsToFit: Bool = false,
+        compactsToFit: Bool = false,
         onReselect: @escaping () -> Void = {}, onBlocked: @escaping (ID) -> Void = { _ in }
     ) {
         self.init(
             tabs: tabs,
             selection: Binding<ID?>(get: { selection.wrappedValue }, set: { if let v = $0 { selection.wrappedValue = v } }),
-            equal: equal, iconsOnly: iconsOnly, collapsible: collapsible, collapsed: collapsed,
-            compactsToFit: compactsToFit, onReselect: onReselect, onBlocked: onBlocked)
+            equal: equal, iconsOnly: iconsOnly, compactsToFit: compactsToFit,
+            onReselect: onReselect, onBlocked: onBlocked)
     }
 
     var body: some View {
@@ -294,7 +333,6 @@ struct KitTabs<ID: Hashable>: View {
     }
 
     private func row(chosenTitleOnly: Bool) -> some View {
-        // Measured at the sum of the tabs' widths, for `ViewThatFits`.
         let layout = equal
             ? AnyLayout(EqualTabsLayout(spacing: 2, idealIsSum: compactsToFit))
             : AnyLayout(HStackLayout(spacing: 2))
@@ -320,12 +358,6 @@ struct KitTabs<ID: Hashable>: View {
                         if !iconsOnly {
                             Text(tab.title).font(Kit.strong).lineLimit(1).minimumScaleFactor(0.75)
                         }
-                        if on, collapsible {
-                            Image(systemName: collapsed ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Color.white.opacity(0.8))
-                                .accessibilityHidden(true)
-                        }
                     }
                     .padding(.horizontal, equal ? 4 : (iconsOnly ? 8 : 12))
                     .frame(maxWidth: equal ? .infinity : nil, minHeight: Kit.control - 8)
@@ -340,11 +372,10 @@ struct KitTabs<ID: Hashable>: View {
                             }
                         }
                     }
-                    // The row's edge is the tab's too: a 44 pt target.
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(KitPress())
+                .buttonStyle(.plain)
                 .opacity(tab.enabled ? 1 : 0.35)
                 .accessibilityLabel(Text(tab.title))
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -357,65 +388,8 @@ struct KitTabs<ID: Hashable>: View {
     }
 }
 
-/// Vertical icon-only tool rail for landscape phones: sits on the trailing
-/// edge so horizontal tool panels get the full height below the top bar.
-struct KitVerticalTabs<ID: Hashable>: View {
-    let tabs: [KitTab<ID>]
-    @Binding var selection: ID?
-    var onReselect: () -> Void = {}
-    var onBlocked: (ID) -> Void = { _ in }
-    @Namespace private var space
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(spacing: 2) {
-            ForEach(tabs) { tab in
-                let on = tab.id == selection
-                Button {
-                    if !tab.enabled {
-                        onBlocked(tab.id)
-                    } else if on {
-                        onReselect()
-                    } else if reduceMotion {
-                        selection = tab.id
-                    } else {
-                        withAnimation(.snappy(duration: 0.22)) { selection = tab.id }
-                    }
-                } label: {
-                    Group {
-                        if let symbol = tab.symbol {
-                            Image(systemName: symbol).font(.callout.weight(.medium))
-                        }
-                    }
-                    .frame(width: Kit.control - 8, height: Kit.control - 4)
-                    .foregroundStyle(on ? Color.white : .primary)
-                    .background {
-                        if on {
-                            if reduceMotion {
-                                Capsule().fill(Kit.on)
-                            } else {
-                                Capsule().fill(Kit.on).matchedGeometryEffect(id: "on", in: space)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(KitPress())
-                .opacity(tab.enabled ? 1 : 0.35)
-                .accessibilityLabel(Text(tab.title))
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .help(Text(tab.title))
-            }
-        }
-        .padding(.vertical, 4)
-        .background(Kit.fill, in: Capsule())
-        .sensoryFeedback(.selection, trigger: selection)
-    }
-}
-
-/// Tabs of equal width, but for any whose content needs more (the chosen
-/// one with its chevron), which takes what it needs from the rest.
+/// Tabs of equal width, but for any whose content needs more, which takes what
+/// it needs from the rest.
 struct EqualTabsLayout: Layout {
     var spacing: CGFloat
     /// Unconstrained, as wide as the tabs together rather than each as the
@@ -455,7 +429,6 @@ struct EqualTabsLayout: Layout {
             }
             wide.formUnion(over)
         }
-        // Nothing fits: each in proportion to what it needs.
         let sum = max(ideals.reduce(0, +), 1)
         return ideals.map { $0 * room / sum }
     }
@@ -494,7 +467,7 @@ struct KitHold: View {
 
     var body: some View {
         label
-            .opacity(enabled ? 1 : 0.35)
+            .opacity(enabled ? 1 : 0.4)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
@@ -529,7 +502,7 @@ struct KitHold: View {
                 .font(.body.weight(.medium))
                 .foregroundStyle(on ? Color.white : .primary)
                 .frame(width: Kit.control, height: Kit.control)
-                .background(on ? Kit.on : Kit.fill, in: Circle())
+                .kitGlassCircle(interactive: true, tinted: on)
                 .contentShape(Circle())
         } else {
             Text(title)
@@ -538,7 +511,7 @@ struct KitHold: View {
                 .foregroundStyle(on ? Color.white : .primary)
                 .padding(.horizontal, 14)
                 .frame(height: Kit.chip)
-                .background(on ? Kit.on : Kit.fill, in: Capsule())
+                .kitGlassCapsule(interactive: true, tinted: on)
                 .frame(minHeight: Kit.control)
                 .contentShape(Rectangle())
         }

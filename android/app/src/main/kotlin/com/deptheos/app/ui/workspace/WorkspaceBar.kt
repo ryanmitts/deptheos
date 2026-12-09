@@ -2,7 +2,6 @@ package com.deptheos.app.ui.workspace
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,8 +30,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,14 +44,14 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.PaintLayout
+import com.deptheos.app.model.PaintView
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.Presented
 import com.deptheos.app.model.RenderMode
 import com.deptheos.app.model.RetouchStage
-import com.deptheos.app.model.Sidebar
-import com.deptheos.app.model.SourcesTab
 import com.deptheos.app.model.WorkTab
 import com.deptheos.app.model.adjustTitle
+import com.deptheos.app.model.askRevert
 import com.deptheos.app.model.copyAdjustments
 import com.deptheos.app.model.leaveForLibrary
 import com.deptheos.app.model.named
@@ -59,7 +59,7 @@ import com.deptheos.app.model.namedRender
 import com.deptheos.app.model.pasteAdjustments
 import com.deptheos.app.model.retouchTitle
 import com.deptheos.app.model.showRenderInfo
-import com.deptheos.app.model.showSources
+import com.deptheos.app.model.showing
 import com.deptheos.app.model.shownRender
 import com.deptheos.app.model.stackName
 import com.deptheos.app.model.stackRenders
@@ -73,39 +73,33 @@ import com.deptheos.app.ui.kit.KitIconButton
 import com.deptheos.app.ui.progressLabel
 
 /**
- * The workspace's bar over the photo: Back to the Library; the wide-window
- * side-bar toggle when roomy; the stack's plain name over what is shown;
- * Star while viewing; More, with the tool's other commands; and Export.
+ * The workspace's bar over the photo: Back to the Library, the stack's
+ * plain name over what is shown, Star while viewing, Undo and Redo while
+ * retouching or adjusting, More with the tool's commands, and Export. No
+ * dark gradient scrim sits behind it so zoomed photos stay unshaded;
+ * buttons float in `HudBackground` pills and the title carries a crisp drop
+ * shadow.
  */
 @Composable
-internal fun WorkspaceBar(model: AppModel, shape: Shape, modifier: Modifier) {
+internal fun WorkspaceBar(model: AppModel, toast: Toast, modifier: Modifier) {
     var askReset by remember { mutableStateOf(false) }
     Row(
         modifier
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))
             .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = Kit.pad, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Kit.gap),
     ) {
-        KitIconButton(R.drawable.ic_arrow_back, stringResource(R.string.back_to_library), onClick = { model.leaveForLibrary() })
-        if (shape.roomy) {
-            val shown = model.sidebar is Sidebar.Shown
-            KitIconButton(
-                R.drawable.ic_photo_library,
-                stringResource(R.string.workspace_sources),
-                onClick = {
-                    if (shown) {
-                        model.setSidebar(Sidebar.Hidden)
-                    } else {
-                        model.showSources(if (model.stackRenders.isNotEmpty()) SourcesTab.RENDERS else SourcesTab.FRAMES)
-                    }
-                },
-                checked = shown,
-                modifier = Modifier.testTag("stack-button"),
-            )
-        }
+        KitIconButton(
+            R.drawable.ic_arrow_back,
+            stringResource(R.string.back_to_library),
+            onClick = { model.leaveForLibrary() },
+            floating = true,
+        )
         Title(model, Modifier.weight(1f))
+        if (model.mode is RenderMode.Retouching || model.mode is RenderMode.Adjusting) {
+            UndoRedo(model, toast)
+        }
         if (model.mode == RenderMode.Viewing) {
             model.namedRender?.let { render ->
                 KitIconButton(
@@ -113,6 +107,7 @@ internal fun WorkspaceBar(model: AppModel, shape: Shape, modifier: Modifier) {
                     stringResource(R.string.render_star),
                     onClick = { model.togglePicked(render) },
                     checked = render.picked,
+                    floating = true,
                     enabled = !model.held,
                     modifier = Modifier.testTag("star"),
                 )
@@ -123,6 +118,7 @@ internal fun WorkspaceBar(model: AppModel, shape: Shape, modifier: Modifier) {
             R.drawable.ic_upload,
             stringResource(R.string.export_button),
             onClick = { model.exports.exportShown() },
+            floating = true,
             enabled = model.exports.canExport,
             modifier = Modifier.testTag("export"),
         )
@@ -143,19 +139,27 @@ internal fun WorkspaceBar(model: AppModel, shape: Shape, modifier: Modifier) {
     }
 }
 
+private val titleShadow = Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 1.5f), blurRadius = 6f)
+
 /** Plain stack name over what is shown; Rename Stack… and Render Info live in More. */
 @Composable
 private fun Title(model: AppModel, modifier: Modifier) {
     Column(modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
         Text(
             model.named(model.stackName),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, shadow = titleShadow),
             color = HudText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         val lines = subtitles(model)
-        if (lines.isNotEmpty()) Fitting(lines, MaterialTheme.typography.bodySmall, HudText.copy(alpha = 0.75f))
+        if (lines.isNotEmpty()) {
+            Fitting(
+                lines,
+                MaterialTheme.typography.bodySmall.copy(shadow = titleShadow),
+                HudText.copy(alpha = 0.85f),
+            )
+        }
     }
 }
 
@@ -185,7 +189,7 @@ private fun Fitting(lines: List<String>, style: TextStyle, color: Color) {
     }
 }
 
-/** Undo and Redo of the tool open, anchored above the tool tray's leading edge. */
+/** Undo and Redo of the tool open. */
 @Composable
 internal fun UndoRedo(model: AppModel, toast: Toast) {
     when (model.workTab) {
@@ -198,11 +202,11 @@ internal fun UndoRedo(model: AppModel, toast: Toast) {
                 KitIconButton(R.drawable.ic_undo, stringResource(R.string.retouch_undo), onClick = {
                     paint.undo()
                     toast.say(undid)
-                }, enabled = painting && paint.undoCount > 0)
+                }, floating = true, enabled = painting && paint.undoCount > 0)
                 KitIconButton(R.drawable.ic_redo, stringResource(R.string.retouch_redo), onClick = {
                     paint.redo()
                     toast.say(redid)
-                }, enabled = painting && paint.redoCount > 0)
+                }, floating = true, enabled = painting && paint.redoCount > 0)
             }
         }
         WorkTab.ADJUST -> {
@@ -214,11 +218,11 @@ internal fun UndoRedo(model: AppModel, toast: Toast) {
                 KitIconButton(R.drawable.ic_undo, stringResource(R.string.adjust_undo), onClick = {
                     adjust.undo()
                     toast.say(undid)
-                }, enabled = (status?.undo ?: 0u) > 0u)
+                }, floating = true, enabled = (status?.undo ?: 0u) > 0u)
                 KitIconButton(R.drawable.ic_redo, stringResource(R.string.adjust_redo), onClick = {
                     adjust.redo()
                     toast.say(redid)
-                }, enabled = (status?.redo ?: 0u) > 0u)
+                }, floating = true, enabled = (status?.redo ?: 0u) > 0u)
             }
         }
         null, WorkTab.STACK -> Unit
@@ -226,9 +230,10 @@ internal fun UndoRedo(model: AppModel, toast: Toast) {
 }
 
 /**
- * The tab's other commands: Zoom to Fit; the frames and renders; Retouch's
- * layouts and Reset Retouching…; Adjust's Copy and Paste, the histogram
- * and Reset All; and Hide Controls.
+ * The tab's other commands: Zoom to Fit; in viewing/Stack Revert to #n,
+ * Copy/Paste Adjustments, Render Info and Rename Stack…; in Retouch the
+ * layouts, Depth Map toggle and Reset Retouching…; in Adjust Copy/Paste,
+ * Show Histogram and Reset All; and Hide Controls.
  */
 @Composable
 private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
@@ -236,7 +241,13 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
     val scope = rememberCoroutineScope()
     val close = { open = false }
     Box {
-        KitIconButton(R.drawable.ic_more, stringResource(R.string.workspace_more), onClick = { open = true }, modifier = Modifier.testTag("more"))
+        KitIconButton(
+            R.drawable.ic_more,
+            stringResource(R.string.workspace_more),
+            onClick = { open = true },
+            floating = true,
+            modifier = Modifier.testTag("more"),
+        )
         DropdownMenu(open, onDismissRequest = close) {
             MenuItem(R.string.retouch_zoom_to_fit, R.drawable.ic_fit_screen) {
                 close()
@@ -245,8 +256,35 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
             when (model.workTab) {
                 null, WorkTab.STACK -> {
                     val shown = model.shownRender
+                    val render = model.namedRender
                     val renamable = model.stackRenders.isNotEmpty()
-                    if (shown != null) {
+                    if (shown != null && render != null) {
+                        val revert = model.showing(shown)?.revert
+                        if (revert != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.revert_to_number, render.number.toInt())) },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_restore), null) },
+                                enabled = !model.busy && model.mode is RenderMode.Viewing,
+                                onClick = {
+                                    close()
+                                    model.askRevert(revert)
+                                },
+                            )
+                        }
+                        HorizontalDivider()
+                        MenuItem(R.string.adjust_copy, R.drawable.ic_layers, enabled = !model.busy) {
+                            close()
+                            model.copyAdjustments()
+                        }
+                        MenuItem(
+                            R.string.adjust_paste,
+                            R.drawable.ic_edit,
+                            enabled = model.adjust.copied != null && !model.busy && model.mode is RenderMode.Viewing,
+                        ) {
+                            close()
+                            model.pasteAdjustments()
+                        }
+                        HorizontalDivider()
                         MenuItem(R.string.render_info, R.drawable.ic_info, enabled = !model.held) {
                             close()
                             model.showRenderInfo(shown)
@@ -269,11 +307,12 @@ private fun MoreMenu(model: AppModel, askReset: () -> Unit) {
     }
 }
 
-/** Painted, Split, Side by Side and Top and Bottom, the one on screen checked; Reset Retouching…. */
+/** Painted, Split, Side by Side and Top and Bottom, Depth Map toggle, and Reset Retouching…. */
 @Composable
 private fun RetouchItems(model: AppModel, close: () -> Unit, askReset: () -> Unit) {
     val open = model.paint.open ?: return
     val painting = open.stage == RetouchStage.Painting
+    val showingMap = open.view is PaintView.DepthMap
     HorizontalDivider()
     val layouts = listOf(
         PaintLayout.CANVAS to R.string.retouch_painted,
@@ -284,13 +323,23 @@ private fun RetouchItems(model: AppModel, close: () -> Unit, askReset: () -> Uni
     for ((layout, label) in layouts) {
         DropdownMenuItem(
             text = { Text(stringResource(label)) },
-            leadingIcon = { Check(open.view.layout == layout) },
+            leadingIcon = { Check(!showingMap && open.view.layout == layout) },
             onClick = {
                 close()
                 model.paint.setLayout(layout)
             },
         )
     }
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.viewer_depth_map)) },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_depth_map), null) },
+        trailingIcon = { Check(showingMap) },
+        enabled = open.hasFrameMap,
+        onClick = {
+            close()
+            model.paint.toggleDepthMap()
+        },
+    )
     HorizontalDivider()
     MenuItem(R.string.retouch_reset, R.drawable.ic_restore, enabled = painting && model.paint.painted) {
         close()

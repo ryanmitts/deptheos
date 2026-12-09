@@ -108,8 +108,8 @@ fun PaintCanvas(
     val fitEdges = edges(fitInsets)
     val panEdges = edges(panMargins)
     val ready = open.canvas as? PaintCanvasState.Ready
-    // The photo's picture under the tiles, unless straightened: the stand-in until they come.
-    val floorPicture = open.canvas.standIn ?: model.photo.shown?.picture?.takeIf { it.angle == 0.0 }
+    // Keep the photo's picture as stand-in (including straightened renders) so opening never flashes black.
+    val floorPicture = open.canvas.standIn ?: model.photo.shown?.picture
     val imageSize = ready?.levels?.first()?.let { Size(it.width.toFloat(), it.height.toFloat()) }
         ?: floorPicture?.let { Size(it.size.width.toFloat(), it.size.height.toFloat()) }
         ?: Size.Zero
@@ -131,7 +131,7 @@ fun PaintCanvas(
     }
     LaunchedEffect(tiles, fitter) {
         if (tiles == null || !fitter.hasSize) return@LaunchedEffect
-        snapshotFlow { fitter.place(zoom.relative, zoom.center) }.collect { tiles.update(it, view) }
+        snapshotFlow { zoom.place(fitter) }.collect { tiles.update(it, view) }
     }
 
     // The source over the canvas, tiled for the same part of the render.
@@ -144,7 +144,7 @@ fun PaintCanvas(
     DisposableEffect(sourceTiles) { onDispose { sourceTiles?.leave() } }
     LaunchedEffect(sourceTiles, fitter) {
         if (sourceTiles == null || source == null || !fitter.hasSize) return@LaunchedEffect
-        snapshotFlow { fitter.place(zoom.relative, zoom.center) }.collect { sourceTiles.update(sourced(it, imageSize, source), view) }
+        snapshotFlow { zoom.place(fitter) }.collect { sourceTiles.update(sourced(it, imageSize, source), view) }
     }
 
     // Where the last sample was, in image pixels: the brush's ring.
@@ -155,15 +155,25 @@ fun PaintCanvas(
     val canPickNow by rememberUpdatedState(open.hasFrameMap)
     val fitterNow by rememberUpdatedState(fitter)
     val openNow by rememberUpdatedState(open)
+    val imageSizeNow by rememberUpdatedState(imageSize)
+    val fitEdgesNow by rememberUpdatedState(fitEdges)
+    val panEdgesNow by rememberUpdatedState(panEdges)
 
     Box(
         modifier
             .testTag("paint-canvas")
             .clipToBounds()
-            .onSizeChanged { view = it.toSize() }
+            .onSizeChanged { measured ->
+                val next = measured.toSize()
+                view = next
+                // Settle crop-to-canvas zoom before the first draw so frame 1 never jumps.
+                if (next.width > 0f && imageSizeNow.width > 0f) {
+                    zoom.onCanvas(imageSizeNow) { ZoomToFit(next, it, fitEdgesNow, panEdgesNow) }
+                }
+            }
             .pointerInput(zoom) {
                 val slop = viewConfiguration.touchSlop
-                fun imagePoint(at: Offset): Offset = fitterNow.place(zoom.relative, zoom.center).toImage(at)
+                fun imagePoint(at: Offset): Offset = zoom.place(fitterNow).toImage(at)
                 fun sampleOf(at: Offset, change: PointerInputChange): PaintSample {
                     val point = imagePoint(at)
                     return PaintSample(point.x, point.y, pressureOf(change))
@@ -256,11 +266,11 @@ fun PaintCanvas(
                 // The first frame draws before `view` is measured: fitted to the size drawn, not left black.
                 val fit = if (fitter.hasSize) fitter else ZoomToFit(size, imageSize, fitEdges, panEdges)
                 if (!fit.hasSize) return@drawBehind
-                val placement = fit.place(zoom.relative, zoom.center)
+                val placement = zoom.place(fit)
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     if (tiles != null) {
-                        tiles.draw(native, placement, size, floorPicture?.base)
+                        tiles.draw(native, placement, size, floorPicture?.takeIf { it.angle == 0.0 }?.base)
                     } else if (floorPicture != null) {
                         drawFloor(native, placement, imageSize, floorPicture)
                     }
@@ -353,7 +363,7 @@ private suspend fun AwaitPointerEventScope.moveView(
         if (moving && centroid.isSpecified) {
             val f = fitter()
             if (f.hasSize && (change != 1f || pan != Offset.Zero)) {
-                val placement = f.place(zoom.relative, zoom.center)
+                val placement = zoom.place(f)
                 val (relative, center) = f.transformed(placement, centroid - pan, centroid, change)
                 zoom.set(relative, center)
             }

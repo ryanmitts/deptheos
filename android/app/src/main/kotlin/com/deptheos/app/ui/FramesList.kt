@@ -179,7 +179,7 @@ private fun FramesHead(model: AppModel, pickers: FramePickers, commands: Boolean
  * the device or in Deptheos (ADR-145).
  */
 @Composable
-private fun StorageBadge(model: AppModel) {
+internal fun StorageBadge(model: AppModel) {
     val away = model.frames.offlinePlace?.takeIf { model.frames.unavailable.isNotEmpty() }
     val place = away ?: model.frames.framesPlace ?: return
     val label = if (away != null) notConnected(away) else onPlace(place)
@@ -352,7 +352,7 @@ private fun KeepEveryNthDialog(model: AppModel, close: () -> Unit) {
 
 /** No frames yet: the ways in. */
 @Composable
-private fun EmptyFrames(model: AppModel, pickers: FramePickers) {
+internal fun EmptyFrames(model: AppModel, pickers: FramePickers) {
     // Scrolled when it doesn't fit (landscape, large text).
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp),
@@ -372,7 +372,7 @@ private fun EmptyFrames(model: AppModel, pickers: FramePickers) {
 /** Frame number, thumbnail, file name and its state, and the eye that includes or excludes it; excluded frames dim. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
+internal fun FrameRow(model: AppModel, number: Int, row: ListRow, onPick: () -> Unit = {}) {
     val state = model.frames.unavailable[row.file]
     val name = File(row.file).name
     val viewed = model.shownFrame == row.file
@@ -384,7 +384,13 @@ private fun FrameRow(model: AppModel, number: Int, row: ListRow) {
             Modifier
                 .fillMaxWidth()
                 .background(if (viewed) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
-                .combinedClickable(onClick = { model.showFrame(row.file) }, onLongClick = { if (!model.held) menu = true })
+                .combinedClickable(
+                    onClick = {
+                        onPick()
+                        model.showFrame(row.file)
+                    },
+                    onLongClick = { if (!model.held) menu = true },
+                )
                 .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
                 .semantics(mergeDescendants = false) {
                     contentDescription = label
@@ -520,7 +526,7 @@ internal fun PairsSwitch(model: AppModel) {
 
 /** The last row while frames are read in. */
 @Composable
-private fun ReadingRow() {
+internal fun ReadingRow() {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         Text(stringResource(R.string.frames_reading), Modifier.padding(start = 12.dp))
@@ -551,7 +557,7 @@ internal fun MissingBanner(model: AppModel, count: Int, locate: () -> Unit) {
 
 /** What the engine's frame order check found, with Sort by Capture Time while the list is by name. */
 @Composable
-private fun OrderBanner(model: AppModel, warning: OrderWarningInfo) {
+internal fun OrderBanner(model: AppModel, warning: OrderWarningInfo) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = WarningColor)
@@ -576,7 +582,7 @@ private fun OrderBanner(model: AppModel, warning: OrderWarningInfo) {
  * of several.
  */
 @Composable
-private fun AddedBanner(model: AppModel) {
+internal fun AddedBanner(model: AppModel) {
     val added = model.frames.addedToExisting
     val offer = model.frames.splitting.offer
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

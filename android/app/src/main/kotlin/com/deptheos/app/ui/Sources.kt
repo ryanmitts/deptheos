@@ -8,31 +8,39 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -42,32 +50,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.Sidebar
 import com.deptheos.app.model.SourcesTab
+import com.deptheos.app.model.editedBaseLine
+import com.deptheos.app.model.hasPairs
+import com.deptheos.app.model.orderWarning
 import com.deptheos.app.model.renderInfoRender
-import com.deptheos.app.ui.kit.Kit
-import com.deptheos.app.ui.kit.KitTab
-import com.deptheos.app.ui.kit.KitTabs
+import com.deptheos.app.model.shownFrame
+import com.deptheos.app.model.stackRenders
 import com.deptheos.app.ui.kit.rememberReducedMotion
 import kotlin.coroutines.cancellation.CancellationException
 import uniffi.deptheos_ffi.RenderInfo
 
 /**
- * Sources inside the portrait Material 3 ModalBottomSheet: a compact header
- * with the Frames | Renders segmented switch and Add/More over the list,
- * or Render Info / Add Frames when pushed.
+ * Unified Renders-over-Frames list inside the portrait non-modal sheet:
+ * a compact header with Sources, Add, More and Close over one scrollable
+ * list of renders followed by frames, or Render Info / Add Frames when pushed.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourcesSheetContent(
     model: AppModel,
     page: Panel.Sources,
     pickers: FramePickers,
+    onPick: () -> Unit,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val inner = innerPage(model)
@@ -86,37 +99,27 @@ fun SourcesSheetContent(
             label = "sources sheet",
         ) { shows ->
             when (shows) {
-                Inner.NONE -> Column(Modifier.fillMaxWidth()) {
+                Inner.NONE -> Column(Modifier.fillMaxSize()) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(start = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val tabs = listOf(SourcesTab.FRAMES to R.string.sheet_frames, SourcesTab.RENDERS to R.string.sheet_renders)
-                        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                            tabs.forEachIndexed { index, (tab, label) ->
-                                SegmentedButton(
-                                    selected = page.tab == tab,
-                                    onClick = { model.setPanel(page.copy(tab = tab)) },
-                                    shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
-                                    icon = {},
-                                ) {
-                                    Text(stringResource(label), maxLines = 1)
-                                }
-                            }
-                        }
-                        if (page.tab == SourcesTab.FRAMES) {
-                            AddMenu(model, pickers)
-                            FramesMoreMenu(model)
+                        Text(
+                            stringResource(R.string.sources_title),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        AddMenu(model, pickers)
+                        FramesMoreMenu(model)
+                        IconButton(onClick = onClose, enabled = !model.adding.showsPage) {
+                            Icon(painterResource(R.drawable.ic_close), stringResource(R.string.workspace_close))
                         }
                     }
-                    when (page.tab) {
-                        SourcesTab.FRAMES -> FramesList(model, pickers, commands = false)
-                        SourcesTab.RENDERS -> RendersList(model)
-                    }
+                    UnifiedSourcesList(model, pickers, initialFocus = page.tab, onPick = onPick, modifier = Modifier.weight(1f))
                 }
-                Inner.RENDER_INFO, Inner.ADDING -> Column(Modifier.fillMaxWidth()) {
+                Inner.RENDER_INFO, Inner.ADDING -> Column(Modifier.fillMaxSize()) {
                     InnerPage(model, shows)
                 }
             }
@@ -125,9 +128,9 @@ fun SourcesSheetContent(
 }
 
 /**
- * The Frames page (landscape trailing column): a bar with Back, the
- * Frames | Renders switch and the frames' Add and More, over the list it
- * picks. Render Info and the Add Frames page push over it.
+ * The landscape trailing Sources column: a bar with Back, Sources, Add and
+ * More over the unified renders-and-frames list. Render Info and Add Frames
+ * push over it.
  */
 @Composable
 fun FramesPage(
@@ -164,18 +167,15 @@ fun FramesPage(
         ) { shows ->
             when (shows) {
                 Inner.NONE -> Column(Modifier.fillMaxSize()) {
-                    PageBar(model, page, pickers, insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal), Modifier.solid())
-                    Column(
+                    PageBar(model, pickers, insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal), Modifier.solid())
+                    Box(
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .solid()
                             .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
                     ) {
-                        when (page.tab) {
-                            SourcesTab.FRAMES -> FramesList(model, pickers, commands = false)
-                            SourcesTab.RENDERS -> RendersList(model)
-                        }
+                        UnifiedSourcesList(model, pickers, initialFocus = page.tab, modifier = Modifier.fillMaxSize())
                     }
                 }
                 Inner.RENDER_INFO, Inner.ADDING -> Column(Modifier.fillMaxSize().solid().windowInsetsPadding(insets)) {
@@ -183,6 +183,170 @@ fun FramesPage(
                 }
             }
         }
+    }
+}
+
+/**
+ * Wide-tablet leading Sources sidebar (300 dp), overlaid over the leading
+ * edge of the workspace with fit insets so toggling it never resizes the
+ * photo pane.
+ */
+@Composable
+fun SourcesSidebar(model: AppModel, tab: SourcesTab, pickers: FramePickers, modifier: Modifier) {
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val inner = innerPage(model)
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Column(
+            modifier
+                .background(HudBackground)
+                .border(1.dp, HudBorder)
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                .windowInsetsPadding(insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                .padding(top = 8.dp),
+        ) {
+            when (inner) {
+                Inner.RENDER_INFO, Inner.ADDING -> InnerPage(model, inner)
+                Inner.NONE -> {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.sources_title),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        AddMenu(model, pickers)
+                        FramesMoreMenu(model)
+                        IconButton(onClick = { model.setSidebar(Sidebar.Hidden) }) {
+                            Icon(painterResource(R.drawable.ic_close), stringResource(R.string.workspace_close))
+                        }
+                    }
+                    UnifiedSourcesList(model, pickers, initialFocus = tab, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Renders over Frames in one unified scrollable list, matching iOS.
+ * Opening with `initialFocus == SourcesTab.FRAMES` scrolls smoothly to the
+ * frames section (or the currently shown frame).
+ */
+@Composable
+private fun UnifiedSourcesList(
+    model: AppModel,
+    pickers: FramePickers,
+    initialFocus: SourcesTab,
+    modifier: Modifier = Modifier,
+    onPick: () -> Unit = {},
+) {
+    val words = model.words
+    val renders = model.stackRenders.asReversed()
+    val edits = model.editedBaseLine
+    val rows = model.rows
+    val locate = rememberLocate(model)
+    val list = rememberLazyListState()
+    val added = model.frames.addedToExisting != null || model.frames.splitting.offer != null
+    val missing = model.frames.missing
+    val missingShown = missing.isNotEmpty() && model.frames.offlinePlace == null
+    val warning = model.orderWarning
+    val pairs = model.hasPairs
+
+    LaunchedEffect(initialFocus) {
+        if (initialFocus == SourcesTab.FRAMES) {
+            val renderItems = if (renders.isNotEmpty()) 1 + renders.size + 1 else 0
+            val banners = listOf(added, missingShown, warning != null, pairs).count { it }
+            val at = rows.indexOfFirst { it.file == model.shownFrame }.coerceAtLeast(0)
+            val target = if (at > 0) renderItems + 1 + banners + (at - 2).coerceAtLeast(0) else renderItems
+            if (target > 0) list.scrollToItem(target)
+        }
+    }
+
+    Box(modifier.fillMaxWidth()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = list,
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            if (renders.isNotEmpty() && words != null) {
+                item(key = "renders-header") {
+                    SectionBar(
+                        title = stringResource(R.string.sheet_renders),
+                        detail = pluralStringResource(R.plurals.renders_count, renders.size, renders.size),
+                    )
+                }
+                items(renders, key = { "render-${it.id}" }) { render ->
+                    RenderRow(
+                        model = model,
+                        words = words,
+                        render = render,
+                        edits = edits.takeIf { render.id == model.working.base },
+                        onPick = onPick,
+                    )
+                }
+                item(key = "sources-divider") {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                }
+            }
+            item(key = "frames-header") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .heightIn(min = 36.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.sheet_frames),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (rows.isNotEmpty()) {
+                        Text(
+                            pluralStringResource(R.plurals.frames_head_included, rows.size, rows.count { it.included }, rows.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        StorageBadge(model)
+                    }
+                }
+            }
+            if (rows.isEmpty() && !model.adding.inList) {
+                item(key = "empty-frames") { EmptyFrames(model, pickers) }
+            } else {
+                if (added) item(key = "added") { AddedBanner(model) }
+                if (missingShown) item(key = "missing") { MissingBanner(model, missing.size, locate) }
+                if (warning != null) item(key = "order") { OrderBanner(model, warning) }
+                if (pairs) item(key = "pairs") { PairsSwitch(model) }
+                itemsIndexed(rows, key = { _, row -> "frame-${row.file}" }) { index, row ->
+                    FrameRow(model, index + 1, row, onPick = onPick)
+                }
+                if (model.adding.inList) item(key = "reading") { ReadingRow() }
+            }
+        }
+        DeletedNotice(model, Modifier.align(Alignment.TopCenter), edge = Alignment.Top)
+    }
+}
+
+@Composable
+private fun SectionBar(title: String, detail: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -214,74 +378,25 @@ private fun InnerPage(model: AppModel, shows: Inner) {
 private fun Modifier.solid(): Modifier =
     background(MaterialTheme.colorScheme.surface).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
 
-/** Back, the Frames | Renders switch, and on the frames Add and More. */
+/** Back, Sources title, and Add and More. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageBar(model: AppModel, page: Panel.Sources, pickers: FramePickers, insets: WindowInsets, modifier: Modifier) {
+private fun PageBar(model: AppModel, pickers: FramePickers, insets: WindowInsets, modifier: Modifier) {
     TopAppBar(
-        title = {
-            val tabs = listOf(SourcesTab.FRAMES to R.string.sheet_frames, SourcesTab.RENDERS to R.string.sheet_renders)
-            SingleChoiceSegmentedButtonRow {
-                tabs.forEachIndexed { index, (tab, label) ->
-                    SegmentedButton(
-                        selected = page.tab == tab,
-                        onClick = { model.setPanel(page.copy(tab = tab)) },
-                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
-                        icon = {},
-                    ) {
-                        Text(stringResource(label), maxLines = 1)
-                    }
-                }
-            }
-        },
+        title = { Text(stringResource(R.string.sources_title)) },
         navigationIcon = {
             IconButton(onClick = { model.closeSources() }) {
                 Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.sources_back))
             }
         },
         actions = {
-            if (page.tab == SourcesTab.FRAMES) {
-                AddMenu(model, pickers)
-                FramesMoreMenu(model)
-            }
+            AddMenu(model, pickers)
+            FramesMoreMenu(model)
         },
         windowInsets = insets,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = modifier,
     )
-}
-
-/** The same beside the photo, in a window with room for it, on `tab` (`Sidebar`). */
-@Composable
-fun SourcesSidebar(model: AppModel, tab: SourcesTab, pickers: FramePickers, modifier: Modifier) {
-    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    Column(
-        modifier
-            .background(HudBackground)
-            .windowInsetsPadding(insets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-            .padding(top = 8.dp),
-    ) {
-        val info = model.renderInfoRender
-        when {
-            tab == SourcesTab.RENDERS && info != null -> RenderInfoPage(model, info)
-            tab == SourcesTab.FRAMES && model.adding.showsPage -> AddFramesPage(model)
-            else -> {
-                KitTabs(
-                    listOf(
-                        KitTab(SourcesTab.FRAMES, stringResource(R.string.sheet_frames)),
-                        KitTab(SourcesTab.RENDERS, stringResource(R.string.sheet_renders)),
-                    ),
-                    selection = tab,
-                    onSelect = { model.setSidebar(Sidebar.Shown(it)) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Kit.pad).padding(bottom = Kit.gap),
-                )
-                when (tab) {
-                    SourcesTab.FRAMES -> FramesList(model, pickers)
-                    SourcesTab.RENDERS -> RendersList(model)
-                }
-            }
-        }
-    }
 }
 
 /** How far the page follows the system Back's swipe, as a share of its width. */

@@ -56,7 +56,7 @@ struct ViewerView: View {
                 if holding {
                     VStack {
                         PhotoLabel(text: .app(compareLabel))
-                            .padding(.top, 12 + chrome.extra.top + occluded.top)
+                            .padding(.top, 12 + safeArea.top + chrome.extra.top + occluded.top)
                         Spacer()
                     }
                     .allowsHitTesting(false)
@@ -213,13 +213,14 @@ struct ViewerView: View {
             }
             Spacer(minLength: 0).allowsHitTesting(false)
         }
-        .padding(.top, 8 + chrome.extra.top + occluded.top)
-        .padding(.leading, sidePadding + occluded.leading)
-        .padding(.trailing, sidePadding + occluded.trailing)
+        .padding(.top, 8 + safeArea.top + chrome.extra.top + occluded.top)
+        .padding(.leading, safeArea.leading + sidePadding + occluded.leading)
+        .padding(.trailing, safeArea.trailing + sidePadding + occluded.trailing)
     }
 
     /// "Frame 3 · spider-03.jpg ✕" over a frame shown alone in the
-    /// result's place: a tap goes back to the result.
+    /// result's place, positioned clear of the navigation bar: a tap goes back
+    /// to the result.
     private var frameTag: some View {
         Button {
             withAnimation(.snappy) { model.showResultAlone() }
@@ -230,15 +231,15 @@ struct ViewerView: View {
             }
             .font(.caption.weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .hudPill()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .kitGlassCapsule(interactive: true)
             // A finger's room around the pill, taking none in the layout.
-            .padding(10)
+            .padding(8)
             .contentShape(Rectangle())
-            .padding(-10)
+            .padding(-8)
         }
-        .buttonStyle(KitPress())
+        .buttonStyle(.plain)
         .accessibilityLabel(LocalizedStringResource(
             "Back to the Result", comment: "VoiceOver label of the frame's label over a frame shown alone: a tap shows the result again."))
         .accessibilityValue(Text(shownLabel))

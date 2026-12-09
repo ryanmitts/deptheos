@@ -108,7 +108,7 @@ fun RendersList(model: AppModel) {
 /** A render's row; `edits` is the edited base's count, `null` for any other. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RenderRow(model: AppModel, words: Words, render: RenderInfo, edits: String?) {
+internal fun RenderRow(model: AppModel, words: Words, render: RenderInfo, edits: String?, onPick: () -> Unit = {}) {
     val shown = model.shownRender == render.id
     var menu by remember { mutableStateOf(false) }
     val edited = stringResource(R.string.edited)
@@ -120,6 +120,7 @@ private fun RenderRow(model: AppModel, words: Words, render: RenderInfo, edits: 
             .combinedClickable(
                 enabled = !model.held,
                 onClick = {
+                    onPick()
                     model.revealViewer()
                     model.showStackRender(render.id)
                 },

@@ -24,14 +24,13 @@ data class Placement(val scale: Float, val left: Float, val top: Float) {
 /**
  * Zoom to fit for one pane, as iOS's `Views/ZoomToFit.swift` (ADR-164): at
  * fit the picture fills the clear area between the controls (`fitInsets`),
- * centered, while the pane stays full bleed. Zoomed in, it can be dragged
- * as far as `panMargins` past the controls, ramped in over the first half
- * of fit. It zooms in to 800% (eight screen pixels per image pixel) or 16
- * times fit, whichever is further, and out to a quarter of fit.
- *
- * Zoom is held as a share of fit (`relative`, 1 at fit) and the picture's
- * point at the pane's middle, as fractions of its size (`ViewerZoom`), so
- * panes of other sizes share it.
+ * centered, while the pane stays full bleed. Once zoomed in (`!fitted`),
+ * scale is measured against the full pane (`viewFit`) rather than the
+ * clear area, so opening, closing or resizing a sheet or sidebar never
+ * rescales or shifts a zoomed photo. Zoomed in, it can be dragged as far
+ * as `panMargins` past the controls, ramped in over the first half of fit.
+ * It zooms in to 800% (eight screen pixels per image pixel) or 16 times
+ * fit, whichever is further, and out to a quarter of fit.
  */
 class ZoomToFit(
     private val view: Size,
@@ -52,7 +51,15 @@ class ZoomToFit(
     private val clearWidth = view.width - insets.left - insets.right
     private val clearHeight = view.height - insets.top - insets.bottom
 
-    /** Screen pixels per image pixel at fit; 1 until both have a size. */
+    /** Screen pixels per image pixel fitting the full pane, independent of `fitInsets`. */
+    val viewFit: Float =
+        if (image.width <= 0f || image.height <= 0f || view.width <= 0f || view.height <= 0f) {
+            1f
+        } else {
+            min(view.width / image.width, view.height / image.height)
+        }
+
+    /** Screen pixels per image pixel fitting the clear area; 1 until both have a size. */
     val fit: Float =
         if (image.width <= 0f || image.height <= 0f || clearWidth <= 0f || clearHeight <= 0f) {
             1f
@@ -60,17 +67,37 @@ class ZoomToFit(
             min(clearWidth / image.width, clearHeight / image.height)
         }
 
-    /** 800% or 16 times fit, whichever is further, as a share of fit. */
-    val maxRelative: Float = max(8f, fit * 16f) / fit
+    /** `fit` expressed as a multiple of `viewFit`, for animating smoothly to fit. */
+    val fitRelative: Float = if (viewFit > 0f) fit / viewFit else 1f
+
+    /** Minimum zoom relative to `viewFit` (a quarter of clear fit). */
+    val minRelative: Float = fitRelative * MIN_RELATIVE
+
+    /** 800% or 16 times full-pane fit, whichever is further, as a share of `viewFit`. */
+    val maxRelative: Float = max(8f, viewFit * 16f) / viewFit
 
     val hasSize: Boolean get() = view.width > 0f && image.width > 0f
 
-    fun clampRelative(relative: Float) = relative.coerceIn(MIN_RELATIVE, maxRelative)
+    fun clampRelative(relative: Float) = relative.coerceIn(minRelative, maxRelative)
+
+    /** Fitted inside the clear area between the controls, centered. */
+    fun placeFitted(): Placement {
+        val width = image.width * fit
+        val height = image.height * fit
+        val left = insets.left + max((clearWidth - width) / 2f, 0f)
+        val top = insets.top + max((clearHeight - height) / 2f, 0f)
+        return Placement(fit, left, top)
+    }
+
+    /** The image center fraction when fitted inside the clear area. */
+    val fitCenter: Offset
+        get() = if (hasSize) centerOf(placeFitted()) else Offset(0.5f, 0.5f)
 
     /** Where `zoom` puts the picture, kept inside what a drag may reach. */
-    fun place(relative: Float, center: Offset): Placement {
-        val scale = fit * clampRelative(relative)
-        val offset = clamp(offsetOf(center, scale), scale)
+    fun place(relative: Float, center: Offset, fitted: Boolean = false): Placement {
+        if (fitted) return placeFitted()
+        val scale = viewFit * clampRelative(relative)
+        val offset = clampFree(offsetOf(center, scale), scale)
         return Placement(scale, -offset.x, -offset.y)
     }
 
@@ -85,32 +112,31 @@ class ZoomToFit(
      * about `from` (the fingers' middle before), moved to `to`.
      */
     fun transformed(placement: Placement, from: Offset, to: Offset, zoom: Float): Pair<Float, Offset> {
-        val relative = clampRelative(placement.scale * zoom / fit)
-        val scale = fit * relative
+        val relative = clampRelative(placement.scale * zoom / viewFit)
+        val scale = viewFit * relative
         val under = placement.toImage(from)
-        val offset = clamp(Offset(under.x * scale - to.x, under.y * scale - to.y), scale)
+        val offset = clampFree(Offset(under.x * scale - to.x, under.y * scale - to.y), scale)
         return relative to centerOf(Placement(scale, -offset.x, -offset.y))
     }
 
     /** `placement` moved by `by` pixels, kept in reach. */
     fun moved(placement: Placement, by: Offset): Placement {
-        val offset = clamp(Offset(-placement.left - by.x, -placement.top - by.y), placement.scale)
+        val offset = clampFree(Offset(-placement.left - by.x, -placement.top - by.y), placement.scale)
         return Placement(placement.scale, -offset.x, -offset.y)
     }
 
     /**
-     * Double tap: fit to 100% centered on `at` (in the pane), any other
-     * zoom back to fit. A picture whose 100% is hardly past fit goes to
-     * twice fit instead.
+     * Double tap while fitted: 100% centered on `at` (in the pane), or
+     * twice fit when 100% is hardly past fit. Returned as `(relative, center)`
+     * against `viewFit`.
      */
-    fun toggled(placement: Placement, at: Offset, isFitted: Boolean): Pair<Float, Offset> {
-        if (!isFitted) return 1f to centerOf(place(1f, Offset(0.5f, 0.5f)))
+    fun zoomedIn(placement: Placement, at: Offset): Pair<Float, Offset> {
         var target = 1f
         if (target < fit * 1.25f) target = fit * 2f
-        val relative = clampRelative(target / fit)
+        val relative = clampRelative(target / viewFit)
         val point = placement.toImage(at)
         val center = Offset(point.x / image.width, point.y / image.height)
-        return relative to centerOf(place(relative, center))
+        return relative to centerOf(place(relative, center, fitted = false))
     }
 
     /** The pane's top-left in the scaled picture's pixels, with `center` in the middle. */
@@ -118,20 +144,21 @@ class ZoomToFit(
         Offset(center.x * image.width * scale - view.width / 2, center.y * image.height * scale - view.height / 2)
 
     /**
-     * Inside the picture and its insets, as a drag would be: centered in the
-     * clear rect where the picture is smaller, and `panMargins` past it ramped
-     * in as it zooms past fit.
+     * Pan bounds for a zoomed photo: centered against the full pane when a
+     * side is narrower than the pane, and `panMargins` past the edges ramped
+     * in as scale rises above fit so opening a sheet expands reach without
+     * shifting the photo.
      */
-    private fun clamp(offset: Offset, scale: Float): Offset {
+    private fun clampFree(offset: Offset, scale: Float): Offset {
         val width = image.width * scale
         val height = image.height * scale
         val share = ((scale - fit) / (fit * 0.5f)).coerceIn(0f, 1f)
-        val extraX = max((clearWidth - width) / 2, 0f)
-        val extraY = max((clearHeight - height) / 2, 0f)
-        val left = insets.left + extraX + max(panMargins.left - insets.left, 0f) * share
-        val right = insets.right + extraX + max(panMargins.right - insets.right, 0f) * share
-        val top = insets.top + extraY + max(panMargins.top - insets.top, 0f) * share
-        val bottom = insets.bottom + extraY + max(panMargins.bottom - insets.bottom, 0f) * share
+        val extraX = max((view.width - width) / 2, 0f)
+        val extraY = max((view.height - height) / 2, 0f)
+        val left = max(extraX, panMargins.left * share)
+        val right = max(extraX, panMargins.right * share)
+        val top = max(extraY, panMargins.top * share)
+        val bottom = max(extraY, panMargins.bottom * share)
         return Offset(
             offset.x.coerceIn(-left, max(width - view.width + right, -left)),
             offset.y.coerceIn(-top, max(height - view.height + bottom, -top)),

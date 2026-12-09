@@ -122,7 +122,7 @@ fun TiledPicture(
     val onViewNow by rememberUpdatedState(onView)
     LaunchedEffect(tiles, fitter, shown) {
         if (!fitter.hasSize) return@LaunchedEffect
-        snapshotFlow { whole(fitter.place(zoom.relative, zoom.center)) }.collect {
+        snapshotFlow { whole(zoom.place(fitter)) }.collect {
             tiles.update(it, view)
             onViewNow?.invoke(it, view)
         }
@@ -133,24 +133,31 @@ fun TiledPicture(
     val wholeNow by rememberUpdatedState(whole)
     val onImageTapNow by rememberUpdatedState(onImageTap)
     val sizeNow by rememberUpdatedState(picture.size)
+    val layoutNow by rememberUpdatedState(layout)
+    val angleNow by rememberUpdatedState(picture.angle)
+    val fitEdgesNow by rememberUpdatedState(fitEdges)
+    val panEdgesNow by rememberUpdatedState(panEdges)
     Box(
         modifier
             .clipToBounds()
-            .onSizeChanged { view = it.toSize() }
+            .onSizeChanged { measured ->
+                val next = measured.toSize()
+                view = next
+                if (next.width > 0f && sizeNow.width > 0) {
+                    zoom.inPane(layoutNow, angleNow, sizeNow) { ZoomToFit(next, it, fitEdgesNow, panEdgesNow) }
+                }
+            }
             .pointerInput(zoom) {
                 detectTapGestures(
                     onDoubleTap = { at ->
                         val f = currentFitter
-                        if (f.hasSize) {
-                            val (relative, center) = f.toggled(f.place(zoom.relative, zoom.center), at, zoom.isFitted)
-                            zoom.animate(scope, relative, center)
-                        }
+                        if (f.hasSize) zoom.toggleDoubleTap(scope, f, at)
                     },
                     onTap = { at ->
                         val f = currentFitter
                         val handled = onImageTapNow?.let { tap ->
                             if (!f.hasSize) return@let false
-                            val point = wholeNow(f.place(zoom.relative, zoom.center)).toImage(at)
+                            val point = wholeNow(zoom.place(f)).toImage(at)
                             tap(Offset(point.x / sizeNow.width, point.y / sizeNow.height))
                         } ?: false
                         if (!handled) onTapNow?.invoke()
@@ -164,12 +171,12 @@ fun TiledPicture(
                     // A press the drag takes moves what it holds, until let go or a second finger comes.
                     val f0 = currentFitter
                     val taken = f0.hasSize && dragNow?.let { d ->
-                        val placement = wholeNow(f0.place(zoom.relative, zoom.center))
+                        val placement = wholeNow(zoom.place(f0))
                         d.begins(placement.toImage(down.position), placement.scale)
                     } == true
                     if (taken) {
                         val d = dragNow!!
-                        val scale = f0.place(zoom.relative, zoom.center).scale
+                        val scale = zoom.place(f0).scale
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -209,7 +216,7 @@ fun TiledPicture(
                         if (moving && centroid.isSpecified) {
                             val f = currentFitter
                             if (f.hasSize && (change != 1f || pan != Offset.Zero)) {
-                                val placement = f.place(zoom.relative, zoom.center)
+                                val placement = zoom.place(f)
                                 val (relative, center) = f.transformed(placement, centroid - pan, centroid, change)
                                 zoom.set(relative, center)
                             }
@@ -237,7 +244,7 @@ fun TiledPicture(
                 // The first frame draws before `view` is measured: fitted to the size drawn, not left black.
                 val fit = if (fitter.hasSize) fitter else ZoomToFit(size, imageSize, fitEdges, panEdges)
                 if (!fit.hasSize) return@drawBehind
-                val placement = fit.place(zoom.relative, zoom.center)
+                val placement = zoom.place(fit)
                 val placed = whole(placement)
                 val draw = {
                     drawIntoCanvas {
@@ -283,9 +290,9 @@ private suspend fun fling(
         val delta = value - last
         last = value
         val f = fitter()
-        val placement = f.place(zoom.relative, zoom.center)
+        val placement = zoom.place(f)
         val moved = f.moved(placement, delta)
-        if (moved == placement) cancelAnimation() else zoom.set(zoom.relative, f.centerOf(moved))
+        if (moved == placement) cancelAnimation() else zoom.set(moved.scale / f.viewFit, f.centerOf(moved))
     }
 }
 

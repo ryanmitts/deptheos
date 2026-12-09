@@ -124,11 +124,10 @@ struct AdjustCropDeck: View {
         } label: {
             Image(systemName: "grid")
                 .font(.body.weight(.medium))
-                .frame(width: Kit.control, height: Kit.control)
-                .background(Kit.fill, in: Circle())
-                .contentShape(Circle())
+                .frame(width: Kit.symbolSide, height: Kit.symbolSide)
         }
-        .buttonStyle(KitPress())
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
         .accessibilityLabel(LocalizedStringResource("Guide", comment: "Adjust's Crop tool: the menu of the lines drawn over the crop, such as Thirds."))
         .accessibilityIdentifier("adjust-crop-guide")
     }

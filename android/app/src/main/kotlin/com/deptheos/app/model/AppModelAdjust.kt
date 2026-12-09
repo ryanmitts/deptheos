@@ -70,10 +70,22 @@ fun AppModel.copyAdjustments() {
     }
 }
 
-/** Paste Adjustments onto the render adjusted, its crop and process version kept: one change. */
+/** Paste Adjustments onto the render adjusted or shown, its crop and process version kept. */
 fun AppModel.pasteAdjustments() {
     val copied = adjust.copied ?: return
-    if (adjusting) adjust.paste(copied)
+    if (adjusting) {
+        adjust.paste(copied)
+        return
+    }
+    val id = shownRender ?: return
+    val gen = generation
+    launch {
+        write { engine -> engine.pasteAdjustments(id, copied) } ?: return@launch
+        history.thumbnailRewritten(id)
+        if (generation == gen && mode == RenderMode.Viewing && shownRender == id) {
+            showPhoto(id)
+        }
+    }
 }
 
 /** The settled picture of `render`: the photo's from now, at the same zoom. */

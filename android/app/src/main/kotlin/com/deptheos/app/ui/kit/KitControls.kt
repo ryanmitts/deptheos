@@ -3,6 +3,7 @@ package com.deptheos.app.ui.kit
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +36,15 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onPlaced
@@ -59,6 +64,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.ui.Edited
+import com.deptheos.app.ui.HudBackground
+import com.deptheos.app.ui.HudBorder
 import com.deptheos.app.ui.HudText
 
 private val strong @Composable get() = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
@@ -66,7 +73,9 @@ private val valueStyle @Composable get() = MaterialTheme.typography.labelLarge.c
 
 /**
  * A round icon button. With `checked` it is a toggle: on, it takes the
- * neutral `selected` fill, or the primary color with `accent`.
+ * neutral `selected` fill, or the primary color with `accent`. With
+ * `floating`, it uses `HudBackground` and `HudBorder` so it reads cleanly
+ * directly over a bright photo.
  */
 @Composable
 internal fun KitIconButton(
@@ -76,16 +85,28 @@ internal fun KitIconButton(
     modifier: Modifier = Modifier,
     checked: Boolean? = null,
     accent: Boolean = false,
+    floating: Boolean = false,
     enabled: Boolean = true,
 ) {
     val on = checked == true
     val colors = MaterialTheme.colorScheme
     val fill = when {
         on && accent -> colors.primary
+        on && floating -> colors.secondaryContainer
         on -> Kit.selected
+        floating -> HudBackground
         else -> Kit.fill
     }
-    val tint = if (on && accent) colors.onPrimary else HudText
+    val tint = when {
+        on && accent -> colors.onPrimary
+        on && floating -> colors.onSecondaryContainer
+        else -> HudText
+    }
+    val border = when {
+        on && !accent -> Kit.selectedBorder
+        floating && !on -> HudBorder
+        else -> null
+    }
     val action = if (checked == null) {
         Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     } else {
@@ -97,7 +118,7 @@ internal fun KitIconButton(
             .alpha(if (enabled) 1f else Kit.DISABLED)
             .clip(CircleShape)
             .background(fill)
-            .then(if (on && !accent) Modifier.border(1.dp, Kit.selectedBorder, CircleShape) else Modifier)
+            .then(if (border != null) Modifier.border(1.dp, border, CircleShape) else Modifier)
             .then(action),
         contentAlignment = Alignment.Center,
     ) {
@@ -114,16 +135,23 @@ internal fun KitPill(
     @DrawableRes icon: Int? = null,
     @DrawableRes trailingIcon: Int? = null,
     prominent: Boolean = false,
+    floating: Boolean = false,
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val tint = if (prominent) colors.onPrimary else HudText
+    val fill = when {
+        prominent -> colors.primary
+        floating -> HudBackground
+        else -> Kit.fill
+    }
     Row(
         modifier
             .height(Kit.control)
             .alpha(if (enabled) 1f else Kit.DISABLED)
             .clip(CircleShape)
-            .background(if (prominent) colors.primary else Kit.fill)
+            .background(fill)
+            .then(if (floating && !prominent) Modifier.border(1.dp, HudBorder, CircleShape) else Modifier)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -350,31 +378,57 @@ internal fun KitHold(
     @DrawableRes icon: Int? = null,
     @DrawableRes onIcon: Int? = icon,
     tapToggles: Boolean = false,
+    floating: Boolean = false,
     enabled: Boolean = true,
 ) {
     val current by rememberUpdatedState(on)
     val change by rememberUpdatedState(onChange)
+    val interactionSource = remember { MutableInteractionSource() }
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(90), label = "kitHoldScale")
     val colors = MaterialTheme.colorScheme
+    val active = on || pressed
+    val fill = when {
+        on -> colors.primary
+        pressed -> Kit.selected
+        floating -> HudBackground
+        else -> Kit.fill
+    }
     val tint = if (on) colors.onPrimary else HudText
+    val border = when {
+        on -> null
+        pressed -> Kit.selectedBorder
+        floating -> HudBorder
+        else -> null
+    }
     Box(
         modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .defaultMinSize(minWidth = Kit.control, minHeight = Kit.control)
             .height(Kit.control)
             .alpha(if (enabled) 1f else Kit.DISABLED)
             .clip(CircleShape)
-            .background(if (on) colors.primary else Kit.fill)
+            .background(fill)
+            .then(if (border != null) Modifier.border(1.dp, border, CircleShape) else Modifier)
+            .indication(interactionSource, ripple())
             .pointerInput(enabled, tapToggles) {
                 if (!enabled) return@pointerInput
-                detectTapGestures(onPress = {
+                detectTapGestures(onPress = { offset ->
                     val was = current
                     val since = SystemClock.uptimeMillis()
+                    val press = PressInteraction.Press(offset)
+                    pressed = true
+                    interactionSource.tryEmit(press)
                     change(true)
                     // Let go however the press ends; one cut off, a restart of the gesture too, is no tap.
                     var tapped = false
+                    var released = false
                     try {
-                        tryAwaitRelease()
-                        tapped = SystemClock.uptimeMillis() - since < HOLD_MS
+                        released = tryAwaitRelease()
+                        tapped = released && SystemClock.uptimeMillis() - since < HOLD_MS
                     } finally {
+                        pressed = false
+                        interactionSource.tryEmit(if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press))
                         change(
                             when {
                                 !tapToggles -> false
@@ -388,7 +442,7 @@ internal fun KitHold(
             .semantics {
                 role = Role.Button
                 contentDescription = label
-                selected = on
+                selected = active
                 if (enabled) {
                     onClick {
                         change(!current)

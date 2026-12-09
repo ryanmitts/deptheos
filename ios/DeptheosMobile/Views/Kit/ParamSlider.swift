@@ -1,4 +1,15 @@
 import SwiftUI
+import UIKit
+
+/// Semantic gradient stops along a `ParamSlider`'s horizontal track (0…1).
+struct ParamTrackGradient: Equatable {
+    struct Stop: Equatable {
+        let color: UIColor
+        let location: CGFloat
+    }
+
+    let stops: [Stop]
+}
 
 /// What a `ParamSlider` shows and changes. The track runs from position 0
 /// to 1, and the caller maps between position and value: the engine's
@@ -94,6 +105,8 @@ struct ParamSlider: View {
     /// A mark on the track at this value, such as the render shown's.
     var mark: Double?
     var help: UserText?
+    /// Optional semantic gradient behind the horizontal track (Adjust sliders).
+    var trackGradient: ParamTrackGradient?
     /// A change closes the typing alert: another render's value isn't
     /// this one's to set.
     var typingScope: AnyHashable?
@@ -102,25 +115,28 @@ struct ParamSlider: View {
 
     init(
         _ title: LocalizedStringResource, value: ParamValue, style: Style = .track, changed: Bool = false,
-        mark: Double? = nil, onEditing: @escaping (Bool) -> Void = { _ in }
+        mark: Double? = nil, trackGradient: ParamTrackGradient? = nil, onEditing: @escaping (Bool) -> Void = { _ in }
     ) {
         self.title = .app(title)
         self.value = value
         self.style = style
         self.changed = changed
         self.mark = mark
+        self.trackGradient = trackGradient
         self.onEditing = onEditing
     }
 
     /// `title` and `help` as the engine words them.
     init(
         verbatim title: String, value: ParamValue, style: Style = .track, help: String? = nil,
-        typingScope: AnyHashable? = nil, onEditing: @escaping (Bool) -> Void = { _ in }
+        trackGradient: ParamTrackGradient? = nil, typingScope: AnyHashable? = nil,
+        onEditing: @escaping (Bool) -> Void = { _ in }
     ) {
         self.title = .verbatim(title)
         self.value = value
         self.style = style
         self.help = help.map(UserText.verbatim)
+        self.trackGradient = trackGradient
         self.typingScope = typingScope
         self.onEditing = onEditing
     }
@@ -252,7 +268,15 @@ struct ParamSlider: View {
         return VStack(spacing: 2) {
             header
             Group {
-                if let neutral = value.neutral {
+                if let trackGradient {
+                    ColoredSliderTrack(
+                        position: position,
+                        neutralPosition: value.neutral.map { value.position($0) },
+                        gradient: trackGradient,
+                        onEditingChanged: editing,
+                        onCrossNeutral: { holds += 1 })
+                        .frame(height: 32)
+                } else if let neutral = value.neutral {
                     Slider(
                         value: position, in: 0...1, neutralValue: value.position(neutral),
                         label: { Text(title) }, onEditingChanged: editing)
@@ -391,5 +415,158 @@ struct ParamSlider: View {
                 value.commit()
                 onEditing(false)
             }
+    }
+}
+
+/// Native `UISlider` with a semantic gradient track and neutral detent tick,
+/// keeping the system Liquid Glass thumb and ScrollView gesture cooperation.
+private struct ColoredSliderTrack: UIViewRepresentable {
+    @Binding var position: Double
+    let neutralPosition: Double?
+    let gradient: ParamTrackGradient
+    let onEditingChanged: (Bool) -> Void
+    let onCrossNeutral: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> ColoredUISlider {
+        let slider = ColoredUISlider()
+        slider.minimumValue = 0
+        slider.maximumValue = 1
+        slider.isContinuous = true
+        slider.value = Float(min(max(position, 0), 1))
+        slider.apply(gradient: gradient, neutral: neutralPosition)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.began(_:)), for: .touchDown)
+        slider.addTarget(
+            context.coordinator, action: #selector(Coordinator.ended(_:)),
+            for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        return slider
+    }
+
+    func updateUIView(_ slider: ColoredUISlider, context: Context) {
+        context.coordinator.parent = self
+        slider.apply(gradient: gradient, neutral: neutralPosition)
+        let target = Float(min(max(position, 0), 1))
+        if !context.coordinator.dragging, abs(slider.value - target) > 0.0005 {
+            slider.value = target
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: ColoredSliderTrack
+        var dragging = false
+        private var lastValue: Double = 0
+
+        init(_ parent: ColoredSliderTrack) {
+            self.parent = parent
+            self.lastValue = parent.position
+        }
+
+        @objc func began(_ slider: UISlider) {
+            dragging = true
+            lastValue = Double(slider.value)
+            parent.onEditingChanged(true)
+        }
+
+        @objc func changed(_ slider: UISlider) {
+            var next = Double(slider.value)
+            if let neutral = parent.neutralPosition {
+                let crossed = (lastValue < neutral && next >= neutral)
+                    || (lastValue > neutral && next <= neutral)
+                if abs(next - neutral) < 0.012 {
+                    next = neutral
+                    slider.value = Float(neutral)
+                }
+                if crossed {
+                    parent.onCrossNeutral()
+                }
+            }
+            lastValue = next
+            parent.position = next
+        }
+
+        @objc func ended(_ slider: UISlider) {
+            guard dragging else { return }
+            dragging = false
+            parent.onEditingChanged(false)
+        }
+    }
+}
+
+private final class ColoredUISlider: UISlider {
+    private let gradientLayer = CAGradientLayer()
+    private let neutralTick = CALayer()
+    private var lastGradient: ParamTrackGradient?
+    private var neutralPosition: Double?
+
+    private static let clearTrackImage: UIImage = {
+        UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setMinimumTrackImage(Self.clearTrackImage, for: .normal)
+        setMaximumTrackImage(Self.clearTrackImage, for: .normal)
+        minimumTrackTintColor = .clear
+        maximumTrackTintColor = .clear
+
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        gradientLayer.cornerRadius = 3
+        gradientLayer.masksToBounds = true
+        gradientLayer.borderWidth = 0.5
+        gradientLayer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        gradientLayer.zPosition = -2
+        layer.addSublayer(gradientLayer)
+
+        neutralTick.backgroundColor = UIColor.white.withAlphaComponent(0.72).cgColor
+        neutralTick.cornerRadius = 1
+        neutralTick.zPosition = -1
+        neutralTick.isHidden = true
+        layer.addSublayer(neutralTick)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func apply(gradient: ParamTrackGradient, neutral: Double?) {
+        let gradientChanged = gradient != lastGradient
+        let neutralChanged = neutral != neutralPosition
+        guard gradientChanged || neutralChanged else { return }
+        if gradientChanged {
+            lastGradient = gradient
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gradientLayer.colors = gradient.stops.map { $0.color.cgColor }
+            gradientLayer.locations = gradient.stops.map { NSNumber(value: Double($0.location)) }
+            CATransaction.commit()
+        }
+        if neutralChanged {
+            neutralPosition = neutral
+            neutralTick.isHidden = neutral == nil
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let track = trackRect(forBounds: bounds)
+        let height: CGFloat = 6
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = CGRect(
+            x: track.minX, y: track.midY - height / 2,
+            width: track.width, height: height)
+        if let neutral = neutralPosition {
+            let clamped = CGFloat(min(max(neutral, 0), 1))
+            let x = track.minX + track.width * clamped
+            neutralTick.frame = CGRect(x: x - 1, y: track.midY - 6, width: 2, height: 12)
+            neutralTick.isHidden = false
+        } else {
+            neutralTick.isHidden = true
+        }
+        CATransaction.commit()
     }
 }

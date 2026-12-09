@@ -51,9 +51,9 @@ val AppModel.renderInfoRender: RenderInfo?
         return history.renders.firstOrNull { it.id == id }
     }
 
-/** The renders are shown, in the Frames page or beside the photo. */
+/** The renders are shown, in Sources or the leading sidebar. */
 val AppModel.rendersShown: Boolean
-    get() = (panel as? Panel.Sources)?.tab == SourcesTab.RENDERS || sidebarTab == SourcesTab.RENDERS
+    get() = panel is Panel.Sources || sidebarTab != null
 
 /** Render Info of `id`, in the Frames page in place of the renders. */
 fun AppModel.showRenderInfo(id: String) {

@@ -1,37 +1,103 @@
 import SwiftUI
 @preconcurrency import DeptheosEngine
 
-/// The Stack tab's panel: the method and its main setting, the frames as a
-/// strip with Add and their count, which opens the Frames page (or the side
-/// bar), the rest of the settings under a disclosure
-/// (`StackSettingsList`), and Stack. While a stack runs, its progress and
-/// the live map's key, with Cancel until it saves.
+/// How `StackPanel` is hosted: inside a resizable native sheet on portrait
+/// phones, or inside a trailing non-modal inspector column on wide windows and
+/// landscape phones.
+enum StackPanelHost {
+    case sheet(detent: Binding<PresentationDetent>)
+    case inspector(compact: Bool, sidebar: Binding<Bool>?)
+}
+
+/// The Stack tool's controls: Method picker, primary slider, a single clean
+/// `"N frames ›"` button in the header (plus Add Frames only when empty), the
+/// primary `Stack` button, and all Advanced & Alignment settings when expanded
+/// to `.large` (sheet) or in the trailing inspector column.
 struct StackPanel: View {
     @Environment(AppModel.self) private var model
-    /// A phone on its side: the panel is a column's, tighter.
-    let compact: Bool
-    /// A wide window, whose side bar lists the frames: the strip's count
-    /// shows or hides it.
-    let sidebar: Binding<Bool>?
+    let host: StackPanelHost
+    let onClose: () -> Void
     @State private var picker: FramePicker?
-    /// The settings beyond the method's main one, open under the panel
-    /// (`-StackSettings YES` at launch).
-    @State private var settingsOpen = Automation.flag("StackSettings")
+    /// In a compact landscape column, advanced settings expand on demand.
+    @State private var compactSettingsOpen = Automation.flag("StackSettings")
+
+    private var isSheet: Bool {
+        if case .sheet = host { true } else { false }
+    }
+
+    private var isCompactInspector: Bool {
+        if case .inspector(let compact, _) = host { compact } else { false }
+    }
+
+    private var sidebar: Binding<Bool>? {
+        if case .inspector(_, let sidebar) = host { sidebar } else { nil }
+    }
+
+    private var sheetDetent: Binding<PresentationDetent>? {
+        if case .sheet(let detent) = host { detent } else { nil }
+    }
+
+    private var showsSettings: Bool {
+        switch host {
+        case .sheet(let detent): detent.wrappedValue == .large
+        case .inspector(let compact, _): !compact || compactSettingsOpen
+        }
+    }
 
     var body: some View {
-        VStack(spacing: compact ? Kit.gap : Kit.pad) {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 16)
+                .padding(.top, isSheet ? 14 : 12)
+                .padding(.bottom, 10)
             if let stacking = model.stacking {
                 running(stacking)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
             } else if let run = model.batchRun {
                 PausedBatchRow(run: run, spacing: 12)
                     .buttonStyle(.bordered)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
             } else {
                 setup
             }
         }
         .framePickers($picker, into: .stackOnScreen)
         .onChange(of: model.stacking != nil) { _, running in
-            if running { settingsOpen = false }
+            if running {
+                compactSettingsOpen = false
+                if let sheetDetent, sheetDetent.wrappedValue == .large {
+                    sheetDetent.wrappedValue = Self.compactDetent
+                }
+            }
+        }
+    }
+
+    static let compactDetent: PresentationDetent = .height(260)
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: Kit.gap) {
+            Text(WorkspaceTab.stack.label)
+                .font(.headline)
+                .lineLimit(1)
+            framesButton
+            Spacer(minLength: 0)
+            if model.stacking == nil, model.batchRun == nil {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.bold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.small)
+                .accessibilityLabel(LocalizedStringResource(
+                    "Close Stack", comment: "Button in the Stack sheet and inspector header: closes Stack back to the Viewing Stage."))
+                .accessibilityIdentifier("stack-close")
+            }
         }
     }
 
@@ -40,61 +106,73 @@ struct StackPanel: View {
     @ViewBuilder
     private var setup: some View {
         @Bindable var settings = model.stackSettings
-        KitTabs(
-            tabs: AlgorithmKind.allCases.map { KitTab($0, title: $0.label) },
-            selection: $settings.algorithm)
-            .disabled(model.held)
-            .accessibilityIdentifier("stack-method")
-        primarySetting(settings)
-            .disabled(model.held)
-        // Add, frames link, settings gear, and Stack on one row where they
-        // fit, else Stack on the line beneath.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Kit.gap) {
-                addMenu
-                framesButton.fixedSize()
-                Spacer(minLength: 0)
-                frameButtons
-                StackPill().fixedSize()
-            }
-            VStack(alignment: .trailing, spacing: Kit.gap) {
-                HStack(spacing: Kit.gap) {
-                    addMenu
-                    framesButton
-                    Spacer(minLength: 0)
-                    frameButtons
-                }
-                StackPill().fixedSize()
-            }
+        VStack(spacing: isCompactInspector ? Kit.gap : Kit.pad) {
+            KitTabs(
+                tabs: AlgorithmKind.allCases.map { KitTab($0, title: $0.label) },
+                selection: $settings.algorithm)
+                .disabled(model.held)
+                .accessibilityIdentifier("stack-method")
+            primarySetting(settings)
+                .disabled(model.held)
+            actionRow
         }
-        if settingsOpen {
+        .padding(.horizontal, 16)
+        .padding(.bottom, showsSettings ? 10 : 14)
+
+        if showsSettings {
+            Divider()
+                .overlay(Color.white.opacity(0.12))
             StackSettingsList()
-                .frame(height: compact ? 260 : 300)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .transition(.opacity)
+                .frame(maxHeight: .infinity)
         }
     }
 
-    /// The settings' button.
-    @ViewBuilder
-    private var frameButtons: some View {
-        KitIconButton(Self.settingsTitle, symbol: "gearshape", on: settingsOpen) {
-            withAnimation(.snappy(duration: 0.22)) { settingsOpen.toggle() }
+    private var actionRow: some View {
+        HStack(spacing: Kit.gap) {
+            if model.rows.isEmpty {
+                addFramesMenu
+            } else if isSheet {
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        if let sheetDetent {
+                            sheetDetent.wrappedValue = sheetDetent.wrappedValue == .large
+                                ? Self.compactDetent : .large
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.footnote.weight(.semibold))
+                        Text(showsSettings ? Self.lessSettings : Self.moreSettings)
+                            .font(Kit.strong)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: Kit.symbolSide)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("stack-settings")
+            } else if isCompactInspector {
+                KitIconButton(Self.settingsTitle, symbol: "gearshape", on: compactSettingsOpen) {
+                    withAnimation(.snappy(duration: 0.22)) { compactSettingsOpen.toggle() }
+                }
+                .accessibilityIdentifier("stack-settings")
+            }
+            Spacer(minLength: 0)
+            StackPill().fixedSize()
         }
-        .accessibilityValue(settingsOpen ? Self.shown : Self.hidden)
-        .accessibilityIdentifier("stack-settings")
-        .help(LocalizedStringResource(
-            "Show or hide the alignment, the RAW decoder and the method's other settings",
-            comment: "Pointer tooltip of the Stack panel's settings button."))
     }
 
     static let settingsTitle = LocalizedStringResource(
         "Stack Settings",
-        comment: "VoiceOver label of the Stack panel's settings button, which shows the alignment, the RAW decoder and the method's other settings under the panel.")
-    private static let shown = LocalizedStringResource("Shown", comment: "VoiceOver value of the Stack panel's settings button while its settings show.")
-    private static let hidden = LocalizedStringResource("Hidden", comment: "VoiceOver value of the Stack panel's settings button while its settings are hidden.")
-
-    private var sidebarShown: Bool { sidebar?.wrappedValue == true }
+        comment: "VoiceOver label of the Stack panel's settings button, which shows the alignment, the RAW decoder and the method's other settings.")
+    static let moreSettings = LocalizedStringResource(
+        "More Settings",
+        comment: "Button in the compact Stack sheet: expands the sheet to show alignment, RAW decoder and advanced settings.")
+    static let lessSettings = LocalizedStringResource(
+        "Less",
+        comment: "Button in the expanded Stack sheet: collapses back to the compact detent.")
 
     /// The method's one main slider, dotted once changed from the base and
     /// ticked at the render shown's value.
@@ -121,8 +199,7 @@ struct StackPanel: View {
         }
     }
 
-    /// "62 of 66 frames ›": opens Sources scrolled to Frames (or toggles
-    /// the wide-window side bar).
+    /// Single clean `"N frames ›"` link in the Stack header.
     private var framesButton: some View {
         Button {
             if let sidebar {
@@ -131,33 +208,23 @@ struct StackPanel: View {
                 model.showSources(.frames)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(model.stackedFrames)
-                        .font(Kit.value)
-                    Image(systemName: "chevron.forward")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                if model.showing.changeLine != nil {
+                    EditedDot().accessibilityHidden(true)
                 }
-                if let hint = model.stackHint {
-                    Text(hint)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else if model.showing.changeLine != nil {
-                    HStack(spacing: 4) {
-                        EditedDot().accessibilityHidden(true)
-                        Text(AppModel.editedLabel)
-                    }
-                    .font(.caption2)
+                Text(model.stackedFrames)
+                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .lineLimit(1)
+                Image(systemName: "chevron.forward")
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
-                }
             }
-            .foregroundStyle(.primary)
-            .lineLimit(2)
-            .frame(minHeight: Kit.control)
-            .contentShape(Rectangle())
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Kit.fill, in: Capsule())
         }
-        .buttonStyle(KitPress())
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("all-frames")
         .help(LocalizedStringResource(
@@ -165,9 +232,9 @@ struct StackPanel: View {
             comment: "Pointer tooltip of the frame count in the Stack panel."))
     }
 
-    // MARK: Add
+    // MARK: Empty-stack Add Frames CTA
 
-    private var addMenu: some View {
+    private var addFramesMenu: some View {
         Menu {
             Button(CameraView.takeBurst, systemImage: "camera") { model.present(.camera) }
             Button(FramePickers.addFromPhotos, systemImage: FramePickers.photosSymbol) { picker = .photos }
@@ -177,18 +244,21 @@ struct StackPanel: View {
             Button(FramePickers.addFolder, systemImage: FramePickers.folderSymbol) { picker = .folder }
                 .disabled(model.adding.isActive)
         } label: {
-            Image(systemName: "plus")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: Kit.control, height: Kit.control)
-                .background(Kit.selected, in: Circle())
-                .overlay(Circle().strokeBorder(Kit.selectedBorder, lineWidth: 1))
-                .contentShape(Circle())
+            HStack(spacing: 5) {
+                Image(systemName: "plus")
+                    .font(.footnote.weight(.semibold))
+                Text(LocalizedStringResource(
+                    "Add Frames",
+                    comment: "Button in the Stack sheet when the stack has no frames: opens the add menu."))
+                    .font(Kit.strong)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: Kit.symbolSide)
         }
-        .tint(.primary)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
         .disabled(model.held)
-        .accessibilityLabel(LocalizedStringResource(
-            "Add Frames", comment: "VoiceOver label of the Stack panel's + menu: Take a Burst, Add from Photos…, Add from Files…, Add Folder…."))
         .accessibilityIdentifier("add-frames")
     }
 
@@ -201,19 +271,20 @@ struct StackPanel: View {
 
     @ViewBuilder
     private func running(_ stacking: StackingState) -> some View {
-        // The live map's key, unless a frame is shown alone.
-        let key = model.showsFrameAlone ? nil : stacking.railKey
-        if let key, !key.colors.isEmpty {
-            RunningRail(colors: key.colors, taken: key.taken)
-                .background(Kit.fill, in: Capsule())
+        VStack(spacing: Kit.pad) {
+            let key = model.showsFrameAlone ? nil : stacking.railKey
+            if let key, !key.colors.isEmpty {
+                RunningRail(colors: key.colors, taken: key.taken)
+                    .kitGlassCapsule(interactive: false)
+            }
+            StackProgressRow(stacking: stacking, spacing: 12)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            Text(Self.background)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        StackProgressRow(stacking: stacking, spacing: 12)
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-        Text(Self.background)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -246,9 +317,9 @@ struct StackPill: View {
     }
 }
 
-/// The Stack panel's disclosure: the working version against the render
-/// shown with Revert, and every setting but the method and its main slider
-/// (`SettingsSection`), in a short list of its own.
+/// The Stack panel's settings list: the working version against the render
+/// shown with Revert, and every setting beyond the method and its main slider
+/// (`SettingsSection`).
 struct StackSettingsList: View {
     var body: some View {
         ScrollViewReader { proxy in

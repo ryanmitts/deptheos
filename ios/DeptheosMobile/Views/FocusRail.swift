@@ -97,8 +97,17 @@ struct FocusRail: View {
         .accessibilityAction(named: Text(Self.lastFrame)) { jump(to: frames.count - 1) }
         .sensoryFeedback(.selection, trigger: crossings)
         .sensoryFeedback(.impact(weight: .light), trigger: zooms)
+        .scaleEffect(isTouching && !reduceMotion ? 1.06 : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: isTouching)
         // Labels over the photo under the loupe give way while it shows.
         .preference(key: RailScrubbing.self, value: loupeFrame != nil)
+    }
+
+    private var isTouching: Bool {
+        switch touch {
+        case .scrubbing, .zoomed: true
+        case .idle, .hovering: false
+        }
     }
 
     private var ticks: some View {

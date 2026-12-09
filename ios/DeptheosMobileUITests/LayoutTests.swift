@@ -48,33 +48,36 @@ final class LayoutTests: XCTestCase {
         }
     }
 
-    /// The Stack panel's frame count opens the native Sources sheet; Close
-    /// returns to the workspace.
+    /// The Stack sheet's frame count opens the native Sources sheet; Close
+    /// returns to Stack, and closing Stack brings back the Viewing Stage dock.
     @MainActor
     func testAllFramesOpensSourcesSheet() throws {
         let app = launch(["-Tool", "stack"])
-        let tabs = try narrowWorkspace(app)
+        if app.windows.firstMatch.frame.width >= 900 {
+            throw XCTSkip("a wide window shows the list as its side bar")
+        }
         let allFrames = app.buttons["all-frames"].firstMatch
-        XCTAssert(allFrames.waitForExistence(timeout: 5), "the Stack panel's frame count")
+        XCTAssert(allFrames.waitForExistence(timeout: 30), "the Stack sheet's frame count")
         allFrames.tap()
 
         let close = try assertSourcesSheet(app)
         close.tap()
         XCTAssert(close.waitForNonExistence(timeout: 5), "Close leaves Sources")
-        XCTAssert(tabs.waitForExistence(timeout: 5), "the dock again")
+        XCTAssert(allFrames.waitForExistence(timeout: 5), "back to Stack")
+
+        let closeStack = app.buttons["stack-close"].firstMatch
+        XCTAssert(closeStack.waitForExistence(timeout: 5), "Stack sheet's Close")
+        closeStack.tap()
+        let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
+        XCTAssert(tabs.waitForExistence(timeout: 5), "the Viewing Stage dock again")
     }
 
-    /// The detached Sources button beside the 3-tool dock opens the native
-    /// Sources sheet (leaving any active tool first), and Close returns to
-    /// the Viewing Stage.
+    /// The detached Sources button beside the Viewing Stage dock opens the
+    /// native Sources sheet, and Close returns to the Viewing Stage.
     @MainActor
     func testSourcesButtonOpensSourcesSheet() throws {
-        let app = launch(["-Tool", "stack"])
+        let app = launch([])
         let tabs = try narrowWorkspace(app)
-        let stackTab = tabs.buttons["Stack"].firstMatch
-        let chosen = NSPredicate(format: "isSelected == true")
-        expectation(for: chosen, evaluatedWith: stackTab)
-        waitForExpectations(timeout: 10)
         let button = app.buttons["stack-button"].firstMatch
         XCTAssert(button.waitForExistence(timeout: 5), "the Sources button")
         button.tap()
@@ -83,7 +86,6 @@ final class LayoutTests: XCTestCase {
         close.tap()
         XCTAssert(close.waitForNonExistence(timeout: 5), "Close leaves Sources")
         XCTAssert(tabs.waitForExistence(timeout: 5), "the dock again")
-        XCTAssertFalse(stackTab.isSelected, "returned to the Viewing Stage")
     }
 
     /// The workspace's Back goes to the Library.

@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "" : {
+
+    },
     " · " : {
       "comment" : "The separator between the items of a line of compact metadata, such as 'Pyramid · 24 of 30 frames'. Spaces included."
     },
@@ -202,7 +205,7 @@
       "comment" : "Burst rate in the camera screen's menu. The placeholder is frames a second."
     },
     "%lld frames" : {
-      "comment" : "A choice in the bracket's Frames menu, and its label. The placeholder is the number of frames (5 to 20).\nA count of frames: under a stack's name, on a Library tile, in the camera's status, under a folder in the Add Frames sheet. The placeholder is how many; zero reads 'No frames'.",
+      "comment" : "A choice in the bracket's Frames menu, and its label. The placeholder is the number of frames (5 to 20).\nA count of frames: under a stack's name, on a Library tile, in the camera's status, under a folder in the Add Frames sheet. The placeholder is how many; zero reads 'No frames'.\nVoiceOver value of the Sources button before the first render.",
       "localizations" : {
         "en" : {
           "variations" : {
@@ -841,6 +844,17 @@
     "%lld px" : {
       "comment" : "The brush's size, beside the Size slider and in the iPhone's brush bar. The placeholder is its radius in pixels."
     },
+    "%lld renders, %lld frames" : {
+      "comment" : "VoiceOver value of the Sources button when the stack has renders.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld renders, %2$lld frames"
+          }
+        }
+      }
+    },
     "%lld seconds" : {
       "comment" : "A choice in the bracket's Delay menu. The placeholder is the seconds waited (2 or 5)."
     },
@@ -986,7 +1000,7 @@
       "comment" : "New Batch: the button that picks folders in Files, each stacked."
     },
     "Add Frames" : {
-      "comment" : "The title of the sheet for frames picked with Add from Files, and of the page pushed for them in the Frames page.\nButton under the viewer's No Frames: opens the frames list, which adds them.\nVoiceOver label of the Stack panel's + menu: Take a Burst, Add from Photos…, Add from Files…, Add Folder…."
+      "comment" : "Button under the viewer's No Frames: opens the frames list, which adds them.\nThe title of the sheet for frames picked with Add from Files, and of the page pushed for them in the Frames page.\nVoiceOver label of the Stack panel's + menu: Take a Burst, Add from Photos…, Add from Files…, Add Folder…."
     },
     "Add from Files…" : {
       "comment" : "Add menu item, and a button of the empty Frames list and of the empty Library (there into a new stack): picks single frames in Files, which are copied into Deptheos."
@@ -1044,12 +1058,6 @@
     "Alignment" : {
       "comment" : "Settings: the page on Grid search's limits and exposure compensation, its row and title.\nSettings: the section header over the alignment settings."
     },
-    "All Frames, %lld" : {
-      "comment" : "VoiceOver label of the count at the end of the Stack panel's strip of frames, which opens the stack's list at its frames (or shows the side bar). The placeholder is how many frames."
-    },
-    "All Renders, %lld" : {
-      "comment" : "VoiceOver label of the count at the end of the View panel's strip of renders, which opens the stack's list at its renders (or shows the side bar). The placeholder is how many renders."
-    },
     "All Stacks" : {
       "comment" : "Library filter (iPhone picker): every stack.\niPad Library: title and sidebar row of the filter showing every stack."
     },
@@ -1078,7 +1086,7 @@
       "comment" : "Settings ▸ Storage: the footer under Delete Library… while a stack, batch, open or Retouch holds the app."
     },
     "Back" : {
-      "comment" : "Button at the leading end of the Frames page's bar: back to the workspace, or out of selecting frames first."
+      "comment" : "Button at the leading end of the landscape Sources column's bar: back to the workspace, or out of selecting frames first."
     },
     "Back 10 Frames" : {
       "comment" : "VoiceOver action of the focus rail under the photo: shows the frame ten back in the stack."
@@ -1192,6 +1200,9 @@
     },
     "Close the depth map" : {
       "comment" : "Pointer tooltip of the Depth Map label at the top of the photo outside Retouch."
+    },
+    "Close Tool" : {
+      "comment" : "VoiceOver label of the grabber over the active tool's panel: closes it back to viewing the photo."
     },
     "Collapsed" : {
       "comment" : "VoiceOver value of a batch card's header: its stacks are hidden."
@@ -1688,7 +1699,7 @@
       "comment" : "VoiceOver value of a batch card's header: its stacks are shown."
     },
     "Export" : {
-      "comment" : "Settings: the page on how exports are written and named, its row and title.\nTitle of the Export sheet.\nButton at the trailing edge of the workspace's bar: opens the Export sheet for the result shown."
+      "comment" : "Button at the trailing edge of the workspace's bar: opens the Export sheet for the result shown.\nSettings: the page on how exports are written and named, its row and title.\nTitle of the Export sheet."
     },
     "Export #%u…" : {
       "comment" : "Library tile menu item: opens the Export sheet for the render the tile shows. The placeholder is its number."
@@ -1780,9 +1791,6 @@
     },
     "Focus step" : {
       "comment" : "VoiceOver label of the bracket's step slider: the lens travel between frames."
-    },
-    "Fold Panel" : {
-      "comment" : "VoiceOver label of the grabber over the workspace's panel: folds it, the tabs left."
     },
     "Folder Actions" : {
       "comment" : "Settings ▸ Storage ▸ Folders: VoiceOver label of the menu button on a folder's row."
@@ -2089,7 +2097,7 @@
       "comment" : "The camera screen's menu of the back cameras (0.5×, 1×, 3×)."
     },
     "Library" : {
-      "comment" : "Menu bar item: goes back to the Library from a stack.\nSettings ▸ Storage: the header of the section with Delete Library….\nTitle of the Library, the home screen with every stack.\nBack button at the leading edge of the workspace's bar: back to the Library."
+      "comment" : "Back button at the leading edge of the workspace's bar: back to the Library.\nMenu bar item: goes back to the Library from a stack.\nSettings ▸ Storage: the header of the section with Delete Library….\nTitle of the Library, the home screen with every stack."
     },
     "LibRaw keeps RAW files linear, as the camera recorded them: the result exports as DNG too, to develop later." : {
       "comment" : "Settings: under RAW Decoder, with LibRaw chosen."
@@ -2280,7 +2288,7 @@
       "comment" : "Keep Every Nth Frame alert's text, for the whole list."
     },
     "Off" : {
-      "comment" : "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far isn't shown while shooting.\nChoice of what squeezing Apple Pencil Pro does: nothing.\nVoiceOver value of a camera screen switch (focus peaking, the light) that is off.\nThe value on Retouch's Color Match chip while it is off."
+      "comment" : "A choice under the camera screen's Stack Preview While Shooting heading: the stack so far isn't shown while shooting.\nChoice of what squeezing Apple Pencil Pro does: nothing.\nThe value on Retouch's Color Match chip while it is off.\nVoiceOver value of a camera screen switch (focus peaking, the light) that is off."
     },
     "OK" : {
       "comment" : "Add Frames sheet: closes it after it said what went wrong.\nButton that closes an error alert."
@@ -2322,7 +2330,7 @@
       "comment" : "Pointer tooltip of the Pencil Only label in Retouch on iPad."
     },
     "Only Pencil paints" : {
-      "comment" : "Switch in Retouch's More menu (iPad): a finger pans and zooms rather than paints.\nVoiceOver label of the Pencil Only label in Retouch on iPad.\nSwitch in Settings ▸ Retouch (iPad): a finger pans and zooms rather than paints."
+      "comment" : "Switch in Retouch's More menu (iPad): a finger pans and zooms rather than paints.\nSwitch in Settings ▸ Retouch (iPad): a finger pans and zooms rather than paints.\nVoiceOver label of the Pencil Only label in Retouch on iPad."
     },
     "Only These" : {
       "comment" : "Bar while selecting frames: includes the frames selected and excludes the rest."
@@ -2358,7 +2366,7 @@
       "comment" : "VoiceOver hint of a failed Library tile."
     },
     "Original" : {
-      "comment" : "Adjust's Crop tool: the crop keeps the photo's own shape.\nWhat the brush paints from: the render as stacked, which the eraser and Original in the Paint From menu under the photo paint back. After 'Source · ' over the source's picture.\nWhat the brush paints from: the render as stacked, which the eraser and Original in the Paint From menu paint back. After 'Source · ' over the source's picture."
+      "comment" : "Adjust's Crop tool: the crop keeps the photo's own shape.\nWhat the brush paints from: the render as stacked, which the eraser and Original in the Paint From menu paint back. After 'Source · ' over the source's picture.\nWhat the brush paints from: the render as stacked, which the eraser and Original in the Paint From menu under the photo paint back. After 'Source · ' over the source's picture."
     },
     "Paint From" : {
       "comment" : "VoiceOver label and pointer tooltip of the Paint From menu in Retouch's panel: the frames, the renders and the original the brush can paint from. Its value is what is painted from."
@@ -2418,7 +2426,7 @@
       "comment" : "The Library's row (iPad: its sidebar's) that opens the list of stacks and renders deleted in the last 30 days, and that list's title."
     },
     "Redo" : {
-      "comment" : "Button in the workspace's bar in Retouch and Adjust: puts back what Undo took back."
+      "comment" : "Button in Retouch and Adjust: puts back what Undo took back."
     },
     "Remove" : {
       "comment" : "New Batch: the swipe action that takes a folder out of the batch.\nSwipe action on a frame: takes it out of the list."
@@ -2463,7 +2471,7 @@
       "comment" : "Head of the section of the stack's list (the Frames page, the side bar) that lists its renders, newest first."
     },
     "Renders and Frames" : {
-      "comment" : "VoiceOver label of the stack button (in the workspace's bar, or a circle beside the tabs): opens the stack's list of renders and frames, or in a wide window shows or hides it beside the photo."
+      "comment" : "VoiceOver label of the Sources button (beside the tools on a phone, or after Back on a wide window): opens the stack's list of renders and frames, or in a wide window shows or hides it beside the photo."
     },
     "Renders of This Stack" : {
       "comment" : "Header of the menu section listing the stack's other renders, in the title menu and Compare With."
@@ -2545,7 +2553,7 @@
 
     },
     "Retouch" : {
-      "comment" : "Settings: the page on Apple Pencil in Retouch (iPad), its row and title.\nMenu bar item: opens Retouch on the result (key P).\nWorkspace tab: paints the result back from a frame or another render."
+      "comment" : "Menu bar item: opens Retouch on the result (key P).\nSettings: the page on Apple Pencil in Retouch (iPad), its row and title.\nWorkspace tab: paints the result back from a frame or another render."
     },
     "Retouching" : {
       "comment" : "The title in paint mode, when the render's number isn't known."
@@ -2640,10 +2648,7 @@
       "comment" : "Settings button: shows the frames the stack left out in the list.\niPhone Library: the filter picker's label (hidden; read by VoiceOver)."
     },
     "Show all frames and renders" : {
-      "comment" : "Pointer tooltip of the count at the end of the Stack panel's strip of frames."
-    },
-    "Show all renders and frames" : {
-      "comment" : "Pointer tooltip of the count at the end of the View panel's strip of renders."
+      "comment" : "Pointer tooltip of the frame count in the Stack panel."
     },
     "Show Controls" : {
       "comment" : "Menu bar View item while the controls over the photo are hidden: shows them again."
@@ -2691,7 +2696,7 @@
       "comment" : "VoiceOver hint of the iPhone bar with a batch's progress."
     },
     "Shows the stack's renders and frames" : {
-      "comment" : "VoiceOver hint of the stack button, in the workspace's bar or beside its tabs."
+      "comment" : "VoiceOver hint of the Sources button."
     },
     "Shutter" : {
       "comment" : "VoiceOver label of the camera screen's shutter button."
@@ -2724,7 +2729,7 @@
       "comment" : "Frames list's ••• menu item: puts each folder's frames in order of name."
     },
     "Source" : {
-      "comment" : "Label over the frame shown while the result is touched and held, when its number isn't known.\nA chip in Retouch's panel: what the brush paints from, a frame, another render or the original. Its value is the source."
+      "comment" : "A chip in Retouch's panel: what the brush paints from, a frame, another render or the original. Its value is the source.\nLabel over the frame shown while the result is touched and held, when its number isn't known."
     },
     "Source · %@" : {
       "comment" : "Label over the picture in paint mode while the source is shown. The placeholder is the source, such as 'Frame 23', '#3' or 'Original'."
@@ -2849,7 +2854,7 @@
       "comment" : "Viewer empty-state text under No Frames."
     },
     "Take a burst, or add frames from Photos or Files." : {
-      "comment" : "Frames list empty-state text, over its Take Burst, Add from Photos…, Add from Files… and Add Folder… buttons.\nIn the Stack panel's empty strip of frames, beside its + menu."
+      "comment" : "Frames list empty-state text, over its Take Burst, Add from Photos…, Add from Files… and Add Folder… buttons."
     },
     "Take Burst" : {
       "comment" : "Opens the camera to take a burst."
@@ -3069,7 +3074,7 @@
       "comment" : "New Batch: in the line of settings every stack uses ('Pyramid · S4 · aligned · uncropped'). Lowercase."
     },
     "Undo" : {
-      "comment" : "Button of the notice after a delete: puts back what was just deleted.\nButton in the workspace's bar in Retouch and Adjust: takes back the last stroke or adjustment."
+      "comment" : "Button in Retouch and Adjust: takes back the last stroke or adjustment.\nButton of the notice after a delete: puts back what was just deleted."
     },
     "Unstar" : {
       "comment" : "Library tile menu item: takes the star off the stack's one render.\nRender menu item and swipe action: takes the star off the render.\nRender menu item: takes the star off the render."
@@ -3100,9 +3105,6 @@
     },
     "Version" : {
       "comment" : "About Deptheos: the row showing the app's version and build."
-    },
-    "View" : {
-      "comment" : "Workspace tab: the stack's renders, the compare layouts, the depth map and the focus rail."
     },
     "Viewfinder" : {
       "comment" : "VoiceOver label of the camera screen's small picture while the stack so far fills the screen: the camera's live picture."

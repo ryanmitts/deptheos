@@ -1,7 +1,5 @@
 package com.deptheos.app.ui.adjust
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,31 +7,39 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -41,10 +47,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
+import com.deptheos.app.model.selectTab
+import com.deptheos.app.ui.HudText
 import com.deptheos.app.ui.kit.Kit
 import com.deptheos.app.ui.kit.KitChip
 import com.deptheos.app.ui.kit.KitHold
@@ -54,10 +63,13 @@ import com.deptheos.app.ui.kit.ParamSlider
 import com.deptheos.app.ui.kit.ParamStyle
 import com.deptheos.app.ui.kit.kitScrollFade
 import com.deptheos.app.ui.workspace.PanelChoices
+import com.deptheos.app.ui.workspace.Toast
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustPhase
+import uniffi.deptheos_ffi.AdjustSliderInfo
 import uniffi.deptheos_ffi.AdjustValue
 import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.Group
@@ -67,45 +79,70 @@ import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
 
 /**
- * The Adjust panel (ADR-171): a chip for each group of sliders and Crop,
- * each dotted once edited, with a fade where more scroll; under them the
- * chosen group's sliders as chips over one ruler, or Crop's controls.
- * While the ruler is dragged the chips fade, so the photo shows. Opening
- * and a failed open (with Try Again) say so at its head.
+ * The Adjust inspector (ADR-171): header with Undo/Redo and Close, section
+ * jump pills (`WB · Tone · Presence · Detail · Vignette · Crop`) dotted
+ * once edited, and a scrollable list of grouped colored horizontal track
+ * sliders — or Crop's deck with its Straighten ruler. Used inside the
+ * portrait non-modal sheet and the landscape/wide trailing column.
  */
 @Composable
-internal fun AdjustPanel(model: AppModel, short: Boolean, choices: PanelChoices) {
+internal fun AdjustPanel(
+    model: AppModel,
+    choices: PanelChoices,
+    modifier: Modifier = Modifier,
+    onClose: () -> Unit = { model.selectTab(null) },
+) {
     val adjust = model.adjust
     val phase = adjust.status?.phase
     val ready = phase == AdjustPhase.Ready
     val panel = adjust.open?.panel
     val value = adjust.value
     val tool = model.viewer.adjustView?.tool ?: Tool.Sliders
-    val group = choices.adjustGroup
-    var dragging by remember { mutableStateOf<Slider?>(null) }
-    val groups = panel?.groups?.map { it.group }
-    LaunchedEffect(groups) {
-        if (groups != null && choices.adjustGroup !in groups) groups.firstOrNull()?.let { choices.adjustGroup = it }
+    val groups = panel?.groups.orEmpty()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(groups.map { it.group }) {
+        val ids = groups.map { it.group }
+        if (ids.isNotEmpty() && choices.adjustGroup !in ids) {
+            choices.adjustGroup = ids.first()
+        }
     }
-    val chipsAlpha by animateFloatAsState(if (dragging != null) 0.15f else 1f, tween(150), label = "adjustChipsAlpha")
-    Column(verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else Kit.gap)) {
-        if (phase != null && !ready) PhaseLine(model, phase)
+
+    val visibleGroup by remember(groups) {
+        derivedStateOf {
+            groups.getOrNull(listState.firstVisibleItemIndex)?.group ?: choices.adjustGroup
+        }
+    }
+
+    Column(modifier.fillMaxWidth()) {
+        AdjustHeader(onClose)
+        if (phase != null && !ready) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                PhaseLine(model, phase)
+            }
+        }
         if (panel != null && value != null) {
-            val scroll = rememberScrollState()
+            val pillsScroll = rememberScrollState()
             Row(
-                Modifier.fillMaxWidth().graphicsLayer { alpha = chipsAlpha }.kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .kitScrollFade(pillsScroll.canScrollForward)
+                    .horizontalScroll(pillsScroll),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (info in panel.groups) {
+                groups.forEachIndexed { index, info ->
                     KitChip(
                         title = info.label,
-                        on = tool == Tool.Sliders && group == info.group,
+                        on = tool != Tool.Crop && visibleGroup == info.group,
                         edited = info.sliders.any { !value.isDefault(it.slider) },
                         enabled = ready,
                     ) {
-                        if (tool != Tool.Sliders) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
+                        if (tool is Tool.Crop) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
                         choices.adjustGroup = info.group
+                        scope.launch { listState.animateScrollToItem(index) }
                     }
                 }
                 val reframe = value.reframe()
@@ -117,64 +154,136 @@ internal fun AdjustPanel(model: AppModel, short: Boolean, choices: PanelChoices)
                 ) { if (tool !is Tool.Crop) adjust.openCrop() }
                 Spacer(Modifier.size(Kit.fadeWidth))
             }
+            HorizontalDivider(Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = 0.08f))
             if (tool is Tool.Crop) {
-                AdjustCropDeck(model, enabled = ready)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    AdjustCropDeck(model, enabled = ready)
+                }
             } else {
-                val info = panel.groups.firstOrNull { it.group == group } ?: panel.groups.firstOrNull()
-                if (info != null) GroupRuler(model, info, choices, value, ready, dragging, chipsAlpha) { dragging = it }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    itemsIndexed(groups, key = { _, info -> info.group.name }) { _, info ->
+                        SliderGroupSection(model, info, value, ready)
+                    }
+                }
             }
         }
     }
 }
 
-/** A group's sliders as chips, each with its value and a dot once edited, and the one picked on the ruler. */
+/** Header bar for Adjust: title and Close. */
 @Composable
-private fun GroupRuler(
+private fun AdjustHeader(onClose: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            stringResource(R.string.adjust_button),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = HudText,
+        )
+        IconButton(onClick = onClose) {
+            Icon(painterResource(R.drawable.ic_close), stringResource(R.string.workspace_close), tint = HudText)
+        }
+    }
+}
+
+/** One group's heading (with White Balance's eyedropper) over its colored track sliders. */
+@Composable
+private fun SliderGroupSection(
     model: AppModel,
     info: AdjustGroupInfo,
-    choices: PanelChoices,
     value: AdjustValue,
     enabled: Boolean,
-    dragging: Slider?,
-    chipsAlpha: Float,
-    onDragging: (Slider?) -> Unit,
 ) {
-    val picked = choices.adjustSliders[info.group]
-    val shown = info.sliders.firstOrNull { it.slider == picked } ?: info.sliders.firstOrNull() ?: return
-    Row(Modifier.graphicsLayer { alpha = chipsAlpha }, verticalAlignment = Alignment.CenterVertically) {
-        val scroll = rememberScrollState()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
-            Modifier.weight(1f).kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (each in info.sliders) {
-                val control = AdjustControl.OfSlider(each)
-                KitChip(
-                    title = each.label,
-                    value = control.text(value),
-                    on = each.slider == shown.slider,
-                    edited = !control.isDefault(value),
-                    enabled = enabled,
-                ) { choices.adjustSliders[info.group] = each.slider }
+            Text(
+                info.label,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = HudText.copy(alpha = 0.68f),
+            )
+            if (info.group == Group.WHITE_BALANCE) {
+                EyedropperButton(model, enabled)
             }
-            Spacer(Modifier.size(Kit.fadeWidth))
         }
-        if (info.group == Group.WHITE_BALANCE) EyedropperButton(model, enabled)
+        for (sliderInfo in info.sliders) {
+            AdjustTrackSlider(model, sliderInfo, value, enabled)
+        }
     }
-    ControlSlider(
-        model,
-        AdjustControl.OfSlider(shown),
-        value,
-        enabled,
-        onDragging = { editing ->
-            if (editing) {
-                onDragging(shown.slider)
-            } else if (dragging == shown.slider) {
-                onDragging(null)
-            }
-        },
+}
+
+/** One Adjust slider rendered as a horizontal colored track slider. */
+@Composable
+private fun AdjustTrackSlider(
+    model: AppModel,
+    info: AdjustSliderInfo,
+    value: AdjustValue,
+    enabled: Boolean,
+) {
+    val adjust = model.adjust
+    val render = adjust.render
+    val control = AdjustControl.OfSlider(info)
+    val gradient = remember(info.slider) { sliderTrackGradient(info.slider) }
+    ParamSlider(
+        label = control.label,
+        value = control.get(value),
+        text = control.text(value),
+        scale = ControlScale(control, value),
+        onChange = { adjust.set(control, it) },
+        style = ParamStyle.Track,
+        neutral = control.neutral,
+        isDefault = control.isDefault(value),
+        edited = !control.isDefault(value),
+        inert = control.isInert(value),
+        enabled = enabled,
+        trackGradient = gradient,
+        onEditing = { editing -> if (!editing) adjust.commit() },
+        onReset = { adjust.reset(control) },
+        onType = render?.let { asked -> { text -> adjust.type(text, control, asked) } },
+        typeKey = render,
     )
+}
+
+/**
+ * Muted opponent-color stops for White Balance (`Temperature` and `Tint`),
+ * centered at 0.50 so the surround stays balanced while the detent tick marks
+ * the as-shot neutral. All other sliders stay plain neutral tracks.
+ */
+private fun sliderTrackGradient(slider: Slider): List<Pair<Float, Color>>? {
+    val neutral = Color(0xFF868686).copy(alpha = 0.68f)
+    return when (slider) {
+        Slider.TEMPERATURE -> listOf(
+            0f to Color(0xFF588DC7).copy(alpha = 0.68f),
+            0.5f to neutral,
+            1f to Color(0xFFC9984C).copy(alpha = 0.68f),
+        )
+        Slider.TINT -> listOf(
+            0f to Color(0xFF5D9E67).copy(alpha = 0.68f),
+            0.5f to neutral,
+            1f to Color(0xFFAD6BA7).copy(alpha = 0.68f),
+        )
+        else -> null
+    }
 }
 
 /** Held: the render without its adjustments. TalkBack toggles it on tap. */
@@ -185,6 +294,7 @@ internal fun BeforeButton(model: AppModel, enabled: Boolean, modifier: Modifier 
         on = model.viewer.adjustView?.before == true,
         onChange = { model.viewer.on(ViewEvent.HoldBefore(it)) },
         modifier = modifier,
+        floating = true,
         enabled = enabled,
     )
 }
@@ -242,11 +352,9 @@ private class ControlScale(private val control: AdjustControl, private val value
 }
 
 /**
- * One slider or the crop tool's angle on a `ParamSlider`'s ruler: its
- * value as the engine words it, dimmed while moving it changes nothing. A
- * drag sets until let go or the row goes, then commits; a reset is the
- * engine's, and a typed value is one change on the render it was typed
- * for.
+ * The crop tool's straighten angle on a `ParamSlider`'s ruler: its value
+ * as the engine words it, committed when let go, reset on double tap, and
+ * typed on value tap.
  */
 @Composable
 internal fun ControlSlider(

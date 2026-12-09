@@ -55,6 +55,38 @@ extension EnvironmentValues {
     /// Called when a render or frame is tapped in Sources, so the native
     /// sheet drops from `.large` to `.medium` to keep the photo live above.
     @Entry var onSourcesReveal: SourcesRevealAction?
+    /// The system's side bar edge (iPhone Duo, iOS 27.1), copied by
+    /// `VerticalBarEdgeReader`; `nil` where bars are horizontal and before
+    /// iOS 27.1.
+    @Entry var verticalBarEdge: HorizontalEdge? = nil
+}
+
+/// Copies `toolbarVerticalEdge` (iOS 27.1) into `verticalBarEdge`, which
+/// earlier iOS reads as `nil`.
+struct VerticalBarEdgeReader: ViewModifier {
+    var onChange: ((HorizontalEdge?) -> Void)? = nil
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.modifier(Reader(onChange: onChange))
+        } else {
+            content
+        }
+    }
+
+    @available(iOS 27.1, *)
+    private struct Reader: ViewModifier {
+        @Environment(\.toolbarVerticalEdge) private var edge
+        let onChange: ((HorizontalEdge?) -> Void)?
+
+        func body(content: Content) -> some View {
+            content
+                .environment(\.verticalBarEdge, edge)
+                .onChange(of: edge, initial: true) { _, new in
+                    onChange?(new)
+                }
+        }
+    }
 }
 
 /// Wrapper for the Sources reveal callback so `@Entry` doesn't store a raw

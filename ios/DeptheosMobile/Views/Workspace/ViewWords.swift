@@ -15,6 +15,15 @@ enum ViewWords {
     static let compareLabel = LocalizedStringResource(
         "Compare",
         comment: "View menu item: lays the result out with a frame or another render, in the layout used last; off, the result alone.")
+    static let viewLabel = LocalizedStringResource(
+        "View",
+        comment: "VoiceOver label of the View menu button in the Viewing Stage dock: Result, Compare layouts, Contribution, Depth Map, and Compare With.")
+    static let viewSymbol = "viewfinder"
+    static let resultLabel = LocalizedStringResource(
+        "Result",
+        comment: "Pill beside the focus rail while viewing a source frame: returns to the stacked result.")
+    static let resultSymbol = "photo"
+    static let contributionSymbol = "circle.dashed.inset.filled"
     static let depthMapSymbol = "mountain.2"
     static let flipLabel = LocalizedStringResource(
         "Flip", comment: "Button in the View panel in Flicker: switches between the result and what it is compared with.")

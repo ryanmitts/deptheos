@@ -2,41 +2,33 @@ package com.deptheos.app.ui.viewer
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -52,66 +44,185 @@ import com.deptheos.app.model.frameLabel
 import com.deptheos.app.model.numberLabel
 import com.deptheos.app.model.railFrames
 import com.deptheos.app.model.railSelection
+import com.deptheos.app.ui.HudBackground
+import com.deptheos.app.ui.HudBorder
 import com.deptheos.app.ui.kit.Kit
-import com.deptheos.app.ui.kit.KitChip
 import com.deptheos.app.ui.kit.KitIconButton
 import com.deptheos.app.ui.kit.KitPill
-import com.deptheos.app.ui.kit.kitScrollFade
-import com.deptheos.app.ui.kit.rememberReducedMotion
 import uniffi.deptheos_ffi.CompareLayout
 import uniffi.deptheos_ffi.Look
 import uniffi.deptheos_ffi.ViewLight
 import uniffi.deptheos_ffi.ViewState
 
 /**
- * The Viewing Stage's lightweight bottom strip (no card container):
- * a slim Focus Rail beside a Compare toggle. Tapping Compare (or having a
- * compare layout, depth map or contribution active) reveals one scrollable
- * row of layout chips right above the rail.
+ * The Viewing Stage's centered floating Focus Rail capsule pill, sitting
+ * lightly above the dock. Hidden when the stack has one frame or fewer;
+ * when Flicker is active, a compact Flip pill sits right beside it.
  */
 @Composable
-fun ViewerStrip(model: AppModel, modifier: Modifier = Modifier) {
+fun ViewerFocusPill(model: AppModel, modifier: Modifier = Modifier) {
     val hasResult = model.photo.shown != null
     val frames = model.railFrames
-    val state = model.viewer.state
-    val contributionOn = model.viewer.contribution?.on == true
-    val compareActive = model.comparing || state is ViewState.Map || contributionOn
-    var compareOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(hasResult) { if (!hasResult) compareOpen = false }
-    val showsLayouts = hasResult && (compareOpen || compareActive)
-    val reduced = rememberReducedMotion()
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(Kit.gap)) {
-        AnimatedVisibility(
-            showsLayouts,
-            enter = if (reduced) EnterTransition.None else expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-            exit = if (reduced) ExitTransition.None else shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-        ) {
-            LayoutChips(model, hasResult) { compareOpen = false }
+    val showRail = frames.size > 1
+    val showingFrameOverResult = model.viewer.state is ViewState.Frame && hasResult &&
+        model.running is Running.Idle && !model.comparing
+    val flicker = ((model.viewer.state as? ViewState.Compare)?.compare?.layout as? CompareLayout.Flicker)
+        ?.takeIf { model.comparing }
+    if (!showRail && flicker == null && !showingFrameOverResult) return
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(Kit.gap, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showingFrameOverResult) {
+            KitPill(
+                stringResource(R.string.viewer_result),
+                onClick = { model.viewer.showResultAlone() },
+                icon = R.drawable.ic_layers,
+                prominent = true,
+            )
         }
-        if (frames.isNotEmpty() || hasResult) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Kit.gap),
-                verticalAlignment = Alignment.CenterVertically,
+        if (showRail) {
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .widthIn(max = 360.dp)
+                    .clip(CircleShape)
+                    .background(HudBackground)
+                    .border(1.dp, HudBorder, CircleShape)
+                    .padding(horizontal = 4.dp),
             ) {
-                if (frames.isNotEmpty()) {
-                    Rail(model, frames, hasResult, Modifier.weight(1f))
-                } else {
-                    Spacer(Modifier.weight(1f))
+                Rail(model, frames, hasResult, showingFrameOverResult)
+            }
+        }
+        if (flicker != null) {
+            val flipState = stringResource(if (flicker.source) R.string.viewer_flip_compared else R.string.viewer_flip_result)
+            KitPill(
+                stringResource(R.string.viewer_flip),
+                onClick = { model.viewer.flip() },
+                icon = R.drawable.ic_swap_horiz,
+                floating = true,
+                modifier = Modifier.semantics { stateDescription = flipState },
+            )
+        }
+    }
+}
+
+/**
+ * Right detached circular button in the Viewing Stage: displays the active
+ * view/compare lens glyph and opens a Material 3 DropdownMenu for Result,
+ * Split, Side by Side, Top and Bottom, Flicker, Contribution, Depth Map,
+ * and Compare With items.
+ */
+@Composable
+fun ViewOptionsButton(model: AppModel, modifier: Modifier = Modifier) {
+    val viewer = model.viewer
+    val hasResult = model.photo.shown != null
+    val state = viewer.state
+    val layout = (state as? ViewState.Compare)?.compare?.layout?.takeIf { model.comparing }
+    val contribution = viewer.contribution?.takeIf { it.canChange && model.running is Running.Idle }
+    val contributionOn = viewer.contribution?.on == true
+    val hasMap = viewer.facts?.hasFrameMap == true
+    val canCompare = hasResult && viewer.compareFrame != null
+    val active = model.comparing || state is ViewState.Map || contributionOn
+    var open by remember { mutableStateOf(false) }
+
+    val activeIcon = when {
+        state is ViewState.Map -> R.drawable.ic_depth_map
+        layout is CompareLayout.Split -> R.drawable.ic_view_split
+        layout is CompareLayout.SideBySide -> R.drawable.ic_view_side_by_side
+        layout is CompareLayout.TopAndBottom -> R.drawable.ic_view_top_bottom
+        layout is CompareLayout.Flicker -> R.drawable.ic_view_flicker
+        contributionOn -> R.drawable.ic_contribution
+        else -> R.drawable.ic_view_options
+    }
+
+    Box(modifier) {
+        KitIconButton(
+            icon = activeIcon,
+            label = stringResource(R.string.workspace_view_options),
+            onClick = { open = true },
+            checked = active,
+            floating = true,
+            enabled = hasResult,
+            modifier = Modifier.testTag("viewer-compare"),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            MenuChoice(
+                label = R.string.viewer_result,
+                icon = R.drawable.ic_view_result,
+                checked = state is ViewState.Result,
+                enabled = hasResult,
+            ) {
+                open = false
+                if (state !is ViewState.Result) viewer.showResultAlone()
+            }
+            for ((look, kind) in LAYOUTS) {
+                MenuChoice(
+                    label = kind.label,
+                    icon = kind.icon,
+                    checked = layout != null && layout.label == kind.label,
+                    enabled = canCompare,
+                ) {
+                    open = false
+                    viewer.look(look)
                 }
-                if (hasResult) {
-                    KitIconButton(
-                        R.drawable.ic_view_split,
-                        stringResource(R.string.workspace_compare),
+            }
+            HorizontalDivider()
+            MenuChoice(
+                label = R.string.viewer_contribution,
+                icon = R.drawable.ic_contribution,
+                checked = contribution?.on == true,
+                enabled = contribution != null,
+            ) {
+                open = false
+                viewer.toggleContribution()
+            }
+            MenuChoice(
+                label = R.string.viewer_depth_map,
+                icon = R.drawable.ic_depth_map,
+                checked = state is ViewState.Map,
+                enabled = hasResult && hasMap,
+            ) {
+                open = false
+                viewer.toggleDepthMap()
+            }
+            if (model.compareRenders.isNotEmpty() && canCompare) {
+                val target = if (model.comparing) model.compareTarget else null
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.viewer_compare_with),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                viewer.compareFrame?.let { frame ->
+                    DropdownMenuItem(
+                        text = { Text(model.frameLabel(frame), maxLines = 1) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_photo_library), null) },
+                        trailingIcon = { Check(target is CompareSource.Frame) },
                         onClick = {
-                            if (compareActive && !compareOpen) {
-                                model.viewer.showResultAlone()
-                            } else {
-                                compareOpen = !compareOpen
-                            }
+                            open = false
+                            viewer.compareWithFrame(frame)
                         },
-                        checked = showsLayouts,
-                        modifier = Modifier.testTag("viewer-compare"),
+                    )
+                }
+                val words = model.words
+                for (render in model.compareRenders) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                words?.renderMenuTitle(render.number, render.name, render.picked, render.settings.algorithm)
+                                    ?: model.numberLabel(render),
+                                maxLines = 2,
+                            )
+                        },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_layers), null) },
+                        trailingIcon = { Check((target as? CompareSource.Render)?.id == render.id) },
+                        onClick = {
+                            open = false
+                            viewer.compareWithRender(render.id)
+                        },
                     )
                 }
             }
@@ -119,105 +230,21 @@ fun ViewerStrip(model: AppModel, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Result, the compare layouts (with Flip in Flicker), Contribution, Depth
- * Map, and Compare With where the stack has other renders.
- */
 @Composable
-private fun LayoutChips(model: AppModel, hasResult: Boolean, onResult: () -> Unit) {
-    val viewer = model.viewer
-    val state = viewer.state
-    val layout = (state as? ViewState.Compare)?.compare?.layout?.takeIf { model.comparing }
-    val canCompare = hasResult && viewer.compareFrame != null
-    val contribution = viewer.contribution?.takeIf { it.canChange && model.running is Running.Idle }
-    val hasMap = viewer.facts?.hasFrameMap == true
-    val scroll = rememberScrollState()
-    Row(
-        Modifier.fillMaxWidth().kitScrollFade(scroll.canScrollForward).horizontalScroll(scroll),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Chip(R.string.viewer_result, R.drawable.ic_view_result, on = state is ViewState.Result, enabled = hasResult) {
-            if (state !is ViewState.Result) viewer.showResultAlone()
-            onResult()
-        }
-        for ((look, kind) in LAYOUTS) {
-            Chip(kind.label, kind.icon, on = layout != null && layout.label == kind.label, enabled = canCompare) { viewer.look(look) }
-            if (look == Look.FLICKER && layout is CompareLayout.Flicker) {
-                val flipState = stringResource(if (layout.source) R.string.viewer_flip_compared else R.string.viewer_flip_result)
-                KitPill(
-                    stringResource(R.string.viewer_flip),
-                    onClick = { viewer.flip() },
-                    icon = R.drawable.ic_swap_horiz,
-                    modifier = Modifier.semantics { stateDescription = flipState },
-                )
-            }
-        }
-        Chip(R.string.viewer_contribution, R.drawable.ic_contribution, on = contribution?.on == true, enabled = contribution != null) {
-            viewer.toggleContribution()
-        }
-        Chip(R.string.viewer_depth_map, R.drawable.ic_depth_map, on = state is ViewState.Map, enabled = hasResult && hasMap) {
-            viewer.toggleDepthMap()
-        }
-        if (model.compareRenders.isNotEmpty() && canCompare) CompareWith(model)
-        Spacer(Modifier.width(Kit.fadeWidth))
-    }
-}
-
-@Composable
-private fun Chip(@StringRes label: Int, @DrawableRes icon: Int, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    KitChip(stringResource(label), icon = icon, on = on, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-}
-
-/** Which frame or render the result is compared with: the frame on the rail, then the stack's other renders. */
-@Composable
-private fun CompareWith(model: AppModel) {
-    val viewer = model.viewer
-    var open by rememberSaveable { mutableStateOf(false) }
-    val target = if (model.comparing) model.compareTarget else null
-    Box {
-        KitChip(
-            stringResource(R.string.viewer_compare_with),
-            icon = R.drawable.ic_expand_more,
-            on = target is CompareSource.Render,
-            role = Role.Button,
-        ) { open = true }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            viewer.compareFrame?.let { frame ->
-                DropdownMenuItem(
-                    text = { Text(model.frameLabel(frame), maxLines = 1) },
-                    onClick = {
-                        open = false
-                        viewer.compareWithFrame(frame)
-                    },
-                    leadingIcon = { Check(target is CompareSource.Frame) },
-                )
-            }
-            Text(
-                stringResource(R.string.viewer_renders_section),
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val words = model.words
-            for (render in model.compareRenders) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            words?.renderMenuTitle(render.number, render.name, render.picked, render.settings.algorithm)
-                                ?: model.numberLabel(render),
-                            maxLines = 2,
-                        )
-                    },
-                    onClick = {
-                        open = false
-                        viewer.compareWithRender(render.id)
-                    },
-                    leadingIcon = { Check((target as? CompareSource.Render)?.id == render.id) },
-                )
-            }
-        }
-    }
+private fun MenuChoice(
+    @StringRes label: Int,
+    @DrawableRes icon: Int,
+    checked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(painterResource(icon), null) },
+        trailingIcon = { Check(checked) },
+        enabled = enabled,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -226,17 +253,10 @@ private fun Check(on: Boolean) {
 }
 
 @Composable
-private fun Rail(model: AppModel, frames: List<RailFrame>, hasResult: Boolean, modifier: Modifier) {
+private fun Rail(model: AppModel, frames: List<RailFrame>, hasResult: Boolean, showingFrameOverResult: Boolean) {
     val viewer = model.viewer
     val state = viewer.state
     val lit = (state as? ViewState.Map)?.light?.let { it !is ViewLight.Whole } == true
-    val label = stringResource(
-        when {
-            state is ViewState.Map -> R.string.viewer_depth_map
-            state is ViewState.Compare && model.comparing -> R.string.viewer_compare_with
-            else -> R.string.rail_label
-        },
-    )
     FocusRail(
         frames,
         selection = model.railSelection(frames),
@@ -247,10 +267,9 @@ private fun Rail(model: AppModel, frames: List<RailFrame>, hasResult: Boolean, m
                 else -> viewer.showResultAlone()
             }
         },
-        modifier = modifier,
         homeBeforeFirst = hasResult && !model.comparing,
-        reselectClears = lit,
-        label = label,
+        reselectClears = lit || showingFrameOverResult,
+        label = null,
     )
 }
 

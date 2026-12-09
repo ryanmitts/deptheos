@@ -2,20 +2,22 @@ import SwiftUI
 @preconcurrency import DeptheosEngine
 
 /// What the workspace's chrome covers of the photo past the safe area: the
-/// tray below, the bar above, the side bar, the landscape column or the
-/// Frames page's column beside. The photo reads it only through
-/// `TiledZoomView.updateChrome`, never as a frame of its own (ADR-169).
+/// bottom dock, active sheet, or floating brush bar (`below`), and any
+/// trailing inspector column or landscape rail (`extra`). The photo reads it
+/// only through `TiledZoomView.updateChrome`, never as a frame of its own
+/// (ADR-169).
 struct ChromeDepths: Equatable {
-    /// The tray's height over the bottom of the safe area.
+    /// Height over the bottom of the safe area.
     var below: CGFloat = 0
     var extra = UIEdgeInsets.zero
     /// A tap hid every control: the photo fits the whole screen.
     var hidden = false
 }
 
-/// The window's shape, which places the tray: at the foot, or a column
-/// beside the photo on a phone on its side (`short`); a side bar for the
-/// sources in a window wide enough (`wide`).
+/// The window's shape, which places tools and Sources: resizable native sheets
+/// upright on phones/narrow windows, a trailing inspector column on wide
+/// windows (`wide`) and sideways phones (`short`), and a leading side bar for
+/// Sources on wide windows.
 nonisolated struct WindowShape: Equatable, Sendable {
     var size = CGSize.zero
 
@@ -35,16 +37,29 @@ nonisolated struct FoldSplit: Equatable, Sendable {
     var trailing: CGFloat
 }
 
-/// The workspace on one stack (ADR-178): the photo full bleed, a slim bar
-/// over its top, and at its foot the Viewing Stage (slim Focus Rail and
-/// Compare toggle) or the active tool's tray over a 3-tool dock (Stack,
-/// Retouch, Adjust) beside a detached Sources button. On a phone on its
-/// side the bottom chrome becomes a column beside the full-height photo.
-/// Renders and frames live in one place: a native bottom sheet upright,
-/// a trailing column on a sideways phone, and a permanent 300 pt leading
-/// side bar on wide windows (toggled from the top bar). Nothing here sizes
-/// the photo: the chrome's measured depths reach it as insets
-/// (`ChromeDepths`).
+/// The single active resizable bottom sheet on portrait phones and narrow
+/// windows, so switching between Stack and Sources transitions in place with
+/// one UIKit presentation.
+///
+/// Lifecycle: none, sources, stack or adjust. Derived from `AppModel.panel`,
+/// `AppModel.tab` and `WindowShape`; dismissed through `closeSources` or
+/// `selectTab(nil)`.
+///
+///     none ──Sources──▶ sources ──Close, swipe down──▶ none
+///     none ──Stack──▶ stack ──Close, swipe down──▶ none
+///     stack ──"N frames ›"──▶ sources ──Close──▶ stack
+///     none ──Adjust──▶ adjust ──Done, swipe down──▶ none
+enum PortraitSheet: Equatable {
+    case sources
+    case stack
+    case adjust
+}
+
+/// The workspace on one stack (ADR-178): a full-bleed photo under a native
+/// transparent `NavigationStack` toolbar (automatically adapting to iPhone
+/// Duo's vertical bar), symmetrical Liquid Glass Viewing Stage chrome at the
+/// foot (centered Focus Rail over `[Sources] [Stack · Retouch · Adjust] [View]`),
+/// and tool-specific chrome that hides the outer bottom bar while active.
 struct WorkspaceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -52,23 +67,34 @@ struct WorkspaceView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var shape: WindowShape
     @State private var safeArea = EdgeInsets()
-    @State private var barDepth: CGFloat = 0
     @State private var trayDepth: CGFloat = 0
-    /// Native Sources sheet detent upright on a phone.
-    @State private var sheetDetent: PresentationDetent = .medium
+    /// Detents for the resizable native portrait sheets.
+    @State private var sourcesDetent: PresentationDetent = .medium
+    @State private var stackDetent: PresentationDetent = Automation.flag("StackSettings")
+        ? .large : StackPanel.compactDetent
+    @State private var adjustDetent: PresentationDetent = Self.adjustCompactDetent
     /// The fold and inner camera where they cross the controls (iOS 27.1).
     @State private var reserved = ReservedAreas()
+    /// Edge where iPhone Duo places the system vertical bar (iOS 27.1).
+    @State private var verticalBarEdge: HorizontalEdge?
     /// In a wide window.
     @State private var sidebarShown = true
     /// By id.
     @State private var renaming: String?
     @State private var name = ""
-    @State private var retouchChip = RetouchChip.source
     @State private var previewingBrush = false
     @State private var adjustChoice = AdjustChoice()
     @AppStorage("adjustHistogramShown") private var histogramShown = false
     /// A rail being scrubbed: its loupe names the frame.
     @State private var scrub: RailScrub?
+
+    static let adjustCompactDetent: PresentationDetent = .fraction(0.42)
+    static let sidebarWidth: CGFloat = 300
+    /// Trailing vertical icon rail width on a sideways phone.
+    private static let railWidth: CGFloat = Kit.control + Kit.gap
+    /// How far Crop's photo stays in from each side.
+    private static let cropMargin: CGFloat = 24
+    private static let space = "workspace"
 
     /// Built for a window `size`, so it doesn't slide in with the wrong
     /// shape.
@@ -79,16 +105,60 @@ struct WorkspaceView: View {
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.28) }
     private var hidden: Bool { model.panel.hidesControls }
     private var rtl: Bool { layoutDirection == .rightToLeft }
-    /// The sources beside the photo: a wide window, while viewing.
+    /// Leading 300 pt Sources side bar on wide windows while viewing.
     private var sidebarOn: Bool { shape.wide && sidebarShown && model.viewing && !hidden }
-    /// The Sources list in a trailing column beside the photo on a phone on its side.
-    private var pageBesidePhoto: Bool { model.panel.showsSources && shape.short }
-    /// The Sources list in a native bottom sheet upright on a phone.
-    private var sheetSources: Bool { model.panel.showsSources && !shape.wide && !shape.short }
+    /// Sources list in a trailing column beside the photo on a sideways phone.
+    private var pageBesidePhoto: Bool { model.panel.showsSources && shape.short && !hidden }
+    /// Whether portrait resizable sheets are used (portrait phone / narrow iPad).
+    private var usesPortraitSheets: Bool { !shape.wide && !shape.short }
+
+    /// The active resizable bottom sheet on portrait phones / narrow windows.
+    private var portraitSheet: PortraitSheet? {
+        guard usesPortraitSheets, !hidden else { return nil }
+        if model.panel.showsSources { return .sources }
+        switch model.tab {
+        case .stack: return .stack
+        case .adjust: return .adjust
+        case .retouch, nil: return nil
+        }
+    }
+
+    /// Trailing non-modal inspector column for Stack or Adjust on wide windows
+    /// (iPad / Duo inner) and landscape phones.
+    private var inspectorColumn: Bool {
+        guard !hidden, !pageBesidePhoto, (shape.wide || shape.short) else { return false }
+        return model.tab == .stack || model.tab == .adjust
+    }
+
+    private var inspectorWidth: CGFloat {
+        shape.wide ? Kit.inspectorWidth : shape.columnWidth
+    }
 
     var body: some View {
-        workspace
-        // A typed value's keyboard covers the tray: nothing moves.
+        HStack(spacing: 0) {
+            if sidebarOn {
+                sidebar
+                    .transition(.move(edge: .leading))
+            }
+            NavigationStack {
+                stage
+                    .modifier(WorkspaceToolbar(
+                        wide: shape.wide,
+                        sidebarButton: shape.wide && model.viewing ? stackButton : nil,
+                        hidden: hidden,
+                        rename: rename,
+                        toast: say,
+                        histogramShown: $histogramShown))
+                    .modifier(VerticalBarEdgeReader { edge in
+                        if edge != verticalBarEdge {
+                            workspaceLog.debug("vertical bar edge: \(String(describing: edge), privacy: .public)")
+                            verticalBarEdge = edge
+                        }
+                    })
+            }
+        }
+        .animation(motion, value: sidebarOn)
+        // A typed value's keyboard covers the sheet: nothing moves.
         .ignoresSafeArea(.keyboard)
         .measure("workspace shape", for: WindowShape.self) { WindowShape(size: $0.size) } action: { new in
             if new.short != shape.short || new.wide != shape.wide {
@@ -102,10 +172,6 @@ struct WorkspaceView: View {
         .environment(\.colorScheme, .dark)
         .environment(\.viewerTap, tapAction)
         .environment(\.phoneLayout, !shape.wide)
-        .animation(motion, value: model.tab)
-        .animation(motion, value: model.panel)
-        .animation(motion, value: sidebarOn)
-        .animation(motion, value: shape.short)
         .onPreferenceChange(RailScrubbing.self) { value in
             withAnimation(.easeOut(duration: 0.15)) { scrubbed(value) }
         }
@@ -115,7 +181,15 @@ struct WorkspaceView: View {
         }
         .background { keys }
         .modifier(WorkspacePresentations(
-            shape: shape, sidebarShown: $sidebarShown, sheetDetent: $sheetDetent, rename: rename))
+            shape: shape,
+            portraitSheet: portraitSheet,
+            sidebarShown: $sidebarShown,
+            sourcesDetent: $sourcesDetent,
+            stackDetent: $stackDetent,
+            adjustDetent: $adjustDetent,
+            adjustChoice: $adjustChoice,
+            histogramShown: histogramShown,
+            rename: rename))
         .renameStackAlert($renaming, name: $name)
         // Each change is kept, and Edited follows it.
         .onChange(of: model.settings) {
@@ -124,13 +198,22 @@ struct WorkspaceView: View {
         .workspaceAutomation(model)
     }
 
-    /// The photo and its controls.
-    private var workspace: some View {
+    /// The photo full bleed under the transparent native navigation bar, with
+    /// chrome overlaid inside the navigation bar's safe area.
+    private var stage: some View {
         ZStack {
             Color.viewer.ignoresSafeArea()
+            // Never animate `photo` on `model.tab` so switching between Viewing,
+            // Retouch and Adjust never crossfades two opaque photos over dark gray.
             photo
+                .ignoresSafeArea(.container, edges: .all)
             Color.clear
-                .overlay { chrome }
+                .overlay {
+                    chrome
+                        .animation(motion, value: model.tab)
+                        .animation(motion, value: model.panel)
+                        .animation(motion, value: shape.short)
+                }
                 .coordinateSpace(.named(Self.space))
                 .background {
                     Color.clear
@@ -141,8 +224,6 @@ struct WorkspaceView: View {
                 }
         }
     }
-
-    private static let space = "workspace"
 
     nonisolated private static func readSafeArea(_ proxy: GeometryProxy, space: String, rtl: Bool) -> EdgeInsets {
         guard let inner = proxy.bounds(of: .named(space)) else { return EdgeInsets() }
@@ -167,22 +248,16 @@ struct WorkspaceView: View {
                 below: depths.below, extraChromeInsets: depths.extra, previewingBrush: previewingBrush,
                 chrome: edges, labelInsets: safeArea, showsLabels: scrub == nil)
                 .scrollEdgeEffectHidden(true, for: .all)
-                .ignoresSafeArea(.container, edges: .all)
                 .environment(\.automationLoupe, Automation.flag("RailLoupe"))
         case .adjusting:
             AdjustPhoto(chrome: depths)
                 .scrollEdgeEffectHidden(true, for: .all)
-                .ignoresSafeArea(.container, edges: .all)
         }
     }
 
-    /// A tool panel floats beside the vertical rail on a sideways phone.
-    private var toolColumn: Bool { shape.short && model.tab != nil }
-    /// Trailing vertical icon rail width on a sideways phone.
-    private static let railWidth: CGFloat = Kit.control + Kit.gap
-
-    /// The bar above; the tray or nothing below; the side bar, vertical rail,
-    /// or tool panel beside.
+    /// Chrome insets past UIKit's safe area (which already includes the native
+    /// navigation bar and any iPhone Duo vertical bar): the bottom dock,
+    /// floating Retouch bar, active portrait sheet detent, or trailing column.
     private var depths: ChromeDepths {
         guard !hidden else { return ChromeDepths(hidden: true) }
         if pageBesidePhoto {
@@ -190,40 +265,27 @@ struct WorkspaceView: View {
             return ChromeDepths(extra: UIEdgeInsets(
                 top: 0, left: rtl ? column : 0, bottom: 0, right: rtl ? 0 : column))
         }
-        // Crop's handles stay clear of the screen's edges and their swipes.
         let margin: CGFloat = cropping ? Self.cropMargin : 0
-        let side: CGFloat = (sidebarOn ? Self.sidebarWidth : 0) + margin
-        let trailing: CGFloat = if toolColumn {
-            shape.columnWidth + Self.railWidth + Kit.gap + occluded.trailing + margin
-        } else if shape.short {
+        let trailing: CGFloat = if inspectorColumn {
+            inspectorWidth + Kit.gap + occluded.trailing + margin
+        } else if shape.short && model.tab == nil {
             Self.railWidth + occluded.trailing + margin
         } else {
             margin
         }
+        let below: CGFloat = switch portraitSheet {
+        case .stack: 260
+        case .adjust: (shape.size.height * 0.42).rounded()
+        case .sources: (shape.size.height * 0.48).rounded()
+        case nil: inspectorColumn ? 0 : trayDepth
+        }
         let extra = UIEdgeInsets(
-            top: toolColumn ? shortTop : barDepth, left: rtl ? trailing : side, bottom: 0, right: rtl ? side : trailing)
-        return ChromeDepths(below: toolColumn ? 0 : trayDepth, extra: extra)
+            top: margin, left: rtl ? trailing : margin, bottom: 0, right: rtl ? margin : trailing)
+        return ChromeDepths(below: below, extra: extra)
     }
 
     /// Crop is open in Adjust.
     private var cropping: Bool { model.adjusting && model.adjustView?.tool.isCrop == true }
-
-    /// How far Crop's photo stays in from each side.
-    private static let cropMargin: CGFloat = 24
-
-    /// On its side the photo may run the full height, under the bar: it
-    /// moves below the bar as far as the height it doesn't fill allows.
-    private var shortTop: CGFloat {
-        guard let size = (model.resultPicture ?? model.sourcePreview?.pane)?.size,
-              size.width > 0, size.height > 0
-        else { return 0 }
-        // The window's size is within the safe area.
-        let width = shape.size.width - shape.columnWidth - Kit.gap - (cropping ? 2 * Self.cropMargin : 0)
-        let height = shape.size.height
-        guard width > 0, height > 0 else { return 0 }
-        let fitted = min(height, width * size.height / size.width)
-        return min(barDepth, max(height - fitted, 0))
-    }
 
     /// The safe area with the chrome over it, for the labels and Split's
     /// divider.
@@ -253,7 +315,7 @@ struct WorkspaceView: View {
     // MARK: The chrome
 
     /// The workspace's controls, or the landscape Sources column beside the
-    /// photo. Upright, Sources presents as a native bottom sheet.
+    /// photo. Upright, Sources/Stack/Adjust present as resizable native sheets.
     @ViewBuilder
     private var chrome: some View {
         if !hidden {
@@ -274,15 +336,14 @@ struct WorkspaceView: View {
     private var controls: some View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
-                bar
                 tags
                 Spacer(minLength: 0)
                 VStack(spacing: 0) {
                     notices
                         .padding(.horizontal, 16)
                         .padding(.bottom, Kit.gap)
-                    if !toolColumn {
-                        tray
+                    if showsBottomDock {
+                        bottomChrome
                             .measure("workspace tray", for: CGFloat.self) { $0.size.height } action: {
                                 trayDepth = $0 + Kit.gap
                             }
@@ -292,87 +353,71 @@ struct WorkspaceView: View {
                 .frame(width: traySide?.width)
                 .frame(maxWidth: .infinity, alignment: traySide?.alignment ?? .center)
             }
-            .padding(.leading, sidebarOn ? Self.sidebarWidth : 0)
+            .padding(.top, occluded.top)
             .padding(.leading, occluded.leading)
             .padding(.trailing, occluded.trailing)
-            if shape.short {
-                HStack(alignment: .center, spacing: Kit.gap) {
+            .onChange(of: showsBottomDock, initial: true) { _, shown in
+                if !shown { trayDepth = 0 }
+            }
+
+            if inspectorColumn {
+                HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    if toolColumn {
-                        column
-                    }
+                    trailingInspector
+                }
+                .padding(.top, Kit.gap + occluded.top)
+                .padding(.bottom, Kit.gap + occluded.bottom)
+                .padding(.trailing, Kit.pad + occluded.trailing)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else if shape.short && model.tab == nil {
+                HStack(alignment: .center, spacing: 0) {
+                    Spacer(minLength: 0)
                     landscapeRail
                 }
-                .padding(.top, barDepth)
-                .padding(.bottom, 6)
+                .padding(.vertical, Kit.gap)
                 .padding(.trailing, Kit.gap + occluded.trailing)
-            }
-            if sidebarOn {
-                HStack(spacing: 0) {
-                    sidebar
-                    Spacer(minLength: 0)
-                }
-                .transition(.move(edge: .leading))
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
     }
 
-    // MARK: The bar
-
-    private var bar: some View {
-        WorkspaceBar(
-            wide: shape.wide,
-            stackButton: shape.wide ? stackButton : nil,
-            fold: barFold,
-            rename: rename,
-            histogramShown: $histogramShown)
-            .padding(.top, occluded.top)
-            .background(alignment: .top) {
-                // A scrim under the bar, so it reads over a light photo.
-                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
-                    .padding(.bottom, -24)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .allowsHitTesting(false)
-            }
-            .measure("workspace bar", for: CGFloat.self) { $0.size.height } action: { barDepth = $0 }
+    /// Bottom floating chrome shows in the Viewing Stage (centered rail +
+    /// dock) and in Retouch (floating Liquid Glass brush bar). Stack and
+    /// Adjust hide the outer bottom bar completely.
+    private var showsBottomDock: Bool {
+        model.tab == nil || model.tab == .retouch
     }
 
-    /// Over the photo's top under the bar, by tool: landscape Undo/Redo,
-    /// Retouch's state, and Adjust's histogram and Before.
+    /// Over the photo's top under the native navigation bar: Retouch's status
+    /// tags (and Undo/Redo on phones) and Adjust's floating Histogram & Before
+    /// on portrait phones.
     @ViewBuilder
     private var tags: some View {
         switch model.mode {
         case .viewing:
             EmptyView()
         case .retouching:
-            HStack(alignment: .top, spacing: Kit.gap) {
-                if shape.short {
-                    UndoRedoPills(toast: say)
-                }
-                RetouchTags()
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, Kit.gap)
+            RetouchTags()
+                .padding(.horizontal, 16)
+                .padding(.top, Kit.gap)
         case .adjusting:
-            HStack(alignment: .top) {
-                if shape.short {
-                    UndoRedoPills(toast: say)
+            if !inspectorColumn {
+                HStack(alignment: .top) {
+                    let tool = model.adjustView?.tool ?? .sliders
+                    if histogramShown, !tool.isCrop, model.adjustView?.before != true,
+                       let histogram = model.adjust.histogram {
+                        AdjustHistogramView(histogram: histogram)
+                            .frame(width: 132, height: 48)
+                    }
+                    Spacer(minLength: 0)
+                    if !cropping {
+                        AdjustBeforeButton()
+                            .disabled(model.adjust.status?.phase != .ready)
+                    }
                 }
-                let tool = model.adjustView?.tool ?? .sliders
-                if histogramShown, !tool.isCrop, model.adjustView?.before != true,
-                   let histogram = model.adjust.histogram {
-                    AdjustHistogramView(histogram: histogram)
-                        .frame(width: 132, height: 48)
-                }
-                Spacer(minLength: 0)
-                // On a phone on its side it would cover Crop's corner.
-                if !(shape.short && cropping) {
-                    AdjustBeforeButton()
-                        .disabled(model.adjust.status?.phase != .ready)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, Kit.gap)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, Kit.gap)
         }
     }
 
@@ -430,159 +475,163 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Rename Stack…, from the bar's More or the Frames page's title.
+    /// Rename Stack…, from the bar's More or the Sources title.
     private func rename() {
         name = model.stackName ?? ""
         renaming = model.stackID
     }
 
-    // MARK: The tray
+    // MARK: Bottom chrome (Viewing Stage & Retouch)
 
-    /// At the foot: the Viewing Stage's slim strip (no card), or the active
-    /// tool's tray (with Undo/Redo above it in Retouch and Adjust), over the
-    /// detached Sources button and the 3-tool dock.
-    private var tray: some View {
-        VStack(spacing: Kit.gap) {
-            if let tool = model.tab {
-                if model.retouching || model.adjusting {
-                    HStack(spacing: Kit.gap) {
-                        UndoRedoPills(toast: say)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: Kit.panelWidth)
+    @ViewBuilder
+    private var bottomChrome: some View {
+        VStack(spacing: 10) {
+            if model.tab == .retouch {
+                RetouchPanel(
+                    wide: shape.wide,
+                    previewBrush: { previewingBrush = $0 },
+                    onClose: { model.selectTab(nil) })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if model.tab == nil {
+                ViewerRailRow()
                     .transition(.opacity)
+                if !shape.short {
+                    viewingDock
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                VStack(spacing: 0) {
-                    grabber
-                    panel(for: tool, compact: false)
-                        .padding(.horizontal, Kit.pad)
-                        .padding(.bottom, Kit.pad)
-                }
-                .frame(maxWidth: Kit.panelWidth)
-                .kitPanel()
-                .gesture(
-                    DragGesture(minimumDistance: 16).onEnded { value in
-                        if value.translation.height > 30, abs(value.translation.width) < value.translation.height {
-                            model.selectTab(nil)
-                        }
-                    })
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else {
-                ViewerStrip()
-                    .frame(maxWidth: Kit.panelWidth)
-                    .transition(.opacity)
-            }
-            if !shape.short {
-                HStack(spacing: Kit.gap) {
-                    if !shape.wide {
-                        SourcesDockButton(button: stackButton)
-                    }
-                    tabs(collapsible: true)
-                }
-                .frame(maxWidth: Kit.panelWidth)
             }
         }
-        .padding(.horizontal, Kit.gap)
-        .padding(.trailing, shape.short ? Self.railWidth : 0)
-        .padding(.bottom, 4 + occluded.bottom)
+        .padding(.horizontal, Kit.pad)
+        .padding(.trailing, shape.short && model.tab == nil ? Self.railWidth : 0)
+        .padding(.bottom, 6 + occluded.bottom)
         .frame(maxWidth: .infinity)
     }
 
-    /// A tap closes the active tool back to the Viewing Stage.
-    private var grabber: some View {
-        Button {
-            model.selectTab(nil)
-        } label: {
-            Capsule()
-                .fill(Color.white.opacity(0.3))
-                .frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity, minHeight: 20)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(LocalizedStringResource(
-            "Close Tool", comment: "VoiceOver label of the grabber over the active tool's panel: closes it back to viewing the photo."))
-    }
-
-    /// On a phone on its side with a tool open: the tool panel floats beside
-    /// the vertical trailing rail, using the full height below the top bar.
-    private var column: some View {
-        Group {
-            if let tool = model.tab {
-                // As tall as it needs, scrolling only if it exceeds the full height below the bar.
-                ViewThatFits(in: .vertical) {
-                    panel(for: tool, compact: true)
-                        .padding(Kit.pad)
-                    ScrollView {
-                        panel(for: tool, compact: true)
-                            .padding(Kit.pad)
-                    }
-                    .scrollIndicators(.hidden)
-                }
-                .frame(width: shape.columnWidth)
-                .kitPanel()
+    /// Symmetrical Viewing Stage bottom action bar:
+    /// `[ Sources (○) ]   [ Stack · Retouch · Adjust ]   [ View (○) ]`
+    private var viewingDock: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                SourcesDockButton(button: stackButton)
+                toolActionPill
+                ViewMenuButton()
             }
         }
-        .transition(.move(edge: .trailing).combined(with: .opacity))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
-    /// Trailing vertical icon rail on a phone on its side: Sources over the
-    /// 3-tool vertical capsule.
+    /// Center grouped Liquid Glass action pill (`Stack · Retouch · Adjust`).
+    private var toolActionPill: some View {
+        ViewThatFits(in: .horizontal) {
+            toolActionRow(iconsOnly: false)
+            toolActionRow(iconsOnly: true)
+        }
+        .kitGlassCapsule(interactive: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("workspace-tabs")
+    }
+
+    private func toolActionRow(iconsOnly: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                let enabled = model.tabEnabled(tab)
+                Button {
+                    if enabled {
+                        model.selectTab(tab)
+                    } else if let why = model.whyTabOff(tab), case .app(let text) = why {
+                        say(text)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: tab.symbol)
+                            .font(iconsOnly ? .body.weight(.medium) : .footnote.weight(.semibold))
+                        if !iconsOnly {
+                            Text(tab.label)
+                                .font(Kit.strong)
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, iconsOnly ? 12 : 13)
+                    .frame(minHeight: Kit.control)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .opacity(enabled ? 1 : 0.38)
+                .accessibilityLabel(Text(tab.label))
+                .help(Text(tab.label))
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    /// Trailing vertical Liquid Glass rail on a sideways phone in the Viewing
+    /// Stage: Sources, vertical tool actions, and View menu.
     private var landscapeRail: some View {
-        VStack(spacing: Kit.gap) {
-            SourcesDockButton(button: stackButton)
-            KitVerticalTabs(
-                tabs: WorkspaceTab.allCases.map {
-                    KitTab($0, title: $0.label, symbol: $0.symbol, enabled: model.tabEnabled($0))
-                },
-                selection: Binding(get: { model.tab }, set: { model.selectTab($0) }),
-                onReselect: { model.selectTab(nil) },
-                onBlocked: { tab in
-                    if let why = model.whyTabOff(tab), case .app(let text) = why { say(text) }
-                })
+        GlassEffectContainer(spacing: Kit.gap) {
+            VStack(spacing: Kit.gap) {
+                SourcesDockButton(button: stackButton)
+                VStack(spacing: 2) {
+                    ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                        let enabled = model.tabEnabled(tab)
+                        Button {
+                            if enabled {
+                                model.selectTab(tab)
+                            } else if let why = model.whyTabOff(tab), case .app(let text) = why {
+                                say(text)
+                            }
+                        } label: {
+                            Image(systemName: tab.symbol)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: Kit.control, height: Kit.control - 4)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(enabled ? 1 : 0.38)
+                        .accessibilityLabel(Text(tab.label))
+                        .help(Text(tab.label))
+                    }
+                }
+                .padding(.vertical, 4)
+                .kitGlassCapsule(interactive: true)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("workspace-tabs")
+                ViewMenuButton()
+            }
         }
     }
 
-    /// The 3-tool dock (Stack, Retouch, Adjust); none selected is the Viewing
-    /// Stage. In the landscape column, symbols only: the titles don't fit.
-    private func tabs(collapsible: Bool) -> some View {
-        KitTabs(
-            tabs: WorkspaceTab.allCases.map {
-                KitTab($0, title: $0.label, symbol: $0.symbol, enabled: model.tabEnabled($0))
-            },
-            selection: Binding(get: { model.tab }, set: { model.selectTab($0) }),
-            iconsOnly: !collapsible,
-            collapsible: collapsible,
-            collapsed: false,
-            compactsToFit: collapsible,
-            onReselect: { model.selectTab(nil) },
-            onBlocked: { tab in
-                if let why = model.whyTabOff(tab), case .app(let text) = why { say(text) }
-            })
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("workspace-tabs")
-    }
+    // MARK: Trailing inspector column (Wide iPad & Landscape phone)
 
     @ViewBuilder
-    private func panel(for tool: WorkspaceTab, compact: Bool) -> some View {
-        switch tool {
-        case .stack:
-            StackPanel(compact: compact, sidebar: shape.wide ? $sidebarShown : nil)
-        case .retouch:
-            RetouchPanel(chip: $retouchChip, previewBrush: { previewingBrush = $0 })
-        case .adjust:
-            AdjustToolPanel(choice: $adjustChoice)
+    private var trailingInspector: some View {
+        Group {
+            switch model.tab {
+            case .stack:
+                StackPanel(
+                    host: .inspector(compact: shape.short, sidebar: shape.wide ? $sidebarShown : nil),
+                    onClose: { model.selectTab(nil) })
+            case .adjust:
+                AdjustToolPanel(
+                    choice: $adjustChoice,
+                    inInspector: true,
+                    histogramShown: histogramShown,
+                    onClose: { model.selectTab(nil) })
+            case .retouch, nil:
+                EmptyView()
+            }
         }
+        .frame(width: inspectorWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .kitPanel()
     }
 
     // MARK: The Sources button
 
-    /// Selected while the wide-window side bar shows; on phones opens the
-    /// native Sources sheet (portrait) or trailing column (landscape).
+    /// Selected while the wide-window side bar or Sources presentation is open.
     private var stackButton: StackButton {
-        StackButton(selected: sidebarOn || sheetSources || pageBesidePhoto) {
+        StackButton(selected: sidebarOn || portraitSheet == .sources || pageBesidePhoto) {
             if sidebarOn {
                 sidebarShown = false
             } else if shape.wide {
@@ -594,9 +643,7 @@ struct WorkspaceView: View {
         }
     }
 
-    // MARK: The side bar
-
-    static let sidebarWidth: CGFloat = 300
+    // MARK: The leading side bar (Wide iPad / Duo inner)
 
     private var sidebar: some View {
         NavigationStack {
@@ -681,12 +728,12 @@ struct WorkspaceView: View {
         }
     }
 
-    /// A vertical fold across the bar and tray (iOS 27.1), measured from
-    /// where they start: past the side bar and the inner camera.
+    /// A vertical fold across the bottom chrome (iOS 27.1), measured from
+    /// where the stage starts.
     private var fold: FoldSplit? {
         guard let fold = reserved.verticalFold(minGutter: 0) else { return nil }
         let start = (sidebarOn ? Self.sidebarWidth : 0) + occluded.leading
-        let end = reserved.size.width - occluded.trailing - (shape.short ? shape.columnWidth + Kit.gap : 0)
+        let end = reserved.size.width - occluded.trailing - (inspectorColumn ? inspectorWidth + Kit.gap : 0)
         let leading = fold.leading - start - 8
         let gutter = fold.gutter + 16
         let trailing = end - start - leading - gutter
@@ -694,15 +741,7 @@ struct WorkspaceView: View {
         return FoldSplit(leading: leading, gutter: gutter, trailing: trailing)
     }
 
-    /// The bar splits at a fold where Back, the wide side-bar button and the
-    /// name fit before it and the buttons after it.
-    private var barFold: FoldSplit? {
-        let leading: CGFloat = shape.wide ? 160 + Kit.control + Kit.gap : 160
-        guard let fold, fold.leading >= leading, fold.trailing >= 230 else { return nil }
-        return fold
-    }
-
-    /// The tray and the notices on the wider side of a fold, if it holds
+    /// The bottom dock and notices on the wider side of a fold, if it holds
     /// them.
     private var traySide: (width: CGFloat, alignment: Alignment)? {
         guard let fold, max(fold.leading, fold.trailing) >= 300 else { return nil }
@@ -777,12 +816,12 @@ private struct RetouchTags: View {
             .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .hudPill()
+            .kitGlassCapsule(interactive: true)
             .padding(10)
             .contentShape(Rectangle())
             .padding(-10)
         }
-        .buttonStyle(KitPress())
+        .buttonStyle(.plain)
         .accessibilityLabel(LocalizedStringResource(
             "Only Pencil paints",
             comment: "VoiceOver label of the Pencil Only label in Retouch on iPad."))
@@ -803,33 +842,73 @@ private struct RetouchTags: View {
     }
 }
 
-/// The workspace's presentations: native Sources sheet (portrait phone),
-/// Export, New Batch, Render Info (a sheet in a wide window, pushed inside
-/// Sources in a narrow one) and Revert's question. A wide window turns
-/// `Panel.sources` into its side bar.
+/// The workspace's presentations: unified resizable portrait sheet (Sources,
+/// Stack, or Adjust), Export, New Batch, Render Info, and Revert confirmation.
 private struct WorkspacePresentations: ViewModifier {
     @Environment(AppModel.self) private var model
     let shape: WindowShape
+    let portraitSheet: PortraitSheet?
     @Binding var sidebarShown: Bool
-    @Binding var sheetDetent: PresentationDetent
+    @Binding var sourcesDetent: PresentationDetent
+    @Binding var stackDetent: PresentationDetent
+    @Binding var adjustDetent: PresentationDetent
+    @Binding var adjustChoice: AdjustChoice
+    let histogramShown: Bool
     let rename: () -> Void
-
-    private var sheetSources: Bool {
-        model.panel.showsSources && !shape.wide && !shape.short
-    }
+    /// Kept while the sheet slides away.
+    @State private var shownSheet = PortraitSheet.sources
 
     private var sourcesPlace: SourcesPlace {
         if case .sources(let place) = model.panel { place } else { .top }
     }
 
+    private var activeSheet: PortraitSheet {
+        portraitSheet ?? shownSheet
+    }
+
+    private var detents: Set<PresentationDetent> {
+        switch activeSheet {
+        case .sources: [.medium, .large]
+        case .stack: [StackPanel.compactDetent, .large]
+        case .adjust: [WorkspaceView.adjustCompactDetent, .large]
+        }
+    }
+
+    private var interactiveUpThrough: PresentationDetent {
+        switch activeSheet {
+        case .sources: .medium
+        case .stack: StackPanel.compactDetent
+        case .adjust: WorkspaceView.adjustCompactDetent
+        }
+    }
+
+    private var currentDetent: Binding<PresentationDetent> {
+        switch activeSheet {
+        case .sources: $sourcesDetent
+        case .stack: $stackDetent
+        case .adjust: $adjustDetent
+        }
+    }
+
+    private var dismissDisabled: Bool {
+        switch activeSheet {
+        case .sources: model.sourcesHeld
+        case .stack: model.stacking != nil || model.batchRun != nil
+        case .adjust: false
+        }
+    }
+
     func body(content: Content) -> some View {
         content
+            .onChange(of: portraitSheet, initial: true) { _, sheet in
+                if let sheet { shownSheet = sheet }
+            }
             // In a wide window the list is the side bar.
             .onChange(of: model.panel, initial: true) { _, panel in
                 if shape.wide, case .sources(let place) = panel {
                     toSidebar(place)
                 } else if case .sources = panel {
-                    sheetDetent = (model.adding.showsSheet || model.renderInfo != nil) ? .large : .medium
+                    sourcesDetent = (model.adding.showsSheet || model.renderInfo != nil) ? .large : .medium
                 }
             }
             .onChange(of: shape.wide) { _, wide in
@@ -839,7 +918,7 @@ private struct WorkspacePresentations: ViewModifier {
             // Render Info in a narrow window is pushed inside Sources.
             .onChange(of: model.renderInfo) { _, id in
                 guard !shape.wide, id != nil, model.viewing else { return }
-                sheetDetent = .large
+                sourcesDetent = .large
                 if !model.panel.showsSources { model.showSources(.top) }
             }
             .onChange(of: model.panel) { _, panel in
@@ -852,50 +931,32 @@ private struct WorkspacePresentations: ViewModifier {
                 if shape.wide {
                     sidebarShown = true
                 } else {
-                    sheetDetent = .large
+                    sourcesDetent = .large
                     if !model.panel.showsSources { model.showSources(.frames) }
                 }
             }
             .onChange(of: model.framesRequest) {
                 if shape.wide { sidebarShown = true }
             }
-            // Native bottom sheet for Renders & Frames upright on a phone:
-            // interactive over the live photo at `.medium`, full list at `.large`.
+            // Unified resizable native bottom sheet upright on phones and narrow windows.
             .sheet(isPresented: Binding(
-                get: { sheetSources },
-                set: { if !$0 { model.closeSources() } })
-            ) {
-                NavigationStack {
-                    SourcesSidebar(host: .sheet, place: sourcesPlace, rename: rename)
-                }
-                .barsNeverMinimize()
-                .environment(\.onSourcesReveal, SourcesRevealAction {
-                    if sheetDetent == .large { sheetDetent = .medium }
+                get: { portraitSheet != nil },
+                set: { shown in
+                    guard !shown else { return }
+                    if model.panel.showsSources { model.closeSources() }
+                    if model.tab != nil { model.selectTab(nil) }
                 })
-                .presentationDetents([.medium, .large], selection: $sheetDetent)
-                .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                .preferredColorScheme(.dark)
-                .interactiveDismissDisabled(model.sourcesHeld)
-                .errorAlert()
-            }
-            .sheet(isPresented: Binding(
-                get: { model.showExport && !sheetSources },
-                set: { if !$0 { model.dismiss(.export) } })
             ) {
-                if let result = model.result {
-                    ExportSheet(result: result.stack, renderID: result.renderID)
-                        .preferredColorScheme(.dark)
-                        .errorAlert()
-                }
-            }
-            .sheet(item: Binding(
-                get: { sheetSources ? nil : model.batchFolder },
-                set: { if $0 == nil, let folder = model.batchFolder { model.dismiss(.batch(folder)) } })
-            ) { folder in
-                BatchSheet(folder: folder.path)
+                sheetContent
+                    .presentationDetents(detents, selection: currentDetent)
+                    .presentationDragIndicator(.visible)
+                    .presentationBackgroundInteraction(.enabled(upThrough: interactiveUpThrough))
+                    .preferredColorScheme(.dark)
+                    .interactiveDismissDisabled(dismissDisabled)
+                    .modifier(ModalSheets(active: true))
                     .errorAlert()
             }
+            .modifier(ModalSheets(active: portraitSheet == nil))
             .sheet(isPresented: model.showsRenderInfo(shape.wide)) {
                 RenderInfoSheet()
                     .preferredColorScheme(.dark)
@@ -907,10 +968,61 @@ private struct WorkspacePresentations: ViewModifier {
                 set: { if $0 == nil, let asked = model.revertAsked { model.dismiss(.revert(asked)) } }))
     }
 
+    @ViewBuilder
+    private var sheetContent: some View {
+        switch activeSheet {
+        case .sources:
+            NavigationStack {
+                SourcesSidebar(host: .sheet, place: sourcesPlace, rename: rename)
+            }
+            .barsNeverMinimize()
+            .environment(\.onSourcesReveal, SourcesRevealAction {
+                if sourcesDetent == .large { sourcesDetent = .medium }
+            })
+        case .stack:
+            StackPanel(host: .sheet(detent: $stackDetent), onClose: { model.selectTab(nil) })
+        case .adjust:
+            AdjustToolPanel(
+                choice: $adjustChoice,
+                inInspector: false,
+                histogramShown: histogramShown,
+                onClose: { model.selectTab(nil) })
+        }
+    }
+
     /// The side bar shown, at its frames for `place`.
     private func toSidebar(_ place: SourcesPlace) {
         sidebarShown = true
         model.closeSources(force: true)
         if place == .frames { model.framesRequest += 1 }
+    }
+}
+
+/// Export and Batch modal sheets: hosted on the workspace when no portrait
+/// sheet is up, or over the active portrait sheet so tapping Export from the
+/// top bar while Stack or Adjust is open presents cleanly.
+private struct ModalSheets: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: Binding(
+                get: { active && model.showExport },
+                set: { if !$0 { model.dismiss(.export) } })
+            ) {
+                if let result = model.result {
+                    ExportSheet(result: result.stack, renderID: result.renderID)
+                        .preferredColorScheme(.dark)
+                        .errorAlert()
+                }
+            }
+            .sheet(item: Binding(
+                get: { active ? model.batchFolder : nil },
+                set: { if $0 == nil, let folder = model.batchFolder { model.dismiss(.batch(folder)) } })
+            ) { folder in
+                BatchSheet(folder: folder.path)
+                    .errorAlert()
+            }
     }
 }

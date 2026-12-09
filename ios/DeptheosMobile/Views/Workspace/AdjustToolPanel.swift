@@ -1,10 +1,11 @@
 import SwiftUI
+import UIKit
 @preconcurrency import DeptheosEngine
 
 /// Adjust's photo (ADR-171): Before while held, else the result with a
 /// drag's preview or the clipping marks over it, the crop tool on it in
-/// Crop and the white balance eyedropper's tap. It runs full bleed; the
-/// chrome's depth only sets what it fits inside.
+/// Crop and the white balance eyedropper's tap. It runs full bleed and keeps
+/// the viewer's zoom (`model.viewerZoom`).
 struct AdjustPhoto: View {
     @Environment(AppModel.self) private var model
     let chrome: ChromeDepths
@@ -19,6 +20,8 @@ struct AdjustPhoto: View {
             ZoomableImage(
                 picture: picture, keepsFrame: true, fitRequest: model.fitRequest,
                 below: chrome.below, extraChromeInsets: chrome.extra, controlsHidden: chrome.hidden,
+                remembered: model.viewerZoom,
+                onZoom: { model.viewerZoom = $0 },
                 onImageTap: tool == .eyedropper ? { point in pickWhite(at: point, of: picture, under: overlay) } : nil,
                 adjustOverlay: overlay,
                 onView: { zoom, visible in
@@ -92,7 +95,7 @@ struct AdjustKeys: View {
 
     /// The eyedropper off, or Crop closed with the reframe it opened on put
     /// back, as one change with any drag going on; from the sliders, the
-    /// View tab.
+    /// Viewing Stage.
     private func escape() {
         let adjust = model.adjust
         switch tool {
@@ -116,67 +119,213 @@ enum AdjustCommands {
         "Paste Adjustments", comment: "Menu item: sets the copied sliders on the render shown, its crop kept.")
 }
 
-/// The Adjust tab's panel: a chip per heading and Crop, each dotted once
-/// edited, under a trailing fade; then the heading's sliders as chips over
-/// one ruler, or Crop's tools. While the ruler is dragged the rest fades,
-/// so the photo shows. The heading and the slider each shows are the
-/// workspace's (`AdjustChoice`), kept through a change of shape.
+/// Adjust's Photomator-style panel: pinned header with title, optional
+/// Before/Histogram (in inspector column) and Done, compact section jump pills
+/// (`WB · Tone · Presence · Detail · Vignette · Crop`), and a scrollable list
+/// of grouped semantic colored horizontal sliders (or Crop controls).
 struct AdjustToolPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var choice: AdjustChoice
-    /// The ruler is being dragged.
-    @State private var dragging = false
+    /// True in the trailing non-modal inspector column (iPad / landscape phone).
+    let inInspector: Bool
+    /// Shows the live histogram inside the inspector column header.
+    let histogramShown: Bool
+    let onClose: () -> Void
+    /// Scroll target bumped when tapping a section jump pill.
+    @State private var scrollTarget: DeptheosEngine.Group?
+    @State private var scrollToken = 0
 
     private var adjust: AdjustModel { model.adjust }
     private var ready: Bool { adjust.status?.phase == .ready }
     private var tool: Tool { model.adjustView?.tool ?? .sliders }
 
     var body: some View {
-        VStack(spacing: Kit.gap) {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 16)
+                .padding(.top, inInspector ? 12 : 14)
+                .padding(.bottom, 8)
+
+            if inInspector, histogramShown, !tool.isCrop, model.adjustView?.before != true,
+               let histogram = adjust.histogram {
+                AdjustHistogramView(histogram: histogram)
+                    .frame(height: 60)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+
             if let phase = adjust.status?.phase, phase != .ready {
                 AdjustPhaseLine(phase: phase)
-                    .frame(minHeight: Kit.control)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
             }
-            Group {
-                groups
-                    .opacity(dragging ? 0 : 1)
-                    .allowsHitTesting(!dragging)
-                if tool.isCrop {
-                    AdjustCropDeck(aspect: aspect)
-                } else if let panel = adjust.panel, let value = adjust.value,
-                          let info = panel.groups.first(where: { $0.group == choice.group }) ?? panel.groups.first {
-                    if info.sliders.count > 1 || info.group == .whiteBalance {
-                        HStack(spacing: 6) {
-                            if info.sliders.count > 1 {
-                                chips(info, value: value)
-                            } else {
-                                Spacer(minLength: 0)
+
+            groupsBar
+                .disabled(!ready)
+                .padding(.bottom, 8)
+
+            Divider()
+                .overlay(Color.white.opacity(0.10))
+
+            if tool.isCrop {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        AdjustCropDeck(aspect: aspect)
+                        HStack {
+                            Spacer(minLength: 0)
+                            KitPill(Self.doneCrop, symbol: "checkmark", prominent: true) {
+                                model.view(.tool(tool: .sliders))
                             }
-                            if info.group == .whiteBalance {
-                                AdjustEyedropperButton(eyedropping: eyedropping)
-                            }
+                            .accessibilityIdentifier("adjust-crop-done")
                         }
-                        .opacity(dragging ? 0 : 1)
-                        .allowsHitTesting(!dragging)
                     }
-                    if let shown = shown(in: info) {
-                        AdjustSliderRow(control: .slider(shown), value: value, style: .ruler) { editing in
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: editing ? 0.14 : 0.18)) {
-                                dragging = editing
-                            }
+                    .padding(16)
+                }
+                .disabled(!ready)
+            } else {
+                slidersBody
+                    .disabled(!ready)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .onChange(of: adjust.panel?.groups.map(\.group)) { _, groups in
+            if let groups, !groups.contains(choice.group), let first = groups.first {
+                choice.group = first
+            }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: Kit.gap) {
+            Text("Adjust", comment: "Heading of the Adjust sheet and inspector panel.")
+                .font(.headline)
+            Spacer(minLength: 0)
+            if inInspector {
+                AdjustBeforeButton()
+                    .disabled(!ready)
+            }
+            Button(action: onClose) {
+                Image(systemName: "checkmark")
+                    .font(.footnote.weight(.bold))
+                    .frame(width: Kit.symbolSide, height: Kit.symbolSide)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Kit.cta)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel(LocalizedStringResource(
+                "Done Adjusting", comment: "Button in Adjust's header: closes Adjust back to the Viewing Stage."))
+            .accessibilityIdentifier("adjust-done")
+        }
+    }
+
+    // MARK: Section jump pills
+
+    @ViewBuilder
+    private var groupsBar: some View {
+        if let panel = adjust.panel, let value = adjust.value {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(panel.groups, id: \.group) { info in
+                        let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
+                        KitChip(
+                            title: Self.shortGroupLabel(info),
+                            value: nil,
+                            on: !tool.isCrop && choice.group == info.group,
+                            edited: edited
+                        ) {
+                            choice.group = info.group
+                            if tool != .sliders { model.view(.tool(tool: .sliders)) }
+                            scrollTarget = info.group
+                            scrollToken += 1
+                        }
+                        .accessibilityIdentifier("adjust-group-\(String(describing: info.group))")
+                    }
+                    let reframe = value.reframe()
+                    let cropEdited = reframe.angle != 0 || reframe.crop != nil || reframe.flip != .none
+                        || reframe.turn != .none
+                    KitChip(Self.crop, on: tool.isCrop, edited: cropEdited) {
+                        if !tool.isCrop { model.openCrop() }
+                    }
+                    .accessibilityIdentifier("adjust-crop")
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .kitScrollFade()
+        }
+    }
+
+    /// Compact pill labels ("WB", "Detail", or the engine's label).
+    private static func shortGroupLabel(_ info: AdjustGroupInfo) -> UserText {
+        switch info.group {
+        case .whiteBalance:
+            .app(LocalizedStringResource("WB", comment: "Compact section jump pill for White Balance in Adjust."))
+        case .sharpening:
+            .app(LocalizedStringResource("Detail", comment: "Compact section jump pill for Sharpening/Detail in Adjust."))
+        default:
+            .verbatim(info.label)
+        }
+    }
+
+    static let crop = LocalizedStringResource("Crop", comment: "A chip in Adjust's panel: crop, turn and flip.")
+    static let doneCrop = LocalizedStringResource("Done Crop", comment: "Button in Adjust's Crop controls: returns to the adjustment sliders.")
+
+    // MARK: Grouped colored sliders
+
+    @ViewBuilder
+    private var slidersBody: some View {
+        if let panel = adjust.panel, let value = adjust.value {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 14) {
+                        ForEach(panel.groups, id: \.group) { info in
+                            sectionCard(info, value: value)
+                                .id(info.group)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+                .onChange(of: scrollToken) { _, _ in
+                    guard let target = scrollTarget else { return }
+                    if reduceMotion {
+                        proxy.scrollTo(target, anchor: .top)
+                    } else {
+                        withAnimation(.snappy(duration: 0.25)) {
+                            proxy.scrollTo(target, anchor: .top)
                         }
                     }
                 }
             }
-            .disabled(!ready)
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .onChange(of: adjust.panel?.groups.map(\.group)) { _, groups in
-            if let groups, !groups.contains(choice.group), let first = groups.first { choice.group = first }
+    }
+
+    private func sectionCard(_ info: AdjustGroupInfo, value: AdjustValue) -> some View {
+        let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(verbatim: info.label)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                if edited {
+                    EditedDot()
+                }
+                Spacer(minLength: 0)
+                if info.group == .whiteBalance {
+                    AdjustEyedropperButton(eyedropping: eyedropping)
+                }
+            }
+            ForEach(info.sliders, id: \.slider) { slider in
+                AdjustSliderRow(control: .slider(slider), value: value, style: .track)
+            }
         }
-        // Leaving mid-drag leaves nothing faded.
-        .onDisappear { dragging = false }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     /// The crop's shape; picking one keeps the reframe Crop opened on.
@@ -198,71 +347,11 @@ struct AdjustToolPanel: View {
                 }
             })
     }
-
-    /// A chip per heading, then Crop.
-    @ViewBuilder
-    private var groups: some View {
-        if let panel = adjust.panel, let value = adjust.value {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(panel.groups, id: \.group) { info in
-                        let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
-                        KitChip(verbatim: info.label, on: !tool.isCrop && choice.group == info.group, edited: edited) {
-                            choice.group = info.group
-                            if tool != .sliders { model.view(.tool(tool: .sliders)) }
-                        }
-                        .accessibilityIdentifier("adjust-group-\(String(describing: info.group))")
-                    }
-                    let reframe = value.reframe()
-                    let cropEdited = reframe.angle != 0 || reframe.crop != nil || reframe.flip != .none
-                        || reframe.turn != .none
-                    KitChip(Self.crop, on: tool.isCrop, edited: cropEdited) {
-                        if !tool.isCrop { model.openCrop() }
-                    }
-                    .accessibilityIdentifier("adjust-crop")
-                }
-                .padding(.trailing, 14)
-            }
-            .scrollIndicators(.hidden)
-            .kitScrollFade()
-        }
-    }
-
-    static let crop = LocalizedStringResource("Crop", comment: "A chip in Adjust's panel: crop, turn and flip.")
-
-    /// The slider on the ruler: the one picked for the heading, else its first.
-    private func shown(in info: AdjustGroupInfo) -> AdjustSliderInfo? {
-        info.sliders.first { $0.slider == choice.slider[info.group] } ?? info.sliders.first
-    }
-
-    /// The heading's sliders, each with its value and a dot once moved.
-    private func chips(_ info: AdjustGroupInfo, value: AdjustValue) -> some View {
-        let picked = shown(in: info)?.slider
-        return ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(info.sliders, id: \.slider) { each in
-                    KitChip(
-                        verbatim: each.label, value: value.text(slider: each.slider), on: each.slider == picked,
-                        edited: !value.isDefault(slider: each.slider)
-                    ) {
-                        choice.slider[info.group] = each.slider
-                    }
-                    .accessibilityIdentifier("adjust-chip-\(String(describing: each.slider))")
-                }
-            }
-            .padding(.trailing, 14)
-        }
-        .scrollIndicators(.hidden)
-        .kitScrollFade()
-        .sensoryFeedback(.selection, trigger: picked)
-    }
 }
 
-/// The heading Adjust's panel shows and the slider each heading has on
-/// the ruler: the workspace's, so a change of shape keeps them.
+/// The active Adjust section, kept in `WorkspaceView` across shape changes.
 struct AdjustChoice: Equatable {
-    var group: DeptheosEngine.Group = .tone
-    var slider: [DeptheosEngine.Group: DeptheosEngine.Slider] = [:]
+    var group: DeptheosEngine.Group = .whiteBalance
 }
 
 /// Held: the render without its adjustments.
@@ -325,6 +414,7 @@ struct AdjustEyedropperButton: View {
                 comment: "Adjust: a tap on something neutral gray in the photo then sets the white balance."),
             symbol: "eyedropper", on: eyedropping, accent: true
         ) { eyedropping.toggle() }
+            .controlSize(.small)
             .accessibilityAddTraits(.isToggle)
             .accessibilityIdentifier("adjust-eyedropper")
             .help(LocalizedStringResource(
@@ -335,9 +425,7 @@ struct AdjustEyedropperButton: View {
 
 /// One slider or the crop tool's angle (ADR-171) on a `ParamSlider`: its
 /// value as the engine words it, on the engine's track (the kelvin
-/// track's bend is its). A change goes on until let go, then commits; a
-/// double tap on the label resets it, and a tap on the value types one,
-/// on the render it was asked for.
+/// track's bend is its) with a semantic colored horizontal gradient.
 struct AdjustSliderRow: View {
     @Environment(AppModel.self) private var model
     let control: AdjustControl
@@ -363,9 +451,38 @@ struct AdjustSliderRow: View {
                     guard adjust.status?.phase == .ready, let id = adjust.renderID else { return nil }
                     return { adjust.type($0, for: control, on: id) }
                 }),
-            style: style, help: control.help, typingScope: adjust.renderID, onEditing: onEditingChanged)
+            style: style,
+            help: control.help,
+            trackGradient: style == .track ? Self.gradient(for: control) : nil,
+            typingScope: adjust.renderID,
+            onEditing: onEditingChanged)
             .font(.subheadline)
             .accessibilityIdentifier(control.identifier)
+    }
+
+    /// Muted opponent-color gradient for White Balance (`Temperature` and
+    /// `Tint`), centered at 0.50 so the surround stays balanced while the
+    /// detent tick marks the as-shot neutral. All other sliders stay plain
+    /// native neutral tracks with directional active fills.
+    private static func gradient(for control: AdjustControl) -> ParamTrackGradient? {
+        guard case .slider(let info) = control else { return nil }
+        let neutral = UIColor(white: 0.525, alpha: 0.68) // #868686 achromatic
+        switch info.slider {
+        case .temperature:
+            return ParamTrackGradient(stops: [
+                .init(color: UIColor(red: 0.345, green: 0.553, blue: 0.780, alpha: 0.68), location: 0), // #588DC7
+                .init(color: neutral, location: 0.5),
+                .init(color: UIColor(red: 0.788, green: 0.596, blue: 0.298, alpha: 0.68), location: 1), // #C9984C
+            ])
+        case .tint:
+            return ParamTrackGradient(stops: [
+                .init(color: UIColor(red: 0.365, green: 0.620, blue: 0.404, alpha: 0.68), location: 0), // #5D9E67
+                .init(color: neutral, location: 0.5),
+                .init(color: UIColor(red: 0.678, green: 0.420, blue: 0.655, alpha: 0.68), location: 1), // #AD6BA7
+            ])
+        default:
+            return nil
+        }
     }
 }
 

@@ -61,7 +61,9 @@ import com.deptheos.app.model.PaintLayout
 import com.deptheos.app.model.PaintTouch
 import com.deptheos.app.model.PaintView
 import com.deptheos.app.model.RetouchOpen
+import com.deptheos.app.model.depthMapLabel
 import com.deptheos.app.model.paintSourceTitle
+import com.deptheos.app.ui.viewer.ClosingLabel
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
 import kotlinx.coroutines.delay
@@ -77,7 +79,27 @@ import kotlinx.coroutines.delay
 @Composable
 fun RetouchPhoto(model: AppModel, open: RetouchOpen, clear: PaddingValues, previewing: Boolean) {
     Box(Modifier.fillMaxSize()) {
-        RetouchPanes(model, open, clear, previewing)
+        if (open.view is PaintView.DepthMap) {
+            val map = model.paint.depthMapPicture
+            if (map != null) {
+                TiledPicture(
+                    map,
+                    model.viewerZoom,
+                    Modifier.fillMaxSize(),
+                    clear,
+                    fitsNewPicture = false,
+                    onImageTap = { at ->
+                        val file = open.result.frameAt(at.x, at.y) ?: return@TiledPicture false
+                        model.paint.scrub(file)
+                        true
+                    },
+                )
+            } else {
+                CircularProgressIndicator(Modifier.align(Alignment.Center))
+            }
+        } else {
+            RetouchPanes(model, open, clear, previewing)
+        }
         TopLabel(model, open, clear)
     }
 }
@@ -234,21 +256,30 @@ private fun SplitDivider(x: Dp, top: Dp, bottom: Dp, fraction: Float, onDrag: (F
 private fun Modifier.pointerInputDrag(onDrag: (Float) -> Unit): Modifier =
     pointerInput(Unit) { detectHorizontalDragGestures { change, dx -> change.consume(); onDrag(dx) } }
 
-/** At the top of the photo, under the bar: Sharpest Frame's hint, or the source shown. */
+/** At the top of the photo, under the bar: Depth Map label, Sharpest Frame's hint, or the source shown. */
 @Composable
 private fun TopLabel(model: AppModel, open: RetouchOpen, clear: PaddingValues) {
+    val direction = LocalLayoutDirection.current
+    val pad = Modifier.padding(
+        start = clear.calculateStartPadding(direction) + 16.dp,
+        top = clear.calculateTopPadding() + 8.dp,
+    )
+    if (open.view is PaintView.DepthMap) {
+        Box(pad) {
+            ClosingLabel(
+                model.depthMapLabel(model.paint.depthMapLitFile),
+                stringResource(R.string.viewer_close_depth_map),
+                close = { model.paint.toggleDepthMap() },
+            )
+        }
+        return
+    }
     val text = when {
         open.touch == PaintTouch.PICKS_FRAME -> stringResource(R.string.retouch_pick_hint)
         open.view is PaintView.Peeking -> model.paintSourceTitle
         else -> return
     }
-    val direction = LocalLayoutDirection.current
-    Box(
-        Modifier.padding(
-            start = clear.calculateStartPadding(direction) + 16.dp,
-            top = clear.calculateTopPadding() + 8.dp,
-        ),
-    ) { PhotoLabel(text) }
+    Box(pad) { PhotoLabel(text) }
 }
 
 /**

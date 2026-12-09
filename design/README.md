@@ -53,7 +53,8 @@ A color is `#rrggbb`, or `#rrggbbaa` where it is see-through (the chrome over th
 |---|---|
 | `background` | Page and window |
 | `surface` | Panels, cards, popovers, desktop sidebar |
-| `surface-sunken` | Inputs, inline code, panels inside the sidebar |
+| `surface-sunken` | Inputs, inline code, segmented control tracks, recessed panels |
+| `surface-raised` | Raised active controls on sunken tracks, such as a selected segment |
 | `surface-hover` / `surface-active` | Hover / pressed on neutral controls |
 | `text` / `text-muted` | Body text / captions and labels |
 | `text-segment` | Labels of a segmented control's unselected segments |
@@ -70,17 +71,17 @@ Name new tokens by what they are for, not by their color, so a value can change 
 
 ## The mobile workspace kit
 
-A stack opens in one workspace on both phones (ADR-178): the photo full bleed, a slim bar over it, and a floating tray of the tool's panel over the Stack, View, Retouch and Adjust tabs. What sits over the photo comes from one kit (`ios/DeptheosMobile/Views/Kit/`, `android/app/src/main/kotlin/com/deptheos/app/ui/kit/`):
+A stack opens in one workspace on both phones (ADR-178): the photo full bleed, a transparent native bar over it (no dark scrim), a centered Focus Rail pill above a symmetrical bottom action bar (`Sources`, `Stack · Retouch · Adjust`, `View`), and non-modal sheets or trailing inspector columns for the active tool. What sits over the photo comes from one kit (`ios/DeptheosMobile/Views/Kit/`, `android/app/src/main/kotlin/com/deptheos/app/ui/kit/`):
 
-- **Panels** have a 22-point corner and are at most 560 wide. iOS draws them in glass, or the `hud` fill and edge with Reduce Transparency; Android draws them solid in `hud` with a 1 dp `hud-border` edge.
-- **Controls**: a round icon button, a pill, a chip (a name, its value, and an `edited` dot once changed), capsule tabs, and a hold control (on while held; a tap toggles it under VoiceOver or TalkBack). Each has at least a 44-point (48 dp) target, even where it draws smaller.
-- **One accent fill a screen.** `accent-fill` (iOS) or the theme's `primary` (Android) is for the screen's one primary action: Stack in the Stack panel, Photos in Export. A chosen chip or toggle is a neutral raised fill with a thin light edge, never the accent fill.
-- **The stack's list is renders, then frames**, the side bar in a wide window and elsewhere the Frames page over the whole page under its own bar (Back, the stack's name, Add, More); tapping a row goes to the workspace showing it. On iOS a stack button opens it, as a debug setting places it: a round button after the bar's Back (Bar), or a circle of the render shown with its count at the leading end of the tabs, the page zooming from it (Dock); Stack's strip of frames ends in their count ("66 ›"), which opens it at its frames, and View's strip of renders in theirs ("3 ›"); in a wide window each shows or hides the side bar. Android still has the Frames | Renders switch and the All Frames button.
-- **Sliders** (`ParamSlider`): the platform's track for settings (the stack's, the brush's, Export's quality), a tick ruler under chips for Adjust and Straighten. A double tap on the name resets; a tap on the value types one.
+- **Surfaces**: iOS uses native Liquid Glass (`GlassEffectContainer`, `.buttonStyle(.glass)`, `.glassEffect(.regular.interactive())`), falling back to `hud` with Reduce Transparency; Android uses Material 3 Expressive floating toolbars and solid `hud` surfaces with a 1 dp `hud-border` edge.
+- **Controls**: a round icon button, a pill, a chip (a name, its value, and an `edited` dot once changed), action bar buttons, and a hold control (on while held; a tap toggles it under VoiceOver or TalkBack). Each has at least a 44-point (48 dp) target, even where it draws smaller.
+- **One accent fill a screen.** `accent-fill` (iOS) or the theme's `primary` (Android) is for the screen's one primary action: Stack in the Stack panel, Done in Retouch, Photos in Export. A chosen chip or toggle is a neutral raised fill with a thin light edge, never the accent fill.
+- **Sources (renders over frames in one list)**: A native resizable bottom sheet on portrait phones (`.sheet` with `.medium` and `.large` detents + interactive background on iOS; `NonModalSheet` on Android), a full-height trailing column on landscape phones, and a 300-wide leading side bar on wide iPad/tablet windows (toggled by the top bar's `sidebar.leading` button).
+- **Sliders** (`ParamSlider`): Horizontal tracks for Stack, Brush, Export quality, and Adjust, with muted opponent-color gradient tracks only for White Balance (`Temperature` and `Tint`, centered at 0.50 with the detent tick at neutral) and plain neutral tracks with directional active fills for all other sliders; Crop Straighten keeps the tick ruler. A double tap on the name resets; a tap on the value types one.
 
 ## Segmented controls
 
-gpui-kit draws the selected segment of its segmented control in the window background color, which in dark mode is darker than the track. The desktop draws its own (`Segmented` in `crates/deptheos_gpui/src/form.rs`) for Method, the RAW + JPEG pairs choice, Brush / Eraser and the Export sheet's format: the selected segment is `surface` with a small shadow on a `surface-sunken` track, in both modes, with `text` on it and `text-segment` on the others.
+gpui-kit draws the selected segment of its segmented control in the window background color, which in dark mode is darker than the track. The desktop draws its own (`Segmented` in `crates/deptheos_gpui/src/form.rs`) for the workspace mode switcher, Method, the RAW + JPEG pairs choice, Brush / Eraser and the Export sheet's format: the selected segment is `surface-raised` with a small shadow on a `surface-sunken` track, in both modes, with `text` on it and `text-segment` on the others.
 
 ## Icons: one glyph per control on every app
 
@@ -96,7 +97,7 @@ The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbo
 | The two columns: Frames, inspector | `sidebar.leading`, `sidebar.trailing` | `PanelLeft`, `PanelRight` | — | |
 | Retouch | `paintbrush.pointed` | `Brush` | `ic_brush` | |
 | Adjust | `slider.horizontal.3` | `SlidersHorizontal` | `ic_adjust` | The workspace's tab; iOS's brush settings share its glyph. |
-| View (the workspace's tab) | `square.split.2x1` | — | `ic_view_split` | Compare's glyph: the tab whose layouts compare. |
+| View (the workspace's menu button) | `viewfinder` at rest; active lens glyph while on | — | `ic_view_options` at rest; active lens glyph while on | Opens the Compare, Contribution and Depth Map menu; adopts the active lens glyph while on. |
 | Export | `square.and.arrow.up` | `Share` | `ic_upload` | |
 | Compare, and Split | `square.split.2x1` | `SquareSplitHorizontal` | `ic_view_split` | Compare turns on the layout used last; Split is the layout. On iOS the view menu's button shows the symbol of what is on (the layout on screen, else Depth Map's, else Contribution's), lit, and Compare's, unlit, while nothing is; the desktop's Compare keeps Split's. |
 | A menu beside a control (the desktop's Compare layouts and zoom presets, iOS Retouch's home control and layout), or in a control's own label where a tap opens it (iOS's home control with other renders) | `chevron.down` | `ChevronDown` | `ic_expand_more` | The body of a split button acts; the chevron opens its menu. On iOS each part has its own glass. |
@@ -119,7 +120,7 @@ The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbo
 | Undo, Redo | `arrow.uturn.backward`, `arrow.uturn.forward` | `Undo2`, `Redo2` | `ic_undo`, `ic_redo` | |
 | Revert | `arrow.counterclockwise` | — | `ic_restore` | Not Undo's glyph. The desktop's Revert is a menu item. |
 | Rename | `pencil` | — | `ic_edit` | A menu item on the desktop. |
-| Star, Unstar | `star`, `star.slash`; a starred tile shows `star.fill` | — | `ic_star_border`, `ic_star` | The desktop writes ★ in the render's label. |
+| Star, Unstar | `star`, `star.slash`; a starred tile shows `star.fill` | `Star` | `ic_star_border`, `ic_star` | Desktop shows a corner Star badge on starred Library tiles and a Star toggle in the workspace bar. |
 | Delete | `trash` | — | `ic_delete` | A menu item on the desktop. |
 | Add | `plus` | `Plus` | `ic_add` | |
 | Camera (Take Burst) | `camera` | — | `ic_camera` | The desktop has no camera; its RAW settings page uses `Camera`. |
@@ -131,6 +132,6 @@ The desktop draws Lucide icons through gpui-kit (`IconName`); iOS draws SF Symbo
 | More (an overflow menu) | — (the bar's own overflow menu; before iOS 27 the Frames list's commands are a `checklist` menu) | `Ellipsis` | `ic_more` | On iOS the ellipsis is the system's alone: the app adds to the bar's overflow menu (`ToolbarOverflowMenu`) or names a menu by its domain. |
 | Settings (the app's) | `gearshape` | — | `ic_settings` | iOS: the Library's button that opens Settings. The desktop's is Settings… in the app menu (⌘,), as words. |
 | Brush settings (Retouch's toolbar at compact width) | `slider.horizontal.3` | — | — | The desktop's brush is in the inspector, as on the iPad. |
-| Show the source (Retouch) | `eye`, `eye.fill` while shown | — | `ic_visibility_outline`, `ic_visibility` while shown | In iOS Retouch's deck: a tap shows it or the layout again, a touch and hold shows it while held. The desktop holds `\`. |
-| Sharpest Frame (iOS Retouch) | `eyedropper` | — | `ic_colorize` | The desktop's is ⌥-click, with no button. |
+| Show the source (Retouch) | `eye`, `eye.fill` while shown | `Eye` | `ic_visibility_outline`, `ic_visibility` while shown | Tap or hold in the Retouch bar; desktop also holds `\`. |
+| Sharpest Frame (Retouch) | `eyedropper` | `Crosshair` | `ic_colorize` | Desktop also supports ⌥-click. |
 | Brush, Eraser (iOS Retouch's deck at compact width) | `paintbrush.pointed`, `eraser` | — | `ic_brush`, `ic_eraser` | The brush shares Retouch's glyph. The desktop's are words in the inspector's segmented control. |

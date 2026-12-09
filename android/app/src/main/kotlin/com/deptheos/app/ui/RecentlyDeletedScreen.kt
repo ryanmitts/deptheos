@@ -2,7 +2,7 @@ package com.deptheos.app.ui
 
 import android.graphics.Bitmap
 import android.text.format.Formatter
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -88,8 +90,16 @@ fun RecentlyDeletedScreen(model: AppModel) {
         if (library.deletedList is DeletedList.Selecting) library.setDeletedList(DeletedList.Browsing)
         model.setScreen(Screen.Library)
     }
-    BackHandler {
-        if (state is DeletedList.Selecting) library.setDeletedList(DeletedList.Browsing) else leave()
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler { progress ->
+        try {
+            progress.collect { backProgress = it.progress }
+            backProgress = 0f
+            if (state is DeletedList.Selecting) library.setDeletedList(DeletedList.Browsing) else leave()
+        } catch (e: CancellationException) {
+            backProgress = 0f
+            throw e
+        }
     }
     // Days left move on, and the engine removes what passed 30 days as it opens.
     LaunchedEffect(Unit) { model.history.refreshDeleted() }
@@ -100,6 +110,7 @@ fun RecentlyDeletedScreen(model: AppModel) {
         library.setDeletedList(if (ids.isEmpty()) DeletedList.Browsing else DeletedList.Selecting(now.ids intersect ids))
     }
     Scaffold(
+        modifier = Modifier.graphicsLayer { translationX = backProgress * this.size.width * 0.14f },
         contentWindowInsets = ScreenInsets,
         topBar = {
             TopAppBar(

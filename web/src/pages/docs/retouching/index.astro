@@ -6,7 +6,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
 <DocsLayout
   docKey="retouching"
   title="Retouching"
-  description="How to fix a stacked result in Deptheos by painting from a source frame or another render: the brush settings, Only where colors match, undo and what is saved."
+  description="How to fix a stacked result in Deptheos by painting from a source frame or another render: the brush settings, Match tone, Only where colors match, undo and what is saved."
 >
   <div class="prose">
     <h1>Retouching</h1>
@@ -27,9 +27,11 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         inspector holds the brush, and the list's header reads <em>Paint from · Click a frame</em>, with a
         <em>Frames | Renders</em> switch under it. Done, Esc
         or <em>P</em> again leaves Retouch. A result has to be saved as a render before it can be painted,
-        which happens on its own a moment after a stack finishes. Retouch shows the render without its
-        <a href="/docs/adjust/">adjustments</a>, as it was stacked; leaving Retouch draws them over the new
-        paint.
+        which happens on its own a moment after a stack finishes. Retouch shows the render under its
+        <a href="/docs/adjust/">adjustments</a>, uncropped, so paint lands as it will look; the paint itself
+        is of the stacked pixels, and changing the adjustments later changes how it looks with the rest.
+        Clarity, Texture, Shadows and Highlights look at a neighborhood of each pixel, so a moment after you
+        stop painting the whole picture is redrawn to take the new paint into account.
       </p>
     </div>
     <figure class="shot"><Shot name="paint-edge" width="2880" height="1800" loading="lazy" alt="Retouch at 100%: source frames in the left list, Brush and Eraser sliders in the inspector, and the hornet result in the viewer." /><figcaption>Retouch: the source frame is chosen in the list, the brush in the inspector.</figcaption></figure>
@@ -82,6 +84,14 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
           </tbody>
         </table>
       </div>
+      <h3>Match tone</h3>
+      <p>
+        This switch, off at first, paints the source's fine detail at the result's own brightness and color
+        around it, so a patch cloned from a brighter or tinted frame or render blends in without a seam. The
+        tone is averaged over about half the brush's size, so a larger brush matches broader tone. It has no
+        effect on the eraser. With <em>Only where colors match</em> on too, the colors compared are the
+        matched ones.
+      </p>
       <h3>Only where colors match</h3>
       <p>
         This switch, off at first, makes the brush skip pixels where the source differs a lot from the result.

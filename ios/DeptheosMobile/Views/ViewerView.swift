@@ -18,6 +18,10 @@ struct ViewerView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     /// The bar, the tray and the side column past the safe area.
     let chrome: ChromeDepths
+    /// The navigation bar's foot from the top of the screen (the status
+    /// bar's with the bar hidden): the viewer runs under the bar, so its
+    /// own safe area doesn't hold it.
+    var barBottom: CGFloat = 0
     /// A narrow window: a compared frame's label is its number alone.
     var phone = false
     /// The sources side bar is beside the photo, which says what an empty
@@ -56,7 +60,7 @@ struct ViewerView: View {
                 if holding {
                     VStack {
                         PhotoLabel(text: .app(compareLabel))
-                            .padding(.top, 12 + safeArea.top + chrome.extra.top + occluded.top)
+                            .padding(.top, 12 + max(labelTop + chrome.extra.top, occluded.top))
                         Spacer()
                     }
                     .allowsHitTesting(false)
@@ -213,7 +217,7 @@ struct ViewerView: View {
             }
             Spacer(minLength: 0).allowsHitTesting(false)
         }
-        .padding(.top, 8 + safeArea.top + chrome.extra.top + occluded.top)
+        .padding(.top, 8 + max(labelTop + chrome.extra.top, occluded.top))
         .padding(.leading, safeArea.leading + sidePadding + occluded.leading)
         .padding(.trailing, safeArea.trailing + sidePadding + occluded.trailing)
     }
@@ -248,6 +252,9 @@ struct ViewerView: View {
     }
 
     private var sidePadding: CGFloat { phone ? 16 : 12 }
+
+    /// Where the labels at the top start: below the navigation bar.
+    private var labelTop: CGFloat { max(safeArea.top, barBottom) }
 
     /// How far the controls move in from each edge to clear the inner
     /// camera (iOS 27.1), past their own padding.

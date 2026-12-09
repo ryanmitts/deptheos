@@ -67,6 +67,9 @@ struct WorkspaceView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var shape: WindowShape
     @State private var safeArea = EdgeInsets()
+    /// The navigation bar's foot from the top of the screen: the photo
+    /// runs under the bar and can't read it.
+    @State private var barBottom: CGFloat = 0
     @State private var trayDepth: CGFloat = 0
     /// Detents for the resizable native portrait sheets.
     @State private var sourcesDetent: PresentationDetent = .medium
@@ -214,6 +217,9 @@ struct WorkspaceView: View {
                         .animation(motion, value: model.panel)
                         .animation(motion, value: shape.short)
                 }
+                .measure("workspace bar", for: CGFloat.self) { $0.safeAreaInsets.top.rounded() } action: {
+                    barBottom = $0
+                }
                 .coordinateSpace(.named(Self.space))
                 .background {
                     Color.clear
@@ -242,7 +248,7 @@ struct WorkspaceView: View {
     private var photo: some View {
         switch model.mode {
         case .viewing:
-            ViewerView(chrome: depths, phone: !shape.wide, sidebarShown: sidebarOn)
+            ViewerView(chrome: depths, barBottom: barBottom, phone: !shape.wide, sidebarShown: sidebarOn)
         case .retouching:
             RetouchPhoto(
                 below: depths.below, extraChromeInsets: depths.extra, previewingBrush: previewingBrush,
@@ -266,19 +272,24 @@ struct WorkspaceView: View {
                 top: 0, left: rtl ? column : 0, bottom: 0, right: rtl ? 0 : column))
         }
         let margin: CGFloat = cropping ? Self.cropMargin : 0
+        // The column's own inset from the edge and a gap before the photo.
         let trailing: CGFloat = if inspectorColumn {
-            inspectorWidth + Kit.gap + occluded.trailing + margin
+            inspectorWidth + Kit.pad + Kit.gap + occluded.trailing + margin
         } else if shape.short && model.tab == nil {
             Self.railWidth + occluded.trailing + margin
         } else {
             margin
         }
-        let below: CGFloat = switch portraitSheet {
+        // Export's sheet opens at half height: the photo fits above it.
+        let exportBelow: CGFloat = usesPortraitSheets && model.showExport
+            ? (shape.size.height * 0.48).rounded() : 0
+        let sheetBelow: CGFloat = switch portraitSheet {
         case .stack: 260
         case .adjust: (shape.size.height * 0.42).rounded()
         case .sources: (shape.size.height * 0.48).rounded()
         case nil: inspectorColumn ? 0 : trayDepth
         }
+        let below = max(sheetBelow, exportBelow)
         let extra = UIEdgeInsets(
             top: margin, left: rtl ? trailing : margin, bottom: 0, right: rtl ? margin : trailing)
         return ChromeDepths(below: below, extra: extra)

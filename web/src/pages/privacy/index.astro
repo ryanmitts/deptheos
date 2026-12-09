@@ -10,13 +10,13 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
   <div class="prose">
     <h1>Privacy</h1>
     <p class="lede">
-      Deptheos collects nothing about you. Your photos, renders, and logs stay on your own computer, iPhone, or
-      iPad. This page says exactly what the apps send over the network—at most one request, the desktop update
-      check—and what happens to diagnostics when you choose to send them.
+      Deptheos collects nothing about you. Your photos, renders, and logs stay on your own computer, iPhone,
+      iPad, or Android device. This page says exactly what the apps send over the network—at most one request,
+      the desktop update check—and what happens to diagnostics when you choose to send them.
     </p>
     <p>
       This policy covers the Deptheos desktop app for macOS, Windows and Linux, the command line tool
-      (<code>deptheos</code>), the iPhone and iPad app, and this website. Last updated 20 November 2026.
+      (<code>deptheos</code>), the iPhone and iPad app, the Android app, and this website. Last updated 9 December 2026.
     </p>
   </div>
 
@@ -60,6 +60,12 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
         The iPhone and iPad app makes no network requests of its own. When you add photos that are kept in
         iCloud, iOS downloads them to your device for the app, as it would for any app.
       </p>
+      <h3 id="android-network">The Android app</h3>
+      <p>
+        The Android app makes no network requests at all: it doesn't ask Android for network access. When you
+        add photos kept in a cloud photo library, Android downloads them to your device for the app, as it would
+        for any app. Android's cloud backup of the app holds only its settings.
+      </p>
       <h3 id="cli-network">The command line tool</h3>
       <p>The command line tool makes no network requests at all.</p>
       <h3 id="links">Links</h3>
@@ -80,8 +86,8 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
       </p>
       <p>
         When you choose Help ▸ <em>Save Diagnostics…</em> on the desktop, or Settings ▸ Diagnostics ▸
-        <em>Send Diagnostics…</em> on iPhone and iPad, the app makes one zip file of its recent logs, and on the
-        desktop its crash reports from the last 30 days. Your home folder is written as <code>~</code> in the logs
+        <em>Send Diagnostics…</em> on iPhone, iPad and Android, the app makes one zip file of its recent logs,
+        and on the desktop its crash reports from the last 30 days. Your home folder is written as <code>~</code> in the logs
         and a Mac's crash reports, whose machine identifiers are blanked out too. A crash dump on Windows is a
         copy of part of the app's memory at the moment it crashed, which can't be cleaned that way. The file is
         yours: it goes only where you send it. If you email it to <a href="mailto:support@deptheos.com">support@deptheos.com</a>, it is used only

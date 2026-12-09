@@ -358,6 +358,26 @@ impl DngRenderPipeline {
         Ok(prepared)
     }
 
+    /// `prepared`'s constants with the planes `kept` holds when they match
+    /// `constants.planes_key(frame)`; `None` when local tone is needed and
+    /// `kept` does not hold matching planes. Without local tone, returns a
+    /// plain [`PreparedRender`].
+    pub fn prepare_with_kept(
+        &self,
+        ctx: &GpuContext,
+        constants: &super::Constants,
+        frame: [u32; 2],
+        kept: &KeptPlanes,
+    ) -> Option<PreparedRender> {
+        let mut prepared = PreparedRender::new(ctx, constants);
+        let Some(key) = constants.planes_key(frame) else { return Some(prepared) };
+        let (held, planes) = kept.0.as_ref()?;
+        (*held == key).then(|| {
+            prepared.planes = Planes::Built(planes.clone());
+            prepared
+        })
+    }
+
     /// `prepared`'s constants with the planes `kept` holds when they are
     /// of the same sliders (`PlanesKey::same_sliders`), though made under
     /// another white or profile: a drag's draw, which doesn't wait for new

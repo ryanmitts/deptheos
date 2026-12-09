@@ -810,6 +810,7 @@ record BookmarkResolution.root: String
 record Brush
 record Brush.flow: f32
 record Brush.hardness: f32
+record Brush.match_tone: bool
 record Brush.opacity: f32
 record Brush.radius: f32
 record Brush.tolerance: Option<f32>

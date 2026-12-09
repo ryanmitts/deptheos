@@ -93,6 +93,7 @@ final class PaintModel {
     var flow: Float
     var toleranceOn = false
     var tolerance: Float
+    var matchTone = false
 
     /// [ and ] scale the size by these; { and } step hardness by this.
     static let smallerStep: Float = 0.8
@@ -297,7 +298,8 @@ final class PaintModel {
     var brush: Brush {
         Brush(
             radius: radius, hardness: hardness, opacity: opacity, flow: flow,
-            tolerance: toleranceOn ? tolerance : nil)
+            tolerance: toleranceOn ? tolerance : nil,
+            matchTone: matchTone)
     }
 
     var erasing: Bool {

@@ -92,6 +92,7 @@ pub struct BrushControls {
     pub flow: Entity<SliderState>,
     pub tolerance: Entity<SliderState>,
     pub tolerance_on: bool,
+    pub match_tone: bool,
 }
 
 /// The desktop's part of the render painted: the Retouch variant of
@@ -245,6 +246,7 @@ impl Paint {
             flow: slider(cx, FLOW_RANGE, defaults.flow),
             tolerance: slider(cx, TOLERANCE_RANGE, DEFAULT_TOLERANCE),
             tolerance_on: false,
+            match_tone: false,
         };
         let ring_follows = |cx: &mut Context<Self>, state: &Entity<SliderState>| {
             cx.subscribe(state, |this: &mut Self, _, _: &SliderEvent, cx| this.sync_ring(cx))
@@ -274,6 +276,7 @@ impl Paint {
             opacity: v(&self.brush.opacity),
             flow: v(&self.brush.flow),
             tolerance: self.brush.tolerance_on.then(|| v(&self.brush.tolerance)),
+            match_tone: self.brush.match_tone,
         }
         .clamped()
     }
@@ -572,6 +575,11 @@ impl Paint {
 
     pub fn set_tolerance_on(&mut self, on: bool, cx: &mut Context<Self>) {
         self.brush.tolerance_on = on;
+        cx.notify();
+    }
+
+    pub fn set_match_tone(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.brush.match_tone = on;
         cx.notify();
     }
 

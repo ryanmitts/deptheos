@@ -830,6 +830,8 @@ sidebar-size-tooltip = The brush's radius, in pixels of the picture
 sidebar-hardness-tooltip = How sharp the brush's edge is: lower fades from the center, to blend a fix in softly
 sidebar-opacity-tooltip = The most a stroke changes a pixel toward the source, however often you go over it
 sidebar-flow-tooltip = How much each pass adds, up to the opacity: below 100%, a stroke builds up as you go over a spot again
+sidebar-match-tone = Match tone
+sidebar-match-tone-note = Blends the source's detail into the result's brightness and color so cloned patches don't leave a seam.
 sidebar-colors-match = Only where colors match
 sidebar-colors-match-note = Skips pixels where the source differs a lot from the result, so halos and shifted edges don't get painted in.
 # The slider of how close the colors must be.

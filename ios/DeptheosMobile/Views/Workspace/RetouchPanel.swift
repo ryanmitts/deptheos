@@ -303,6 +303,8 @@ private struct BrushSettingsView: View {
                 ParamSlider(BrushWords.opacity, value: paint.opacityValue)
                 ParamSlider(BrushWords.flow, value: paint.flowValue)
                 Divider().overlay(Color.white.opacity(0.12))
+                Toggle(BrushWords.matchTone, isOn: $paint.matchTone)
+                    .tint(.accentColor)
                 Toggle(BrushWords.onlyWhereColorsMatch, isOn: $paint.toleranceOn)
                     .tint(.accentColor)
                 if paint.toleranceOn {

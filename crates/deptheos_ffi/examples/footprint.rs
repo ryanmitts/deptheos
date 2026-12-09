@@ -344,6 +344,7 @@ fn main() {
                         opacity: 1.0,
                         flow: 1.0,
                         tolerance: None,
+                        match_tone: false,
                     };
                     let at =
                         |t: f32| PaintSample { x: w * t, y: h * (0.3 + 0.4 * t), pressure: 1.0 };

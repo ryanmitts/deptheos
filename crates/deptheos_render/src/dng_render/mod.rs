@@ -166,6 +166,24 @@ impl DngRenderPipeline {
         self.render_window(ctx, input, constants, Region::whole(input.width(), input.height()))
     }
 
+    /// [`Self::render`], returning the local tone's planes built for the
+    /// whole frame so partial draws can reuse them without re-uploading it.
+    pub fn render_keeping_planes(
+        &self,
+        ctx: &GpuContext,
+        input: &wgpu::Texture,
+        constants: &Constants,
+    ) -> (PooledTexture, KeptPlanes) {
+        let window = Region::whole(input.width(), input.height());
+        let output = Self::pooled_output(ctx, window.width, window.height);
+        let source = Source::whole(input);
+        let mut kept = KeptPlanes::default();
+        let mut tables = KeptTables::default();
+        let prepared = self.with_kept_planes(ctx, constants, source, &mut kept, &mut tables);
+        self.draw(ctx, &prepared, source, window, &output);
+        (output, kept)
+    }
+
     /// [`Self::render`] of `window` of the picture alone, the same pixels
     /// as that window of the whole: its local tone's planes are still the
     /// whole picture's.
@@ -560,6 +578,15 @@ impl PreparedRender {
         };
         let planes = constants.local.map_or(Planes::None, Planes::Needed);
         Self { buffers, planes }
+    }
+
+    /// The source pixels a draw of `region` reads: `region` itself without
+    /// local tone, or grown by the local tone's neighborhood margin.
+    pub fn source_region(&self, region: Region) -> Region {
+        match &self.planes {
+            Planes::Built(planes) => planes.source_region(region),
+            Planes::None | Planes::Needed(_) => region,
+        }
     }
 }
 

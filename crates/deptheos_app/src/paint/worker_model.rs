@@ -286,10 +286,10 @@ impl Rig {
 
     fn flat(&self, value: u16) -> SourceLoader {
         let (engine, stack) = (self.engine.clone(), self.stack.clone());
-        Arc::new(move |pixels| {
+        Arc::new(move |pixels, saved| {
             let flat = vec![value; stack.pixels.len()];
             let display = engine
-                .present_pixels(crate::Look::stored(&stack), &flat)
+                .present_pixels(crate::Look::shown_saved(&stack, saved), &flat)
                 .map_err(|e| e.to_string())?;
             Ok((pixels.then_some(flat), display))
         })
@@ -318,6 +318,7 @@ impl Rig {
             opacity: f32::from(opacity) / 10.0,
             flow: 1.0,
             tolerance: None,
+            match_tone: false,
         };
         let dab = Dab { x: f32::from(at[0]) + 0.25, y: f32::from(at[1]) + 0.75, pressure: 1.0 };
         let (kind, load, value) = match from {
@@ -589,9 +590,9 @@ fn a_relink_drops_the_loaders_of_frames_that_moved() {
     let ran = Arc::new(AtomicBool::new(false));
     let load: SourceLoader = {
         let (flat, ran) = (rig.flat(FRAMES[0]), ran.clone());
-        Arc::new(move |pixels| {
+        Arc::new(move |pixels, saved| {
             ran.store(pixels, Ordering::Relaxed);
-            flat(pixels)
+            flat(pixels, saved)
         })
     };
     let kind = SourceKind::Frame { path: rig.frame(0) };

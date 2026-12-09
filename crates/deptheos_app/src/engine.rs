@@ -407,6 +407,33 @@ impl Engine {
         }
     }
 
+    /// [`Self::present_pixels`], returning the local tone's planes built for
+    /// the whole frame so partial paint updates can reuse them.
+    pub(crate) fn present_pixels_with_planes(
+        &self,
+        look: Look<'_>,
+        pixels: &[u16],
+    ) -> Result<(PresentedImage, deptheos_render::dng_render::KeptPlanes)> {
+        let stack = look.stack();
+        match look.resolve() {
+            Draw::Stored { profile, output } => {
+                let to = conversion(profile, output);
+                Ok((
+                    present_rgb16(pixels, stack.width, stack.height, &to),
+                    deptheos_render::dng_render::KeptPlanes::default(),
+                ))
+            }
+            Draw::Rendered(constants) => {
+                let texture = self.upload_for(&constants, pixels, stack.width, stack.height)?;
+                let (texture, kept) =
+                    self.color.render_keeping_planes(&self.gpu, &texture, &constants);
+                let display =
+                    self.show(Colored { texture, to: ToDisplay::drawn(constants.output()) })?;
+                Ok((display, kept))
+            }
+        }
+    }
+
     /// `texture` of stored pixels in `draw`'s colors as far as the GPU
     /// takes them, with the conversion left for the CPU.
     fn colored(&self, texture: wgpu::Texture, draw: Draw<'_>) -> Colored {

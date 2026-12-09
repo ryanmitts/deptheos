@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use deptheos_gpu::GpuContext;
-use deptheos_render::dng_render::DngRenderPipeline;
+use deptheos_render::dng_render::{DngRenderPipeline, KeptPlanes};
 
 use super::canvas::Canvas;
-use super::render::{RectPixels, RectRenderer};
+use super::render::RectRenderer;
 use super::tile::{self, TileId};
 use crate::Error;
 use crate::engine::look::Look;
@@ -19,6 +19,7 @@ use crate::engine::present::{
     CpuImage, PixelRect, PresentedImage, TILE_CORE, core_rect, cut_tile, present_rect, stored_rect,
     tiles_touching,
 };
+use crate::library::adjustments::RenderAdjustments;
 
 /// One display tile's new pixels, gutter included, in the
 /// [`PresentedImage`]'s grid (unrelated to canvas tiles).
@@ -36,6 +37,8 @@ pub(crate) struct CanvasDisplay {
     /// Levels 1.. as whole images (level 0 is rendered from the canvas).
     levels: Vec<CpuImage>,
     renderer: RectRenderer,
+    /// The render's saved adjustments shown while painting.
+    saved: RenderAdjustments,
     /// The stored picture's turn and flip.
     orient: Orient,
 }
@@ -46,13 +49,24 @@ impl CanvasDisplay {
         self.orient
     }
 
+    /// The render's saved adjustments shown on the canvas and its sources.
+    pub(crate) fn saved(&self) -> &RenderAdjustments {
+        &self.saved
+    }
+
     /// From the canvas's whole display, turned and flipped by `orient`,
     /// which must be full size first.
-    pub(crate) fn new(ctx: &GpuContext, display: &PresentedImage, orient: Orient) -> Self {
+    pub(crate) fn new(
+        ctx: &GpuContext,
+        display: &PresentedImage,
+        saved: RenderAdjustments,
+        kept_planes: KeptPlanes,
+        orient: Orient,
+    ) -> Self {
         assert_eq!(display.first_level, 0, "a canvas display starts at full size");
         let sizes = display.levels.iter().map(|l| [l.width, l.height]).collect();
         let levels = display.levels.iter().skip(1).map(|l| l.assemble()).collect();
-        Self { sizes, levels, renderer: RectRenderer::new(ctx), orient }
+        Self { sizes, levels, renderer: RectRenderer::new(ctx, kept_planes), saved, orient }
     }
 
     /// The display tiles `dirty` changed, at every level. Each full-size
@@ -129,7 +143,7 @@ impl CanvasDisplay {
     }
 
     /// The canvas's pixels under shown `rect` (full size), rendered for
-    /// display and turned as shown.
+    /// display under the render's saved adjustments and turned as shown.
     fn render_rect(
         &mut self,
         ctx: &Arc<GpuContext>,
@@ -138,11 +152,10 @@ impl CanvasDisplay {
         rect: PixelRect,
     ) -> Result<CpuImage, Error> {
         let rect = self.orient.to_stored(rect);
-        let pixels = canvas.read(rect);
         let stack = canvas.stack();
-        let input = RectPixels { pixels: &pixels, width: rect.width, height: rect.height };
-        // Retouch shows the stored picture.
-        let drawn = self.renderer.render(ctx, color, input, Look::stored(stack))?;
+        let frame = [stack.width, stack.height];
+        let look = Look::shown_saved(stack, &self.saved);
+        let drawn = self.renderer.render(ctx, color, frame, rect, look, |r| canvas.read(r))?;
         Ok(self.orient.image(&drawn))
     }
 }

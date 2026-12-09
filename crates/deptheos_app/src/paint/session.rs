@@ -386,16 +386,16 @@ impl Inner {
     fn unloadable(&self, kind: &SourceKind) -> SourceLoader {
         tracing::error!("paint: no loader for {kind:?}");
         let text = say!(self.engine.words(), "paint-pick-again-or-another");
-        Arc::new(move |_| Err(Failure::user(text.clone())))
+        Arc::new(move |_, _| Err(Failure::user(text.clone())))
     }
 
     fn loader(&self, core: &Core, kind: &SourceKind) -> Option<SourceLoader> {
         let (_, stack) = core.machine.painting()?;
         let (engine, stack, told) = (self.engine.clone(), stack.clone(), self.told.clone());
         Some(match kind {
-            SourceKind::Original => Arc::new(move |_| {
+            SourceKind::Original => Arc::new(move |_, saved| {
                 let display = engine
-                    .present_pixels(crate::Look::stored(&stack), &stack.pixels)
+                    .present_pixels(crate::Look::shown_saved(&stack, saved), &stack.pixels)
                     .map_err(|e| told(&e))?;
                 Ok((None, display))
             }),

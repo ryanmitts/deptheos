@@ -86,6 +86,9 @@ pub struct Brush {
     /// Paint only where the source is within this relative difference of
     /// the original; `None` paints everywhere.
     pub tolerance: Option<f32>,
+    /// Match the source's low-frequency brightness and color to the canvas
+    /// so cloned detail blends without tone seams. Ignored when erasing.
+    pub match_tone: bool,
 }
 
 /// A slider's range and where it starts.
@@ -1073,7 +1076,14 @@ pub(crate) mod tests {
         assert_eq!(back.last_frame, Some(left.clone()));
 
         // Painted from the white frame.
-        let brush = Brush { radius: 40.0, hardness: 1.0, opacity: 1.0, flow: 1.0, tolerance: None };
+        let brush = Brush {
+            radius: 40.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            tolerance: None,
+            match_tone: false,
+        };
         let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
         // From left of the center across the first tile's right edge.
         session.begin_stroke(brush, PaintSample { x: cx - 20.0, y: cy, pressure: 1.0 });

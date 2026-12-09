@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::history::{History, Made};
 use deptheos_app::paint::{
     Brush, Command, Dab, Output, PaintState, PaintWorker, SourceKind, SourceLoader,
@@ -57,7 +58,7 @@ fn a_frame_outside_the_render_lines_up_through_a_render_listed_once() {
             siblings.clone(),
             told.clone(),
         );
-        loader(false).map(|_| ())
+        loader(false, &RenderAdjustments::NONE).map(|_| ())
     };
     load(&a).expect("its own frame");
     load(&b).expect("lined up through the other render");
@@ -90,11 +91,11 @@ fn a_scrubbed_frame_is_shown_from_half_size_and_a_picked_one_whole() {
     let told: Told = Arc::new(|e| Failure::user(e.to_string()));
     let load = frame_loader(engine.clone(), stack.clone(), paths, path, siblings, told);
 
-    let (pixels, scrubbed) = load(false).unwrap();
+    let (pixels, scrubbed) = load(false, &RenderAdjustments::NONE).unwrap();
     assert!(pixels.is_none());
     assert_eq!((scrubbed.first_level, scrubbed.width(), scrubbed.height()), (1, width, height));
     assert_eq!(scrubbed.levels[0].width, width.div_ceil(2));
-    let (pixels, picked) = load(true).unwrap();
+    let (pixels, picked) = load(true, &RenderAdjustments::NONE).unwrap();
     assert_eq!(pixels.map(|p| p.len()), Some((3 * width * height) as usize));
     assert_eq!((picked.first_level, picked.levels[0].width), (0, width));
     assert!(scrubbed.bytes() * 3 < picked.bytes(), "about a quarter");
@@ -123,10 +124,11 @@ fn stack(width: u32, height: u32, seed: u32) -> Arc<CompletedStack> {
 /// A source of one flat value, shown through `engine`.
 fn flat_source(engine: &Arc<Engine>, stack: &Arc<CompletedStack>, value: u16) -> SourceLoader {
     let (engine, stack) = (engine.clone(), stack.clone());
-    Arc::new(move |with_pixels| {
+    Arc::new(move |with_pixels, saved| {
         let pixels = vec![value; stack.pixels.len()];
-        let display =
-            engine.present_pixels(Look::stored(&stack), &pixels).map_err(|e| e.to_string())?;
+        let display = engine
+            .present_pixels(Look::shown_saved(&stack, saved), &pixels)
+            .map_err(|e| e.to_string())?;
         Ok((with_pixels.then_some(pixels), display))
     })
 }
@@ -604,12 +606,13 @@ fn a_source_that_fails_to_load_refuses_the_stroke() {
     let mut shown = h.canvas();
     // Shown while scrubbing, but its pixels can't be had.
     let (engine2, a2) = (engine.clone(), a.clone());
-    let load: SourceLoader = Arc::new(move |with_pixels| {
+    let load: SourceLoader = Arc::new(move |with_pixels, saved| {
         if with_pixels {
             return Err("the frame is gone".into());
         }
-        let display =
-            engine2.present_pixels(Look::stored(&a2), &a2.pixels).map_err(|e| e.to_string())?;
+        let display = engine2
+            .present_pixels(Look::shown_saved(&a2, saved), &a2.pixels)
+            .map_err(|e| e.to_string())?;
         Ok((None, display))
     });
     let kind = SourceKind::Frame { path: frame_file("gone.png") };
@@ -757,4 +760,76 @@ fn a_delete_on_the_store_thread_ends_with_a_render_being_painted() {
     deleted.expect("the delete ended").unwrap();
     assert!(!render.exists(), "deleted");
     assert!(h.worker.save(Duration::from_secs(30)));
+}
+
+/// Retouch opens and updates painted tiles under the render's saved
+/// adjustments (including local tone and vignette), while the painted layer
+/// still stores untouched 16-bit source pixels.
+#[test]
+fn retouch_shows_saved_adjustments_on_canvas_and_sources() {
+    use deptheos_app::library::history::StackId;
+    use deptheos_app::{Adjustments, Reframe, Sharpening, Vignette};
+    let Some(engine) = engine() else { return };
+    let renders = Renders::new();
+    let pixels = (0..3 * 300 * 200).map(|i| ((i * 37 + 7) % 50000) as u16 + 5000).collect();
+    let paths = vec![frame_file("a.png"), frame_file("b.png")];
+    let a = Arc::new(CompletedStack {
+        options: SessionOptions::default(),
+        ..CompletedStack::srgb(300, 200, pixels, paths)
+    });
+    let thumbnail = image::RgbImage::from_pixel(300, 200, image::Rgb([9, 9, 9]));
+    let saved_render = renders
+        .history
+        .save_render(&a.paths, &a, &thumbnail, &StackId::new(), &Made::Stacked { base: None })
+        .unwrap();
+    let adjustments = Adjustments {
+        exposure: 0.75,
+        contrast: 25.0,
+        highlights: -30.0,
+        shadows: 35.0,
+        clarity: 20.0,
+        texture: 25.0,
+        sharpening: Sharpening { amount: 40.0, ..Sharpening::NONE },
+        vignette: Vignette { amount: -35.0, ..Vignette::NONE },
+        ..Adjustments::NEUTRAL
+    };
+    let saved = renders.history.paste_adjustments(&saved_render.id, &adjustments).unwrap();
+    assert_eq!(saved.reframe, Reframe::NONE);
+
+    let h = Harness::new(&engine, &renders);
+    h.worker.send(Command::Open { key: saved_render.id.clone(), stack: a.clone() });
+    let mut shown = h.canvas();
+    // Initial Retouch canvas matches the adjusted full-frame render, not unadjusted stored pixels.
+    let expected_open = engine.present_pixels(Look::shown_saved(&a, &saved), &a.pixels).unwrap();
+    let unadjusted = engine.present_pixels(Look::stored(&a), &a.pixels).unwrap();
+    assert_eq!(shown.levels[0].assemble().pixels, expected_open.levels[0].assemble().pixels);
+    assert_ne!(shown.levels[0].assemble().pixels, unadjusted.levels[0].assemble().pixels);
+
+    // Paint from a flat source with a hard full-flow brush and settle the incremental tile patches.
+    paint_source(&h, &engine, &a, 42000);
+    h.worker.send(Command::BeginStroke {
+        brush: Brush { radius: 30.0, hardness: 1.0, flow: 1.0, ..Brush::default() },
+    });
+    h.worker.send(Command::Dabs(vec![
+        Dab { x: 60.0, y: 50.0, pressure: 1.0 },
+        Dab { x: 140.0, y: 95.0, pressure: 1.0 },
+        Dab { x: 220.0, y: 140.0, pressure: 1.0 },
+    ]));
+    h.worker.send(Command::EndStroke);
+    h.settle(&mut shown, |s| s.doc.undo == 1);
+
+    // Underlying stored pixels got the raw 42000 source values (not baked adjustments).
+    let (tx, rx) = channel();
+    h.worker.send(Command::Flatten { key: saved_render.id.clone(), stack: a.clone(), reply: tx });
+    let flat = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap().expect("painted");
+    let center = 3 * (95 * 300 + 140);
+    assert_eq!(&flat[center..center + 3], &[42000, 42000, 42000]);
+
+    // The incrementally patched Retouch canvas matches a fresh adjusted full-frame draw
+    // (within coarse guided-filter tolerance where large painted patches shifted local averages).
+    let expected_after = engine.present_pixels(Look::shown_saved(&a, &saved), &flat).unwrap();
+    let actual = shown.levels[0].assemble().pixels;
+    let fresh = expected_after.levels[0].assemble().pixels;
+    let max_diff = actual.iter().zip(&fresh).map(|(&x, &y)| x.abs_diff(y)).max().unwrap_or(0);
+    assert!(max_diff <= 16, "patched tiles drifted too far from fresh adjusted draw: {max_diff}");
 }

@@ -26,6 +26,8 @@ enum BrushWords {
     static let flow = LocalizedStringResource("Flow", comment: "Brush slider, a name: how much each dab of a stroke paints.")
     static let within = LocalizedStringResource(
         "Within", comment: "Brush slider, a name, under Only where colors match: how close the colors must be.")
+    static let matchTone = LocalizedStringResource(
+        "Match tone", comment: "Brush switch: blend the source's detail into the result's brightness and color.")
     static let onlyWhereColorsMatch = LocalizedStringResource(
         "Only where colors match", comment: "Brush switch: paint only where the source's colors are close to the result's.")
 }

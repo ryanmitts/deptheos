@@ -43,9 +43,13 @@ use deptheos_render::reframe::Size;
 const HISTORY_DISK_CAP: u64 = 2 << 30;
 
 /// Builds a source in the canvas's space: its pixels when asked for them
-/// (`true`), and its display. Runs on the worker.
-pub type SourceLoader =
-    Arc<dyn Fn(bool) -> Result<(Option<Vec<u16>>, PresentedImage), Failure> + Send + Sync>;
+/// (`true`), and its display under the open render's saved adjustments.
+/// Runs on the worker.
+pub type SourceLoader = Arc<
+    dyn Fn(bool, &RenderAdjustments) -> Result<(Option<Vec<u16>>, PresentedImage), Failure>
+        + Send
+        + Sync,
+>;
 
 /// A failure in sentences ready to show; `fault` when its details are in
 /// the log.
@@ -944,6 +948,7 @@ impl Worker {
         let render_dir = self.history.render_path(&key);
         let size = [stack.width, stack.height];
         self.doc_to_open(&key, &render_dir, size);
+        let saved = self.saved(&key);
         let doc = self.docs.get_mut(&key).expect("just opened");
         doc.open(stack.clone());
         // Changes a commit failed to write are tried again now.
@@ -951,8 +956,11 @@ impl Worker {
         // An unpainted canvas is the stack itself: no frame-sized copy.
         let flat = doc.is_painted().then(|| doc.canvas().expect("just opened").flatten());
         let pixels = flat.as_deref().unwrap_or(&stack.pixels);
-        let display = match self.engine.present_pixels(crate::Look::stored(&stack), pixels) {
-            Ok(display) => display,
+        let (display, kept_planes) = match self
+            .engine
+            .present_pixels_with_planes(crate::Look::shown_saved(&stack, &saved), pixels)
+        {
+            Ok(presented) => presented,
             Err(e) => {
                 doc.put_away();
                 let message = failed(self.engine.words(), Lead::Opened, &e);
@@ -960,11 +968,13 @@ impl Worker {
                 return;
             }
         };
-        // Retouch shows the stored picture, turned and flipped as the result.
+        // Retouch shows the render under its saved adjustments, turned and
+        // flipped as the result, on the full uncropped canvas.
         let picture = Size { width: stack.width, height: stack.height };
-        let orient = Orient::of(self.saved(&key).reframe, picture);
+        let orient = Orient::of(saved.reframe, picture);
         let display = orient.presented(display);
-        let canvas_display = CanvasDisplay::new(self.engine.gpu(), &display, orient);
+        let canvas_display =
+            CanvasDisplay::new(self.engine.gpu(), &display, saved, kept_planes, orient);
         (self.output)(Output::Canvas { key: key.clone(), display });
         self.mode.open(Active { key, display: canvas_display });
     }
@@ -1146,8 +1156,13 @@ impl Worker {
         self.loaders.truncate(4);
     }
 
-    fn build(kind: &SourceKind, load: &SourceLoader, pixels: bool) -> Result<PaintSource, Failure> {
-        let (pixels, display) = load(pixels)?;
+    fn build(
+        kind: &SourceKind,
+        load: &SourceLoader,
+        pixels: bool,
+        saved: &RenderAdjustments,
+    ) -> Result<PaintSource, Failure> {
+        let (pixels, display) = load(pixels, saved)?;
         Ok(PaintSource {
             kind: kind.clone(),
             pixels: pixels.map(Arc::new),
@@ -1162,7 +1177,8 @@ impl Worker {
         load: &SourceLoader,
         pixels: bool,
     ) -> Option<Arc<PaintSource>> {
-        match Self::build(kind, load, pixels) {
+        let saved = self.mode.active()?.display.saved();
+        match Self::build(kind, load, pixels, saved) {
             Ok(source) => Some(Arc::new(source)),
             Err(reason) => {
                 let message = source_failed(self.engine.words(), &reason);
@@ -1211,15 +1227,17 @@ impl Worker {
     }
 
     fn prefetch(&mut self, kind: SourceKind, load: SourceLoader) {
-        if self.mode.active().is_none() || self.sources.find(&kind, true).is_some() {
+        let Some(active) = self.mode.active() else { return };
+        if self.sources.find(&kind, true).is_some() {
             return;
         }
+        let saved = active.display.saved().clone();
         let estimate = self.sources.active().map_or(0, |a| a.bytes());
         if !self.sources.fits(estimate) {
             return;
         }
         // Not picked yet, so a failure isn't reported.
-        match Self::build(&kind, &load, true) {
+        match Self::build(&kind, &load, true, &saved) {
             Ok(source) => {
                 self.remember(&kind, &load);
                 self.sources.prefetch(Arc::new(source));
@@ -1629,7 +1647,7 @@ mod tests {
     }
 
     fn scrub(scrub: bool) -> Command {
-        let load: SourceLoader = Arc::new(|_| unreachable!("not loaded"));
+        let load: SourceLoader = Arc::new(|_, _| unreachable!("not loaded"));
         Command::SetSource { kind: SourceKind::Original, load, scrub, pick: 0 }
     }
 

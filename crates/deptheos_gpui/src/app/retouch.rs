@@ -389,6 +389,7 @@ impl AppView {
         let paint = self.paint.read(cx);
         let brush = paint.current_brush(cx);
         let tolerance_on = paint.brush.tolerance_on;
+        let match_tone = paint.brush.match_tone;
         let erasing = paint.source() == Some(&deptheos_app::paint::SourceKind::Original);
         let [undo, redo] = paint.steps();
         let labels = paint.state().map(|s| [s.doc.undo_label.clone(), s.doc.redo_label.clone()]);
@@ -559,6 +560,25 @@ impl AppView {
             .child(section().child(size_row).child(hardness_row).child(opacity_row).child(flow_row))
             .child(
                 section()
+                    .child(
+                        h_flex()
+                            .id("paint-match-tone-row")
+                            .justify_between()
+                            .tooltip({
+                                let tip = say!(cx, "sidebar-match-tone-note");
+                                move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                            })
+                            .child(div().text_sm().child(say!(cx, "sidebar-match-tone")))
+                            .child(
+                                Switch::new("paint-match-tone")
+                                    .checked(match_tone)
+                                    .small()
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        let on = *checked;
+                                        this.paint.update(cx, |p, cx| p.set_match_tone(on, cx))
+                                    })),
+                            ),
+                    )
                     .child(
                         h_flex()
                             .justify_between()

@@ -63,7 +63,7 @@ pub fn frame_loader(
     siblings: Siblings,
     told: Told,
 ) -> SourceLoader {
-    Arc::new(move |with_pixels| {
+    Arc::new(move |with_pixels, saved| {
         let stacked =
             paths.iter().position(|p| *p == path).is_some_and(|i| !stack.geometry.is_left_out(i));
         let geometries: Vec<_> = if stacked {
@@ -84,7 +84,9 @@ pub fn frame_loader(
             .frame_alignment(&paths, &path, geometries.iter().map(|(p, g)| (p.as_slice(), g)))
             .ok_or_else(|| say!(engine.words(), "paint-frame-not-lined-up"))?;
         let input = SourceInput::Frame { path: &path, alignment };
-        engine.paint_source(Look::stored(&stack), input, with_pixels).map_err(|e| told(&e))
+        engine
+            .paint_source(Look::shown_saved(&stack, saved), input, with_pixels)
+            .map_err(|e| told(&e))
     })
 }
 
@@ -96,11 +98,13 @@ pub fn render_loader(
     other: impl Fn() -> Result<Arc<CompletedStack>, Failure> + Send + Sync + 'static,
     told: Told,
 ) -> SourceLoader {
-    Arc::new(move |with_pixels| {
+    Arc::new(move |with_pixels, saved| {
         let other = other()?;
         let alignment =
             stack.alignment_to(&other).ok_or_else(|| no_shared_frame(engine.words()))?;
         let input = SourceInput::Render { other: &other, pixels: &other.pixels, alignment };
-        engine.paint_source(Look::stored(&stack), input, with_pixels).map_err(|e| told(&e))
+        engine
+            .paint_source(Look::shown_saved(&stack, saved), input, with_pixels)
+            .map_err(|e| told(&e))
     })
 }

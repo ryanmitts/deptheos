@@ -1,8 +1,8 @@
 //! What a draw turns a stack's stored pixels into: the stack's color, the
 //! render's adjustments and the output space, as one value every draw
-//! takes. Source frames, the depth map, Retouch and aligned frames show the
-//! stored picture, through [`Look::stored`] and [`Look::exported`] with no
-//! adjustments, so a draw with none says so.
+//! takes. Unadjusted source previews, the depth map and aligned frames show
+//! the stored picture, through [`Look::stored`] and [`Look::exported`] with
+//! no adjustments, so a draw with none says so.
 
 use std::sync::Arc;
 
@@ -65,8 +65,8 @@ impl<'a> Look<'a> {
         Self { reframe: saved.reframe, ..Self::shown(stack, &saved.adjustments) }
     }
 
-    /// The stored picture on screen, with no adjustments: source frames,
-    /// the depth map and Retouch.
+    /// The stored picture on screen, with no adjustments: unadjusted source
+    /// frames and the depth map.
     pub fn stored(stack: &'a CompletedStack) -> Self {
         Self { stack, adjusted: Adjusted::Stored, reframe: Reframe::NONE, target: Target::Display }
     }

@@ -342,6 +342,24 @@ impl LocalPlanes {
             .map_or(0, |b| of(&b.coefficients.texture) + b.free.coarse.as_ref().map_or(0, of));
         base + self.clarity.as_ref().map_or(0, |c| of(&c.texture))
     }
+
+    /// The source pixels [`DngRenderPipeline::values_into`] reads for
+    /// `region`: `region` grown by the detail-free median, Sharpening and
+    /// Texture footprints, clamped to the frame.
+    pub(super) fn source_region(&self, region: Region) -> Region {
+        let frame = self.frame;
+        let whole = Region::whole(frame[0], frame[1]);
+        let detail = self.base.as_ref().map_or(0, |b| b.free.detail);
+        let reach = detail.max(self.sharpen.map_or(0, |t| t.radius));
+        let mut around = region.grown(reach, whole);
+        if let Some((step, taps)) = self.texture {
+            let space = [frame[0].div_ceil(step), frame[1].div_ceil(step)];
+            let read = enlarged_cells(region, step, frame);
+            let blurred = read.grown(taps.radius, Region::whole(space[0], space[1]));
+            around = around.union(pixels_of(blurred, step, frame));
+        }
+        around
+    }
 }
 
 /// The cells of `step` pixels, of `cells` along an axis, that an
@@ -684,16 +702,13 @@ impl DngRenderPipeline {
     ) {
         let frame = planes.frame;
         let whole = Region::whole(frame[0], frame[1]);
-        let detail = planes.base.as_ref().map_or(0, |b| b.free.detail);
-        let reach = detail.max(planes.sharpen.map_or(0, |t| t.radius));
-        let mut around = region.grown(reach, whole);
+        let around = planes.source_region(region);
         // Texture's blur is of cells: those the region's enlargement
         // reads, and those their blur reads.
         let texture = planes.texture.map(|(step, taps)| {
             let space = [frame[0].div_ceil(step), frame[1].div_ceil(step)];
             let read = enlarged_cells(region, step, frame);
             let blurred = read.grown(taps.radius, Region::whole(space[0], space[1]));
-            around = around.union(pixels_of(blurred, step, frame));
             (step, taps, space, read, blurred)
         });
         let light = self.log_brightness(ctx, prepared, source, around);

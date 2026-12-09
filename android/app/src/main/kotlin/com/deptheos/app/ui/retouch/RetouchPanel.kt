@@ -410,6 +410,20 @@ private fun BrushSettingsList(model: AppModel, onPreviewBrush: (Boolean) -> Unit
     ) { brush.flow = it }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
+        val matchToneLabel = stringResource(R.string.retouch_match_tone)
+        Switch(
+            checked = brush.matchTone,
+            onCheckedChange = { brush.matchTone = it },
+            modifier = Modifier.semantics { contentDescription = matchToneLabel },
+        )
+        Text(
+            matchToneLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 10.dp),
+        )
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
         val switchLabel = stringResource(R.string.retouch_only_where_colors_match)
         Switch(
             checked = brush.toleranceOn,

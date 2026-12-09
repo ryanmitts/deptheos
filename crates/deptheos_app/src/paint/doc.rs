@@ -435,7 +435,14 @@ mod tests {
                 pixels: Arc::new(vec![5000 * u16::from(id); canvas.base().len()]),
             },
         };
-        let brush = Brush { radius, hardness: 1.0, opacity: 1.0, flow: 1.0, tolerance: None };
+        let brush = Brush {
+            radius,
+            hardness: 1.0,
+            opacity: 1.0,
+            flow: 1.0,
+            tolerance: None,
+            match_tone: false,
+        };
         let mut stroke = Stroke::new(canvas, brush, source, CoveragePool::default());
         let mut spacer = Spacer::new(&brush);
         let mut dabs = Vec::new();

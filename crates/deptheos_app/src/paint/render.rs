@@ -1,9 +1,11 @@
 //! Display pixels for a rect of the canvas, as the whole result displays:
-//! sRGB rounded on the CPU, linear rendered on the GPU and read back.
+//! unadjusted standard stacks on the CPU, linear or adjusted stacks on the
+//! GPU and read back.
 //!
 //! Paint owns its uploader, as `CommonPipelines::uploader`'s lock is held
 //! through a preview's full-frame upload. Buffers are prepared once per
-//! [`Constants`] and textures pooled, so a dab costs one small upload,
+//! [`Constants`] (reusing the open canvas's [`KeptPlanes`] when local tone
+//! is active) and textures pooled, so a dab costs one small upload,
 //! dispatch and readback.
 
 use std::sync::Arc;
@@ -13,22 +15,19 @@ use deptheos_core::upload::ImageUploader;
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::download_texture_with;
 use deptheos_render::Draw;
-use deptheos_render::dng_render::{Constants, DngRenderPipeline, PreparedRender, Region, Source};
+use deptheos_render::dng_render::{
+    Constants, DngRenderPipeline, KeptPlanes, PreparedRender, Region, Source,
+};
 
 use crate::engine::look::Look;
-use crate::engine::present::{CpuImage, conversion, display_pixel, display_rgb16, source_rgb};
+use crate::engine::present::{
+    CpuImage, PixelRect, conversion, display_pixel, display_rgb16, source_rgb,
+};
 use crate::{Error, Result};
-
-/// A rect of interleaved RGB u16 pixels, `width`×`height`.
-#[derive(Clone, Copy)]
-pub(crate) struct RectPixels<'a> {
-    pub pixels: &'a [u16],
-    pub width: u32,
-    pub height: u32,
-}
 
 pub(crate) struct RectRenderer {
     uploader: ImageUploader,
+    kept_planes: KeptPlanes,
     prepared: Option<(Box<Constants>, PreparedRender)>,
     /// The upload target and the render output, grown to the largest rect
     /// lately; a rect uses their top-left corner.
@@ -47,50 +46,100 @@ const POOL_SLACK: u64 = 1 << 22;
 const SHRINK_AFTER: u32 = 64;
 
 impl RectRenderer {
-    pub(crate) fn new(ctx: &GpuContext) -> Self {
-        Self { uploader: ImageUploader::new(ctx), prepared: None, pool: None, oversized: 0 }
+    pub(crate) fn new(ctx: &GpuContext, kept_planes: KeptPlanes) -> Self {
+        Self {
+            uploader: ImageUploader::new(ctx),
+            kept_planes,
+            prepared: None,
+            pool: None,
+            oversized: 0,
+        }
     }
 
-    /// The display pixels of `rect`, equal to that rect of the whole
-    /// display in `look`: rendered on the GPU, or rounded and converted on
-    /// the CPU.
+    /// The display pixels of `rect` in a `frame`-sized picture, equal to
+    /// that rect of the whole display in `look`: rendered on the GPU, or
+    /// rounded and converted on the CPU. `read` supplies the stored RGB u16
+    /// pixels of the source rectangle needed (`rect`, or grown by local
+    /// tone's margin).
     pub(crate) fn render(
         &mut self,
         ctx: &Arc<GpuContext>,
         color: &DngRenderPipeline,
-        rect: RectPixels<'_>,
+        frame: [u32; 2],
+        rect: PixelRect,
         look: Look<'_>,
+        read: impl FnOnce(PixelRect) -> Vec<u16>,
     ) -> Result<CpuImage> {
-        let RectPixels { pixels, width, height } = rect;
+        let (width, height) = (rect.width, rect.height);
         let (w, h) = (width as usize, height as usize);
-        if pixels.len() != w * h * 3 || w == 0 || h == 0 {
-            return Err(Error::InvalidState(format!(
-                "{} values for a {width}x{height} RGB rect",
-                pixels.len()
-            )));
+        if w == 0 || h == 0 {
+            return Err(Error::InvalidState(format!("empty {width}x{height} paint rect")));
         }
         let constants = match look.resolve() {
             Draw::Rendered(constants) => constants,
             Draw::Stored { profile, output } => {
+                let pixels = read(rect);
+                if pixels.len() != w * h * 3 {
+                    return Err(Error::InvalidState(format!(
+                        "{} values for a {width}x{height} RGB rect",
+                        pixels.len()
+                    )));
+                }
                 let mut out = vec![0; w * h * 4];
-                display_rgb16(pixels, &mut out, conversion(profile, output).convert.as_ref());
+                display_rgb16(&pixels, &mut out, conversion(profile, output).convert.as_ref());
                 return Ok(CpuImage { width, height, pixels: out });
             }
         };
 
         if self.prepared.as_ref().is_none_or(|(c, _)| *c != constants) {
-            let prepared = PreparedRender::new(ctx, &constants);
+            let prepared =
+                color.prepare_with_kept(ctx, &constants, frame, &self.kept_planes).ok_or_else(
+                    || Error::InvalidState("local tone planes missing for paint rect".into()),
+                )?;
             self.prepared = Some((constants, prepared));
         }
-        let (input, output) = self.textures(ctx, width, height);
-        let prep = self.uploader.prepare_rgb16(ctx, pixels, width, height).map_err(Error::Core)?;
-        let mut encoder = ctx.encoder("paint_upload");
-        prep.dispatch_to_rgba(ctx, &mut encoder, &input);
-        ctx.submit(encoder);
+        let (constants, prepared) = self.prepared.as_ref().expect("prepared above");
+        let region = Region { x: rect.x, y: rect.y, width, height };
+        let src_region = prepared.source_region(region);
+        let src_rect = PixelRect {
+            x: src_region.x,
+            y: src_region.y,
+            width: src_region.width,
+            height: src_region.height,
+        };
+        let pixels = read(src_rect);
+        let (sw, sh) = (src_region.width as usize, src_region.height as usize);
+        if pixels.len() != sw * sh * 3 {
+            return Err(Error::InvalidState(format!(
+                "{} values for a {}x{} RGB rect",
+                pixels.len(),
+                src_region.width,
+                src_region.height
+            )));
+        }
+
+        // Borrow the pooled textures sized to the padded source rect (always
+        // at least `rect`), releasing `self.prepared` borrow cleanly first.
+        let linearizer = constants.linearizer().cloned();
+        let (pooled_in, output) = self.textures(ctx, src_region.width, src_region.height);
+        let linearized = linearizer
+            .as_ref()
+            .map(|l| l.upload(ctx, &pixels, src_region.width, src_region.height));
+        let input = match &linearized {
+            Some(tex) => tex,
+            None => {
+                let prep = self
+                    .uploader
+                    .prepare_rgb16(ctx, &pixels, src_region.width, src_region.height)
+                    .map_err(Error::Core)?;
+                let mut encoder = ctx.encoder("paint_upload");
+                prep.dispatch_to_rgba(ctx, &mut encoder, &pooled_in);
+                ctx.submit(encoder);
+                &pooled_in
+            }
+        };
         let prepared = &self.prepared.as_ref().expect("prepared above").1;
-        // The rect is its own frame: paint's draws read no neighbors.
-        let whole = Region::whole(width, height);
-        color.draw(ctx, prepared, Source::part(&input, whole, [width, height]), whole, &output);
+        color.draw(ctx, prepared, Source::part(input, src_region, frame), region, &output);
 
         let mut out = Vec::with_capacity(w * h * 4);
         let texel = output.format().block_copy_size(None).unwrap_or(8) as usize;

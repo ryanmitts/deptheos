@@ -340,8 +340,8 @@ fn the_eyedropper_reads_the_patch_with_its_paint() {
     worker.send(Command::Open { key: library.key.clone(), stack: stack.clone() });
     let warm: Vec<u16> = (0..W * H).flat_map(|_| [30000, 24000, 18000]).collect();
     let shown = engine.clone();
-    let load: SourceLoader = Arc::new(move |with_pixels| {
-        let display = shown.present_pixels(Look::stored(&stack), &warm);
+    let load: SourceLoader = Arc::new(move |with_pixels, saved| {
+        let display = shown.present_pixels(Look::shown_saved(&stack, saved), &warm);
         Ok((with_pixels.then(|| warm.clone()), display.map_err(|e| e.to_string())?))
     });
     let path = library.stack.paths[0].clone();

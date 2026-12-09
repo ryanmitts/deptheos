@@ -146,8 +146,10 @@ class BrushSettings(val ranges: BrushRanges) {
     var flow by mutableFloatStateOf(ranges.flow.defaultValue)
     var toleranceOn by mutableStateOf(false)
     var tolerance by mutableFloatStateOf(ranges.tolerance.defaultValue)
+    var matchTone by mutableStateOf(false)
 
-    val brush: Brush get() = Brush(radius, hardness, opacity, flow, if (toleranceOn) tolerance else null)
+    val brush: Brush
+        get() = Brush(radius, hardness, opacity, flow, if (toleranceOn) tolerance else null, matchTone)
 }
 
 /** What a canvas drawing the open render's tiles is told. */

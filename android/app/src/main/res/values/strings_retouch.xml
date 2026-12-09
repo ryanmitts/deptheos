@@ -63,6 +63,8 @@
     <string name="retouch_soft">Soft</string>
     <!-- The high end of the Hardness slider. -->
     <string name="retouch_hard">Hard</string>
+    <!-- Switch in the Retouch brush settings: blend the source's detail into the result's brightness and color so cloned patches don't leave a seam. -->
+    <string name="retouch_match_tone">Match tone</string>
     <!-- Switch beside Color Match's slider: paint only where the source's colors are close to the result's. -->
     <string name="retouch_only_where_colors_match">Only where colors match</string>
 

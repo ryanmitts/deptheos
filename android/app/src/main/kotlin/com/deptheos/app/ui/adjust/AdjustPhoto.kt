@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +34,7 @@ import com.deptheos.app.model.AdjustOverlay
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.adjustTitle
 import com.deptheos.app.model.layout
+import com.deptheos.app.ui.ViewerBackground
 import com.deptheos.app.ui.viewer.PictureDrag
 import com.deptheos.app.ui.viewer.Placement
 import com.deptheos.app.ui.viewer.TiledPicture
@@ -77,8 +79,9 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier, insets: PaddingVal
     // One frame while the render and reframe stay, closed once replaced or gone.
     val frame = remember(framed) { framed?.let { CropFrame(it.width, it.height, it.reframe) } }
     DisposableEffect(frame) { onDispose { frame?.close() } }
+    val corners = remember(frame) { frame?.pictureCorners().orEmpty() }
     val crop = if (frame != null && layout?.canvas != null) {
-        CropTool(frame, layout.framing.reframe, frame.area(), layout.part.topLeft, layout.framing.offsetOn(layout.canvas))
+        CropTool(frame, layout.framing.reframe, frame.area(), corners, layout.part.topLeft, layout.framing.offsetOn(layout.canvas))
     } else {
         null
     }
@@ -87,6 +90,7 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier, insets: PaddingVal
     DisposableEffect(drag, crop != null) { onDispose { drag.ended() } }
     val lines = model.preferences.crop.guide
     val area = crop?.placed
+    val edges = crop?.placedCorners.orEmpty()
     val guide = remember(lines, area) { area?.let { cropGuideLines(lines, it) }.orEmpty() }
     val marks = remember { CropMarks() }
     val density = LocalDensity.current.density
@@ -118,7 +122,7 @@ internal fun AdjustPhoto(model: AppModel, modifier: Modifier, insets: PaddingVal
             layout = layout,
             drawOver = { canvas, placement ->
                 covered?.let { (overlay, covers) -> drawOverlay(canvas, overlay, covers, placement) }
-                area?.let { marks.draw(canvas, it, guide, placement, dimmed, density) }
+                area?.let { marks.draw(canvas, it, edges, guide, placement, dimmed, density) }
             },
             drag = drag.takeIf { crop != null },
             onView = { placement, size ->
@@ -157,6 +161,8 @@ private class CropTool(
     val frame: CropFrame,
     val reframe: Reframe,
     val area: CropArea,
+    /** The picture's corners on the value's canvas, from `CropFrame.pictureCorners`. */
+    val corners: List<PicturePoint>,
     val laid: Offset,
     val offset: Offset,
 ) {
@@ -165,6 +171,13 @@ private class CropTool(
         get() {
             val (x, y) = (laid + offset).let { it.x.toDouble() to it.y.toDouble() }
             return CropArea(area.left + x, area.top + y, area.right + x, area.bottom + y)
+        }
+
+    /** The picture's corners in the picture's pixels. */
+    val placedCorners: List<PicturePoint>
+        get() {
+            val (x, y) = (laid + offset).let { it.x.toDouble() to it.y.toDouble() }
+            return corners.map { PicturePoint(it.x + x, it.y + y) }
         }
 
     /** `point` of the canvas laid out, from the center of the crop drawn now. */
@@ -294,9 +307,14 @@ private fun drawOverlay(canvas: Canvas, overlay: AdjustOverlay, c: Rect, placeme
 
 private val overlayPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-/** The crop drawn on the picture, as iOS's `CropMarkView`: dimmed outside, its edge, its guide's lines, an L at each corner and a bar at each side. */
+/**
+ * The crop drawn on the picture, as iOS's `CropMarkView`: dimmed outside,
+ * the canvas past the turned picture as the backdrop over that, its edge,
+ * its guide's lines, an L at each corner and a bar at each side.
+ */
 private class CropMarks {
     private val dim = Paint().apply { color = android.graphics.Color.argb(140, 0, 0, 0) }
+    private val empty = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ViewerBackground.toArgb() }
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = android.graphics.Color.argb(230, 255, 255, 255)
@@ -314,6 +332,8 @@ private class CropMarks {
     fun draw(
         canvas: Canvas,
         area: CropArea,
+        /** The picture's corners, at an angle a tilted quadrilateral. */
+        corners: List<PicturePoint>,
         guide: List<CropLine>,
         placement: Placement,
         /** What is dimmed around the crop. */
@@ -335,6 +355,15 @@ private class CropMarks {
         path.addRect(whole, Path.Direction.CW)
         path.addRect(rect, Path.Direction.CW)
         canvas.drawPath(path, dim)
+        if (corners.isNotEmpty()) {
+            path.reset()
+            path.fillType = Path.FillType.EVEN_ODD
+            path.addRect(whole, Path.Direction.CW)
+            path.moveTo(x(corners[0].x), y(corners[0].y))
+            for (p in corners.drop(1)) path.lineTo(x(p.x), y(p.y))
+            path.close()
+            canvas.drawPath(path, empty)
+        }
         lines.strokeWidth = density
         for (line in guide) canvas.drawLine(x(line.x0), y(line.y0), x(line.x1), y(line.y1), lines)
         border.strokeWidth = density

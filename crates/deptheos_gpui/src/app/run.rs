@@ -392,6 +392,8 @@ impl AppView {
         let stack = self.stack.clone();
         let failed = StackFailure { stack: stack.clone(), number, error: error.clone() };
         self.set_last_stack(LastStack::Failed(failed), cx);
+        // The card says it, so no earlier notice about the stack covers it.
+        crate::notices::dismiss(&Subject::Stack(stack.clone()), window, cx);
         self.set_chrome(self.chrome.revealing_inspector(), cx);
         let lead = failure_lead(cx.wording(), number);
         let what =

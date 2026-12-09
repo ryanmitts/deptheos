@@ -131,11 +131,12 @@ impl AppView {
     }
 
     /// Name, render shown ("#3 · Depth · 44 of 46 frames", or the working
-    /// version), and "Edited" with a dot or "Not stacked yet". Once stacked,
+    /// version), and "Edited" with a dot, "Not stacked yet" or "Didn't finish". Once stacked,
     /// clicking the name renames the stack.
     fn render_title(&self, parts: TitleParts, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let edited = crate::params::edited_color(cx);
+        let danger = cx.theme().danger;
         let can_rename = self.renders.read(cx).has_renders(&self.stack);
         let name: SharedString =
             parts.name.unwrap_or_else(|| say!(cx, "toolbar-new-stack-title")).into();
@@ -176,6 +177,9 @@ impl AppView {
             .when_some(parts.note, |el, note| match note {
                 TitleNote::NotStacked(text) => {
                     el.child(div().text_xs().text_color(muted).text_ellipsis().child(text))
+                }
+                TitleNote::Failed(text) => {
+                    el.child(div().text_xs().text_color(danger).text_ellipsis().child(text))
                 }
                 TitleNote::Edited(text) => el.child(
                     h_flex()

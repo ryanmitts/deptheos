@@ -639,12 +639,21 @@ impl AppView {
                     // A render compare: nothing is pinned after all.
                     None => self.renders.update(cx, |r, cx| r.clear_compare(cx)),
                 }
+                // A failed stack's card already says what is wrong with its frames.
+                if file.is_some() && self.shown_failure().is_some() {
+                    return;
+                }
                 let w = cx.wording().clone();
                 let text = message.clone().reworded(|reason| match file {
                     Some(_) => say!(w, "app-frame-not-shown", reason = reason),
                     None => say!(w, "app-compare-not-shown", reason = reason),
                 });
-                self.post(Kind::Error, Subject::Alone, text, Vec::new(), window, cx);
+                // A frame's is the stack's, so its failure card closes it.
+                let subject = match file {
+                    Some(_) => Subject::Stack(self.stack.clone()),
+                    None => Subject::Alone,
+                };
+                self.post(Kind::Error, subject, text, Vec::new(), window, cx);
             }
             ViewerEvent::Paint(input) => {
                 let input = *input;

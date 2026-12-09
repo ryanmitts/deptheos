@@ -724,6 +724,8 @@ fn a_failed_stack_says_so_until_the_next(cx: &mut TestAppContext) {
     assert!(error.reason.contains("couldn't be read as an image file."), "{error:?}");
     assert!(!error.details.is_empty());
     assert!(app.read_with(cx, |app, cx| app.renders.read(cx).renders().is_empty()));
+    let note = app.read_with(cx, |app, cx| app.title_parts(cx).note);
+    assert_eq!(note, Some(TitleNote::Failed("Didn't finish".into())));
 
     // Another stack on screen doesn't show it: Try Again would stack that one.
     let failed = app.update(cx, |app, _| std::mem::replace(&mut app.stack, StackId::new()));

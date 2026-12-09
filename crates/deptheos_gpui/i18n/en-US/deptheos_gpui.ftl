@@ -1018,6 +1018,8 @@ history-title-render = { $render } · { $method } · { $frames }
 history-title-edited = Edited
 # The title bar's third line before the stack's first render.
 history-title-not-stacked = Not stacked yet
+# The title bar's third line while a failed stack's card shows.
+history-title-failed = Didn't finish
 # The confirmation's button that reverts, losing the unstacked changes
 # (its title and text are the engine's).
 revert-alert-revert = Revert

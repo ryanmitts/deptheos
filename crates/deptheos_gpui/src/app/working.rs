@@ -244,7 +244,9 @@ impl AppView {
                 })
             }
         };
-        let note = if now.showing().is_edited() {
+        let note = if self.shown_failure().is_some() {
+            Some(TitleNote::Failed(say!(cx, "history-title-failed")))
+        } else if now.showing().is_edited() {
             Some(TitleNote::Edited(say!(cx, "history-title-edited")))
         } else if !stacked && !working.list.is_empty() {
             Some(TitleNote::NotStacked(say!(cx, "history-title-not-stacked")))
@@ -338,4 +340,6 @@ pub(crate) enum TitleNote {
     Edited(String),
     /// "Not stacked yet": frames with no render of their stack.
     NotStacked(String),
+    /// "Didn't finish": the stack's last run failed, its card showing.
+    Failed(String),
 }

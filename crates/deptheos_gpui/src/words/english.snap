@@ -1156,6 +1156,8 @@ history-title-edited
     Edited
 history-title-not-stacked
     Not stacked yet
+history-title-failed
+    Didn't finish
 revert-alert-revert
     Revert
 settings-method

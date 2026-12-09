@@ -21,7 +21,9 @@ cp $repo/target/release/deptheos-gui $BIN
 swiftc -O $here/drive.swift -o $DRIVE
 caffeinate -dimsu & caf=$!
 trap 'kill $caf 2>/dev/null; [[ -f $PIDFILE ]] && ps eww -p $(pid) 2>/dev/null | grep -q "HOME=$H" && kill $(pid)' EXIT
-away() { move 700 -40; }
+# Over the title bar's empty middle first, so a hovered control's tooltip ends
+# (leaving the window alone doesn't end it), then out of the window.
+away() { move 760 18; sleep 0.3; move 700 -40; }
 
 # Empty Library and the batch dialog.
 launch; sleep 2; away

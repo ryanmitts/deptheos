@@ -42,6 +42,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         <li>Windows: <code>%LOCALAPPDATA%\Deptheos</code></li>
         <li>Linux: <code>~/.local/share/Deptheos</code></li>
         <li>iPhone and iPad: inside the app's own storage, which Files doesn't show</li>
+        <li>Android: inside the app's own storage, which file managers don't show</li>
       </ul>
       <p>
         On a Mac, Windows or Linux you can keep it on another disk: choose a folder under Settings ▸ Library ▸
@@ -71,6 +72,13 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         On iPhone and iPad, frames you add from Files or Photos are read where they are, or copied into the
         app's Imports folder when they must be (On My iPhone ▸ Deptheos in Files). Camera bursts are saved in
         its Captures folder.
+      </p>
+      <p>
+        On Android, a folder added with <em>Add Folder…</em> is read where it is. Frames from
+        <em>Add from Photos…</em>, frames picked one by one with <em>Add from Files…</em>, images shared to
+        Deptheos, and a folder that can't be read where it is are copied into the app's own Imports folder;
+        the originals are left as they were. Camera bursts are saved in its Captures folder. Both are inside
+        the app's own storage.
       </p>
     </div>
   </section>
@@ -102,6 +110,11 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         with the rest of the app's data. Copies in Imports are left out of it, since their originals are in
         Photos or Files already.
       </p>
+      <p>
+        On Android, the cloud backup holds only the app's settings, since the Library is too large for it.
+        Moving to a new phone with Android's own transfer takes the Library and the camera's bursts too, but
+        not Imports or Recently Deleted. To keep a render, export it.
+      </p>
     </div>
   </section>
 
@@ -111,7 +124,8 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <p>
         Deleting a render, a stack or a failed stack doesn't ask first, and doesn't remove it at once: it moves
         to <em>Recently Deleted</em>, and the notice that says so has <em>Undo</em>. Recently Deleted, at the
-        foot of the Library's sidebar on the desktop and on iPad, and at the end of the Library on iPhone, lists each delete
+        foot of the Library's sidebar on the desktop and on iPad, and at the end of the Library on iPhone and Android (or in its side rail on
+        a wide Android screen), lists each delete
         with its days left and its size. <em>Restore</em> puts it back as it was, with its retouching and its
         number.
       </p>
@@ -127,13 +141,13 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
     <div class="prose">
       <h2>Delete Library</h2>
       <p>
-        <em>Delete Library…</em> (Settings ▸ Library on the desktop, Settings ▸ Storage on iPhone and iPad)
+        <em>Delete Library…</em> (Settings ▸ Library on the desktop, Settings ▸ Storage on iPhone, iPad and Android)
         deletes every stack and render, with their retouching, the failed stacks, the working version and
         everything in Recently Deleted, leaving the Library empty. It asks first, saying how many stacks and
         renders go, and how many items it can't read, and it can't be undone.
       </p>
       <p>
-        It leaves your frames and the files you exported alone. On iPhone and iPad it leaves the copies in
+        It leaves your frames and the files you exported alone. On iPhone, iPad and Android it leaves the copies in
         Imports too: Settings ▸ Storage lists those no stack uses any more, to delete separately.
       </p>
     </div>

@@ -118,7 +118,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       </p>
       <p>
         On iPad, with the iPhone and iPad app (in beta), Apple Pencil pressure sets how much each stroke
-        paints.
+        paints, and on Android, with the Android app (in beta), a stylus's pressure does.
       </p>
     </div>
   </section>
@@ -143,6 +143,30 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         brush paints from, <em>[</em> and <em>]</em> size the brush, ⇧[ and ⇧] set its hardness, and
         <em>\</em> shows the source. A squeeze of Apple Pencil
         Pro can switch to the eraser or show the source, once per squeeze; choose which in Settings.
+      </p>
+    </div>
+  </section>
+
+  <section id="android">
+    <div class="prose">
+      <h2>On Android</h2>
+      <p>
+        The Android app (in beta) keeps Retouch's controls in a bar along the bottom of the photo. On its first
+        row, <em>Paint From</em> chooses what the brush paints from: <em>Frames</em>, the stack's other renders,
+        or <em>Original</em>, which paints the render back as stacked. With Frames chosen, the focus rail beside
+        it picks the frame, and a drag along it shows each frame in place of the painted result until you let
+        go. The second row holds <em>Brush</em> and <em>Eraser</em>; <em>Brush Settings</em>, with Size,
+        Hardness, Opacity, Flow, <em>Match tone</em> and Color Match (<em>Only where colors match</em>); the eye, which shows
+        the source in place of the painted result (tap it, or touch and hold it while you look); and
+        <em>Sharpest Frame</em>, after which a tap on the photo paints from the frame the result took that spot
+        from. A tap with two fingers does the same.
+      </p>
+      <p>
+        One finger paints and two fingers pan and zoom; a stylus paints with its pressure. Undo and Redo are in
+        the bar at the top, and its <em>More</em> menu sets the source beside your work: <em>Painted</em>,
+        <em>Split</em>, <em>Side by Side</em> or <em>Top and Bottom</em>, the two pictures moving and zooming
+        together. You paint on the painted side only. The same menu shows the <em>Depth Map</em>; a tap on the
+        map paints from the frame under it. <em>Reset Retouching…</em> is there too.
       </p>
     </div>
   </section>

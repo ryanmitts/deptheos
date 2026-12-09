@@ -39,6 +39,10 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
           <strong>Linux</strong>, as a preview, on x86-64 or ARM64, with glibc 2.35 or newer (Ubuntu 22.04 and later, Debian 12
           and later, Fedora 36 and later, and distributions based on them) and a Vulkan driver.
         </li>
+        <li>
+          <strong>Android</strong> 13 or newer, on a 64-bit ARM phone or tablet with a Vulkan GPU, for the Android
+          app (in beta).
+        </li>
       </ul>
       <p>
         Stacking runs on the graphics card: Metal on a Mac, DirectX 12 or Vulkan on Windows, Vulkan on Linux.
@@ -132,6 +136,22 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         Most desktop Linux systems already have Vulkan and desktop file dialogs set up. If Deptheos can't
         find your GPU or stacks slowly in a virtual machine, see
         <a href="/docs/troubleshooting/#gpu">Troubleshooting</a>.
+      </p>
+    </div>
+  </section>
+
+  <section id="android">
+    <div class="prose">
+      <h2>Android</h2>
+      <p>
+        The Android app is in a closed beta on Google Play. <a href={ANDROID_BETA}>Email to join it</a>
+        with the Google account your phone uses; you are added to the testers and sent the link, and Google Play
+        installs the app and its updates from there. It needs Android 13 or newer on a 64-bit ARM phone or
+        tablet with a Vulkan GPU.
+      </p>
+      <p>
+        The app keeps its Library, the frames copied into it and the camera's bursts in its own storage, so
+        uninstalling it deletes them all. Export the renders you want to keep first.
       </p>
     </div>
   </section>

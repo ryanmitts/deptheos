@@ -24,6 +24,7 @@ import Measured from "../../../components/Measured.astro";
         <tr><th scope="row">DNG</th><td data-label="Save as DNG?">Yes</td><td>Read with the Adobe DNG SDK, stacked as linear camera RGB</td></tr>
         <tr><th scope="row">JPEG, PNG or TIFF</th><td data-label="Save as DNG?">No</td><td>Stacked as they are, in their own color space; saved as TIFF, PNG or JPEG</td></tr>
         <tr><th scope="row">Camera RAW on iPhone and iPad (in beta)</th><td data-label="Save as DNG?">Yes (LibRaw)</td><td>Linear camera RGB with built-in LibRaw (DNG out), or rendered with Apple's Core Image (<a href="#ios">details</a>)</td></tr>
+        <tr><th scope="row">Camera RAW on Android (in beta)</th><td data-label="Save as DNG?">Yes</td><td>Decoded by built-in LibRaw, stacked as linear camera RGB (<a href="#android">details</a>)</td></tr>
       </tbody>
     </table>
   </div>
@@ -80,7 +81,7 @@ import Measured from "../../../components/Measured.astro";
         JPEG, PNG, TIFF (8 or 16 bits per channel), DNG, and the camera RAW formats below, which LibRaw reads.
         Whether a particular camera's files are supported is in
         <a href="https://www.libraw.org/supported-cameras">LibRaw's list of cameras</a>. HEIC files open on
-        iPhone and iPad only.
+        iPhone, iPad and Android, and WebP files on Android.
       </p>
       <p>
         Transparency isn't used. A frame whose transparent part is only a border, as an aligned export leaves,
@@ -272,6 +273,18 @@ import Measured from "../../../components/Measured.astro";
     </div>
   </section>
 
+  <section id="android">
+    <div class="prose">
+      <h2>Android</h2>
+      <p>
+        The Android app (in beta) has one RAW decoder, LibRaw, built in, so camera RAW files are always stacked
+        as linear camera RGB and can be exported as a 16-bit linear DNG, as can DNG files. Its camera saves RAW
+        photos as DNG, where the phone's camera offers RAW, so a burst or bracket taken in RAW stays linear too.
+        HEIC and WebP frames are read by Android's own decoder and stacked as the pictures they are.
+      </p>
+    </div>
+  </section>
+
   <section id="under-the-hood">
     <div class="prose">
       <details>
@@ -280,7 +293,7 @@ import Measured from "../../../components/Measured.astro";
           Every RAW or DNG frame becomes 16-bit linear camera RGB: demosaiced, scaled from the sensor's black
           level to its white level, turned upright, with no white balance, tone curve or gamma applied. A DNG
           that still holds the sensor's mosaic has its color profile read by the DNG SDK and is demosaiced by
-          LibRaw on the desktop, by the SDK itself on iPhone and iPad.
+          LibRaw.
         </p>
         <p>
           Sharpness is always judged on a gamma-encoded copy of each frame, since on linear values bright areas

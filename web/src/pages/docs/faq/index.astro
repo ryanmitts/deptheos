@@ -6,7 +6,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
 <DocsLayout
   docKey="faq"
   title="Questions and answers"
-  description="Answers to common questions about Deptheos: license, hardware, RAW and linear DNG, privacy, EXIF metadata, and the iOS app."
+  description="Answers to common questions about Deptheos: license, hardware, RAW and linear DNG, privacy, EXIF metadata, and the iPhone, iPad and Android apps."
 >
   <div class="prose">
     <h1>Questions and answers</h1>
@@ -45,7 +45,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <h3 id="memory">How much memory does it need?</h3>
       <p>
         16 GB is recommended. The memory a stack needs grows with the size of the photos, not with the number
-        of frames. On a Mac, iPhone or iPad, Deptheos checks before it starts whether the stack fits in the memory
+        of frames. On a Mac, iPhone, iPad or Android device, Deptheos checks before it starts whether the stack fits in the memory
         the GPU can use, and says so when it won't; <a href="/docs/troubleshooting/#gpu">Memory and the GPU</a>
         has what to try.
       </p>
@@ -70,7 +70,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <p>
         Yes, in a closed beta: <a href={ANDROID_BETA}>email to join it</a>. It has the same engine, stacking,
         retouching, Adjust, Batch and a camera for brackets and bursts, and needs Android 13 or newer on a 64-bit
-        ARM phone or tablet with a Vulkan GPU.
+        ARM phone or tablet with a Vulkan GPU. <a href="/android/">Deptheos for Android</a> has the details.
       </p>
     </div>
   </section>
@@ -191,7 +191,8 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         what happened. Issues are public, so the diagnostics go by email instead: Help ▸ <em>Save
         Diagnostics…</em> saves the app's logs as one zip file to send to
         <a href="mailto:support@deptheos.com">support@deptheos.com</a>. On Windows and Linux the Help menu is
-        under the ≡ button. <a href="/support/">Support</a> has the details, for the iPhone and iPad app too.
+        under the ≡ button. <a href="/support/">Support</a> has the details, for the iPhone and iPad app too. In the Android app,
+        Settings ▸ Diagnostics ▸ <em>Send Diagnostics…</em> shares the logs as a file to email to the same address.
       </p>
 
       <h3 id="speed">How fast is it on my computer?</h3>

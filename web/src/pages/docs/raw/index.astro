@@ -267,8 +267,9 @@ import Measured from "../../../components/Measured.astro";
         under <em>RAW Decoder</em> in Stack Settings: <strong>Apple</strong>, the default, and
         <strong>LibRaw</strong>. <strong>LibRaw</strong> (built in) keeps camera RAW files linear so the result can be exported as a 16-bit
         linear DNG, while <strong>Apple</strong> decodes them with Core Image to 16-bit sRGB with the camera's
-        white balance and Apple's tone curve (exporting as TIFF, PNG, or JPEG). DNG files, including RAW captures
-        from the app's own camera, stay linear and can be saved as DNG.
+        white balance and Apple's tone curve (exporting as TIFF, PNG, or JPEG). A mosaic DNG, such as a RAW capture
+        from the app's own camera, follows <em>RAW Decoder</em> like any camera RAW file; a linear DNG stays linear
+        under either and can be saved as DNG.
       </p>
     </div>
   </section>

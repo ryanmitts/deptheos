@@ -577,9 +577,9 @@ impl AppView {
                         })),
                 );
         }
-        let footer = h_flex()
+        // A block, so the hint wraps at the sidebar's width.
+        let footer = div()
             .pt_2()
-            .items_center()
             .border_t_1()
             .border_color(border)
             .text_xs()

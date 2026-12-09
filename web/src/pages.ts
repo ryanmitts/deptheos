@@ -19,6 +19,7 @@ export const PAGES: Record<string, string> = {
   privacy: "privacy/index.html",
   about: "about/index.html",
   iphone: "iphone/index.html",
+  android: "android/index.html",
 };
 
 /**

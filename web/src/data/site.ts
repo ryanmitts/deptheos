@@ -25,6 +25,7 @@ export interface NavItem {
 export const NAV: readonly NavItem[] = [
   { key: "features", label: "Features", href: "/features/" },
   { key: "iphone", label: "iPhone & iPad", href: "/iphone/" },
+  { key: "android", label: "Android", href: "/android/" },
   { key: "docs", label: "Docs", href: "/docs/" },
   { key: "gallery", label: "Gallery", href: "/gallery/" },
 ];

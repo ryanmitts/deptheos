@@ -1,0 +1,211 @@
+---
+import { ANDROID_BETA } from "../../data/site.ts";
+import Shot from "../../components/Shot.astro";
+import "../../site/home.css";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+---
+
+<BaseLayout
+  navKey="android"
+  title="Deptheos for Android"
+  description="The Deptheos GPU focus-stacking engine on Android, in closed beta: Pyramid, Depth, and Wavelet, automatic alignment, linear RAW/DNG, Adjust, Live Stack, and stylus retouching."
+  ogImage="https://deptheos.com/media/shots/android-result-landscape.jpg"
+  ogImageAlt="Deptheos on an Android phone in landscape showing a stacked hornet render"
+  bodyClass="ios-page"
+>
+  <header class="ios-hero">
+    <div>
+      <p class="eyebrow">Android · closed beta</p>
+      <h1>The desktop stacking engine, on Android</h1>
+      <p class="lede">
+        Stack brackets on the phone, with nothing uploaded, with Pyramid, Depth, and Wavelet, automatic alignment,
+        linear RAW to DNG, Adjust, and retouching with a finger or a stylus.
+      </p>
+      <div class="hero-cta">
+        <a class="btn primary" href={ANDROID_BETA}>Email to join the beta</a>
+      </div>
+      <p class="ios-badge-note">
+        In closed beta, free like the desktop app, and coming to Google Play. Requires Android 13 or newer on a
+        64-bit ARM phone or tablet with a Vulkan GPU.
+      </p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-result" width="1080" height="2340" fetchpriority="high" alt="Deptheos on an Android phone showing the stacked hornet result, with the focus rail and the Stack, Retouch and Adjust tools along the bottom." />
+      <figcaption>Finished 66-frame hornet render on Android.</figcaption>
+    </figure>
+  </header>
+
+  <section class="ios-feature wide-shot" id="engine" aria-labelledby="engine-h">
+    <div>
+      <h2 id="engine-h">The same desktop engine</h2>
+      <p>
+        Pyramid, Depth, and Wavelet, the same automatic ECC and Grid alignment, full 32-bit float processing, and
+        non-destructive render history, run on the phone's GPU through Vulkan. Batch stacks an entire folder of
+        brackets in one run.
+      </p>
+      <p class="more"><a href="/docs/methods/">Choosing a method</a> · <a href="/docs/batch/">Batch</a></p>
+    </div>
+    <figure class="device-shot ipad-frame">
+      <Shot name="android-result-landscape" width="2340" height="1080" loading="lazy" alt="Deptheos on an Android phone in landscape: the stacked hornet in the viewer, with the tools in a column on the right." />
+      <figcaption>A stack's workspace in landscape.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="stack" aria-labelledby="stack-h">
+    <div>
+      <h2 id="stack-h">Stack again in a tap</h2>
+      <p>
+        Pick a method and its main setting under the photo, and <em>Stack Again</em> makes a new render beside
+        the others. The stack's frames stay as they were, so every render can be compared and kept.
+      </p>
+      <p class="more"><a href="/docs/getting-started/">Getting started</a></p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-stack-panel" width="1080" height="2340" loading="lazy" alt="The Stack panel on Android under the hornet render: Pyramid, Depth and Wavelet, the Smoothness slider and Stack Again." />
+      <figcaption>The Stack panel.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="adjust" aria-labelledby="adjust-h">
+    <div>
+      <h2 id="adjust-h">Adjust, crop and straighten</h2>
+      <p>
+        Finish the render on the phone: white balance, exposure, tone, color, texture, clarity, sharpening and
+        vignette, with a live histogram and clipping shown on the photo. Tap a slider's value to type one, and
+        hold Before to see the render as stacked.
+      </p>
+      <p>
+        Crop to a ratio over thirds, a grid or the golden section, and straighten by dragging outside the crop.
+        Adjustments are kept beside the render and drawn into every export.
+      </p>
+      <p class="more"><a href="/docs/adjust/">Adjust</a></p>
+    </div>
+    <div class="ios-pair">
+      <figure class="device-shot phone-frame">
+        <Shot name="android-adjust" width="1080" height="2340" loading="lazy" alt="Adjust on Android over the hornet render, with a group of sliders under the photo." />
+        <figcaption>Adjusting the hornet render.</figcaption>
+      </figure>
+      <figure class="device-shot phone-frame">
+        <Shot name="android-crop" width="1080" height="2340" loading="lazy" alt="Crop on Android over the hornet render, with the crop frame, its guide and the ratio choices." />
+        <figcaption>Cropping and straightening.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="ios-feature" id="retouch" aria-labelledby="retouch-h">
+    <div>
+      <h2 id="retouch-h">Retouch with a finger or a stylus</h2>
+      <p>
+        Paint clean detail onto your stacked result from any source frame or another render, picked along the
+        bottom of the photo. <em>Sharpest Frame</em> picks the frame that was sharpest where you tap.
+      </p>
+      <p>
+        One finger paints and two pan and zoom. A stylus's pressure sets how much each stroke shows.
+      </p>
+      <p class="more"><a href="/docs/retouching/">Retouching</a></p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-retouch" width="1080" height="2340" loading="lazy" alt="Retouch on Android over the hornet render, with the source frame picker and the brush tools." />
+      <figcaption>Retouching from a source frame.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="frames" aria-labelledby="frames-h">
+    <div>
+      <h2 id="frames-h">Frames from your camera, Photos or Files</h2>
+      <p>
+        Add brackets shot on a dedicated camera from Photos, Files or a USB drive, or share them to Deptheos from
+        another app. Folders are read in place, without copying every frame onto the phone.
+      </p>
+      <p>
+        Camera RAW and DNG frames are decoded with built-in LibRaw and stay linear, and a linear stack exports as
+        a 16-bit linear DNG.
+      </p>
+      <p class="more"><a href="/docs/raw/">RAW, DNG and color</a></p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-sources" width="1080" height="2340" loading="lazy" alt="The Sources sheet on Android listing the hornet's render and its 66 frames." />
+      <figcaption>A stack's renders and frames in the Sources sheet.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="check" aria-labelledby="check-h">
+    <div>
+      <h2 id="check-h">Compare at 100%</h2>
+      <p>
+        Scrub along the focus rail below the image to step through every aligned source frame, or compare your
+        stacked result against any frame or another render in Split, Side by Side, Top and Bottom, or Flicker view.
+      </p>
+      <p>
+        Double-tap to jump to 100% at the point you tapped, and pinch to zoom further. The Depth Map shows which
+        frame each part of the picture came from.
+      </p>
+      <p class="more"><a href="/docs/compare/">Viewing and comparing</a></p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-depth-map" width="1080" height="2340" loading="lazy" alt="The depth map on Android over the hornet, with the focus rail's ticks colored to match." />
+      <figcaption>Which frame each part came from.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="export" aria-labelledby="export-h">
+    <div>
+      <h2 id="export-h">Save to Photos, Share, or Files</h2>
+      <p>
+        Export as JPEG, PNG, 16-bit TIFF, or 16-bit linear DNG (for linear RAW and DNG stacks) to Photos, to a
+        folder, or to another app. Everything runs locally on your phone.
+      </p>
+      <p class="more"><a href="/docs/export/">Export</a></p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-export" width="1080" height="2340" loading="lazy" alt="The Export sheet on Android with its format, quality and the buttons to save or share." />
+      <figcaption>Exporting from Android.</figcaption>
+    </figure>
+  </section>
+
+  <section class="ios-feature" id="camera" aria-labelledby="camera-h">
+    <div>
+      <h2 id="camera-h">Built-in focus bracketing camera</h2>
+      <p>
+        Shoot quick brackets on the phone itself: <strong>Bracket</strong> steps the lens's focus while the phone
+        stays still, and <strong>Sweep</strong> shoots a burst as you move toward the subject, with focus peaking
+        on the live preview.
+      </p>
+      <p>
+        Choose the lens and capture in JPEG, HEIC or RAW. With <strong>Live Stack</strong> on, a burst is stacked
+        as it is shot, and the stack so far shows in the corner or large while you shoot.
+      </p>
+    </div>
+    <figure class="device-shot phone-frame">
+      <Shot name="android-library" width="1080" height="2340" loading="lazy" alt="The Library on Android with stacks grouped by day." />
+      <figcaption>Stacks kept in the Library, ready to open and export.</figcaption>
+    </figure>
+  </section>
+
+  <section class="chapter" id="devices">
+    <div class="prose">
+      <h2>Supported devices</h2>
+      <p>
+        Deptheos runs on Android 13 or newer, on a 64-bit ARM phone or tablet with a Vulkan GPU. Focus stacking
+        holds full-resolution frames in GPU memory, so how large a stack fits depends on the memory the phone
+        has free. <em>Faster stacking</em> in Settings reads two frames at once where they fit.
+      </p>
+    </div>
+
+    <div class="prose" id="beta">
+      <h2>Joining the beta</h2>
+      <p>
+        The Android app is in closed beta on Google Play. <a href={ANDROID_BETA}>Email us</a> with the Google
+        account your phone uses, and we'll add you to the testers and send the link.
+      </p>
+    </div>
+
+    <div class="prose" id="desktop">
+      <h2>What the desktop app adds</h2>
+      <p>
+        Optional Adobe DNG Converter decoding, Adobe camera profiles for LibRaw, the <code>deptheos</code>
+        command-line tool, and grow and turntable sequences. <a href="/download/">Download for macOS, Windows, or Linux</a>
+      </p>
+    </div>
+  </section>
+</BaseLayout>

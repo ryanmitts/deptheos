@@ -309,6 +309,11 @@ shots-desktop:
 shots-ios *names:
     web/scripts/shots/ios.sh {{names}}
 
+# The Android website screenshots into ~/DeptheosShots from the debug app on the connected phone (`just android-app` first; ANDROID_SERIAL picks the phone)
+[group('release')]
+shots-android:
+    web/scripts/shots/android.sh
+
 # Apply .github/labels.tsv to the public repository's issue labels (makes or updates; removes none)
 [group('release')]
 labels repo="ryanmitts/deptheos":

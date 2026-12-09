@@ -9,7 +9,7 @@ use gpui::{
     BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Entity, Hitbox,
     HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, RenderImage, ScrollWheelEvent, Window,
-    fill, point, px, quad, size, transparent_black,
+    fill, point, px, quad, rgb, size, transparent_black,
 };
 
 use deptheos_app::adjust::crop::{Area, Guide, Handle};
@@ -62,6 +62,9 @@ pub(super) struct Frame {
     /// The crop tool's crop, its handles and guide drawn: the pane, the
     /// crop, the guide.
     handles: Option<(Bounds<Pixels>, Bounds<Pixels>, Guide)>,
+    /// The crop tool's canvas past the picture, drawn as the backdrop over
+    /// the dimming: the pane, the picture's corners, the backdrop.
+    empty: Option<(Bounds<Pixels>, [Point<Pixels>; 4], Hsla)>,
     /// The crop tool's cursors, the last hovered winning: a hand outside
     /// the crop, where a drag turns the picture (there is no rotate
     /// cursor), an arrow inside, then each edge's and corner's.
@@ -129,6 +132,7 @@ impl Viewer {
             flat: None,
             marks: Vec::new(),
             handles: None,
+            empty: None,
             crop_grabs: Vec::new(),
             crop_dragging: None,
         };
@@ -152,6 +156,10 @@ impl Viewer {
                 [mark.origin, mark.top_right(), mark.bottom_right(), mark.bottom_left()],
             )];
             frame.handles = Some((clip, mark, crate::prefs::prefs(cx).crop.guide));
+            if let Some(f) = self.crop_frame() {
+                let backdrop = rgb(crate::color::brand().viewer_background).into();
+                frame.empty = Some((clip, f.picture_corners().map(|(x, y)| at(x, y)), backdrop));
+            }
             match self.gesture {
                 Gesture::Crop { handle, .. } => frame.crop_dragging = resize_cursor(handle),
                 Gesture::RotatePress { .. } | Gesture::Rotate { .. } => {
@@ -456,6 +464,9 @@ impl Viewer {
             for &(clip, mark) in &frame.marks {
                 paint_crop_mark(window, clip, mark);
             }
+            if let Some((clip, corners, backdrop)) = frame.empty {
+                paint_past_picture(window, clip, corners, backdrop);
+            }
             if let Some((clip, mark, guide)) = frame.handles {
                 paint_crop_guide(window, clip, mark, guide);
                 paint_crop_handles(window, clip, mark);
@@ -754,6 +765,27 @@ fn paint_crop_mark(window: &mut Window, clip: Bounds<Pixels>, corners: [Point<Pi
             edge,
             BorderStyle::default(),
         ));
+    });
+}
+
+/// The pane outside the picture's `corners` in the backdrop: at an angle,
+/// the canvas's empty corners.
+fn paint_past_picture(
+    window: &mut Window,
+    clip: Bounds<Pixels>,
+    corners: [Point<Pixels>; 4],
+    backdrop: Hsla,
+) {
+    // Filled between the two: a path's inner outline is a hole.
+    let mut past = PathBuilder::fill();
+    past.add_polygon(
+        &[clip.origin, clip.top_right(), clip.bottom_right(), clip.bottom_left()],
+        true,
+    );
+    past.add_polygon(&corners, true);
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| match past.build() {
+        Ok(path) => window.paint_path(path, backdrop),
+        Err(e) => tracing::warn!("the canvas past the picture wasn't painted: {e}"),
     });
 }
 

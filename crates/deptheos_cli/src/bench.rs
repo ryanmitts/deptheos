@@ -16,7 +16,6 @@
 //! `/usr/bin/time -l` for peak memory.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use clap::{Args, ValueEnum};
@@ -711,8 +710,9 @@ fn machine(ctx: &GpuContext) -> Machine {
 }
 
 /// Output of a command, trimmed; `None` when it cannot run or fails.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn sh(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
+    let out = std::process::Command::new(program).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 

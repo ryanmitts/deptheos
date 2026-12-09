@@ -87,27 +87,22 @@ tap Adjust
 swipe 540 2056 640 2056 400            # Temperature
 tap Tone
 swipe 540 1398 540 900 500             # open the sheet
-swipe 540 778 590 778 400              # Exposure
-swipe 540 964 640 964 400              # Contrast
-swipe 540 1150 420 1150 400            # Highlights
-swipe 540 1336 640 1336 400            # Shadows
-swipe 540 2002 650 2002 400            # Clarity
-swipe 540 220 540 1100 500             # back to half height
+swipe 540 897 590 897 400              # Exposure
+swipe 540 1082 640 1082 400            # Contrast
+swipe 540 1266 420 1266 400            # Highlights
+swipe 540 1451 640 1451 400            # Shadows
+swipe 540 2096 650 2096 400            # Clarity
+swipe 540 325 540 1100 500             # back to half height (the full sheet starts under the bar)
 save android-adjust
 swipe 900 1657 200 1657 400            # tool chips to Crop
 tap Crop
 tap 4:5
-swipe 540 2090 470 2090 500            # Straighten about +0.9°
-swipe 540 1433 540 1150 500            # open the sheet for the Guide button
-swipe 600 1005 100 1005 400            # Guide sits under Reset Crop until scrolled
+swipe 540 1846 470 1846 500            # Straighten about +0.9°
 tap Guide
 tap "Golden Section"
-swipe 540 205 540 1450 500             # back to half height
 save android-crop
-# Put the render back: Reset All leaves the crop, so Reset Crop first.
-swipe 540 1433 540 1150 500
+# Put the render back: Reset All leaves the crop (ADR-153), so Reset Crop first.
 tap "Reset Crop"
-swipe 540 205 540 1450 500
 tap More
 tap "Reset All"
 dump; [ -n "$(find_xy 'Reset All')" ] && a shell input keyevent KEYCODE_BACK   # menu left open when it was already off

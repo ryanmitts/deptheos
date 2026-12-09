@@ -69,6 +69,37 @@ impl CanvasDisplay {
         Self { sizes, levels, renderer: RectRenderer::new(ctx, kept_planes), saved, orient }
     }
 
+    /// Whether the local tone planes were made before the canvas last
+    /// changed ([`Self::refreshed`] makes them anew).
+    pub(crate) fn is_stale(&self) -> bool {
+        self.renderer.is_stale()
+    }
+
+    /// Keep drawing with the stale planes: new ones couldn't be made.
+    pub(crate) fn keep_planes(&mut self) {
+        self.renderer.keep_planes();
+    }
+
+    /// The canvas drawn whole again (`display`, turned as shown) with its
+    /// new local tone planes `kept`: every tile of every level.
+    pub(crate) fn refreshed(
+        &mut self,
+        display: PresentedImage,
+        kept: KeptPlanes,
+    ) -> Vec<DisplayPatch> {
+        self.renderer.refreshed(kept);
+        self.levels = display.levels.iter().skip(1).map(|l| l.assemble()).collect();
+        let mut patches = Vec::new();
+        for (level, tiled) in display.levels.into_iter().enumerate() {
+            let cols = tiled.cols;
+            patches.extend(tiled.tiles.into_iter().enumerate().map(|(i, tile)| {
+                let (tx, ty) = (i as u32 % cols, i as u32 / cols);
+                DisplayPatch { level, tx, ty, tile }
+            }));
+        }
+        patches
+    }
+
     /// The display tiles `dirty` changed, at every level. Each full-size
     /// tile renders on its own, so a diagonal stroke doesn't render its
     /// bounding box.
@@ -79,6 +110,7 @@ impl CanvasDisplay {
         canvas: &Canvas,
         dirty: &BTreeSet<TileId>,
     ) -> Result<Vec<DisplayPatch>, Error> {
+        self.renderer.painted();
         let full = self.sizes[0];
         let stored =
             self.orient.to_stored(PixelRect { x: 0, y: 0, width: full[0], height: full[1] });

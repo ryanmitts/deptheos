@@ -37,6 +37,7 @@ use crate::library::history::History;
 use crate::words::explain::{Explain, Kind};
 use crate::words::{Words, say, sentences};
 use crate::{CompletedStack, Engine, Error, Moves, RenderId};
+use deptheos_core::cancel::Cancel;
 use deptheos_render::reframe::Size;
 
 /// The undo history an open render may keep on disk.
@@ -417,6 +418,92 @@ impl PaintStore {
     }
 }
 
+/// A worker's commands. Sending one interrupts its idle work.
+struct Inbox {
+    tx: Sender<Command>,
+    idle: Arc<Mutex<Idle>>,
+}
+
+impl Inbox {
+    #[cfg(test)]
+    fn of(tx: Sender<Command>) -> Self {
+        Self { tx, idle: Arc::new(Mutex::new(Idle::Waiting)) }
+    }
+
+    fn send(&self, command: Command) -> Result<(), std::sync::mpsc::SendError<Command>> {
+        let sent = self.tx.send(command);
+        let mut idle = crate::lock(&self.idle);
+        if let Idle::Running(cancel) = &*idle {
+            cancel.cancel();
+        }
+        *idle = Idle::Interrupted;
+        sent
+    }
+}
+
+/// The worker's work while no command waits: remaking the open canvas's
+/// stale local tone planes ([`Worker::refresh`]).
+///
+/// Lifecycle: waiting, interrupted or running. A command sent interrupts,
+/// canceling a run; the worker taking commands makes it waiting, and
+/// starts a run only from waiting.
+///
+/// ```text
+/// Waiting ──start──▶ Running ──finish──▶ Waiting
+///    ▲                  │
+///    └─take, start── Interrupted ◀──send──┘ (and from Waiting)
+/// ```
+enum Idle {
+    Waiting,
+    /// A command came since the worker last took commands.
+    Interrupted,
+    Running(Cancel),
+}
+
+impl Idle {
+    /// The worker takes the commands sent so far.
+    fn take(idle: &Mutex<Self>) {
+        Self::set(&mut crate::lock(idle), Self::Waiting);
+    }
+
+    /// A run's token; `None` when interrupted, which waits again so the
+    /// command that interrupted is taken first (or the run starts next
+    /// time, if the worker took it already).
+    fn start(idle: &Mutex<Self>) -> Option<Cancel> {
+        let mut idle = crate::lock(idle);
+        if matches!(*idle, Self::Interrupted) {
+            Self::set(&mut idle, Self::Waiting);
+            return None;
+        }
+        let cancel = crate::engine::work::root().child();
+        Self::set(&mut idle, Self::Running(cancel.clone()));
+        Some(cancel)
+    }
+
+    /// The run ended; a command sent meanwhile stays.
+    fn finish(idle: &Mutex<Self>) {
+        let mut idle = crate::lock(idle);
+        if matches!(*idle, Self::Running(_)) {
+            Self::set(&mut idle, Self::Waiting);
+        }
+    }
+
+    fn set(idle: &mut Self, next: Self) {
+        let name = |i: &Self| match i {
+            Self::Waiting => "waiting",
+            Self::Interrupted => "interrupted",
+            Self::Running(_) => "running",
+        };
+        if name(idle) != name(&next) {
+            tracing::debug!(from = name(idle), to = name(&next), "paint idle work");
+        }
+        *idle = next;
+    }
+}
+
+/// How long the worker waits with no command before remaking stale planes.
+const REFRESH_AFTER: Duration = Duration::from_millis(400);
+
 /// Every paint worker started, held weakly, for [`shed`] and [`close`],
 /// which forget those gone.
 static WORKERS: Mutex<Vec<Started>> = Mutex::new(Vec::new());
@@ -424,7 +511,7 @@ static WORKERS: Mutex<Vec<Started>> = Mutex::new(Vec::new());
 struct Started {
     /// Its history's root.
     library: PathBuf,
-    commands: Weak<Sender<Command>>,
+    commands: Weak<Inbox>,
 }
 
 /// Sends [`Command::Shed`] to every paint worker running, without waiting.
@@ -446,7 +533,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(10);
 /// in time ([`crate::StoreError::StillPainting`]), and on the store thread,
 /// which the worker waits for.
 pub(crate) fn close(library: &Path, ids: &[RenderId]) -> Result<(), crate::StoreError> {
-    let workers: Vec<Weak<Sender<Command>>> = {
+    let workers: Vec<Weak<Inbox>> = {
         let mut started = crate::lock(&WORKERS);
         started.retain(|w| w.commands.strong_count() > 0);
         started.iter().filter(|w| w.library == library).map(|w| w.commands.clone()).collect()
@@ -476,7 +563,7 @@ pub(crate) fn close(library: &Path, ids: &[RenderId]) -> Result<(), crate::Store
 }
 
 /// The commands of `library`'s paint worker, while one runs.
-fn worker_of(library: &Path) -> Option<Arc<Sender<Command>>> {
+fn worker_of(library: &Path) -> Option<Arc<Inbox>> {
     let mut started = crate::lock(&WORKERS);
     started.retain(|w| w.commands.strong_count() > 0);
     started.iter().find(|w| w.library == library).and_then(|w| w.commands.upgrade())
@@ -513,7 +600,7 @@ pub(crate) fn read(
 /// saving every doc first.
 pub struct PaintWorker {
     /// The only strong reference, so dropping it stops the worker.
-    commands: Option<Arc<Sender<Command>>>,
+    commands: Option<Arc<Inbox>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -526,17 +613,19 @@ impl PaintWorker {
         output: impl Fn(Output) + Send + Sync + 'static,
     ) -> Self {
         let (tx, rx) = channel();
+        let idle = Arc::new(Mutex::new(Idle::Waiting));
         let report: Report = Arc::new(output);
         let store = PaintStore::new(engine.clone(), report.clone());
         let library = history.clone();
+        let worker_idle = idle.clone();
         let thread = crate::engine::work::thread("paint")
             .spawn(move || {
-                Worker::new(engine, library, report, store.clone()).run(rx);
+                Worker::new(engine, library, report, store.clone()).run(rx, &worker_idle);
                 // Every file closed before the worker is gone.
                 store.leave_all();
             })
             .expect("the paint worker's thread could not start");
-        let commands = Arc::new(tx);
+        let commands = Arc::new(Inbox { tx, idle });
         let library = history.root().to_path_buf();
         crate::lock(&WORKERS).push(Started { library, commands: Arc::downgrade(&commands) });
         Self { commands: Some(commands), thread: Some(thread) }
@@ -570,7 +659,7 @@ impl PaintWorker {
 
 /// [`PaintWorker::commands`].
 #[derive(Clone)]
-pub struct Commands(Weak<Sender<Command>>);
+pub struct Commands(Weak<Inbox>);
 
 impl Commands {
     /// Send `command` while the worker runs.
@@ -760,9 +849,25 @@ impl Worker {
         }
     }
 
-    fn run(mut self, rx: Receiver<Command>) {
+    fn run(mut self, rx: Receiver<Command>, idle: &Mutex<Idle>) {
         loop {
-            let Ok(first) = rx.recv() else { break };
+            let first = if self.is_stale() {
+                match rx.recv_timeout(REFRESH_AFTER) {
+                    Ok(first) => first,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if let Some(cancel) = Idle::start(idle) {
+                            self.guarded(|w| w.refresh(&cancel));
+                            Idle::finish(idle);
+                        }
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                let Ok(first) = rx.recv() else { break };
+                first
+            };
+            Idle::take(idle);
             // One drain and flush is one job: an earlier job's GPU error
             // isn't its own.
             deptheos_gpu::clear_thread_faults();
@@ -956,10 +1061,11 @@ impl Worker {
         // An unpainted canvas is the stack itself: no frame-sized copy.
         let flat = doc.is_painted().then(|| doc.canvas().expect("just opened").flatten());
         let pixels = flat.as_deref().unwrap_or(&stack.pixels);
-        let (display, kept_planes) = match self
-            .engine
-            .present_pixels_with_planes(crate::Look::shown_saved(&stack, &saved), pixels)
-        {
+        let (display, kept_planes) = match self.engine.present_pixels_with_planes(
+            crate::Look::shown_saved(&stack, &saved),
+            pixels,
+            None,
+        ) {
             Ok(presented) => presented,
             Err(e) => {
                 doc.put_away();
@@ -1498,6 +1604,40 @@ impl Worker {
         }
     }
 
+    /// Whether the open canvas's local tone planes are older than its
+    /// paint, with no stroke going.
+    fn is_stale(&self) -> bool {
+        matches!(&self.mode, Mode::Open(active) if active.display.is_stale())
+    }
+
+    /// The open canvas drawn whole again with new local tone planes, so it
+    /// shows as the result will after Retouch; stopped when `cancel` is.
+    fn refresh(&mut self, cancel: &Cancel) {
+        let Mode::Open(active) = &mut self.mode else { return };
+        let Some(doc) = self.docs.get(&active.key) else { return };
+        let Some(canvas) = doc.canvas() else { return };
+        let stack = canvas.stack().clone();
+        let flat = doc.is_painted().then(|| canvas.flatten());
+        if cancel.is_canceled() {
+            return;
+        }
+        let pixels = flat.as_deref().unwrap_or(&stack.pixels);
+        let look = crate::Look::shown_saved(&stack, active.display.saved());
+        match self.engine.present_pixels_with_planes(look, pixels, Some(cancel)) {
+            Ok((display, kept)) => {
+                let display = active.display.orient().presented(display);
+                let patches = active.display.refreshed(display, kept);
+                (self.output)(Output::Patches { key: active.key.clone(), patches });
+            }
+            Err(_) if cancel.is_canceled() => tracing::debug!("paint: planes' refresh canceled"),
+            Err(e) => {
+                // Drawn with the planes it has rather than tried again.
+                active.display.keep_planes();
+                (self.output)(Output::Failed(failed(self.engine.words(), Lead::Shown, &e)));
+            }
+        }
+    }
+
     /// One display update for everything changed, then the state; closed
     /// docs release their committed tiles.
     fn flush(&mut self) {
@@ -1584,8 +1724,8 @@ mod tests {
     fn a_shed_reaches_each_worker_and_forgets_those_gone() {
         use crate::engine::memory::Shed;
         let (tx, heard) = channel();
-        let running = Arc::new(tx);
-        let gone = Arc::new(channel().0);
+        let running = Arc::new(Inbox::of(tx));
+        let gone = Arc::new(Inbox::of(channel().0));
         let gone_weak = Arc::downgrade(&gone);
         let library = PathBuf::from("/nowhere");
         let started = |commands| Started { library: library.clone(), commands };
@@ -1603,7 +1743,7 @@ mod tests {
     #[test]
     fn a_close_from_the_store_thread_is_refused() {
         let (tx, heard) = channel();
-        let running = Arc::new(tx);
+        let running = Arc::new(Inbox::of(tx));
         let library = PathBuf::from("/nowhere-closed");
         crate::lock(&WORKERS)
             .push(Started { library: library.clone(), commands: Arc::downgrade(&running) });

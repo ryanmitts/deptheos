@@ -166,22 +166,29 @@ impl DngRenderPipeline {
         self.render_window(ctx, input, constants, Region::whole(input.width(), input.height()))
     }
 
-    /// [`Self::render`], returning the local tone's planes built for the
-    /// whole frame so partial draws can reuse them without re-uploading it.
+    /// [`Self::render`], also returning the local tone's planes of the
+    /// whole frame, for later draws of its parts. With `cancel`, until it
+    /// is canceled, which is an error.
     pub fn render_keeping_planes(
         &self,
         ctx: &GpuContext,
         input: &wgpu::Texture,
         constants: &Constants,
-    ) -> (PooledTexture, KeptPlanes) {
+        cancel: Option<&deptheos_core::cancel::Cancel>,
+    ) -> deptheos_core::Result<(PooledTexture, KeptPlanes)> {
         let window = Region::whole(input.width(), input.height());
-        let output = Self::pooled_output(ctx, window.width, window.height);
         let source = Source::whole(input);
         let mut kept = KeptPlanes::default();
         let mut tables = KeptTables::default();
-        let prepared = self.with_kept_planes(ctx, constants, source, &mut kept, &mut tables);
+        let prepared = match cancel {
+            Some(cancel) => {
+                self.with_kept_planes_until(ctx, constants, source, &mut kept, &mut tables, cancel)?
+            }
+            None => self.with_kept_planes(ctx, constants, source, &mut kept, &mut tables),
+        };
+        let output = Self::pooled_output(ctx, window.width, window.height);
         self.draw(ctx, &prepared, source, window, &output);
-        (output, kept)
+        Ok((output, kept))
     }
 
     /// [`Self::render`] of `window` of the picture alone, the same pixels

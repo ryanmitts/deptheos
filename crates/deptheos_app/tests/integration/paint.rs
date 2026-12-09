@@ -825,11 +825,21 @@ fn retouch_shows_saved_adjustments_on_canvas_and_sources() {
     let center = 3 * (95 * 300 + 140);
     assert_eq!(&flat[center..center + 3], &[42000, 42000, 42000]);
 
-    // The incrementally patched Retouch canvas matches a fresh adjusted full-frame draw
-    // (within coarse guided-filter tolerance where large painted patches shifted local averages).
-    let expected_after = engine.present_pixels(Look::shown_saved(&a, &saved), &flat).unwrap();
-    let actual = shown.levels[0].assemble().pixels;
-    let fresh = expected_after.levels[0].assemble().pixels;
-    let max_diff = actual.iter().zip(&fresh).map(|(&x, &y)| x.abs_diff(y)).max().unwrap_or(0);
-    assert!(max_diff <= 16, "patched tiles drifted too far from fresh adjusted draw: {max_diff}");
+    // Patched tiles drew with the planes made at open. Once idle, the
+    // worker makes them anew and redraws the canvas, which then matches a
+    // fresh draw at every level.
+    let fresh = engine.present_pixels(Look::shown_saved(&a, &saved), &flat).unwrap();
+    let assembled = |d: &PresentedImage| -> Vec<Vec<u8>> {
+        d.levels.iter().map(|l| l.assemble().pixels).collect()
+    };
+    let want = assembled(&fresh);
+    h.until("the canvas redrawn", |o| {
+        if let Output::Patches { patches, .. } = o {
+            for p in patches {
+                let level = &mut shown.levels[p.level];
+                level.tiles[(p.ty * level.cols + p.tx) as usize] = p.tile;
+            }
+        }
+        (assembled(&shown) == want).then_some(())
+    });
 }

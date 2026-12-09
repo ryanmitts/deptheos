@@ -4,9 +4,9 @@
 //!
 //! Paint owns its uploader, as `CommonPipelines::uploader`'s lock is held
 //! through a preview's full-frame upload. Buffers are prepared once per
-//! [`Constants`] (reusing the open canvas's [`KeptPlanes`] when local tone
-//! is active) and textures pooled, so a dab costs one small upload,
-//! dispatch and readback.
+//! [`Constants`] (with the open canvas's local tone planes, [`Planes`])
+//! and textures pooled, so a dab costs one small upload, dispatch and
+//! readback.
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ use crate::{Error, Result};
 
 pub(crate) struct RectRenderer {
     uploader: ImageUploader,
-    kept_planes: KeptPlanes,
+    planes: Planes,
     prepared: Option<(Box<Constants>, PreparedRender)>,
     /// The upload target and the render output, grown to the largest rect
     /// lately; a rect uses their top-left corner.
@@ -45,15 +45,67 @@ const POOL_SLACK: u64 = 1 << 22;
 /// shrinks.
 const SHRINK_AFTER: u32 = 64;
 
+/// The whole canvas's local tone planes, which every rect's draw reads.
+///
+/// Lifecycle: none (no local tone), current or stale; changed by
+/// [`RectRenderer::painted`], [`RectRenderer::refreshed`] and
+/// [`RectRenderer::keep_planes`].
+///
+/// ```text
+/// Current ──painted──▶ Stale ──refreshed, keep_planes──▶ Current
+/// ```
+enum Planes {
+    None,
+    /// Made from the canvas as it is.
+    Current(KeptPlanes),
+    /// Made before the canvas last changed: rects draw with them until
+    /// the worker makes new ones.
+    Stale(KeptPlanes),
+}
+
+impl Planes {
+    fn of(kept: KeptPlanes) -> Self {
+        if kept.is_kept() { Self::Current(kept) } else { Self::None }
+    }
+}
+
 impl RectRenderer {
-    pub(crate) fn new(ctx: &GpuContext, kept_planes: KeptPlanes) -> Self {
+    pub(crate) fn new(ctx: &GpuContext, kept: KeptPlanes) -> Self {
         Self {
             uploader: ImageUploader::new(ctx),
-            kept_planes,
+            planes: Planes::of(kept),
             prepared: None,
             pool: None,
             oversized: 0,
         }
+    }
+
+    /// The canvas changed: its planes are stale.
+    pub(crate) fn painted(&mut self) {
+        if let Planes::Current(kept) = std::mem::replace(&mut self.planes, Planes::None) {
+            tracing::debug!(from = "current", to = "stale", "paint planes");
+            self.planes = Planes::Stale(kept);
+        }
+    }
+
+    /// Whether the planes were made before the canvas last changed.
+    pub(crate) fn is_stale(&self) -> bool {
+        matches!(self.planes, Planes::Stale(_))
+    }
+
+    /// Stale planes kept as current: new ones couldn't be made.
+    pub(crate) fn keep_planes(&mut self) {
+        if let Planes::Stale(kept) = std::mem::replace(&mut self.planes, Planes::None) {
+            tracing::debug!(from = "stale", to = "current", "paint planes kept");
+            self.planes = Planes::Current(kept);
+        }
+    }
+
+    /// Planes made from the canvas as it is now.
+    pub(crate) fn refreshed(&mut self, kept: KeptPlanes) {
+        tracing::debug!(to = "current", "paint planes");
+        self.planes = Planes::of(kept);
+        self.prepared = None;
     }
 
     /// The display pixels of `rect` in a `frame`-sized picture, equal to
@@ -92,10 +144,15 @@ impl RectRenderer {
         };
 
         if self.prepared.as_ref().is_none_or(|(c, _)| *c != constants) {
+            let none = KeptPlanes::default();
+            let kept = match &self.planes {
+                Planes::Current(kept) | Planes::Stale(kept) => kept,
+                Planes::None => &none,
+            };
             let prepared =
-                color.prepare_with_kept(ctx, &constants, frame, &self.kept_planes).ok_or_else(
-                    || Error::InvalidState("local tone planes missing for paint rect".into()),
-                )?;
+                color.prepare_with_kept(ctx, &constants, frame, kept).ok_or_else(|| {
+                    Error::InvalidState("local tone planes missing for paint rect".into())
+                })?;
             self.prepared = Some((constants, prepared));
         }
         let (constants, prepared) = self.prepared.as_ref().expect("prepared above");
@@ -118,8 +175,7 @@ impl RectRenderer {
             )));
         }
 
-        // Borrow the pooled textures sized to the padded source rect (always
-        // at least `rect`), releasing `self.prepared` borrow cleanly first.
+        // The pooled textures fit the source rect, which holds `rect`.
         let linearizer = constants.linearizer().cloned();
         let (pooled_in, output) = self.textures(ctx, src_region.width, src_region.height);
         let linearized = linearizer

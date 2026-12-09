@@ -407,12 +407,14 @@ impl Engine {
         }
     }
 
-    /// [`Self::present_pixels`], returning the local tone's planes built for
-    /// the whole frame so partial paint updates can reuse them.
+    /// [`Self::present_pixels`], also returning the local tone's planes of
+    /// the whole frame, for paint's tile draws. With `cancel`, until it is
+    /// canceled, which is an error.
     pub(crate) fn present_pixels_with_planes(
         &self,
         look: Look<'_>,
         pixels: &[u16],
+        cancel: Option<&deptheos_core::cancel::Cancel>,
     ) -> Result<(PresentedImage, deptheos_render::dng_render::KeptPlanes)> {
         let stack = look.stack();
         match look.resolve() {
@@ -425,8 +427,13 @@ impl Engine {
             }
             Draw::Rendered(constants) => {
                 let texture = self.upload_for(&constants, pixels, stack.width, stack.height)?;
-                let (texture, kept) =
-                    self.color.render_keeping_planes(&self.gpu, &texture, &constants);
+                let (texture, kept) = self
+                    .color
+                    .render_keeping_planes(&self.gpu, &texture, &constants, cancel)
+                    .map_err(Error::Core)?;
+                if let Some(cancel) = cancel {
+                    cancel.check().map_err(Error::Core)?;
+                }
                 let display =
                     self.show(Colored { texture, to: ToDisplay::drawn(constants.output()) })?;
                 Ok((display, kept))

@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -65,6 +66,9 @@ import kotlin.math.abs
  * press that `drag` takes moves it rather than the picture; `onView` hears
  * each placement.
  */
+/** True under a modal sheet: the picture fits above it however small that leaves it. */
+val LocalKeepFitInsets = staticCompositionLocalOf { false }
+
 @Composable
 fun TiledPicture(
     picture: PanePicture,
@@ -92,7 +96,7 @@ fun TiledPicture(
             )
         }
     }
-    val fitEdges = edges(fitInsets)
+    val fitEdges = edges(fitInsets).copy(kept = LocalKeepFitInsets.current)
     val panEdges = edges(panMargins)
     var view by remember { mutableStateOf(Size.Zero) }
     val all = Rect(0f, 0f, picture.size.width.toFloat(), picture.size.height.toFloat())

@@ -46,7 +46,6 @@ import com.deptheos.app.model.AppModel
 import com.deptheos.app.ui.kit.Kit
 import com.deptheos.app.ui.kit.KitChip
 import com.deptheos.app.ui.kit.KitIconButton
-import com.deptheos.app.ui.kit.KitPill
 import com.deptheos.app.ui.kit.kitScrollFade
 import uniffi.deptheos_ffi.CropAspect
 import uniffi.deptheos_ffi.CropFrame
@@ -127,7 +126,7 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
         val value = adjust.value
         if (angle != null && value != null) ControlSlider(model, AdjustControl.OfAngle(angle), value, enabled)
         Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap), verticalAlignment = Alignment.CenterVertically) {
-            // The tools scroll before Reset Crop is squeezed.
+            // The tools scroll on a narrow screen rather than squeeze Reset Crop.
             val tools = rememberScrollState()
             Row(
                 Modifier.weight(1f).kitScrollFade(tools.canScrollForward).horizontalScroll(tools),
@@ -144,14 +143,11 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
                 }
                 GuideMenu(model, enabled)
             }
-            KitPill(
-                stringResource(R.string.adjust_reset_crop),
-                onClick = {
-                    adjust.aspect = CropAspect.Original
-                    change(whole)
-                },
-                enabled = enabled && reframe != whole,
-            )
+            // An icon, as on iOS, so the row fits a phone without scrolling.
+            ToolButton(R.drawable.ic_restore, R.string.adjust_reset_crop, enabled && reframe != whole) {
+                adjust.aspect = CropAspect.Original
+                change(whole)
+            }
         }
     }
     if (typing) {

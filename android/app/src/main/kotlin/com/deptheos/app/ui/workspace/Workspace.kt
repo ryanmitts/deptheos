@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -105,6 +106,7 @@ import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.Panel
 import com.deptheos.app.model.PickedInto
+import com.deptheos.app.model.Presented
 import com.deptheos.app.model.RenderMode
 import com.deptheos.app.model.Sidebar
 import com.deptheos.app.model.SourcesTab
@@ -143,6 +145,7 @@ import com.deptheos.app.ui.rememberFramePickers
 import com.deptheos.app.ui.retouch.RetouchNotices
 import com.deptheos.app.ui.retouch.RetouchPanel
 import com.deptheos.app.ui.retouch.RetouchPhoto
+import com.deptheos.app.ui.viewer.LocalKeepFitInsets
 import com.deptheos.app.ui.viewer.ViewOptionsButton
 import com.deptheos.app.ui.viewer.Viewer
 import com.deptheos.app.ui.viewer.ViewerFocusPill
@@ -252,6 +255,7 @@ private fun PhotoArea(
     val reduced = rememberReducedMotion()
     var barPx by remember { mutableIntStateOf(0) }
     var dockPx by remember { mutableIntStateOf(0) }
+    var pillPx by remember { mutableIntStateOf(0) }
     var retouchPx by remember { mutableIntStateOf(0) }
     var beforeSize by remember { mutableStateOf(IntSize.Zero) }
     var sourcesDetent by remember { mutableStateOf(SheetDetent.HALF) }
@@ -289,7 +293,9 @@ private fun PhotoArea(
 
     val inspectorWidth = if (shape.roomy) WIDE_INSPECTOR else (shape.width * 0.4f).coerceIn(280.dp, 320.dp)
     val sourcesColumnWidth = (shape.width * 0.42f).coerceIn(320.dp, 400.dp)
-    val sheetFullHeight = (shape.height - topInset - 16.dp).coerceAtLeast(320.dp)
+    // A full sheet stops under the bar, which stays whole and usable above it.
+    val barBottom = with(density) { barPx.toDp() }.takeIf { it > 0.dp } ?: (topInset + 16.dp)
+    val sheetFullHeight = (shape.height - barBottom).coerceAtLeast(320.dp)
     val sourcesHalfHeight = (shape.height * 0.48f).coerceIn(280.dp, 460.dp)
     val stackCompactHeight = if (model.running.stack != null || model.running.batch != null) {
         196.dp + foot
@@ -297,16 +303,23 @@ private fun PhotoArea(
         312.dp + foot
     }
     val cropping = model.mode is RenderMode.Adjusting && model.viewer.adjustView?.tool is Tool.Crop
-    val adjustHalfHeight = if (cropping) (268.dp + foot).coerceAtMost(sheetFullHeight) else (shape.height * 0.42f).coerceIn(290.dp, 420.dp)
+    // Cropping, the half sheet shows the whole deck down to Reset Crop.
+    val adjustHalfHeight = if (cropping) (356.dp + foot).coerceAtMost(sheetFullHeight) else (shape.height * 0.42f).coerceIn(290.dp, 420.dp)
 
     val barHeight = if (landscapeSources) topInset else with(density) { barPx.toDp() }
+    // The Export sheet, modal over the workspace: the photo fits above it upright.
+    val exportTop = (model.presented as? Presented.Export)?.sheet?.top?.takeIf { !shape.short }
+    val windowHeight = LocalWindowInfo.current.containerSize.height
     val targetBottomChrome: Dp = when {
+        exportTop != null -> with(density) { (windowHeight - exportTop).coerceAtLeast(0f).toDp() }
         !controls -> foot
         portraitSources -> if (sourcesDetent == SheetDetent.HALF) sourcesHalfHeight else foot
         portraitStack -> if (stackDetent == SheetDetent.HALF) stackCompactHeight else foot
         portraitAdjust -> if (adjustDetent == SheetDetent.HALF) adjustHalfHeight else foot
         retouchOpen -> maxOf(with(density) { retouchPx.toDp() }, foot)
         viewingStage && !shape.short -> with(density) { dockPx.toDp() }
+        // Sideways, the photo stops above the focus rail's pill.
+        viewingStage -> maxOf(with(density) { pillPx.toDp() } + 8.dp, foot)
         else -> foot
     }
     val targetTrailingColumn: Dp = when {
@@ -337,7 +350,9 @@ private fun PhotoArea(
         else -> CROP_EDGE
     }
     val adjusting = model.mode is RenderMode.Adjusting
-    val beforeVisible = controls && adjusting && !(shape.short && cropping)
+    // Crop on a phone leaves Before out, as on iOS, for the photo's room.
+    val hideBefore = (shape.short || portraitPhone) && cropping
+    val beforeVisible = controls && adjusting && !hideBefore
     val gutter = if (beforeVisible && (shape.short || shape.roomy)) with(density) { beforeSize.width.toDp() } else 0.dp
     val headroom = if (beforeVisible && gutter == 0.dp) with(density) { beforeSize.height.toDp() } else 0.dp
     val clear = PaddingValues(
@@ -354,7 +369,9 @@ private fun PhotoArea(
                     .fillMaxSize()
                     .clickable(remember { MutableInteractionSource() }, indication = null) { model.toggleControls() },
             ) {
-                Viewer(model, clear, labels = controls)
+                CompositionLocalProvider(LocalKeepFitInsets provides (exportTop != null)) {
+                    Viewer(model, clear, labels = controls)
+                }
             }
             is RenderMode.Retouching -> RetouchPhoto(model, mode.open, clear, previewing)
             is RenderMode.Adjusting -> AdjustPhoto(model, Modifier.fillMaxSize(), clear) { model.toggleControls() }
@@ -363,7 +380,7 @@ private fun PhotoArea(
             AdjustOverlays(
                 model = model,
                 controls = controls,
-                hideBefore = shape.short && cropping,
+                hideBefore = hideBefore,
                 trailingColumn = targetTrailingColumn,
                 gutter = gutter,
                 modifier = Modifier.padding(top = barHeight),
@@ -395,13 +412,16 @@ private fun PhotoArea(
 
         // Viewing Stage chrome on a sideways phone: Focus Rail at bottom, vertical floating toolbar on trailing edge.
         if (controls && viewingStage && shape.short) {
-            ViewerFocusPill(
-                model,
+            // Measured even when the pill shows nothing, so the photo's room follows it.
+            Box(
                 Modifier
                     .align(Alignment.BottomCenter)
+                    .onSizeChanged { pillPx = it.height }
                     .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(start = Kit.pad, end = RAIL_WIDTH + Kit.pad, bottom = 8.dp),
-            )
+            ) {
+                ViewerFocusPill(model)
+            }
             LandscapeViewingToolbar(
                 model = model,
                 toast = toast,
@@ -843,7 +863,7 @@ private fun TrailingInspectorColumn(
 /**
  * Over Adjust's photo, under the bar: Before at the photo's top-trailing
  * corner (offset past `trailingColumn` so it never collides with a right
- * tool column, and hidden during landscape Crop), with the histogram under
+ * tool column, and hidden during Crop on a phone), with the histogram under
  * it; Before's label while held, and the session's notices.
  */
 @Composable

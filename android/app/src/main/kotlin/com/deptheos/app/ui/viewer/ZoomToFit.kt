@@ -5,8 +5,14 @@ import androidx.compose.ui.geometry.Size
 import kotlin.math.max
 import kotlin.math.min
 
-/** Edges in pixels. */
-data class Edges(val left: Float = 0f, val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f) {
+/** Edges in pixels; `kept` ones are fitted between however little room they leave (a modal sheet's). */
+data class Edges(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+    val kept: Boolean = false,
+) {
     companion object {
         val Zero = Edges()
     }
@@ -38,11 +44,12 @@ class ZoomToFit(
     fitInsets: Edges,
     private val panMargins: Edges,
 ) {
-    /** `fitInsets`, or none when the clear rect would leave the photo under 52% of the pane's width or 35% of its height. */
+    /** `fitInsets`, or none when the clear rect would leave the photo under 52% of the pane's width or 35% of its height and they aren't kept. */
     private val insets: Edges = run {
         val w = view.width - fitInsets.left - fitInsets.right
         val h = view.height - fitInsets.top - fitInsets.bottom
-        if (view.width <= 0f || view.height <= 0f || w < view.width * 0.52f || h < view.height * 0.35f) {
+        val small = w < view.width * 0.52f || h < view.height * 0.35f
+        if (view.width <= 0f || view.height <= 0f || w <= 0f || h <= 0f || (small && !fitInsets.kept)) {
             Edges.Zero
         } else {
             fitInsets

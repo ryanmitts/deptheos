@@ -114,7 +114,8 @@ internal fun NonModalSheet(
             .fillMaxWidth()
             .height(currentDp)
             .clip(shape)
-            .background(containerColor)
+            // Full, it covers the photo, so it is opaque.
+            .background(if (detent == SheetDetent.FULL) containerColor.copy(alpha = 1f) else containerColor)
             .border(1.dp, HudBorder, shape)
             // Absorb touches inside the sheet so taps never leak to the photo behind it.
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }

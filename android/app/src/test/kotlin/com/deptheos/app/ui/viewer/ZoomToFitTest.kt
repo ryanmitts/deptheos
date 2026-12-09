@@ -57,4 +57,16 @@ class ZoomToFitTest {
 
         assertEquals(fitted.scale, after.scale, 0.0001f)
     }
+
+    @Test
+    fun keptInsetsFitAboveATallSheet() {
+        // A 1400 px sheet leaves 480 px (24%): ignored unless kept.
+        val tall = Edges(top = 120f, bottom = 1400f)
+        val ignored = ZoomToFit(view, portraitImage, tall, tall).placeFitted()
+        val kept = ZoomToFit(view, portraitImage, tall.copy(kept = true), tall).placeFitted()
+
+        assertTrue(ignored.top + portraitImage.height * ignored.scale > view.height - 1400f)
+        assertTrue(kept.top >= 120f - 0.5f)
+        assertTrue(kept.top + portraitImage.height * kept.scale <= view.height - 1400f + 0.5f)
+    }
 }

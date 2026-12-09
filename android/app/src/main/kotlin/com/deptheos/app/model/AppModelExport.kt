@@ -291,6 +291,9 @@ class ExportSheetModel internal constructor(
     private val result = target.result
     private val preferences = model.preferences
 
+    /** The sheet's top edge on screen, in pixels, for the workspace's photo to fit above it. */
+    var top: Float? by mutableStateOf(null)
+
     /** In the order offered. */
     val formats: List<ExportFormat> = result.exportFormats()
 

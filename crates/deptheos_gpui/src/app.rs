@@ -313,7 +313,8 @@ impl AppView {
         let paint = cx.new(|cx| Paint::new(engine.clone(), viewer.clone(), store, cx));
         engine.set_camera_profile(prefs(cx).camera_profile);
         let zoom_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("–").validate(|text, _| {
+            // Empty, without a placeholder, while there is no image.
+            InputState::new(window, cx).validate(|text, _| {
                 // Digits and %, or "Fit", which it shows when fitted.
                 text.len() <= 6 && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '%')
             })

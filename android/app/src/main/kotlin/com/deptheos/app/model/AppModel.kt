@@ -213,10 +213,8 @@ class AppModel(internal val context: Context) {
                 AppLog.install(context)
                 preferences.load()
                 // An earlier launch's links point at descriptors not this process's.
-                Blocking.run {
-                    Mirror.clearAll(context)
-                    files.sweepParts()
-                }
+                Blocking.run { Mirror.clearAll(context) }
+                launch { Blocking.run { files.sweepParts() } }
                 // A folder read in place is read through its documents (ADR-174).
                 FrameFiles.install(context)
                 // The language of the engine's sentences: English (ADR-161).

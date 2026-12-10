@@ -19,7 +19,7 @@ pub(crate) mod straightened;
 pub mod work;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use deptheos_core::converter::parallel_jobs as converter_parallel_jobs;
 use deptheos_core::{CommonPipelines, FrameAlignment, io};
@@ -141,10 +141,12 @@ fn whole(stack: &CompletedStack) -> Rect {
 /// The one engine of a process; see the module.
 pub struct Engine {
     gpu: Arc<GpuContext>,
-    /// Compiled once, shared with every session and save.
-    common: Arc<CommonPipelines>,
-    /// The color render, which the stackers never use.
-    color: DngRenderPipeline,
+    /// Compiled on first use (or warmed in the background), shared with every
+    /// session and save.
+    common: OnceLock<Arc<CommonPipelines>>,
+    /// The color render, which the stackers never use; compiled on first use
+    /// (or warmed in the background).
+    color: OnceLock<DngRenderPipeline>,
     /// Adobe-converted frames, made on first use; a failure to make it is
     /// not kept, so a later conversion retries.
     dng_cache: Mutex<Option<Arc<DngCache>>>,
@@ -176,14 +178,37 @@ impl Engine {
     pub fn with_gpu(gpu: Arc<GpuContext>, words: Words) -> Arc<Self> {
         build_rayon_pool();
         Arc::new(Self {
-            common: Arc::new(CommonPipelines::new(&gpu)),
-            color: DngRenderPipeline::new(&gpu),
+            common: OnceLock::new(),
+            color: OnceLock::new(),
             gpu,
             dng_cache: Mutex::new(None),
             camera_profile: Mutex::new(DcpPreference::default()),
             words,
             generations: generation::Generations::default(),
         })
+    }
+
+    /// Compile the color and shared GPU pipelines on the pool's background lane
+    /// so launch doesn't wait for shader compilation, while the first render or
+    /// stack finds them ready.
+    pub fn warm_pipelines(self: &Arc<Self>) {
+        let engine = Arc::downgrade(self);
+        let cancel = crate::engine::work::root();
+        crate::engine::work::pool()
+            .run(
+                crate::engine::work::Lane::Background,
+                crate::engine::work::Key::kind("engine-warm"),
+                cancel,
+                move || {
+                    let Some(engine) = engine.upgrade() else { return };
+                    let _ = engine.color();
+                    let _ = engine.common();
+                    if let Err(e) = engine.gpu.check() {
+                        tracing::warn!("GPU error while warming pipelines: {e}");
+                    }
+                },
+            )
+            .detach();
     }
 
     pub fn gpu(&self) -> &Arc<GpuContext> {
@@ -202,12 +227,12 @@ impl Engine {
     }
 
     pub fn common(&self) -> &Arc<CommonPipelines> {
-        &self.common
+        self.common.get_or_init(|| Arc::new(CommonPipelines::new(&self.gpu)))
     }
 
     /// The color render every view and export goes through.
     pub fn color(&self) -> &DngRenderPipeline {
-        &self.color
+        self.color.get_or_init(|| DngRenderPipeline::new(&self.gpu))
     }
 
     /// Colors RAW previews with the profile the shell's stacks use
@@ -278,7 +303,7 @@ impl Engine {
         let uploaded = self.upload_frame(path, stack)?;
         let transform =
             frame_index.and_then(|i| stack.geometry.transforms.get(i)).and_then(|t| t.as_ref());
-        Ok(self.common.warper.warp(&self.gpu, &uploaded, transform, stack.geometry.crop))
+        Ok(self.common().warper.warp(&self.gpu, &uploaded, transform, stack.geometry.crop))
     }
 
     /// A frame aligned to `look`'s stack and drawn in `look`, with
@@ -299,7 +324,7 @@ impl Engine {
                 if !stack.geometry.is_left_out(index) =>
             {
                 let _t = cpu_scope("contribution");
-                let lit = self.common.contribution.light(
+                let lit = self.common().contribution.light(
                     &self.gpu,
                     &texture,
                     map,
@@ -361,7 +386,7 @@ impl Engine {
         let alignment = alignment.ok_or(Error::NoSharedFrame)?;
         let uploaded = self.upload_rgb16(pixels, other.width, other.height)?;
         let area = base.geometry.crop.unwrap_or_else(|| whole(base));
-        Ok(self.common.warper.warp(&self.gpu, &uploaded, Some(&alignment), Some(area)))
+        Ok(self.common().warper.warp(&self.gpu, &uploaded, Some(&alignment), Some(area)))
     }
 
     /// A paint source: `input` warped into `look`'s stack's geometry and
@@ -378,7 +403,12 @@ impl Engine {
         let warped = match input {
             SourceInput::Frame { path, alignment } => {
                 let uploaded = self.upload_frame(path, stack)?;
-                self.common.warper.warp(&self.gpu, &uploaded, Some(&alignment), stack.geometry.crop)
+                self.common().warper.warp(
+                    &self.gpu,
+                    &uploaded,
+                    Some(&alignment),
+                    stack.geometry.crop,
+                )
             }
             // Exposure-matched: it becomes the stack's pixels where painted.
             SourceInput::Render { other, pixels, alignment } => {
@@ -401,7 +431,7 @@ impl Engine {
             }
             Draw::Rendered(constants) => {
                 let texture = self.upload_for(&constants, pixels, stack.width, stack.height)?;
-                let texture = self.color.render(&self.gpu, &texture, &constants);
+                let texture = self.color().render(&self.gpu, &texture, &constants);
                 self.show(Colored { texture, to: ToDisplay::drawn(constants.output()) })
             }
         }
@@ -428,7 +458,7 @@ impl Engine {
             Draw::Rendered(constants) => {
                 let texture = self.upload_for(&constants, pixels, stack.width, stack.height)?;
                 let (texture, kept) = self
-                    .color
+                    .color()
                     .render_keeping_planes(&self.gpu, &texture, &constants, cancel)
                     .map_err(Error::Core)?;
                 if let Some(cancel) = cancel {
@@ -446,7 +476,7 @@ impl Engine {
     fn colored(&self, texture: wgpu::Texture, draw: Draw<'_>) -> Colored {
         match draw {
             Draw::Rendered(constants) => Colored {
-                texture: self.color.render(&self.gpu, &texture, &constants),
+                texture: self.color().render(&self.gpu, &texture, &constants),
                 to: ToDisplay::drawn(constants.output()),
             },
             Draw::Stored { profile, output } => Colored {
@@ -564,7 +594,7 @@ impl Engine {
         })?;
         let display = match (output.display, Look::shown(&output.stack, adjustments).resolve()) {
             (Some(display), Draw::Rendered(constants)) => Some(Colored {
-                texture: display.render(&self.color, &constants),
+                texture: display.render(self.color(), &constants),
                 to: ToDisplay::drawn(constants.output()),
             }),
             _ => None,
@@ -602,7 +632,7 @@ impl Engine {
         }
         let session = StackingSession::new(
             self.gpu.clone(),
-            self.common.clone(),
+            self.common().clone(),
             vec![first],
             config,
             options,
@@ -636,7 +666,7 @@ impl Engine {
                     mailbox.offer(match resolve(color, None, display_space()) {
                         Draw::Rendered(constants) => LiveShot {
                             texture: LiveTexture::Drawn(
-                                self.color.render(&self.gpu, &small, &constants),
+                                self.color().render(&self.gpu, &small, &constants),
                             ),
                             to: ToDisplay::drawn(constants.output()),
                         },
@@ -651,7 +681,7 @@ impl Engine {
         })?;
         let display = match (output.display, Look::shown(&output.stack, adjustments).resolve()) {
             (Some(display), Draw::Rendered(constants)) => Some(Colored {
-                texture: display.render(&self.color, &constants),
+                texture: display.render(self.color(), &constants),
                 to: ToDisplay::drawn(constants.output()),
             }),
             _ => None,
@@ -676,7 +706,7 @@ impl Engine {
         let conversions_of = paths.clone();
         let mut session = StackingSession::new(
             self.gpu.clone(),
-            self.common.clone(),
+            self.common().clone(),
             paths,
             config,
             options,
@@ -745,7 +775,7 @@ impl Engine {
                 let _t = cpu_scope("present: display render");
                 let (w, h) = (stack.width, stack.height);
                 let input = self.upload_for(&constants, &stack.pixels, w, h)?;
-                let texture = self.color.render(&self.gpu, &input, &constants);
+                let texture = self.color().render(&self.gpu, &input, &constants);
                 Some(Colored { texture, to: ToDisplay::drawn(constants.output()) })
             }
             Draw::Stored { .. } => None,
@@ -908,7 +938,7 @@ impl Engine {
 
     /// `image` as a texture. The uploader's frame-sized buffer is not kept.
     fn upload(&self, image: &DynamicImage) -> Result<wgpu::Texture> {
-        let mut uploader = self.common.uploader();
+        let mut uploader = self.common().uploader();
         let texture = preview::upload_texture(&self.gpu, &mut uploader, image);
         uploader.release_resources();
         Ok(texture?)
@@ -936,7 +966,7 @@ impl Engine {
         width: u32,
         height: u32,
     ) -> Result<wgpu::Texture> {
-        let mut uploader = self.common.uploader();
+        let mut uploader = self.common().uploader();
         let texture =
             preview::upload_rgb16_texture(&self.gpu, &mut uploader, pixels, width, height);
         uploader.release_resources();

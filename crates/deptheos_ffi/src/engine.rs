@@ -78,6 +78,7 @@ impl Engine {
                 .map_err(|e| EngineError::led(Line::GpuDidntStart, &e, &words))?;
             let history = History::open_in(history_directory, app_directory)
                 .map_err(|e| EngineError::led(Line::LibraryDidntOpen, &e, &words))?;
+            engine.warm_pipelines();
             history.prune_roots_later();
             let history = Arc::new(history);
             Ok(Arc::new(Self {
@@ -561,7 +562,7 @@ impl Engine {
         self: Arc<Self>,
         request: Arc<Request>,
     ) -> Result<Vec<UnstackedInfo>> {
-        self.pool(&request, Lane::Background, Ask::Own("library-unstacked"), |e| {
+        self.pool(&request, Lane::Interactive, Ask::Own("library-unstacked"), |e| {
             let (stacks, renders) = (e.stacks()?, e.told(e.history.list())?);
             Ok(deptheos_app::library::stacks::unstacked(&stacks, &renders)
                 .into_iter()

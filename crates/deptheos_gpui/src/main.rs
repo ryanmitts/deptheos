@@ -210,6 +210,9 @@ fn main() {
         })
     };
     let (engine, gpu_fallback) = start_engine(&preferences.gpu, start);
+    if let Ok(engine) = &engine {
+        engine.warm_pipelines();
+    }
     let engine =
         engine.map_err(|why| SharedString::from(say!(words, "gpu-start-failed", why = why)));
     let gpu_failed = gpu_fallback.clone().map(|reason| (preferences.gpu.clone(), reason));

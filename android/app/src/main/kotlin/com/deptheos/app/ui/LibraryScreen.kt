@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.DeleteUndo
+import com.deptheos.app.model.HistoryModel
 import com.deptheos.app.model.LibraryDaySection
 import com.deptheos.app.model.LibrarySelecting
 import com.deptheos.app.model.LibraryShown
@@ -696,6 +697,9 @@ private fun DeletedRow(model: AppModel) {
 @Composable
 private fun EmptyStates(model: AppModel, shown: LibraryShown, query: String) {
     when {
+        model.history.read == HistoryModel.Read.UNREAD -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
         model.library.isEmpty -> EmptyLibrary(model)
         shown.days.isNotEmpty() -> Unit
         query.isNotEmpty() -> Unavailable(

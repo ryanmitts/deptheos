@@ -90,14 +90,24 @@ final class HistoryModel {
     }
 
     func refresh() async {
+        // Start unstacked and deleted alongside renders and failures so the
+        // grid paints with everything ready; sizes walk every render's folder
+        // and run afterwards.
+        async let unstackedRead: Void = refreshUnstacked()
+        async let deletedRead: Void = refreshDeleted()
         // A render saved, starred or deleted during the read makes it
         // stale, so the history is read again.
         var listed: ([RenderInfo], [FailureInfo])?
         var before: ([RenderInfo], [FailureInfo])
         repeat {
             before = (renders, failures)
-            listed = await app.ask { (try await $0.listRenders(request: $1), try await $0.listFailures(request: $1)) }
+            listed = await app.ask { engine, request in
+                async let renders = engine.listRenders(request: request)
+                async let failures = engine.listFailures(request: request)
+                return (try await renders, try await failures)
+            }
         } while listed != nil && before != (renders, failures)
+        _ = await (unstackedRead, deletedRead)
         if let listed {
             (renders, failures) = listed
             if read == .unread {
@@ -107,9 +117,9 @@ final class HistoryModel {
         } else if read == .unread {
             log.error("the history could not be read: nothing is pruned or deleted by it")
         }
-        await measure()
-        await refreshUnstacked()
-        await refreshDeleted()
+        // Sizes and unreadable walk every render's folder: after the grid's
+        // first paint.
+        Task { await measure() }
     }
 
     /// A render just kept by Stack: a failed run tried again has a render
@@ -122,8 +132,10 @@ final class HistoryModel {
     }
 
     private func measure() async {
-        if let measured = await app.ask({ try await $0.renderSizes(request: $1) }) { sizes = measured }
-        if let found = await app.ask({ try await $0.unreadable(request: $1) }) { unreadable = found }
+        async let sizesRead = app.ask { try await $0.renderSizes(request: $1) }
+        async let unreadableRead = app.ask { try await $0.unreadable(request: $1) }
+        if let measured = await sizesRead { sizes = measured }
+        if let found = await unreadableRead { unreadable = found }
     }
 
     func refreshDeleted() async {

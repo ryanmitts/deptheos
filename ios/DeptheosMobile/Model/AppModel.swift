@@ -523,7 +523,9 @@ final class AppModel {
     private func startOnce() async {
         do {
             await AppLog.install()
-            try? await Blocking.run(.background) { AppFiles.sweepTemporaryFolders() }
+            // Off the launch's way: earlier launches' temporary folders aren't
+            // needed before the Library shows.
+            Task { try? await Blocking.run(.background) { AppFiles.sweepTemporaryFolders() } }
             let directory = try AppFiles.historyDirectory()
             let container = try AppFiles.containerDirectory()
             let engine = try await Engine.start(
@@ -541,7 +543,7 @@ final class AppModel {
             (stackID, base) = (saved.stack, saved.base)
             if let kept = saved.settings { stackSettings.use(kept) }
             setList(saved.list, save: false)
-            try? await Blocking.run(.background) { AppFiles.leaveRecentlyDeletedOutOfBackup(directory) }
+            Task { try? await Blocking.run(.background) { AppFiles.leaveRecentlyDeletedOutOfBackup(directory) } }
             await history.refresh()
             // Off the launch's way, so a slow share holds up nothing.
             Task { await findRootsAgain() }

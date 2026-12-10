@@ -1,5 +1,7 @@
 package com.deptheos.app.model
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import androidx.annotation.MainThread
@@ -112,27 +114,42 @@ class HistoryModel(private val app: AppModel) {
     /** Keep Only Starred: what it would delete; none when nothing is starred. */
     fun unstarred(stack: String): List<String> = unstarredOf(stack, renders.filter { it.stack == stack })
 
-    /** Read the renders and failures, their sizes, the stacks never stacked and Recently Deleted. */
+    /** Read the renders and failures, the stacks never stacked and Recently Deleted; sizes follow. */
     suspend fun refresh() {
-        // A render saved, starred or deleted during the read makes it stale.
-        var listed: Pair<List<RenderInfo>, List<FailureInfo>>?
-        do {
-            val before = renders to failures
-            listed = app.ask { engine, request -> engine.listRenders(request) to engine.listFailures(request) }
-        } while (listed != null && before != (renders to failures))
-        if (listed != null) {
-            setRenders(listed.first)
-            setFailures(listed.second)
-            if (read == Read.UNREAD) {
-                read = Read.READ
-                log.debug { "history: read" }
+        coroutineScope {
+            // Start unstacked and deleted alongside renders and failures so the
+            // grid paints with everything ready; sizes walk every render's
+            // folder and run afterwards.
+            val unstackedRead = async { refreshUnstacked() }
+            val deletedRead = async { refreshDeleted() }
+            // A render saved, starred or deleted during the read makes it stale.
+            var listed: Pair<List<RenderInfo>, List<FailureInfo>>?
+            do {
+                val before = renders to failures
+                listed = app.ask { engine, request ->
+                    coroutineScope {
+                        val renders = async { engine.listRenders(request) }
+                        val failures = async { engine.listFailures(request) }
+                        renders.await() to failures.await()
+                    }
+                }
+            } while (listed != null && before != (renders to failures))
+            unstackedRead.await()
+            deletedRead.await()
+            if (listed != null) {
+                setRenders(listed.first)
+                setFailures(listed.second)
+                if (read == Read.UNREAD) {
+                    read = Read.READ
+                    log.debug { "history: read" }
+                }
+            } else if (read == Read.UNREAD) {
+                log.error { "the history could not be read" }
             }
-        } else if (read == Read.UNREAD) {
-            log.error { "the history could not be read" }
         }
-        measure()
-        refreshUnstacked()
-        refreshDeleted()
+        // Sizes and unreadable walk every render's folder: after the grid's
+        // first paint.
+        app.scope.launch { measure() }
     }
 
     suspend fun refreshDeleted() {
@@ -163,9 +180,9 @@ class HistoryModel(private val app: AppModel) {
         setFailures(listed)
     }
 
-    private suspend fun measure() {
-        sizeReads.newest { app.ask { engine, request -> engine.renderSizes(request) } }?.let { sizes = it }
-        unreadableReads.newest { app.ask { engine, request -> engine.unreadable(request) } }?.let { unreadable = it }
+    private suspend fun measure() = coroutineScope {
+        launch { sizeReads.newest { app.ask { engine, request -> engine.renderSizes(request) } }?.let { sizes = it } }
+        launch { unreadableReads.newest { app.ask { engine, request -> engine.unreadable(request) } }?.let { unreadable = it } }
     }
 
     /**

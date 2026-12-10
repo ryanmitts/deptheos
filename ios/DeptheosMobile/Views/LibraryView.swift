@@ -514,7 +514,18 @@ private struct LibraryGrid: View {
             }
         }
         .overlay {
-            if filter == .all, !unstacked.isEmpty {
+            if case .failed(let why) = model.engineState {
+                ContentUnavailableView {
+                    Label(
+                        LocalizedStringResource(
+                            "Couldn't Start", comment: "Library error title when the GPU or Library failed to start."),
+                        systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(verbatim: why)
+                }
+            } else if model.engine == nil || model.history.read == .unread {
+                ProgressView()
+            } else if filter == .all, !unstacked.isEmpty {
                 // Something to show: no empty state over it.
             } else if model.libraryIsEmpty {
                 emptyLibrary

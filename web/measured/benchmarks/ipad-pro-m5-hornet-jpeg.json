@@ -1,14 +1,16 @@
 {
-  "version": "0.2.0",
-  "date": "2026-11-22",
+  "version": "0.2.4",
+  "date": "2026-12-09",
   "label": "iPad Pro 13\" (M5)",
   "machine": {
     "os": "iPadOS 27.2.1",
-    "cpu": "Apple M5",
+    "cpu": "iPad17,3",
     "threads": 9,
-    "memory_gb": 12.0,
+    "memory_gb": 11.2,
     "gpu": "Apple M5 GPU",
-    "gpu_backend": "Metal"
+    "gpu_backend": "Metal",
+    "power": "AC Power",
+    "power_mode": "automatic"
   },
   "stack": {
     "name": "hornet",
@@ -23,12 +25,28 @@
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 5.96,
+        "fastest": 8.479439542,
         "left_out": 0,
-        "mpx_per_s": 458.0,
-        "ms_per_frame": 97.7,
-        "seconds": 6.45,
-        "slowest": 10.08
+        "mpx_per_s": 344.53851913783564,
+        "ms_per_frame": 129.91606312121212,
+        "phases": {
+          "blend": 0.0,
+          "complete": 0.072027375,
+          "finalize": 0.115596208,
+          "pass1": 8.320818583
+        },
+        "repeats": [
+          8.574460166,
+          8.479439542,
+          13.476830416
+        ],
+        "result": [
+          8138,
+          5449
+        ],
+        "reversed": false,
+        "seconds": 8.574460166,
+        "slowest": 13.476830416
       }
     }
   }

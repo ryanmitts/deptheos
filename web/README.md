@@ -99,13 +99,14 @@ time (and by `npm run dev`), and an unknown path fails the build:
 To time a machine's four records again, from the repo root:
 
 ```sh
-web/scripts/bench.sh m5-max ~/stacks/jpeg/pcb1 ~/stacks/jpeg/hornet ~/stacks/PCB/115EOSR5 ~/stacks/hornet2
-RUST_LOG=warn web/scripts/bench.sh rtx-5090 <the four folders> --machine "Ryzen 9 9950X3D + RTX 5090"
+web/scripts/bench.sh m5-max ~/stacks/jpeg/pcb1 ~/stacks/PCB/115EOSR5 ~/stacks/jpeg/hornet
+RUST_LOG=warn web/scripts/bench.sh rtx-5090 <the three folders> --machine "Ryzen 9 9950X3D + RTX 5090"
 ```
 
 The four stacks are pcb1 (200 frames) and hornet (66) as JPEG, and pcb1 as CR3 decoded by LibRaw and as
-pre-converted uncompressed DNG, all 8192 × 5464. Each timed run uses `--live --repeat 5 --cool 30` (median of
-five runs on the live app path, with a 30-second cooldown before each run). The home page's RAW row uses the
+pre-converted uncompressed DNG, all 8192 × 5464. Every run is the live app path (`--live`): the pcb1
+records are one run each after 30 seconds idle (`--repeat 1 --cool 30`), and hornet is the median of three after
+15 (`--repeat 3 --cool 15`). The home page's RAW row uses the
 LibRaw CR3 record (`*-pcb1-cr3.json`), which decodes directly from the camera's CR3 files without Adobe DNG
 Converter. The table's machine name (`label`) is the CPU and, on a Mac, its GPU core count, so a new Mac of the
 same family keeps its file names; `--machine` overrides it. To add a machine, run the script there with a new

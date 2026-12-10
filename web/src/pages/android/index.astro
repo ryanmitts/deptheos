@@ -3,6 +3,7 @@ import { ANDROID_BETA } from "../../data/site.ts";
 import Shot from "../../components/Shot.astro";
 import "../../site/home.css";
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import Measured from "../../components/Measured.astro";
 ---
 
 <BaseLayout
@@ -48,6 +49,53 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
       <Shot name="android-result-landscape" width="2340" height="1080" loading="lazy" alt="Deptheos on an Android phone in landscape: the stacked hornet in the viewer, with the tools in a column on the right." />
       <figcaption>A stack's workspace in landscape.</figcaption>
     </figure>
+  </section>
+
+  <section class="chapter" id="timings" aria-labelledby="timings-h">
+    <header class="chapter-head">
+      <h2 id="timings-h">Full-resolution 45 MP stacks on Android</h2>
+      <p>
+        End-to-end times on the exact same 45 MP Canon EOS R5 Mark II brackets used for the desktop benchmarks—from
+        reading frames off storage to the finished stack (Pyramid + ECC, with live preview).
+      </p>
+    </header>
+    <div class="bench-wrap">
+      <table class="bench">
+        <caption class="visually-hidden">Android stacking times on 45 MP brackets</caption>
+        <thead>
+          <tr>
+            <th scope="col">Stack</th>
+            <th scope="col" class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.label" /></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row"><Measured path="benchmarks.galaxy-s26-hornet-jpeg.stack.frames" /> JPEG frames, handheld<span class="sub">Hornet · <Measured path="benchmarks.galaxy-s26-hornet-jpeg.stack.megapixels" digits={0} /> MP</span></th>
+            <td class="n grp"><Measured path="benchmarks.galaxy-s26-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.galaxy-s26-hornet-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
+          </tr>
+          <tr>
+            <th scope="row"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.stack.frames" /> JPEG frames, tripod<span class="sub">Circuit board · <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.stack.megapixels" digits={0} /> MP</span></th>
+            <td class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
+          </tr>
+          <tr>
+            <th scope="row"><Measured path="benchmarks.galaxy-s26-pcb1-cr3.stack.frames" /> RAW frames (CR3)<span class="sub">Circuit board · <Measured path="benchmarks.galaxy-s26-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
+            <td class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.galaxy-s26-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="fine-details">
+      <summary>How these were timed</summary>
+      <p>
+        Canon EOS R5 Mark II with the RF 100 mm macro, 8192 × 5464.
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.label" />,
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.machine.os" /> (timed
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.date" />, build
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.commit" />).
+        Timed as the app stacks (Pyramid, aligned with ECC, with live preview), from reading and decoding the frames
+        to the finished picture; saving is not timed. The RAW row decodes CR3 files directly with built-in LibRaw.
+      </p>
+    </details>
   </section>
 
   <section class="ios-feature" id="stack" aria-labelledby="stack-h">

@@ -190,6 +190,7 @@ const jsonLd = JSON.stringify({
             <th scope="col" class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-jpeg.label" /></th>
             <th scope="col" class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.label" /></th>
             <th scope="col" class="n grp"><Measured path="benchmarks.iphone-duo-pcb1-jpeg.label" /></th>
+            <th scope="col" class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.label" /></th>
           </tr>
         </thead>
         <tbody>
@@ -199,6 +200,7 @@ const jsonLd = JSON.stringify({
             <td class="n grp def"><Measured path="benchmarks.rtx-5090-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.iphone-duo-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
+            <td class="n grp"><Measured path="benchmarks.galaxy-s26-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
           </tr>
           <tr>
             <th scope="row"><Measured path="benchmarks.m5-max-pcb1-jpeg.stack.frames" /> JPEG frames, tripod<span class="sub">Circuit board · <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP</span></th>
@@ -206,6 +208,7 @@ const jsonLd = JSON.stringify({
             <td class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.iphone-duo-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
+            <td class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
           </tr>
           <tr>
             <th scope="row"><Measured path="benchmarks.m5-max-pcb1-cr3.stack.frames" /> RAW frames (CR3)<span class="sub">Circuit board · <Measured path="benchmarks.m5-max-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
@@ -213,6 +216,7 @@ const jsonLd = JSON.stringify({
             <td class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.iphone-duo-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
+            <td class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
           </tr>
         </tbody>
       </table>
@@ -238,17 +242,20 @@ const jsonLd = JSON.stringify({
         <Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.machine.memory_gb" digits={0} /> GB,
         <Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.machine.os" />;
         <Measured path="benchmarks.iphone-duo-pcb1-jpeg.label" />,
-        <Measured path="benchmarks.iphone-duo-pcb1-jpeg.machine.os" />.
-        Each time is the median of five runs, timed as the app stacks (Pyramid, aligned with ECC, with the live
+        <Measured path="benchmarks.iphone-duo-pcb1-jpeg.machine.os" />;
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.label" />,
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.machine.os" />.
+        Each time is timed as the app stacks (Pyramid, aligned with ECC, with the live
         preview), from reading and decoding the frames to the finished picture; saving is not timed. The shaders
         were warmed up first, the files were in the system's cache, and the machine sat idle for 30 seconds before
         each run, as between one stack and the next. The RAW row decodes the camera's own CR3 files with LibRaw, the
-        decoder built into the app, with the Adobe Standard camera profile; on desktop with Adobe DNG Converter
+        decoder built into the app, with the Adobe Standard camera profile on desktop; on desktop with Adobe DNG Converter
         installed, the app can convert them with it instead (<a href="/docs/raw/">Camera RAW</a>). Timed on
         <Measured path="benchmarks.m5-max-pcb1-jpeg.date" /> (Mac, build <Measured path="benchmarks.m5-max-pcb1-jpeg.commit" />),
         <Measured path="benchmarks.rtx-5090-pcb1-jpeg.date" /> (PC, build <Measured path="benchmarks.rtx-5090-pcb1-jpeg.commit" />),
-        <Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.date" /> (iPad), and
-        <Measured path="benchmarks.iphone-duo-pcb1-jpeg.date" /> (iPhone).
+        <Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.date" /> (iPad),
+        <Measured path="benchmarks.iphone-duo-pcb1-jpeg.date" /> (iPhone), and
+        <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.date" /> (Android, build <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.commit" />).
       </p>
     </details>
   </section>

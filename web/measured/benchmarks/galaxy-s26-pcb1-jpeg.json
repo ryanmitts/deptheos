@@ -1,0 +1,51 @@
+{
+  "version": "0.2.4",
+  "commit": "e80198e0",
+  "date": "2026-12-09",
+  "label": "Galaxy S26",
+  "machine": {
+    "os": "Android 17",
+    "cpu": "SM8850",
+    "threads": 8,
+    "memory_gb": 10.8,
+    "gpu": "Adreno (TM) 840",
+    "gpu_backend": "Vulkan",
+    "gpu_driver": "Qualcomm Technologies Inc. Adreno Vulkan Driver Driver Build: 089d643e2a, Icecd8f0534, 1782882597\nDate: 07/01/26\nCompiler Version: E031.50.19.27\nDriver Branch: \n"
+  },
+  "stack": {
+    "name": "pcb1",
+    "frames": 200,
+    "width": 8192,
+    "height": 5464,
+    "megapixels": 44.761088,
+    "format": "JPEG",
+    "bytes": 411747799
+  },
+  "path": "live",
+  "runs": {
+    "pyramid": {
+      "ecc": {
+        "fastest": 43.380328316,
+        "left_out": 0,
+        "mpx_per_s": 206.36583325945335,
+        "ms_per_frame": 216.90164158000005,
+        "phases": {
+          "blend": 0.0,
+          "complete": 0.287775886,
+          "finalize": 0.272667864,
+          "pass1": 42.675296754999984
+        },
+        "repeats": [
+          43.380328316
+        ],
+        "result": [
+          8192,
+          5464
+        ],
+        "reversed": false,
+        "seconds": 43.380328316,
+        "slowest": 43.380328316
+      }
+    }
+  }
+}

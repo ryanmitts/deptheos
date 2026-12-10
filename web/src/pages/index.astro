@@ -69,7 +69,6 @@ const jsonLd = JSON.stringify({
     </p>
     <div class="hero-text">
       <div class="hero-head">
-        <p class="eyebrow">Free &amp; open source · macOS · Windows · Linux · iPhone, iPad &amp; Android beta</p>
         <h1>Focus stacking in seconds.</h1>
       </div>
       <div class="hero-side">
@@ -82,6 +81,7 @@ const jsonLd = JSON.stringify({
           <a class="btn primary" href="/download/">Download free</a>
           <a class="btn" href="#features">Explore features</a>
         </div>
+        <p class="hero-meta">Free and open source for macOS, Windows, and Linux. Also in beta on iPhone, iPad, and Android.</p>
       </div>
     </div>
   </div>
@@ -89,20 +89,20 @@ const jsonLd = JSON.stringify({
   <section class="figures-strip" aria-label="Key figures">
     <dl>
       <div>
-        <dt><Measured path="benchmarks.m5-max-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</dt>
-        <dd><Measured path="benchmarks.m5-max-hornet-jpeg.stack.frames" /> JPEG frames, <Measured path="benchmarks.m5-max-hornet-jpeg.stack.megapixels" digits={0} /> MP, handheld</dd>
-      </div>
-      <div>
         <dt><Measured path="benchmarks.m5-max-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</dt>
-        <dd><Measured path="benchmarks.m5-max-pcb1-jpeg.stack.frames" /> JPEG frames, <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP, tripod</dd>
+        <dd><Measured path="benchmarks.m5-max-pcb1-jpeg.stack.frames" /> frames at <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP on an Apple M5 Max</dd>
       </div>
       <div>
         <dt>RAW in, DNG out</dt>
         <dd>16-bit linear · floating-point precision</dd>
       </div>
       <div>
+        <dt>Offline</dt>
+        <dd>Runs locally on your GPU · no uploads</dd>
+      </div>
+      <div>
         <dt>Free</dt>
-        <dd>Open source (GPL-3.0) · no tiers or account</dd>
+        <dd>Open source (GPL-3.0) · no account</dd>
       </div>
     </dl>
   </section>
@@ -110,7 +110,6 @@ const jsonLd = JSON.stringify({
   <section class="chapter app-band" id="app" aria-labelledby="app-h">
     <div class="app-band-inner">
       <header class="chapter-head">
-        <p class="eyebrow">The app</p>
         <h2 id="app-h">From a folder of frames to a finished stack</h2>
         <p>
           Drop a folder of focus-bracketed frames onto the window, pick a stacking method, and press Stack.
@@ -125,7 +124,6 @@ const jsonLd = JSON.stringify({
 
   <section class="chapter" id="quality" aria-labelledby="quality-h">
     <header class="chapter-head">
-      <p class="eyebrow">At 100%</p>
       <h2 id="quality-h">Single frame vs. stacked result</h2>
       <p>
         Drag the line to compare one source frame with the full <Measured path="benchmarks.m5-max-hornet-jpeg.stack.frames" />-frame
@@ -172,7 +170,6 @@ const jsonLd = JSON.stringify({
 
   <section class="chapter" id="speed" aria-labelledby="speed-h">
     <header class="chapter-head">
-      <p class="eyebrow">Timings</p>
       <h2 id="speed-h"><Measured path="benchmarks.m5-max-pcb1-jpeg.stack.frames" /> frames at <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP in <Measured path="benchmarks.m5-max-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> seconds</h2>
       <p>
         That's <Measured path="benchmarks.m5-max-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s: 9
@@ -211,7 +208,7 @@ const jsonLd = JSON.stringify({
             <td class="n grp"><Measured path="benchmarks.iphone-duo-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
           </tr>
           <tr>
-            <th scope="row"><Measured path="benchmarks.m5-max-pcb1-cr3.stack.frames" /> RAW frames (CR3, LibRaw)<span class="sub">Circuit board · <Measured path="benchmarks.m5-max-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
+            <th scope="row"><Measured path="benchmarks.m5-max-pcb1-cr3.stack.frames" /> RAW frames (CR3)<span class="sub">Circuit board · <Measured path="benchmarks.m5-max-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
             <td class="n grp def"><Measured path="benchmarks.m5-max-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
             <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
@@ -221,7 +218,7 @@ const jsonLd = JSON.stringify({
       </table>
     </div>
     <p class="fine">
-      <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP frames, the Pyramid method, from the first file read to the finished picture (median of five runs, live app path).
+      <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP frames, the Pyramid method, from the first file read to the finished picture (median of five runs, with live preview).
     </p>
     <p class="fine">
       Time your own. <a href="/docs/getting-started/#samples">Download these frames</a>, or run
@@ -258,8 +255,7 @@ const jsonLd = JSON.stringify({
 
   <section class="chapter" id="features" aria-labelledby="features-h">
     <header class="chapter-head">
-      <p class="eyebrow">Workflow</p>
-      <h2 id="features-h">Built for the full workflow</h2>
+      <h2 id="features-h">From RAW frames to finished export</h2>
       <p>From camera RAW files to precision alignment, non-destructive retouching and adjustments, comparison, and batch export.</p>
     </header>
 
@@ -330,7 +326,7 @@ const jsonLd = JSON.stringify({
         <h3>Automatic alignment</h3>
         <p>
           Focus breathing changes magnification between shots, and handheld brackets shift and rotate. Automatic
-          sub-pixel ECC alignment corrects shift, rotation, scale, stretch, and slant with zero settings required. A
+          sub-pixel ECC alignment corrects shift, rotation, scale, stretch, and slant with no settings to tune. A
           configurable Grid search mode (with exposure compensation) handles brackets with larger jumps between
           shots.
         </p>
@@ -376,12 +372,11 @@ const jsonLd = JSON.stringify({
   <section class="chapter ios-band" id="iphone" aria-labelledby="ios-band-h">
     <div class="ios-band-grid">
       <div class="ios-band-text">
-        <p class="eyebrow">iPhone and iPad · public beta</p>
         <h2 id="ios-band-h">The same stacking engine on iPhone and iPad</h2>
         <p>
-          Everything runs on the device, and nothing is uploaded. Import 45 MP brackets from Photos, Files, or an
-          external drive, or shoot them with the built-in camera; stack with Pyramid, Depth, or Wavelet, adjust,
-          and retouch with Apple Pencil on iPad.
+          In public beta on TestFlight. Everything runs on the device, and nothing is uploaded. Import 45 MP brackets
+          from Photos, Files, or an external drive, or shoot them with the built-in camera; stack with Pyramid, Depth,
+          or Wavelet, adjust, and retouch with Apple Pencil on iPad.
         </p>
         <p class="more"><a href={TESTFLIGHT}>Join the beta on TestFlight</a> · <a href="/iphone/">Deptheos for iPhone and iPad</a></p>
         <p>
@@ -396,7 +391,6 @@ const jsonLd = JSON.stringify({
 
   <section class="chapter" id="open" aria-labelledby="open-h">
     <header class="chapter-head">
-      <p class="eyebrow">Open source</p>
       <h2 id="open-h">Free and open source</h2>
     </header>
     <div class="trust-grid">
@@ -408,10 +402,10 @@ const jsonLd = JSON.stringify({
         </p>
       </div>
       <div>
-        <h3>Native GPU engine</h3>
+        <h3>Private and offline</h3>
         <p>
-          Written in Rust with Metal, DirectX 12, and Vulkan compute shaders for fast startup, low memory use, and
-          full GPU throughput.
+          Your photos never leave your computer. There is no account, no cloud upload, and no telemetry.
+          <a href="/privacy/">Privacy</a>
         </p>
       </div>
       <div>
@@ -428,7 +422,6 @@ const jsonLd = JSON.stringify({
 
   <section class="chapter" id="gallery" aria-labelledby="gallery-h">
     <header class="chapter-head">
-      <p class="eyebrow">Samples</p>
       <h2 id="gallery-h">Gallery</h2>
     </header>
     <div class="g-cards">
@@ -452,11 +445,10 @@ const jsonLd = JSON.stringify({
     <div class="get">
       <BrandTile class="app-icon" />
       <div>
-        <p class="eyebrow">Download</p>
         <h2 id="download-h">Free on macOS, Windows, and Linux</h2>
         <p>
-          Runs on Apple silicon Macs, Windows 10 or later, and Linux, even on integrated graphics. No account, no watermark,
-          no paid tiers. The <a href="/iphone/">iPhone and iPad app</a> is in public beta on <a href={TESTFLIGHT}>TestFlight</a>,
+          Runs on Apple silicon Macs, Windows 10 or later, and Linux, even on integrated graphics.
+          The <a href="/iphone/">iPhone and iPad app</a> is in public beta on <a href={TESTFLIGHT}>TestFlight</a>,
           and the <a href="/android/">Android app</a> in a <a href="/download/#android">closed beta</a>.
         </p>
         <div class="hero-cta">

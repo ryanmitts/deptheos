@@ -12,7 +12,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
     <h1>Stacks, renders and the Library</h1>
     <p class="lede">
       Deptheos keeps every result you make, with the frames and settings that made it, so you can try another
-      method, compare the two and go back to either. These are the words the app uses for the pieces.
+      method, compare the two and go back to either.
     </p>
   </div>
 
@@ -53,17 +53,15 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <p>
         Renders are read-only snapshots. The Frames list and the inspector always hold your current setup for
         the next Stack, and you can edit them at any time. Once you change a frame or setting after stacking,
-        the line under the method counts the changes ("1 change to the settings since #4") with a
-        <em>Revert</em> button to restore #4's frames and settings (Stack ▸ Revert to #4 does the same). The
-        title bar names the render on screen ("#4 · Pyramid · 46 frames") with an <em>Edited</em> label under
-        it, and #4's tile in the strip is marked Edited too.
+        the inspector counts the changes and offers a <em>Revert</em> button to restore #4's frames and settings
+        (Stack ▸ Revert to #4 does the same). The title bar and the Renders strip mark the render as
+        <em>Edited</em>.
       </p>
       <p>
         Click any past render in the strip to view its result. Your Frames list and settings stay untouched, so
         clicking through earlier renders never loses unstacked tweaks, and pressing Stack still uses what is in
-        the inspector. The line under the method shows how your current settings differ from the render on
-        screen ("1 difference from #3 in the settings", or "Same frames and settings as #3"), and tick marks on
-        the sliders show #3's values.
+        the inspector. The inspector notes how your current settings differ from the render on screen, with tick
+        marks on the sliders showing that render's values.
       </p>
       <ul>
         <li>
@@ -87,8 +85,8 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <p>
         The Library is the home screen: every stack as a tile, newest day first, with the stacks a batch made in
         a section of their own. A tile shows the stack's starred render, or else its newest, and how many renders
-        it has. The bar on the left shows <em>All stacks</em>, <em>Starred</em> or <em>Failed</em> and jumps to
-        Today, Yesterday, Previous 7 days or Earlier; the search field matches stack and render names and batch names.
+        it has. The sidebar filters by <em>All stacks</em>, <em>Starred</em> or <em>Failed</em> and jumps by
+        date; the search field matches stack, render and batch names.
         Select a tile to list its renders in the inspector on the right, and double-click it (or press ↩) to open it in
         Stacking. A render in the inspector works the same way: a click selects it, and a double-click or ↩
         opens its stack showing that render. ⌥⌘2 and ⌥⌘1 switch between the Library and Stacking.

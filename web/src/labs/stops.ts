@@ -164,7 +164,7 @@ async function build(figure: HTMLElement, id: string, data: StopsFiles, opts: St
         note.className = "figure-error";
         body.append(note);
       }
-      note.textContent = `Could not load this view: ${err instanceof Error ? err.message : String(err)}`;
+      note.textContent = "Could not load this view.";
     }
   }
 

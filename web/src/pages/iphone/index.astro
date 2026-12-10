@@ -16,10 +16,9 @@ import Measured from "../../components/Measured.astro";
 >
   <header class="ios-hero">
     <div>
-      <p class="eyebrow">iPhone and iPad · public beta</p>
       <h1>The desktop stacking engine, on iPhone and iPad</h1>
       <p class="lede">
-        Stack 45 MP brackets on the device, with nothing uploaded, with Pyramid, Depth, and Wavelet, automatic
+        Stack 45 MP brackets on your device with no cloud upload—using Pyramid, Depth, or Wavelet, automatic
         alignment, linear RAW to DNG, Adjust, and Apple Pencil retouching on iPad.
       </p>
       <div class="hero-cta">
@@ -41,7 +40,7 @@ import Measured from "../../components/Measured.astro";
       <h2 id="engine-h">The same desktop engine</h2>
       <p>
         Pyramid, Depth, and Wavelet, the same automatic ECC and Grid alignment, full 32-bit float processing, and
-        non-destructive render history—all compiled natively for Metal on Apple silicon. Batch stacks an entire
+        non-destructive render history—all running on the GPU on Apple silicon. Batch stacks an entire
         folder of brackets in one run.
       </p>
       <p class="more"><a href="/docs/methods/">Choosing a method</a> · <a href="/docs/batch/">Batch</a></p>
@@ -54,11 +53,10 @@ import Measured from "../../components/Measured.astro";
 
   <section class="chapter" id="timings" aria-labelledby="timings-h">
     <header class="chapter-head">
-      <p class="eyebrow">Timings</p>
       <h2 id="timings-h">Full-resolution 45 MP stacks on mobile</h2>
       <p>
         End-to-end times on the exact same 45 MP Canon EOS R5 Mark II brackets used for the desktop benchmarks—from
-        reading frames off storage to the finished stack (Pyramid + ECC, live app path).
+        reading frames off storage to the finished stack (Pyramid + ECC, with live preview).
       </p>
     </header>
     <div class="bench-wrap">
@@ -83,7 +81,7 @@ import Measured from "../../components/Measured.astro";
             <td class="n grp"><Measured path="benchmarks.iphone-duo-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-duo-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
           </tr>
           <tr>
-            <th scope="row"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.stack.frames" /> RAW frames (CR3, LibRaw)<span class="sub">Circuit board · <Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
+            <th scope="row"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.stack.frames" /> RAW frames (CR3)<span class="sub">Circuit board · <Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
             <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
             <td class="n grp"><Measured path="benchmarks.iphone-duo-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-duo-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
           </tr>
@@ -101,7 +99,7 @@ import Measured from "../../components/Measured.astro";
         <Measured path="benchmarks.iphone-duo-pcb1-jpeg.label" />,
         <Measured path="benchmarks.iphone-duo-pcb1-jpeg.machine.os" /> (timed
         <Measured path="benchmarks.iphone-duo-pcb1-jpeg.date" />).
-        Each time is the median of five runs on the live app path (Pyramid, aligned with ECC), from reading and
+        Each time is the median of five runs, timed as the app stacks (Pyramid, aligned with ECC, with live preview), from reading and
         decoding the frames to the finished picture; saving is not timed. The RAW row decodes CR3 files directly
         with built-in LibRaw.
       </p>
@@ -205,7 +203,7 @@ import Measured from "../../components/Measured.astro";
       <h2 id="export-h">Save to Photos, Share, or Files</h2>
       <p>
         Export as JPEG, PNG, 16-bit TIFF, or 16-bit linear DNG (for linear RAW and DNG stacks) straight to Photos,
-        Files, or the iOS share sheet. Everything runs locally on your device.
+        Files, or the iOS share sheet.
       </p>
     </div>
     <figure class="device-shot phone-frame">
@@ -216,7 +214,7 @@ import Measured from "../../components/Measured.astro";
 
   <section class="ios-feature" id="camera" aria-labelledby="camera-h">
     <div>
-      <h2 id="camera-h">Built-in focus bracketing camera</h2>
+      <h2 id="camera-h">Built-in camera and Library</h2>
       <p>
         Deptheos also includes a built-in capture tool for quick brackets directly on iPhone: <strong>Bracket</strong>
         steps lens focus while the phone stays still, and <strong>Sweep</strong> shoots a burst as you move toward
@@ -225,7 +223,7 @@ import Measured from "../../components/Measured.astro";
       <p>
         Tap to lock exposure for the full burst, choose your lens, add a 2- or 5-second timer, and capture in RAW
         or HEIC. With <strong>Live Stack</strong> on, a burst is stacked as it is shot, and the stack so far shows
-        in the corner or full screen while you shoot.
+        in the corner or full screen while you shoot. Finished stacks stay in the Library, ready to revisit or export.
       </p>
     </div>
     <figure class="device-shot phone-frame">

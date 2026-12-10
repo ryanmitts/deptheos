@@ -12,7 +12,7 @@
 
 .g-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 var(--s6); margin: var(--s4) 0 0; }
 .g-facts > div { padding: var(--s4) 0; border-top: 1px solid var(--line); }
-.g-facts dt { margin-bottom: 2px; font-family: var(--font-mono); font-size: var(--t-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.g-facts dt { margin-bottom: 2px; font-size: var(--t-xs); font-weight: 500; color: var(--muted); }
 .g-facts dd { margin: 0; font-size: var(--t-md); line-height: 1.5; color: var(--fg); }
 
 .turntable { margin: 0; }

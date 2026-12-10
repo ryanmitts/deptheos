@@ -13,7 +13,7 @@
 .lab figcaption { margin: 0; max-width: none; padding: var(--s4) var(--s5); border-top: 1px solid var(--line); background: var(--bg); font-size: var(--t-sm); }
 .lab > :last-child { border-bottom-left-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); }
 .lab-why { margin: 0; padding: var(--s4) var(--s5); border-top: 1px solid var(--line); font-size: var(--t-md); }
-.lab-why::before { content: "What to look for"; display: block; margin-bottom: 6px; font-family: var(--font-mono); font-size: var(--t-xs); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lab-why::before { content: "What to look for"; display: block; margin-bottom: 6px; font-size: var(--t-sm); font-weight: 600; color: var(--accent); }
 .lab-why:not([hidden]) ~ .lab-why::before { display: none; }
 .lab-why p { margin: 0 0 var(--s2); }
 .lab-why p:last-child { margin: 0; }
@@ -97,7 +97,6 @@
 }
 .lab-stops button:hover { background: var(--hover); color: var(--fg); }
 .lab-stops button[aria-pressed="true"] { background: var(--panel); color: var(--fg); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px rgb(0 0 0 / 0.12); }
-.lab-stops button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: 0.1em; }
 .lab-stops button:focus-visible { outline-offset: 1px; }
 .lab-stops button:disabled { opacity: 0.45; cursor: default; }
 @media (pointer: coarse) { .lab-stops button { min-height: 44px; } }

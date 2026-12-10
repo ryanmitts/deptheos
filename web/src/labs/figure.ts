@@ -94,7 +94,7 @@ export function showError(figure: HTMLElement, err: unknown): void {
   figure.removeAttribute("aria-busy");
   const p = document.createElement("p");
   p.className = "figure-error";
-  p.textContent = `This figure could not load: ${err instanceof Error ? err.message : String(err)}`;
+  p.textContent = "This figure could not load.";
   const body = figure.querySelector(".lab-body");
   // A figure without a body (the pyramid diagram) shows the error in place of what it holds.
   if (body) body.append(p);

@@ -60,7 +60,7 @@ import Param from "../../../components/Param.astro";
       <h2>Where the settings are</h2>
       <p>
         Smoothing is Depth's main slider, with Radius under it. Blend Range and the switch
-        <em>Confidence-weighted depth edges</em> sit under <em>Advanced</em>, below them. In the pipeline, <strong>Radius</strong> first scores sharpness over a patch to pick each
+        <em>Confidence-weighted depth edges</em> sit under <em>Advanced</em>, below them. In order, <strong>Radius</strong> first scores sharpness over a patch to pick each
         spot's depth, <strong>Smoothing</strong> fills in unsure areas, and <strong>Blend Range</strong> decides
         how tightly to snap each spot to whole frames. Start at the defaults and change one setting at a time,
         comparing the same place. Double-click a slider's name to put it back to its default, or click
@@ -79,8 +79,7 @@ import Param from "../../../components/Param.astro";
         Smoothing leaves the confident spots alone and lets the unsure ones take their depth from their
         neighbors. It runs from <Param path="ranges.depth.smoothing.min" />, off, to
         <Param path="ranges.depth.smoothing.max" />, default
-        <Param path="defaults.depth.smoothing" />; the slider's ends read Narrow outlines and Even
-        backgrounds.
+        <Param path="defaults.depth.smoothing" />.
       </p>
       <p>
         <strong>When to change it.</strong> Raise it to even out the map where it is unsure. Lower it, toward
@@ -215,8 +214,7 @@ import Param from "../../../components/Param.astro";
         <strong>What it does.</strong> Sets how large an area decides each spot's depth together, from
         <Param path="ranges.depth.radius.min" /> to <Param path="ranges.depth.radius.max" />,
         default <Param path="defaults.depth.radius" />. A larger patch decides more steadily, but
-        anything much thinner than the patch is outvoted by what surrounds it. The slider's ends read Thin
-        detail and Steadier.
+        anything much thinner than the patch is outvoted by what surrounds it.
       </p>
       <p>
         <strong>When to change it.</strong> Thin hairs and bristles come out soft when Radius is large; lower it
@@ -254,8 +252,7 @@ import Param from "../../../components/Param.astro";
         narrow strips mix two. It runs from <Param path="ranges.depth.blend_range.min" /> to
         <Param path="ranges.depth.blend_range.max" /> (default
         <Param path="defaults.depth.blend_range" />); lower values snap harder, and
-        <Param path="ranges.depth.blend_range.max" /> turns snapping off. The slider's ends read One frame per
-        spot and Mixed, softer.
+        <Param path="ranges.depth.blend_range.max" /> turns snapping off.
       </p>
       <p>
         <strong>When to change it.</strong> Rarely. It only moves weight between neighboring frames, so its
@@ -280,8 +277,8 @@ import Param from "../../../components/Param.astro";
       <p>
         <strong>When to change it.</strong> Rarely. Turn it off to compare, or where an edge looks better without
         it. It doesn't remove a glow that is in the subject's own frames, such as light from another part of the
-        subject spread over a dark background beside it; paint that out with Retouch. Renders made before the
-        switch existed keep it off, so redoing one gives the same picture.
+        subject spread over a dark background beside it; paint that out with Retouch. Older renders made without
+        this option keep it off, so re-stacking them gives the same result.
       </p>
     </div>
   </section>

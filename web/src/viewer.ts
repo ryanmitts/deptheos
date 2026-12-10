@@ -27,7 +27,7 @@ export function attachViewer(hero: HTMLElement): void {
 
   const bar = document.createElement("div");
   bar.className = "viewer-bar";
-  bar.innerHTML = `<span>100% · drag to look around · Esc to close</span><button type="button">Close</button>`;
+  bar.innerHTML = `<span>100% · drag to pan</span><button type="button">Close</button>`;
   viewer.append(bar);
 
   const mapW = 132;

@@ -147,7 +147,7 @@ export const DOCS: readonly DocMeta[] = [
     group: "Help",
     title: "Questions and answers",
     short: "Questions",
-    summary: "Short answers to what people ask first, with links to the page that says more.",
+    summary: "GPU requirements, RAW formats, licensing, and how Deptheos compares to other stackers.",
   },
 ];
 

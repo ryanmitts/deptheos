@@ -41,7 +41,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
         there. At <code>1</code>, where two of a place's three detail directions chose the same frame, the
         third takes it too if that was its second choice. <code>2</code> adds a filter for a frame chosen
         nearer or farther than all four neighbors': it takes its second choice if that matches theirs. They
-        are off by default and double the memory the merge's choices take; the
+        are off by default and use twice as much memory during merging; the
         <a href="/docs/cli/">command line</a> turns them on with <code>--consistency</code>.
       </p>
     </div>
@@ -103,8 +103,7 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
       <h2>Denoise</h2>
       <p>
         <strong>What it does.</strong> Shrinks weak detail in the merged bands before the gray picture is
-        rebuilt, from 0 (off) to 10, default 1. The slider's ends read <em>All detail</em> and <em>Less noise</em>.
-        Higher values remove more noise, and more of the faintest texture
+        rebuilt, from 0 (off) to 10, default 1. Higher values remove more noise, and more of the faintest texture
         with it.
       </p>
       <p>

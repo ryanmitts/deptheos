@@ -60,7 +60,7 @@ export const GALLERY_ITEMS: readonly GalleryItem[] = [
     pageTitle: "Hornet: a 66-frame focus stack",
     description:
       "A bald-faced hornet on a branch, in 66 frames shot handheld. See it at 100%, compare one frame with the stack, and watch the stack build.",
-    lede: "A bald-faced hornet on a branch, in 66 frames shot handheld. Click the picture to look around it at 100%.",
+    lede: "A bald-faced hornet on a branch, in 66 frames shot handheld.",
     alt: "A hornet's face on a branch, sharp from the antennae to the jaw",
     zoomLabel: "See the hornet at 100%",
     fullSize: "8138x5449",
@@ -95,7 +95,7 @@ export const GALLERY_ITEMS: readonly GalleryItem[] = [
     pageTitle: "Circuit board: a 200-frame focus stack",
     description:
       "Capacitors and solder on a circuit board, in 200 frames from a tripod. See it at 100%, compare one frame with the stack, and watch the stack build.",
-    lede: "Capacitors and solder on a circuit board, in 200 frames from a tripod. Click the picture to look around it at 100%.",
+    lede: "Capacitors and solder on a circuit board, in 200 frames from a tripod.",
     alt: "Black capacitors and rows of small parts on a circuit board, all in focus",
     zoomLabel: "See the board at 100%",
     fullSize: "8192x5464",
@@ -130,7 +130,7 @@ export const GALLERY_ITEMS: readonly GalleryItem[] = [
     pageTitle: "Spider: a 46-frame focus stack",
     description:
       "A spider on the edge of a leaf, in 46 frames. See it at 100%, compare one frame with the stack, and watch the stack build.",
-    lede: "A spider on the edge of a leaf, in 46 frames. Click the picture to look around it at 100%.",
+    lede: "A spider on the edge of a leaf, in 46 frames.",
     alt: "A brown spider facing the camera on the edge of a dark leaf, sharp from its front legs to its body",
     zoomLabel: "See the spider at 100%",
     fullSize: "7853x4619",
@@ -153,7 +153,7 @@ export const GALLERY_ITEMS: readonly GalleryItem[] = [
       alignedWith: "ECC",
       result: "7,853 × 4,619 px",
     },
-    sampleFact: [
+    sampleFine: [
       { label: "JPEG (250 MB)", href: "https://images.deptheos.com/spider1-jpeg.zip" },
       { label: "CR3 (711 MB)", href: "https://images.deptheos.com/spider1-cr3.zip" },
     ],
@@ -164,7 +164,7 @@ export const GALLERY_ITEMS: readonly GalleryItem[] = [
     pageTitle: "Hornet, head-on: a 63-frame focus stack",
     description:
       "A bald-faced hornet face to face on a branch, in 63 RAW frames from an OM System OM-1. See it at 100%, compare one frame with the stack, and watch the stack build.",
-    lede: "A bald-faced hornet face to face on a branch, in 63 RAW frames. Click the picture to look around it at 100%.",
+    lede: "A bald-faced hornet face to face on a branch, in 63 RAW frames.",
     alt: "A bald-faced hornet face to face on a branch, sharp from its antennae to its claws",
     zoomLabel: "See the hornet at 100%",
     fullSize: "5100x3841",
@@ -194,7 +194,7 @@ export const GALLERY_ITEMS: readonly GalleryItem[] = [
     pageTitle: "Screwdriver: a 250-frame focus stack",
     description:
       "The knurled grip of a screwdriver, in 250 RAW frames from an OM System OM-1. See it at 100%, compare one frame with the stack, and watch the stack build.",
-    lede: "The knurled grip of a screwdriver, in 250 RAW frames. Click the picture to look around it at 100%.",
+    lede: "The knurled grip of a screwdriver, in 250 RAW frames.",
     alt: "The knurled steel grip of a screwdriver: rows of small pyramids against a dark red background, all in focus",
     zoomLabel: "See the screwdriver at 100%",
     fullSize: "5207x3911",

@@ -15,7 +15,6 @@ import Measured from "../../components/Measured.astro";
 >
   <header class="page-head">
     <div>
-      <p class="eyebrow">macOS (Apple silicon) · Windows · Linux preview · iPhone &amp; iPad beta · Android beta</p>
       <h1>Features</h1>
     </div>
     <p class="lede">
@@ -23,27 +22,6 @@ import Measured from "../../components/Measured.astro";
       non-destructive retouching and adjustments, batch processing, and a full command-line tool.
     </p>
   </header>
-
-  <section class="glance-strip" id="spec" aria-label="At a glance">
-    <dl>
-      <div>
-        <dt>Stacking &amp; Alignment</dt>
-        <dd><strong>Pyramid, Depth, Wavelet</strong> with automatic ECC affine or Grid search alignment.</dd>
-      </div>
-      <div>
-        <dt>RAW &amp; Color Pipeline</dt>
-        <dd><strong>32-bit float</strong> in linear camera RGB. Camera RAW in, <strong>16-bit linear DNG</strong>, TIFF, PNG, or JPEG out.</dd>
-      </div>
-      <div>
-        <dt>Workflow &amp; Automation</dt>
-        <dd><strong>Non-destructive retouching and adjustments</strong>, 100% split comparison, Library history, Batch, sequences, and CLI.</dd>
-      </div>
-      <div>
-        <dt>Native GPU Engine</dt>
-        <dd><strong>Metal, DirectX 12, Vulkan</strong> on macOS, Windows, and Linux, with iPhone, iPad and Android in beta. Free under GPL-3.0.</dd>
-      </div>
-    </dl>
-  </section>
 
   <section class="features-highlights" aria-label="Highlights">
     <section class="feature-row" id="highlight-methods">
@@ -191,7 +169,6 @@ import Measured from "../../components/Measured.astro";
   </section>
 
   <header class="features-full-head" id="all">
-    <p class="eyebrow">Reference</p>
     <h2>Everything, by area</h2>
   </header>
   <nav class="toc" aria-labelledby="toc-h">
@@ -265,7 +242,7 @@ import Measured from "../../components/Measured.astro";
     <section id="export">
       <h2>Export</h2>
       <dl>
-        <div><dt>Linear DNG</dt><dd>A RAW or DNG stack saves as a 16-bit linear DNG on macOS, Windows and Linux, written by the built-in DNG SDK, without Adobe DNG Converter. Lightroom, Camera Raw and other RAW editors develop it like a RAW file. A JPEG, PNG or TIFF stack can't be saved as DNG. <a href="/docs/raw/#keeps">What a DNG keeps</a></dd></div>
+        <div><dt>Linear DNG</dt><dd>A RAW or DNG stack saves as a 16-bit linear DNG on macOS, Windows and Linux, written natively without Adobe DNG Converter. Lightroom, Camera Raw and other RAW editors develop it like a RAW file. A JPEG, PNG or TIFF stack can't be saved as DNG. <a href="/docs/raw/#keeps">What a DNG keeps</a></dd></div>
         <div><dt>TIFF, PNG and JPEG</dt><dd>TIFF and PNG keep 16 bits where the result has them. JPEG quality is set in Settings ▸ Export, 92 at first. An embedded color profile, such as Display P3, is carried into the file. <a href="/docs/export/#formats">Format and bit depth</a></dd></div>
         <div><dt>Metadata kept</dt><dd>The camera, lens, exposure and capture time of the frame the others were aligned to, with the artist and copyright when the camera recorded them, and the names of the stacked files. GPS position, the owner's name, serial numbers, maker notes and focus distance are left out. <a href="/docs/export/#metadata">Metadata</a></dd></div>
       </dl>
@@ -385,8 +362,7 @@ import Measured from "../../components/Measured.astro";
   <section class="chapter ios-band" id="ios" aria-labelledby="ios-h">
     <div class="ios-band-grid">
       <div class="ios-band-text">
-        <p class="eyebrow">iPhone and iPad · public beta</p>
-        <h2 id="ios-h">iPhone and iPad</h2>
+        <h2 id="ios-h">iPhone and iPad (public beta)</h2>
         <p>
           The desktop app's stacking engine on iPhone and iPad, with everything on the device. Import brackets
           from Photos, Files, or an external drive, stack with Pyramid, Depth, or Wavelet,
@@ -406,8 +382,7 @@ import Measured from "../../components/Measured.astro";
 
   <section class="chapter" id="android" aria-labelledby="android-h">
     <div class="prose">
-      <p class="eyebrow">Android · closed beta</p>
-      <h2 id="android-h">Android</h2>
+      <h2 id="android-h">Android (closed beta)</h2>
       <p>
         The same engine on Android phones and tablets with a Vulkan GPU, on Android 13 or newer (64-bit ARM).
         Stack with Pyramid, Depth, or Wavelet, retouch, adjust and export, add frames from the Photo Picker,

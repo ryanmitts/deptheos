@@ -150,8 +150,8 @@ import Param from "../../../components/Param.astro";
       <h2>sequence grow, sequence turntable</h2>
       <p>
         Exports numbered frames for a video editor into a new folder under <code>-o</code>, with a
-        <code>manifest.json</code>: <code>grow</code> renders a progressive focus-sweep reveal as frames are
-        added to the stack, and <code>turntable</code> stacks one bracket per angle for a rotating 360° view.
+        <code>manifest.json</code>: <code>grow</code> writes one image after each frame is added so the subject
+        comes into focus over time, and <code>turntable</code> stacks one bracket per angle for a rotating 360° view.
       </p>
       <p><code class="cmd">deptheos sequence grow ~/shots/bee -o ~/sequences</code></p>
       <p><code class="cmd">deptheos sequence turntable ~/turn/s* -o ~/sequences --mode both</code></p>
@@ -191,7 +191,7 @@ import Param from "../../../components/Param.astro";
             <tr><th scope="row"><code>--straighten</code></th><td>-45 to 45</td><td>Straightens the picture by this many degrees; positive turns what you see clockwise. Without <code>--reframe</code> it keeps the largest rectangle of the picture's shape.</td></tr>
             <tr><th scope="row"><code>--turn</code>, <code>--flip</code></th><td><code>90</code>, <code>180</code>, <code>270</code>; <code>horizontal</code>, <code>vertical</code></td><td>Turn clockwise, after any flip; mirror.</td></tr>
             <tr><th scope="row"><code>--space</code></th><td><code>srgb</code>, <code>own</code>, <code>display-p3</code>, <code>adobe-rgb</code>, <code>prophoto</code></td><td>The color space written: <code>own</code> (the frames') for standard images, <code>srgb</code> for camera RAW at first. The wide spaces are for camera RAW; <code>prophoto</code> writes 16 bits only.</td></tr>
-            <tr><th scope="row"><code>--process</code></th><td>a number</td><td>The process version the values are read in, the latest at first.</td></tr>
+            <tr><th scope="row"><code>--process</code></th><td>a number</td><td>Adjustment math version used to interpret the slider values; defaults to the latest.</td></tr>
           </tbody>
         </table>
       </div>

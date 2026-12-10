@@ -121,7 +121,7 @@ function build(figure: HTMLElement, data: PairFiles, mixer: Mixer) {
 
   const presets = stops(
     PRESETS.map(([label]) => label),
-    "Shortcuts",
+    "Presets",
     (i) => dispatch({ kind: "set", fromA: PRESETS[i][1] }),
   );
   presets.el.classList.add("mixer-presets");

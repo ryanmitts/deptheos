@@ -1,0 +1,53 @@
+{
+  "version": "0.2.4",
+  "date": "2026-12-09",
+  "label": "iPhone 18 Pro",
+  "machine": {
+    "os": "iOS 27.2.1",
+    "cpu": "iPhone19,2",
+    "threads": 6,
+    "memory_gb": 11.4,
+    "gpu": "Apple A20 Pro GPU",
+    "gpu_backend": "Metal",
+    "power": "AC Power",
+    "power_mode": "automatic"
+  },
+  "stack": {
+    "name": "hornet",
+    "frames": 66,
+    "width": 8192,
+    "height": 5464,
+    "megapixels": 44.761088,
+    "format": "JPEG",
+    "bytes": 263576049
+  },
+  "path": "live",
+  "runs": {
+    "pyramid": {
+      "ecc": {
+        "fastest": 7.305029208,
+        "left_out": 0,
+        "mpx_per_s": 403.28483094693297,
+        "ms_per_frame": 110.99125125757575,
+        "phases": {
+          "blend": 0.0,
+          "complete": 0.071051958,
+          "finalize": 0.13686725,
+          "pass1": 7.032863958999999
+        },
+        "repeats": [
+          7.325422583,
+          7.305029208,
+          7.433098709
+        ],
+        "result": [
+          8138,
+          5449
+        ],
+        "reversed": false,
+        "seconds": 7.325422583,
+        "slowest": 7.433098709
+      }
+    }
+  }
+}

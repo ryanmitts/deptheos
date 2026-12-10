@@ -1,0 +1,51 @@
+{
+  "version": "0.2.4",
+  "date": "2026-12-09",
+  "label": "iPhone 18 Pro",
+  "machine": {
+    "os": "iOS 27.2.1",
+    "cpu": "iPhone19,2",
+    "threads": 6,
+    "memory_gb": 11.4,
+    "gpu": "Apple A20 Pro GPU",
+    "gpu_backend": "Metal",
+    "power": "AC Power",
+    "power_mode": "automatic"
+  },
+  "stack": {
+    "name": "pcb1",
+    "frames": 200,
+    "width": 8222,
+    "height": 5488,
+    "megapixels": 45.122336,
+    "format": "CR3",
+    "bytes": 3097222352
+  },
+  "path": "live",
+  "runs": {
+    "pyramid": {
+      "ecc": {
+        "fastest": 104.728096208,
+        "left_out": 0,
+        "mpx_per_s": 86.17045021115008,
+        "ms_per_frame": 523.64048104,
+        "phases": {
+          "blend": 0.0,
+          "complete": 0.0754165,
+          "finalize": 0.15103025,
+          "pass1": 104.34772949999999
+        },
+        "repeats": [
+          104.728096208
+        ],
+        "result": [
+          8222,
+          5488
+        ],
+        "reversed": false,
+        "seconds": 104.728096208,
+        "slowest": 104.728096208
+      }
+    }
+  }
+}

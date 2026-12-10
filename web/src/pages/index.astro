@@ -222,7 +222,7 @@ const jsonLd = JSON.stringify({
       </table>
     </div>
     <p class="fine">
-      <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP frames, the Pyramid method, from the first file read to the finished picture (median of five runs, with live preview).
+      <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP frames, the Pyramid method, from the first file read to the finished picture (the circuit board stacks timed once, the hornet the median of three runs, with live preview).
     </p>
     <p class="fine">
       Time your own. <a href="/docs/getting-started/#samples">Download these frames</a>, or run
@@ -247,8 +247,9 @@ const jsonLd = JSON.stringify({
         <Measured path="benchmarks.galaxy-s26-pcb1-jpeg.machine.os" />.
         Each time is timed as the app stacks (Pyramid, aligned with ECC, with the live
         preview), from reading and decoding the frames to the finished picture; saving is not timed. The shaders
-        were warmed up first, the files were in the system's cache, and the machine sat idle for 30 seconds before
-        each run, as between one stack and the next. The RAW row decodes the camera's own CR3 files with LibRaw, the
+        were warmed up first, the files were in the system's cache, and the machine sat idle before each run, as
+        between one stack and the next: 30 seconds for the circuit board, 15 for the hornet. Each circuit board time
+        is one run, and the hornet's is the median of three. The RAW row decodes the camera's own CR3 files with LibRaw, the
         decoder built into the app, with the Adobe Standard camera profile on desktop; on desktop with Adobe DNG Converter
         installed, the app can convert them with it instead (<a href="/docs/raw/">Camera RAW</a>). Timed on
         <Measured path="benchmarks.m5-max-pcb1-jpeg.date" /> (Mac, build <Measured path="benchmarks.m5-max-pcb1-jpeg.commit" />),

@@ -1,7 +1,7 @@
 {
-  "version": "0.2.0",
-  "commit": "dc7e87fc",
-  "date": "2026-11-21",
+  "version": "0.2.4",
+  "commit": "12debaf7",
+  "date": "2026-12-09",
   "label": "Ryzen 9 9950X3D + RTX 5090",
   "machine": {
     "os": "Windows 11 Pro 26H2",
@@ -27,30 +27,26 @@
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 33.9619942,
+        "fastest": 35.8583594,
         "left_out": 0,
-        "mpx_per_s": 257.85600409494367,
-        "ms_per_frame": 174.99044149999997,
+        "mpx_per_s": 251.66982960185288,
+        "ms_per_frame": 179.291797,
         "phases": {
           "blend": 0.0,
-          "complete": 0.0825281,
-          "finalize": 0.0211448,
-          "pass1": 34.80895749999999
+          "complete": 0.0863501,
+          "finalize": 0.0365189,
+          "pass1": 35.64027169999999
         },
         "repeats": [
-          36.5802781,
-          33.9619942,
-          36.0347678,
-          34.2443934,
-          34.9980883
+          35.8583594
         ],
         "result": [
           8222,
           5488
         ],
         "reversed": false,
-        "seconds": 34.9980883,
-        "slowest": 36.5802781
+        "seconds": 35.8583594,
+        "slowest": 35.8583594
       }
     }
   }

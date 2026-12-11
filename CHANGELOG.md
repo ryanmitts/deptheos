@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.5
+
+- Retouch shows the render under its saved adjustments and adds **Match tone**
+  frequency-separation cloning, so painted patches blend into the surrounding
+  tone and lighting.
+- Redesigned iOS and Android workspace: a stack opens in one full-bleed
+  workspace with native bars and sheets, a Stack / Retouch / Adjust dock beside
+  a Sources sheet (sidebar on iPad and wide windows, trailing rail in
+  landscape), and tick-ruler sliders for Adjust and Straighten.
+- Refined desktop workspace, Adjust inspector, Export dialog and Library, with
+  recalibrated dark-mode elevation, a filled star on starred stacks, and faster
+  non-blocking Library loading.
+- Straightened crops on desktop, iOS and Android show the workspace backdrop
+  past the turned picture instead of black wedges.
+- Display P3, Adobe RGB and ProPhoto exports embed a version 2 ICC profile so
+  ColorSync and Firefox show their colors as drawn, and unadjusted camera RAW
+  renders export in the chosen color space. Fixed JPEG EXIF/ICC segment parsing
+  and narrow-range PNG `cICP` handling.
+- Faster stacking and lower memory use across Pyramid, Wavelet, alignment
+  (`f64` chained transforms) and phone 10-bit HEIC decoding, plus clearer
+  reasons when a RAW or DNG frame can't be read.
+
 ## 0.2.4
 
 - Desktop stacks are no longer refused up front for GPU memory, fixing "The GPU

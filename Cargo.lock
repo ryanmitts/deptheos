@@ -1682,11 +1682,11 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deptheos_adjust"
-version = "0.2.4"
+version = "0.2.5"
 
 [[package]]
 name = "deptheos_aligner"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "image",
  "libm",
@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_app"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -1747,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_cli"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -1769,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_core"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_dng"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "cc",
  "deptheos_open",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_ffi"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "deptheos_app",
  "deptheos_core",
@@ -1836,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_gpu"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "encase",
  "naga_oil",
@@ -1851,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_gpui"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "chrono",
  "deptheos_app",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_logs"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "backtrace",
  "chrono",
@@ -1898,14 +1898,14 @@ dependencies = [
 
 [[package]]
 name = "deptheos_open"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "deptheos_raw"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "cc",
  "deptheos_open",
@@ -1915,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_render"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "bytemuck",
  "deptheos_adjust",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "deptheos_webexport"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "deptheos_adjust",
  "deptheos_aligner",
@@ -5177,7 +5177,7 @@ dependencies = [
 
 [[package]]
 name = "native_build"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "cc",
 ]

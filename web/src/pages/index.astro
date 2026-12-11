@@ -29,6 +29,21 @@ const jsonLd = JSON.stringify({
     priceCurrency: "USD",
   },
 });
+
+/** The timings table's machines, desktops first; each has the same three stacks measured. */
+const BENCH_MACHINES = [
+  { id: "m5-max", desktop: true },
+  { id: "rtx-5090", desktop: true },
+  { id: "ipad-pro-m5", desktop: false },
+  { id: "iphone-18-pro", desktop: false },
+  { id: "galaxy-s26", desktop: false },
+];
+/** The timings table's rows: the record's suffix and how the row names the stack. */
+const BENCH_STACKS = [
+  { stack: "hornet-jpeg", frames: "JPEG frames, handheld", scene: "Hornet", note: "" },
+  { stack: "pcb1-jpeg", frames: "JPEG frames, tripod", scene: "Circuit board", note: "" },
+  { stack: "pcb1-cr3", frames: "RAW frames (CR3)", scene: "Circuit board", note: ", no conversion step" },
+];
 ---
 
 <BaseLayout
@@ -180,44 +195,32 @@ const jsonLd = JSON.stringify({
         no more RAM than a 30-frame one.
       </p>
     </header>
-    <div class="bench-wrap">
+    <div class="bench-wrap bench-cards">
       <table class="bench">
         <caption class="visually-hidden">Stacking times by format and machine</caption>
         <thead>
           <tr>
             <th scope="col">Stack</th>
-            <th scope="col" class="n grp def"><Measured path="benchmarks.m5-max-pcb1-jpeg.label" /></th>
-            <th scope="col" class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-jpeg.label" /></th>
-            <th scope="col" class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.label" /></th>
-            <th scope="col" class="n grp"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.label" /></th>
-            <th scope="col" class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.label" /></th>
+            {BENCH_MACHINES.map(({ id, desktop }) => (
+              <th scope="col" class:list={["n grp", { def: desktop }]}><Measured path={`benchmarks.${id}-pcb1-jpeg.label`} /></th>
+            ))}
           </tr>
         </thead>
         <tbody>
-          <tr>
-            <th scope="row"><Measured path="benchmarks.m5-max-hornet-jpeg.stack.frames" /> JPEG frames, handheld<span class="sub">Hornet · <Measured path="benchmarks.m5-max-hornet-jpeg.stack.megapixels" digits={0} /> MP</span></th>
-            <td class="n grp def"><Measured path="benchmarks.m5-max-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp def"><Measured path="benchmarks.rtx-5090-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.iphone-18-pro-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.galaxy-s26-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-          </tr>
-          <tr>
-            <th scope="row"><Measured path="benchmarks.m5-max-pcb1-jpeg.stack.frames" /> JPEG frames, tripod<span class="sub">Circuit board · <Measured path="benchmarks.m5-max-pcb1-jpeg.stack.megapixels" digits={0} /> MP</span></th>
-            <td class="n grp def"><Measured path="benchmarks.m5-max-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-          </tr>
-          <tr>
-            <th scope="row"><Measured path="benchmarks.m5-max-pcb1-cr3.stack.frames" /> RAW frames (CR3)<span class="sub">Circuit board · <Measured path="benchmarks.m5-max-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
-            <td class="n grp def"><Measured path="benchmarks.m5-max-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp def"><Measured path="benchmarks.rtx-5090-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.iphone-18-pro-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-            <td class="n grp"><Measured path="benchmarks.galaxy-s26-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s</td>
-          </tr>
+          {BENCH_STACKS.map(({ stack, frames, scene, note }) => (
+            <tr>
+              <th scope="row">
+                <Measured path={`benchmarks.m5-max-${stack}.stack.frames`} /> {frames}
+                <span class="sub">{scene} · <Measured path={`benchmarks.m5-max-${stack}.stack.megapixels`} digits={0} /> MP{note}</span>
+              </th>
+              {BENCH_MACHINES.map(({ id, desktop }) => (
+                <td class:list={["n grp", { def: desktop }]}>
+                  <span class="bench-machine" aria-hidden="true"><Measured path={`benchmarks.${id}-pcb1-jpeg.label`} /></span>
+                  <span><Measured path={`benchmarks.${id}-${stack}.runs.pyramid.ecc.seconds`} digits={1} /> s</span>
+                </td>
+              ))}
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

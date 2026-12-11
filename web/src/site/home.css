@@ -156,6 +156,24 @@
 .bench td.def { color: var(--fg); font-weight: 500; background: color-mix(in srgb, var(--accent-tint) 38%, transparent); }
 .bench thead th.def { color: var(--accent); background: color-mix(in srgb, var(--accent-tint) 55%, var(--sunken)); }
 .bench tbody tr:hover > * { background: color-mix(in srgb, var(--sunken) 55%, transparent); }
+.bench thead th { white-space: normal; }
+.bench .bench-machine { display: none; }
+/* Narrow screens: each stack is a card, one line per machine. */
+@media (max-width: 760px) {
+  .bench-cards { overflow: visible; }
+  .bench-cards .bench thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bench-cards .bench, .bench-cards .bench tbody, .bench-cards .bench tr, .bench-cards .bench th, .bench-cards .bench td { display: block; }
+  .bench-cards .bench tr { border-bottom: 1px solid var(--line); }
+  .bench-cards .bench tbody tr:last-child { border-bottom: 0; }
+  .bench-cards .bench tbody th { border-bottom: 0; padding-bottom: 4px; white-space: normal; }
+  .bench-cards .bench td, .bench-cards .bench .grp { display: flex; justify-content: space-between; gap: var(--s3); border: 0; padding: 4px 12px; }
+  .bench-cards .bench td:last-child { padding-bottom: 12px; }
+  .bench-cards .bench td.def { background: none; }
+  .bench-cards .bench td.def .bench-machine { color: var(--fg); }
+  .bench-cards .bench td > :last-child { white-space: nowrap; }
+  .bench-cards .bench .bench-machine { display: inline; font-family: var(--font-sans); color: var(--muted); font-weight: 400; white-space: normal; text-align: left; }
+  .bench-cards .bench tbody tr:hover > * { background: none; }
+}
 .fine-details { margin-top: var(--s4); max-width: 92ch; font-size: var(--t-sm); line-height: 1.6; color: var(--muted); }
 .fine-details summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .fine-details p { margin: var(--s3) 0 0; }

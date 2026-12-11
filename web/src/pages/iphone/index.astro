@@ -59,7 +59,7 @@ import Measured from "../../components/Measured.astro";
         reading frames off storage to the finished stack (Pyramid + ECC, with live preview).
       </p>
     </header>
-    <div class="bench-wrap">
+    <div class="bench-wrap bench-cards">
       <table class="bench">
         <caption class="visually-hidden">iPad and iPhone stacking times on 45 MP brackets</caption>
         <thead>
@@ -72,18 +72,18 @@ import Measured from "../../components/Measured.astro";
         <tbody>
           <tr>
             <th scope="row"><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.stack.frames" /> JPEG frames, handheld<span class="sub">Hornet · <Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.stack.megapixels" digits={0} /> MP</span></th>
-            <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
-            <td class="n grp"><Measured path="benchmarks.iphone-18-pro-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-18-pro-hornet-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
+            <td class="n grp"><span class="bench-machine" aria-hidden="true"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.label" /></span><span><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-hornet-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></span></td>
+            <td class="n grp"><span class="bench-machine" aria-hidden="true"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.label" /></span><span><Measured path="benchmarks.iphone-18-pro-hornet-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-18-pro-hornet-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></span></td>
           </tr>
           <tr>
             <th scope="row"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.stack.frames" /> JPEG frames, tripod<span class="sub">Circuit board · <Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.stack.megapixels" digits={0} /> MP</span></th>
-            <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
-            <td class="n grp"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
+            <td class="n grp"><span class="bench-machine" aria-hidden="true"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.label" /></span><span><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></span></td>
+            <td class="n grp"><span class="bench-machine" aria-hidden="true"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.label" /></span><span><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></span></td>
           </tr>
           <tr>
             <th scope="row"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.stack.frames" /> RAW frames (CR3)<span class="sub">Circuit board · <Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.stack.megapixels" digits={0} /> MP, no conversion step</span></th>
-            <td class="n grp"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
-            <td class="n grp"><Measured path="benchmarks.iphone-18-pro-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-18-pro-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></td>
+            <td class="n grp"><span class="bench-machine" aria-hidden="true"><Measured path="benchmarks.ipad-pro-m5-pcb1-jpeg.label" /></span><span><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.ipad-pro-m5-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></span></td>
+            <td class="n grp"><span class="bench-machine" aria-hidden="true"><Measured path="benchmarks.iphone-18-pro-pcb1-jpeg.label" /></span><span><Measured path="benchmarks.iphone-18-pro-pcb1-cr3.runs.pyramid.ecc.seconds" digits={1} /> s <span class="sub"><Measured path="benchmarks.iphone-18-pro-pcb1-cr3.runs.pyramid.ecc.mpx_per_s" digits={0} /> MP/s</span></span></td>
           </tr>
         </tbody>
       </table>

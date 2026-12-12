@@ -1014,7 +1014,9 @@ impl StackingSession {
                     })?,
                     None => (stage(), None),
                 };
-                if watched {
+                // Only standard decoders reuse a parked buffer; a RAW's would
+                // sit unused on the worker.
+                if watched || io::is_raw_file(path) {
                     drop(image);
                 } else {
                     io::recycle_image_buffer(image);

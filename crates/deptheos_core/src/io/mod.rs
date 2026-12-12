@@ -45,7 +45,7 @@ pub use load::{
     decode_linear, header_info, host_may_decode, is_dng, is_mosaic_dng, is_raw_file, is_raw_source,
     load_frame, load_image, set_host_decoder, standard_header, supported_extensions,
 };
-pub use prefetch::{FramePrefetcher, Loader};
+pub use prefetch::{FramePrefetcher, Loader, TaskFactory};
 pub use profile::{IccProfile, RgbConversion};
 pub use replace::{
     is_temporary, rename_retrying, sync_file, sync_folder, temporary_for, write_replacing,

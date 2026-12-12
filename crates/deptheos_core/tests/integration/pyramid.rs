@@ -662,3 +662,30 @@ fn pyramid_output_is_pinned() {
     let runs = [("smoothness1", run(1.0)), ("smoothness4", run(4.0))];
     golden::check(&golden::outputs("pyramid", 203, 150, &runs));
 }
+
+/// Fused `collapse_u16` matches `collapse` followed by `U16Packer::pack`
+/// bit-for-bit on odd dimensions, both full-frame and offset-cropped.
+#[test]
+fn collapse_u16_matches_collapse_and_pack_with_odd_size_and_crop() {
+    let Some(ctx) = GpuContext::new_or_skip() else { return };
+    let Ok(packer) = deptheos_core::pack::U16Packer::new(&ctx) else { return };
+    let frames = golden_frames(203, 151);
+    let aligned = golden_alignment();
+    let mut stacker = PyramidStacker::new(ctx.clone(), PyramidConfig::default(), srgb(3));
+    stacker.accumulate(&frames[0], None).unwrap();
+    stacker.accumulate(&frames[1], Some(&aligned)).unwrap();
+    stacker.accumulate(&frames[2], None).unwrap();
+
+    let full_f32 = stacker.collapse().unwrap();
+    let rects = [
+        image::math::Rect { x: 0, y: 0, width: 203, height: 151 },
+        image::math::Rect { x: 17, y: 13, width: 119, height: 83 },
+    ];
+    for rect in rects {
+        let expected_tex = packer.pack(&ctx, &full_f32, rect);
+        let fused_tex = stacker.collapse_u16(rect).unwrap();
+        let expected = download_texture(&ctx, &expected_tex).unwrap();
+        let fused = download_texture(&ctx, &fused_tex).unwrap();
+        assert_eq!(fused, expected, "collapse_u16 mismatch for rect {rect:?}");
+    }
+}

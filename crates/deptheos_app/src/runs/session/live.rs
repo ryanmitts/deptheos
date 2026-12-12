@@ -181,7 +181,9 @@ impl StackingSession {
         let mut reading = self.reading(&first)?;
         let mut aligner = self.new_aligner();
         let preparer = aligner.as_ref().map(Aligner::preparer);
-        let mut frames = self.prefetcher(&reading, &self.paths, preparer, false, cancel);
+        // Streaming capture appends frames dynamically, so disable speculative
+        // pairwise ECC (which sizes its handoff slots to a fixed frame list).
+        let mut frames = self.prefetcher(&reading, &self.paths, preparer, false, false, cancel);
         let mut stacker = self.new_stacker(most);
 
         // Sized from the first header, so allocating overlaps its decode.

@@ -336,6 +336,11 @@ impl ReadAhead {
         }
     }
 
+    /// The frames loaded ahead while one is fed, which share the cores.
+    pub(super) fn ahead(self) -> usize {
+        (self.decodes() - 1).max(1)
+    }
+
     /// The staging buffers `decodes` at once take: the frames ahead, the
     /// one being fed and one the GPU is still reading. A single decode
     /// ends long after the GPU is done with the frame before the last, so

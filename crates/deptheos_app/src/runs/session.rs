@@ -426,7 +426,7 @@ impl StackingSession {
         on_event(SessionEvent::Started { total }, &LiveMap(None));
         let read = self.to_read(&self.paths);
         let mut reading = self.reading(read.first().unwrap_or(&self.paths[0]))?;
-        let mut frames = self.prefetcher(&reading, &read, None, false, cancel);
+        let mut frames = self.prefetcher(&reading, &read, None, false, false, cancel);
         let mut snapper = Snapper { plan, region, sink: on_snapshot };
         let pass: Pass = self
             .accumulate(&mut reading, false, &mut frames, on_event, cancel, Some(&mut snapper))?
@@ -561,7 +561,7 @@ impl StackingSession {
         let read = self.to_read(&order);
         let mut reading = self.reading(read.first().unwrap_or(&order[0]))?;
         let preparer = self.new_aligner().map(|a| a.preparer());
-        let mut frames = self.prefetcher(&reading, &read, preparer, false, cancel);
+        let mut frames = self.prefetcher(&reading, &read, preparer, false, true, cancel);
         let pass = loop {
             match self.accumulate(&mut reading, reversed, &mut frames, on_event, cancel, None)? {
                 Some(pass) => break pass,
@@ -580,7 +580,7 @@ impl StackingSession {
                     }
                     drop(frames);
                     let preparer = self.new_aligner().map(|a| a.preparer());
-                    frames = self.prefetcher(&reading, &order, preparer, false, cancel);
+                    frames = self.prefetcher(&reading, &order, preparer, false, true, cancel);
                     on_event(SessionEvent::Reversed, &LiveMap(None));
                 }
             }
@@ -924,7 +924,7 @@ impl StackingSession {
             .filter(|&i| !pass.is_left_out(i))
             .map(|i| pass.order[i].clone())
             .collect();
-        self.prefetcher(reading, &blended, None, true, cancel)
+        self.prefetcher(reading, &blended, None, true, false, cancel)
     }
 
     /// Frames in `order`, each decoded, prepared by `preparer` and staged on
@@ -939,6 +939,7 @@ impl StackingSession {
         order: &[PathBuf],
         preparer: Option<FramePreparer>,
         last_read: bool,
+        speculative_ecc: bool,
         cancel: &Cancel,
     ) -> io::FramePrefetcher<LoadedFrame> {
         let ctx = self.ctx.clone();
@@ -957,7 +958,7 @@ impl StackingSession {
         // Each decode gets its share of the cores the aligner leaves
         // (ADR-143) and watches the window's token.
         let decodes = reading.ahead.decodes();
-        let ahead = (decodes - 1).max(1);
+        let ahead = reading.ahead.ahead();
         let align_threads =
             self.options.align_threads.unwrap_or_else(SessionOptions::align_threads);
         let codec_threads = if preparer.is_some() {
@@ -965,79 +966,94 @@ impl StackingSession {
         } else {
             (crate::engine::work::cores() / ahead).max(1)
         };
-        let ecc_config = if preparer.is_some() {
+        let ecc_config = if speculative_ecc && preparer.is_some() {
             self.new_aligner().and_then(|a| a.ecc_config())
         } else {
             None
         };
         let slots = ecc_config.map(|_| Arc::new(TemplateSlots::new(order.len())));
-        let loader = move |idx: usize, path: &Path, stop: &Cancel| {
+        let factory: io::TaskFactory<LoadedFrame> = Arc::new(move |idx, path, stop| {
+            // Constructed on the spawning thread so even a `thread::spawn`
+            // failure drops the guard and unblocks frame `idx + 1`.
             let mut slot_guard = slots.as_ref().map(|s| SlotGuard::new(Arc::clone(s), idx));
-            crate::engine::work::within(stop, codec_threads, || {
-                let cache_for = |file: &Path| *cache.get_or_init(|| file_cache_for(frames, file));
-                let into = io::Target::Stack(&space);
-                let load = |file: &Path| {
-                    let load = || io::load_frame(file, cache_for(file), raw, into);
-                    if watched { reading::load_watched(file, raw, depth, load) } else { load() }
-                };
-                let io::Frame { image, profile, data_area, notes } = match &files {
-                    Some(files) => {
-                        let file = files.file(path)?;
-                        let frame = load(&file);
-                        if last_read {
-                            files.release(path);
+            let ctx = Arc::clone(&ctx);
+            let staging = staging.clone();
+            let align_pool = Arc::clone(&align_pool);
+            let files = files.clone();
+            let cache = Arc::clone(&cache);
+            let space = space.clone();
+            Box::new(move || {
+                crate::engine::work::within(&stop, codec_threads, || {
+                    let cache_for = |file: &Path| *cache.get_or_init(|| file_cache_for(frames, file));
+                    let into = io::Target::Stack(&space);
+                    let load = |file: &Path| {
+                        let load = || io::load_frame(file, cache_for(file), raw, into);
+                        if watched { reading::load_watched(file, raw, depth, load) } else { load() }
+                    };
+                    let io::Frame { image, profile, data_area, notes } = match &files {
+                        Some(files) => {
+                            let file = files.file(&path)?;
+                            let frame = load(&file);
+                            if last_read {
+                                files.release(&path);
+                            }
+                            frame?
                         }
-                        frame?
+                        None => load(&path)?,
+                    };
+                    // The decode can't be stopped; what follows is skipped once
+                    // the frame isn't wanted.
+                    stop.check()?;
+                    let stage = || {
+                        let _t = cpu_scope("stage upload (worker)");
+                        StagedUpload::with_pool(&ctx, &image, Some(&staging))
+                    };
+                    // The staging copy runs beside the prep, on its own thread
+                    // rather than the busy align pool.
+                    let (staged, mut prepared) = match preparer {
+                        Some(p) => std::thread::scope(|scope| {
+                            let staged = crate::engine::work::thread("stage-upload")
+                                .spawn_scoped(scope, stage)
+                                .map_err(CoreError::from)?;
+                            let prepared = {
+                                let _t = cpu_scope("prepare alignment (worker)");
+                                align_pool
+                                    .install(|| p.prepare(&image))
+                                    .map(|p| p.with_data_area(data_area))
+                            };
+                            let staged =
+                                staged.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+                            Ok::<_, CoreError>((staged, Some(prepared)))
+                        })?,
+                        None => (stage(), None),
+                    };
+                    drop(image);
+                    // Publish this frame's ECC template so frame idx+1 can align
+                    // against it in parallel, then solve (idx-1 -> idx) here and
+                    // drop the ~60 MB gradient buffers before the frame sits in the queue.
+                    let mut precomputed_step = None;
+                    if let (Some(cfg), Some(guard)) = (ecc_config, slot_guard.as_mut()) {
+                        let tmpl = prepared
+                            .as_ref()
+                            .and_then(|r| r.as_ref().ok())
+                            .and_then(|p| p.ecc_template());
+                        guard.publish(tmpl);
+                        if idx > 0
+                            && let Some(Ok(prep)) = &mut prepared
+                            && let Some(prev_tmpl) = guard.take_prev(&stop)
+                        {
+                            let _t = cpu_scope("align (worker)");
+                            let step = align_pool
+                                .install(|| Aligner::compute_ecc_step(&cfg, &prev_tmpl, prep));
+                            prep.strip_ecc_gradients();
+                            precomputed_step = Some(step);
+                        }
                     }
-                    None => load(path)?,
-                };
-                // The decode can't be stopped; what follows is skipped once
-                // the frame isn't wanted.
-                stop.check()?;
-                let stage = || {
-                    let _t = cpu_scope("stage upload (worker)");
-                    StagedUpload::with_pool(&ctx, &image, Some(&staging))
-                };
-                // The staging copy runs beside the prep, on its own thread
-                // rather than the busy align pool.
-                let (staged, mut prepared) = match preparer {
-                    Some(p) => std::thread::scope(|scope| {
-                        let staged = crate::engine::work::thread("stage-upload")
-                            .spawn_scoped(scope, stage)
-                            .map_err(CoreError::from)?;
-                        let prepared = {
-                            let _t = cpu_scope("prepare alignment (worker)");
-                            align_pool
-                                .install(|| p.prepare(&image))
-                                .map(|p| p.with_data_area(data_area))
-                        };
-                        let staged = staged.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-                        Ok::<_, CoreError>((staged, Some(prepared)))
-                    })?,
-                    None => (stage(), None),
-                };
-                drop(image);
-                // Publish this frame's ECC template so frame idx+1 can align
-                // against it in parallel, then solve (idx-1 -> idx) here and
-                // drop the ~60 MB gradient buffers before the frame sits in the queue.
-                let mut precomputed_step = None;
-                if let (Some(cfg), Some(guard)) = (ecc_config, slot_guard.as_mut()) {
-                    let tmpl = prepared.as_ref().and_then(|r| r.as_ref().ok()).and_then(|p| p.ecc_template());
-                    guard.publish(tmpl);
-                    if idx > 0
-                        && let Some(Ok(prep)) = &mut prepared
-                        && let Some(prev_tmpl) = guard.take_prev(idx - 1, stop)
-                    {
-                        let _t = cpu_scope("align (worker)");
-                        let step = align_pool.install(|| Aligner::compute_ecc_step(&cfg, &prev_tmpl, prep));
-                        prep.strip_ecc_gradients();
-                        precomputed_step = Some(step);
-                    }
-                }
-                Ok(LoadedFrame { staged: staged?, prepared, precomputed_step, profile, notes })
+                    Ok(LoadedFrame { staged: staged?, prepared, precomputed_step, profile, notes })
+                })
             })
-        };
-        io::FramePrefetcher::with_indexed_loader(order.to_vec(), decodes, Arc::new(loader), cancel)
+        });
+        io::FramePrefetcher::with_task_factory(order.to_vec(), decodes, factory, cancel)
     }
 
     /// Crop and read back the result and package the stack. The stacker
@@ -1239,39 +1255,64 @@ struct LoadedFrame {
     notes: Vec<io::LoadNote>,
 }
 
-/// Per-frame handoff of `EccTemplate` from worker `idx` to worker `idx + 1`
-/// so adjacent pairwise ECC solves run concurrently.
-struct TemplateSlots {
-    slots: Vec<(std::sync::Mutex<Option<Option<(u32, u32, EccTemplate)>>>, std::sync::Condvar)>,
+enum SlotState<T> {
+    Pending,
+    Ready(Option<T>),
+    /// Consumer (`idx + 1`) already took or discarded this slot; any late
+    /// publish drops its payload immediately instead of retaining it.
+    Discarded,
 }
 
-impl TemplateSlots {
+/// Per-frame handoff from worker `idx` to worker `idx + 1` so adjacent
+/// pairwise ECC solves run concurrently without leaking templates on errors.
+struct TemplateSlots<T = (u32, u32, EccTemplate)> {
+    slots: Vec<(std::sync::Mutex<SlotState<T>>, std::sync::Condvar)>,
+}
+
+impl<T> TemplateSlots<T> {
     fn new(len: usize) -> Self {
         Self {
             slots: (0..len)
-                .map(|_| (std::sync::Mutex::new(None), std::sync::Condvar::new()))
+                .map(|_| (std::sync::Mutex::new(SlotState::Pending), std::sync::Condvar::new()))
                 .collect(),
         }
     }
 
-    fn publish(&self, idx: usize, tmpl: Option<(u32, u32, EccTemplate)>) {
+    fn publish(&self, idx: usize, tmpl: Option<T>) {
         if let Some((lock, cv)) = self.slots.get(idx) {
             let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.is_none() {
-                *slot = Some(tmpl);
+            if matches!(*slot, SlotState::Pending) {
+                *slot = SlotState::Ready(tmpl);
                 cv.notify_all();
             }
         }
     }
 
-    fn take(&self, idx: usize, stop: &Cancel) -> Option<(u32, u32, EccTemplate)> {
+    fn discard(&self, idx: usize) {
+        if let Some((lock, cv)) = self.slots.get(idx) {
+            let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = SlotState::Discarded;
+            cv.notify_all();
+        }
+    }
+
+    fn take(&self, idx: usize, stop: &Cancel) -> Option<T> {
         let (lock, cv) = self.slots.get(idx)?;
         let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if let Some(val) = slot.as_mut() {
-                return val.take();
+            match std::mem::replace(&mut *slot, SlotState::Pending) {
+                SlotState::Ready(val) => {
+                    *slot = SlotState::Discarded;
+                    return val;
+                }
+                SlotState::Discarded => {
+                    *slot = SlotState::Discarded;
+                    return None;
+                }
+                SlotState::Pending => {}
             }
             if stop.is_canceled() {
+                *slot = SlotState::Discarded;
                 return None;
             }
             let (guard, _) = cv
@@ -1282,35 +1323,43 @@ impl TemplateSlots {
     }
 }
 
-/// Ensures `slots.publish(idx, None)` runs on early return or panic so
-/// frame `idx + 1` can never deadlock waiting for a failed predecessor.
-struct SlotGuard {
-    slots: Arc<TemplateSlots>,
+/// Ensures `slots.publish(idx, None)` and `slots.discard(idx - 1)` run on
+/// spawn failure, decode error, cancel, or panic so worker `idx + 1` can never
+/// deadlock and `idx - 1`'s template is never leaked.
+struct SlotGuard<T = (u32, u32, EccTemplate)> {
+    slots: Arc<TemplateSlots<T>>,
     idx: usize,
     published: bool,
+    consumed_prev: bool,
 }
 
-impl SlotGuard {
-    fn new(slots: Arc<TemplateSlots>, idx: usize) -> Self {
-        Self { slots, idx, published: false }
+impl<T> SlotGuard<T> {
+    fn new(slots: Arc<TemplateSlots<T>>, idx: usize) -> Self {
+        Self { slots, idx, published: false, consumed_prev: false }
     }
 
-    fn publish(&mut self, tmpl: Option<(u32, u32, EccTemplate)>) {
+    fn publish(&mut self, tmpl: Option<T>) {
         if !self.published {
             self.slots.publish(self.idx, tmpl);
             self.published = true;
         }
     }
 
-    fn take_prev(&self, prev_idx: usize, stop: &Cancel) -> Option<(u32, u32, EccTemplate)> {
-        self.slots.take(prev_idx, stop)
+    fn take_prev(&mut self, stop: &Cancel) -> Option<T> {
+        self.consumed_prev = true;
+        self.idx.checked_sub(1).and_then(|prev| self.slots.take(prev, stop))
     }
 }
 
-impl Drop for SlotGuard {
+impl<T> Drop for SlotGuard<T> {
     fn drop(&mut self) {
         if !self.published {
             self.slots.publish(self.idx, None);
+        }
+        if !self.consumed_prev
+            && let Some(prev) = self.idx.checked_sub(1)
+        {
+            self.slots.discard(prev);
         }
     }
 }
@@ -1426,5 +1475,36 @@ mod tests {
             canceled_conversion(converter(), &running),
             Error::Core(CoreError::Converter(_))
         ));
+    }
+
+    /// Dropping a worker's `SlotGuard` without publishing (e.g. thread spawn
+    /// failure or decode error) unblocks `idx + 1` and immediately releases
+    /// `idx - 1`'s template regardless of publish order.
+    #[test]
+    fn slot_guard_drop_unblocks_next_and_releases_previous_template() {
+        let cancel = Cancel::root();
+
+        // Case 1: worker 0 publishes before worker 1 fails and drops.
+        let slots = Arc::new(TemplateSlots::<Arc<()>>::new(3));
+        let mut g0 = SlotGuard::new(Arc::clone(&slots), 0);
+        let g1 = SlotGuard::new(Arc::clone(&slots), 1);
+        let mut g2 = SlotGuard::new(Arc::clone(&slots), 2);
+        let tmpl0 = Arc::new(());
+        g0.publish(Some(Arc::clone(&tmpl0)));
+        assert_eq!(Arc::strong_count(&tmpl0), 2);
+        drop(g1);
+        assert_eq!(Arc::strong_count(&tmpl0), 1, "worker 0's template released immediately");
+        assert!(g2.take_prev(&cancel).is_none(), "worker 2 unblocked immediately");
+
+        // Case 2: worker 1 fails and drops before worker 0 publishes.
+        let slots = Arc::new(TemplateSlots::<Arc<()>>::new(3));
+        let mut g0 = SlotGuard::new(Arc::clone(&slots), 0);
+        let g1 = SlotGuard::new(Arc::clone(&slots), 1);
+        let mut g2 = SlotGuard::new(Arc::clone(&slots), 2);
+        drop(g1);
+        let tmpl0 = Arc::new(());
+        g0.publish(Some(Arc::clone(&tmpl0)));
+        assert_eq!(Arc::strong_count(&tmpl0), 1, "late publish dropped immediately");
+        assert!(g2.take_prev(&cancel).is_none(), "worker 2 unblocked immediately");
     }
 }

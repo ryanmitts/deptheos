@@ -8,7 +8,7 @@
 #import deptheos::warp::{WarpParams, warp_lanczos, footprint_weight}
 #import deptheos::color::linear_to_srgb3
 #import deptheos::metric::{BlurParams, gaussian_weight}
-#import deptheos::laplacian::{GAUSSIAN, gaussian_upsample, focus_metric}
+#import deptheos::laplacian::{GAUSSIAN, gaussian_upsample, parity_weight, focus_metric}
 #import deptheos::accum::{FinishParams, finish_rgb}
 #import deptheos::bands::{Band, band_texel}
 
@@ -277,9 +277,9 @@ fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
         let i0 = select(0, 1, odd.x);
         for (var jj: i32 = j0; jj < 3; jj++) {
             let row = u32(c.y - 1 + jj) * FW_COARSE_TILE;
-            let wy = select(GAUSSIAN[2 * jj], GAUSSIAN[2 * jj - 1], odd.y);
+            let wy = parity_weight(odd.y, jj);
             for (var ii: i32 = i0; ii < 3; ii++) {
-                let wx = select(GAUSSIAN[2 * ii], GAUSSIAN[2 * ii - 1], odd.x);
+                let wx = parity_weight(odd.x, ii);
                 upsampled += fw_coarse[row + u32(c.x - 1 + ii)] * (wx * wy);
             }
         }

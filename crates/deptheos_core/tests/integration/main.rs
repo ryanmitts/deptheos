@@ -7,6 +7,7 @@ mod alignment;
 mod contribution;
 mod corrupt;
 mod decode;
+mod demosaic;
 mod depth;
 mod golden;
 mod hard;

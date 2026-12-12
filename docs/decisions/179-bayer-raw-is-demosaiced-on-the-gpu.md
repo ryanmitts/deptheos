@@ -34,3 +34,5 @@ A frame LibRaw would finish with PPG on a 2×2 Bayer pattern is handed over as i
 - `crates/deptheos_raw/native/raw_c_api.cpp`
 - `crates/deptheos_raw/src/mosaic.rs`
 - `crates/deptheos_raw/src/lib.rs`
+- `crates/deptheos_core/src/demosaic.wgsl`
+- `crates/deptheos_core/src/upload.rs`

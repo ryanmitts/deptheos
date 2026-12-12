@@ -136,9 +136,19 @@ impl PixelLayout {
 pub struct PreparedUpload<'a> {
     uploader: &'a ImageUploader,
     bytes: PreparedBytes<'a>,
+    kernel: Kernel,
     depth: FrameDepth,
     pub width: u32,
     pub height: u32,
+}
+
+/// What turns a prepared frame's bytes into pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kernel {
+    /// Interleaved channels, as [`PixelLayout`] says.
+    Unpack,
+    /// A Bayer mosaic and its header ([`StagedUpload::mosaic`]).
+    Demosaic,
 }
 
 /// Where a prepared frame's bytes are for the unpack to read.
@@ -166,13 +176,14 @@ impl PreparedUpload<'_> {
         target: &Texture,
     ) {
         let uploader = self.uploader;
-        let pipeline = match target.format() {
-            wgpu::TextureFormat::Rgba8Unorm => {
+        let pipeline = match (self.kernel, target.format()) {
+            (_, wgpu::TextureFormat::Rgba8Unorm) => {
                 // A 16-bit frame there would lose its low bits silently.
                 assert_eq!(self.depth, FrameDepth::Eight, "a deeper frame than its target holds");
                 &uploader.unpack.rgba8
             }
-            _ => &uploader.unpack.rgba,
+            (Kernel::Unpack, _) => &uploader.unpack.rgba,
+            (Kernel::Demosaic, _) => &uploader.unpack.demosaic,
         };
         let written = || uploader.buffer.as_ref().expect("a prepared frame is in the buffer");
         let buffer = match &self.bytes {
@@ -185,14 +196,24 @@ impl PreparedUpload<'_> {
             PreparedBytes::InPlace(staged) => staged,
             PreparedBytes::Own(buffer) => buffer,
         };
-        // Per frame: a buffer read in place differs each time.
-        let params = create_bind_group(
-            &ctx.device,
-            pipeline,
-            0,
-            "upload_params_bg",
-            &[uploader.params_buffer.as_entire_binding(), buffer.as_entire_binding()],
-        );
+        // Per frame: a buffer read in place differs each time. A mosaic
+        // carries its own header.
+        let params = match self.kernel {
+            Kernel::Unpack => create_bind_group(
+                &ctx.device,
+                pipeline,
+                0,
+                "upload_params_bg",
+                &[uploader.params_buffer.as_entire_binding(), buffer.as_entire_binding()],
+            ),
+            Kernel::Demosaic => create_bind_group(
+                &ctx.device,
+                pipeline,
+                0,
+                "demosaic_bg",
+                &[buffer.as_entire_binding()],
+            ),
+        };
         let target_view = target.create_view(&Default::default());
         let target =
             create_bind_group(&ctx.device, pipeline, 1, "upload_target_bg", &[tex(&target_view)]);
@@ -219,10 +240,11 @@ pub struct ImageUploader {
 }
 
 /// The unpack into `GpuContext::source_format()`, and into Rgba8Unorm for
-/// a [`Source`] of 8-bit frames.
+/// a [`Source`] of 8-bit frames; and the demosaic of a Bayer mosaic.
 struct UnpackKernel {
     rgba: ComputePipeline,
     rgba8: ComputePipeline,
+    demosaic: ComputePipeline,
 }
 
 impl UnpackKernel {
@@ -230,9 +252,11 @@ impl UnpackKernel {
         let source = include_str!("upload.wgsl");
         let module = ctx.create_shader_module(source, "upload");
         let rgba8_module = ctx.create_shader_module_with(source, "upload_rgba8", &["TARGET_RGBA8"]);
+        let demosaic = ctx.create_shader_module(include_str!("demosaic.wgsl"), "demosaic");
         Self {
             rgba: create_compute_pipeline(&ctx.device, &module, "unpack_to_rgba"),
             rgba8: create_compute_pipeline(&ctx.device, &rgba8_module, "unpack_to_rgba"),
+            demosaic: create_compute_pipeline(&ctx.device, &demosaic, "demosaic"),
         }
     }
 }
@@ -314,6 +338,7 @@ impl ImageUploader {
             return Ok(PreparedUpload {
                 uploader: self,
                 bytes: PreparedBytes::Own(buffer),
+                kernel: Kernel::Unpack,
                 depth: layout.depth(),
                 width: layout.width,
                 height: layout.height,
@@ -333,6 +358,7 @@ impl ImageUploader {
         Ok(PreparedUpload {
             uploader: self,
             bytes: PreparedBytes::Written,
+            kernel: Kernel::Unpack,
             depth: layout.depth(),
             width: layout.width,
             height: layout.height,
@@ -354,14 +380,20 @@ impl ImageUploader {
                 PreparedBytes::Copy { staged: &staged.buffer, size }
             }
         };
-        let layout = &staged.layout;
-        ctx.write_uniform_buffer(&self.params_buffer, &layout.params());
+        let kernel = match &staged.layout {
+            StagedLayout::Pixels(layout) => {
+                ctx.write_uniform_buffer(&self.params_buffer, &layout.params());
+                Kernel::Unpack
+            }
+            StagedLayout::Mosaic { .. } => Kernel::Demosaic,
+        };
         Ok(PreparedUpload {
             uploader: self,
             bytes,
-            depth: layout.depth(),
-            width: layout.width,
-            height: layout.height,
+            kernel,
+            depth: staged.depth(),
+            width: staged.width(),
+            height: staged.height(),
         })
     }
 
@@ -447,10 +479,25 @@ impl Source {
 /// is off the thread feeding the GPU.
 pub struct StagedUpload {
     buffer: wgpu::Buffer,
-    layout: PixelLayout,
+    layout: StagedLayout,
     /// Where the buffer goes back to once the GPU has copied out of it.
     pool: Option<StagingPool>,
 }
+
+/// What a staged buffer holds.
+#[derive(Clone, Copy, Debug)]
+enum StagedLayout {
+    Pixels(PixelLayout),
+    /// A header and a Bayer mosaic, demosaiced into an upright
+    /// `width`×`height` frame (ADR-179).
+    Mosaic {
+        width: u32,
+        height: u32,
+    },
+}
+
+/// Words before a staged mosaic's pixels (`demosaic.wgsl`'s `HEADER`).
+const MOSAIC_HEADER: usize = 16;
 
 impl StagedUpload {
     /// Stage `image` in a buffer from `pool` (which may wait), returned on
@@ -462,30 +509,85 @@ impl StagedUpload {
     ) -> Result<Self> {
         let (bytes, layout) = PixelLayout::of(image)?;
         let aligned_len = layout.check(ctx, bytes.len())?;
+        let buffer = Self::write(ctx, pool, aligned_len.get(), &[bytes])?;
+        Ok(Self { buffer, layout: StagedLayout::Pixels(layout), pool: pool.cloned() })
+    }
+
+    /// Stage a Bayer mosaic, demosaiced as LibRaw's PPG decode as it is
+    /// unpacked (ADR-179).
+    pub fn mosaic(
+        ctx: &GpuContext,
+        mosaic: &deptheos_raw::Mosaic,
+        pool: Option<&StagingPool>,
+    ) -> Result<Self> {
+        let (width, height) = mosaic.upright();
+        let expected = mosaic.width as usize * mosaic.height as usize;
+        if width == 0 || height == 0 || mosaic.pixels.len() != expected {
+            return Err(CoreError::InvalidState(format!(
+                "a mosaic of {} values for {}×{}",
+                mosaic.pixels.len(),
+                mosaic.width,
+                mosaic.height
+            )));
+        }
+        let mut header = [0u32; MOSAIC_HEADER];
+        header[..4].copy_from_slice(&[mosaic.width, mosaic.height, mosaic.filters, mosaic.flip]);
+        for c in 0..4 {
+            header[4 + c] = u32::from(mosaic.black[c]);
+            header[8 + c] = mosaic.scale[c].to_bits();
+        }
+        let pixels: &[u8] = bytemuck::cast_slice(&mosaic.pixels);
+        let len = (MOSAIC_HEADER * 4 + pixels.len() + 3) as u64 & !3;
+        ctx.check_frame_fits(width, height, len)?;
+        let buffer = Self::write(ctx, pool, len, &[bytemuck::cast_slice(&header), pixels])?;
+        Ok(Self { buffer, layout: StagedLayout::Mosaic { width, height }, pool: pool.cloned() })
+    }
+
+    /// A mapped buffer of `len` bytes holding `parts` in order, the rest
+    /// zeroed, unmapped for the GPU.
+    fn write(
+        ctx: &GpuContext,
+        pool: Option<&StagingPool>,
+        len: u64,
+        parts: &[&[u8]],
+    ) -> Result<wgpu::Buffer> {
         let buffer = match pool {
-            Some(pool) => pool.take(ctx, aligned_len.get())?,
-            None => StagingPool::create(ctx, aligned_len.get())?,
+            Some(pool) => pool.take(ctx, len)?,
+            None => StagingPool::create(ctx, len)?,
         };
         {
             let mut view = buffer.slice(..).get_mapped_range_mut();
-            view.slice(..bytes.len()).copy_from_slice(bytes);
-            view.slice(bytes.len()..).fill(0);
+            let mut at = 0;
+            for part in parts {
+                view.slice(at..at + part.len()).copy_from_slice(part);
+                at += part.len();
+            }
+            view.slice(at..).fill(0);
         }
         buffer.unmap();
-        Ok(Self { buffer, layout, pool: pool.cloned() })
+        Ok(buffer)
     }
 
     pub fn width(&self) -> u32 {
-        self.layout.width
+        match self.layout {
+            StagedLayout::Pixels(layout) => layout.width,
+            StagedLayout::Mosaic { width, .. } => width,
+        }
     }
 
     pub fn height(&self) -> u32 {
-        self.layout.height
+        match self.layout {
+            StagedLayout::Pixels(layout) => layout.height,
+            StagedLayout::Mosaic { height, .. } => height,
+        }
     }
 
     /// How many bits the frame's channels carry.
     pub fn depth(&self) -> FrameDepth {
-        self.layout.depth()
+        match self.layout {
+            StagedLayout::Pixels(layout) => layout.depth(),
+            StagedLayout::Mosaic { .. } => FrameDepth::Sixteen,
+        }
     }
 
     /// Bytes of the staging buffer this frame holds.

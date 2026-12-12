@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "commit": "93d0a4c1",
+  "commit": "3af00404",
   "date": "2026-12-11",
   "label": "Apple M5 Max (32-core GPU)",
   "machine": {
@@ -29,26 +29,26 @@
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 31.839486708,
+        "fastest": 31.84146525,
         "left_out": 0,
-        "mpx_per_s": 283.43632806531735,
-        "ms_per_frame": 159.19743354,
+        "mpx_per_s": 283.4187161032107,
+        "ms_per_frame": 159.20732625,
         "phases": {
           "blend": 0.0,
-          "complete": 0.05342175,
-          "finalize": 0.055380125,
-          "pass1": 31.676159708000004
+          "complete": 0.041130667,
+          "finalize": 0.044785916,
+          "pass1": 31.702116874999987
         },
         "repeats": [
-          31.839486708
+          31.84146525
         ],
         "result": [
           8222,
           5488
         ],
         "reversed": false,
-        "seconds": 31.839486708,
-        "slowest": 31.839486708
+        "seconds": 31.84146525,
+        "slowest": 31.84146525
       }
     }
   }

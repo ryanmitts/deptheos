@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "commit": "93d0a4c1",
+  "commit": "3af00404",
   "date": "2026-12-11",
   "label": "Apple M5 Max (32-core GPU)",
   "machine": {
@@ -22,35 +22,35 @@
     "megapixels": 44.761088,
     "format": "DNG",
     "converted_from": "CR3",
-    "conversion_seconds": 68.735020333,
+    "conversion_seconds": 68.753849709,
     "uncompressed": true,
     "decoder": "Adobe DNG Converter",
-    "bytes": 54206709184
+    "bytes": 54206709136
   },
   "path": "live",
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 5.448901041,
+        "fastest": 6.176704583,
         "left_out": 0,
-        "mpx_per_s": 1642.9400227017263,
-        "ms_per_frame": 27.244505205,
+        "mpx_per_s": 1449.3517505497964,
+        "ms_per_frame": 30.883522915000004,
         "phases": {
           "blend": 0.0,
-          "complete": 0.049726125,
-          "finalize": 0.053072459,
-          "pass1": 5.292150207999999
+          "complete": 0.029340917,
+          "finalize": 0.046944042,
+          "pass1": 6.052295958
         },
         "repeats": [
-          5.448901041
+          6.176704583
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 5.448901041,
-        "slowest": 5.448901041
+        "seconds": 6.176704583,
+        "slowest": 6.176704583
       }
     }
   }

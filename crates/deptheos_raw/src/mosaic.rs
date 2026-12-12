@@ -1,0 +1,194 @@
+//! A Bayer frame left as its mosaic, for the GPU to finish as LibRaw's PPG
+//! decode would (ADR-179).
+
+/// What `dt_raw_decode_bayer` hands back besides the pixels.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct DtRawBayer {
+    pub is_bayer: i32,
+    pub width: i32,
+    pub height: i32,
+    pub filters: u32,
+    pub filters_ppg: u32,
+    pub black: [u16; 4],
+    pub scale: [f32; 4],
+    pub flip: i32,
+}
+
+/// A Bayer frame's visible mosaic as stored, and what turns it into the
+/// pixels [`crate::read`] gives: per pattern color the black subtracted and
+/// the gain, then PPG and LibRaw's orientation.
+#[derive(Clone, Debug)]
+pub struct Mosaic {
+    /// `width * height` raw values, row by row, before the flip.
+    pub pixels: Vec<u16>,
+    pub width: u32,
+    pub height: u32,
+    /// LibRaw's pattern as the values are read: colors 0–3, 3 the second
+    /// green, which is scaled as itself and then read as green.
+    pub filters: u32,
+    pub black: [u16; 4],
+    pub scale: [f32; 4],
+    /// 1 mirrors columns, 2 rows, 4 transposes first (LibRaw's flip).
+    pub flip: u32,
+}
+
+impl Mosaic {
+    /// The upright size.
+    pub fn upright(&self) -> (u32, u32) {
+        if self.flip & 4 != 0 { (self.height, self.width) } else { (self.width, self.height) }
+    }
+
+    /// The pattern color at `row`, `col`, 0–3.
+    pub fn color(&self, row: u32, col: u32) -> usize {
+        (self.filters >> ((((row << 1) & 14) | (col & 1)) << 1) & 3) as usize
+    }
+
+    /// The value at `row`, `col` with its black subtracted and its gain
+    /// applied, as LibRaw's copy and scale leave it.
+    pub fn scaled(&self, row: u32, col: u32) -> u16 {
+        let c = self.color(row, col);
+        let raw = self.pixels[row as usize * self.width as usize + col as usize];
+        let v = raw.saturating_sub(self.black[c]);
+        ((f32::from(v) * self.scale[c]) as i32).clamp(0, 65535) as u16
+    }
+
+    /// The source pixel of upright `row`, `col` (LibRaw's flip_index).
+    pub fn source(&self, row: u32, col: u32) -> (u32, u32) {
+        let (mut r, mut c) = if self.flip & 4 != 0 { (col, row) } else { (row, col) };
+        if self.flip & 2 != 0 {
+            r = self.height - 1 - r;
+        }
+        if self.flip & 1 != 0 {
+            c = self.width - 1 - c;
+        }
+        (r, c)
+    }
+}
+
+/// PPG over a [`Mosaic`] on the CPU, pixel by pixel as the GPU runs it,
+/// for tests against LibRaw's own decode.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reference {
+    use super::Mosaic;
+
+    /// The PPG color: the second green read as green.
+    fn ppg(m: &Mosaic, y: i64, x: i64) -> usize {
+        match m.color(y as u32, x as u32) {
+            3 => 1,
+            c => c,
+        }
+    }
+
+    fn value(m: &Mosaic, y: i64, x: i64) -> i32 {
+        i32::from(m.scaled(y as u32, x as u32))
+    }
+
+    /// Native value of channel `c` at a pixel: its own, or 0.
+    fn native(m: &Mosaic, y: i64, x: i64, c: usize) -> i32 {
+        if ppg(m, y, x) == c { value(m, y, x) } else { 0 }
+    }
+
+    /// LibRaw's border_interpolate(3): the 3×3 mean of channel `c`'s natives.
+    fn border(m: &Mosaic, y: i64, x: i64, c: usize) -> i32 {
+        let (h, w) = (i64::from(m.height), i64::from(m.width));
+        let (mut sum, mut n) = (0u32, 0u32);
+        for yy in y - 1..=y + 1 {
+            for xx in x - 1..=x + 1 {
+                if (0..h).contains(&yy) && (0..w).contains(&xx) && ppg(m, yy, xx) == c {
+                    sum += value(m, yy, xx) as u32;
+                    n += 1;
+                }
+            }
+        }
+        sum.checked_div(n).map_or(0, |v| v as i32)
+    }
+
+    /// Green at a pixel after PPG's first pass.
+    fn green(m: &Mosaic, y: i64, x: i64) -> i32 {
+        let (h, w) = (i64::from(m.height), i64::from(m.width));
+        let c = ppg(m, y, x);
+        if c == 1 {
+            return value(m, y, x);
+        }
+        if !(3..h - 3).contains(&y) || !(3..w - 3).contains(&x) {
+            return border(m, y, x, 1);
+        }
+        let at = |dy: i64, dx: i64, ch: usize| native(m, y + dy, x + dx, ch);
+        let mut guess = [0i32; 2];
+        let mut diff = [0i32; 2];
+        for (i, (dy, dx)) in [(0, 1), (1, 0)].into_iter().enumerate() {
+            guess[i] = (at(-dy, -dx, 1) + at(0, 0, c) + at(dy, dx, 1)) * 2
+                - at(-2 * dy, -2 * dx, c)
+                - at(2 * dy, 2 * dx, c);
+            diff[i] = ((at(-2 * dy, -2 * dx, c) - at(0, 0, c)).abs()
+                + (at(2 * dy, 2 * dx, c) - at(0, 0, c)).abs()
+                + (at(-dy, -dx, 1) - at(dy, dx, 1)).abs())
+                * 3
+                + ((at(3 * dy, 3 * dx, 1) - at(dy, dx, 1)).abs()
+                    + (at(-3 * dy, -3 * dx, 1) - at(-dy, -dx, 1)).abs())
+                    * 2;
+        }
+        let i = usize::from(diff[0] > diff[1]);
+        let (dy, dx) = [(0, 1), (1, 0)][i];
+        let (a, b) = (at(dy, dx, 1), at(-dy, -dx, 1));
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        (guess[i] >> 2).clamp(lo, hi)
+    }
+
+    /// Channel `c` at a pixel after all of PPG.
+    fn channel(m: &Mosaic, y: i64, x: i64, c: usize) -> i32 {
+        let (h, w) = (i64::from(m.height), i64::from(m.width));
+        let f = ppg(m, y, x);
+        if c == 1 {
+            return green(m, y, x);
+        }
+        if f == c {
+            return value(m, y, x);
+        }
+        if !(1..h - 1).contains(&y) || !(1..w - 1).contains(&x) {
+            return border(m, y, x, c);
+        }
+        if f == 1 {
+            // Second pass: across to the neighbors holding `c`.
+            let (dy, dx) = if ppg(m, y, x + 1) == c { (0, 1) } else { (1, 0) };
+            let v =
+                native(m, y - dy, x - dx, c) + native(m, y + dy, x + dx, c) + 2 * green(m, y, x)
+                    - green(m, y - dy, x - dx)
+                    - green(m, y + dy, x + dx);
+            return (v >> 1).clamp(0, 65535);
+        }
+        // Third pass: the diagonals, the other chroma.
+        let g = green(m, y, x);
+        let mut guess = [0i32; 2];
+        let mut diff = [0i32; 2];
+        for (i, (dy, dx)) in [(1, 1), (1, -1)].into_iter().enumerate() {
+            let (a, b) = (native(m, y - dy, x - dx, c), native(m, y + dy, x + dx, c));
+            let (ga, gb) = (green(m, y - dy, x - dx), green(m, y + dy, x + dx));
+            diff[i] = (a - b).abs() + (ga - g).abs() + (gb - g).abs();
+            guess[i] = a + b + 2 * g - ga - gb;
+        }
+        let v = if diff[0] != diff[1] {
+            guess[usize::from(diff[0] > diff[1])] >> 1
+        } else {
+            (guess[0] + guess[1]) >> 2
+        };
+        v.clamp(0, 65535)
+    }
+
+    /// The upright interleaved RGB [`crate::read`] gives for `m`.
+    pub fn demosaic(m: &Mosaic) -> Vec<u16> {
+        let (w, h) = m.upright();
+        let mut out = vec![0u16; w as usize * h as usize * 3];
+        for row in 0..h {
+            for col in 0..w {
+                let (y, x) = m.source(row, col);
+                let i = (row as usize * w as usize + col as usize) * 3;
+                for c in 0..3 {
+                    out[i + c] = channel(m, i64::from(y), i64::from(x), c) as u16;
+                }
+            }
+        }
+        out
+    }
+}

@@ -96,6 +96,7 @@ of a record, cites only records in this folder.
 - [176](176-a-burst-is-stacked-as-it-is-shot.md) A burst can be stacked as it is shot, with Pyramid, in the order shot; its frames stay on disk
 - [177](177-clipping-is-shown-on-the-photo.md) Clipping is shown on the photo by the pixels the clipping lights count: painted into a drag's previews, and a layer over the settled picture
 - [178](178-the-phones-stack-workspace.md) On both phones a stack opens in one workspace: the photo full bleed, a slim bar over it, and a floating tray whose tabs are Stack, View, Retouch and Adjust, built from one control kit
+- [179](179-bayer-raw-is-demosaiced-on-the-gpu.md) A Bayer RAW frame is demosaiced on the GPU, pixel for pixel as LibRaw would
 
 ## Earlier records
 

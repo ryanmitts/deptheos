@@ -29,6 +29,8 @@
 // - LibRaw_internal_thumbnail_formats and the thumbs_list fields the
 //   preview picker reads (usable_preview, dt_raw_preview).
 // - color.cam_xyz is 4x3 and dng_color[] holds two illuminants.
+// - dcraw_process's order and the virtual loops and callbacks Processor
+//   overrides for a Bayer plan (ADR-179).
 static_assert(LIBRAW_VERSION == LIBRAW_MAKE_VERSION(0, 23, 0),
               "LibRaw updated: re-check raw_c_api.cpp against it (see above)");
 
@@ -94,6 +96,22 @@ public:
 
 } // namespace
 
+// What LibRaw computes for a Bayer frame's PPG decode, captured in place of
+// its pixel loops (ADR-179): the mosaic's area, the black it subtracts and
+// the gains it scales by, for the GPU to finish.
+struct BayerPlan {
+    // The visible area in raw_image, after any DNG crop.
+    unsigned top = 0, left = 0, width = 0, height = 0, pitch = 0;
+    // The pattern as copied (a second green is color 3) and after
+    // pre_interpolate (greens are 1).
+    unsigned filters = 0, filters_ppg = 0;
+    unsigned short black[4] = {0, 0, 0, 0};
+    float scale[4] = {1, 1, 1, 1};
+    bool copied = false, scaled = false, interpolated = false;
+    // A step LibRaw took that the GPU does not model.
+    bool unsupported = false;
+};
+
 // LibRaw opening a frame by its path, or through the caller's descriptor
 // (`fd` >= 0), which it then owns as it owns a file it opened.
 class Processor : public LibRaw {
@@ -114,6 +132,130 @@ public:
 #endif
         return open_file(path);
     }
+
+    // Whether the opened frame may take the Bayer path: a 2x2 RGB pattern
+    // LibRaw would demosaic with PPG, black subtracted as it copies.
+    bool bayer_candidate() {
+        const auto &idata = imgdata.idata;
+        const auto &sizes = imgdata.sizes;
+        const auto &params = imgdata.params;
+        return imgdata.rawdata.raw_image && idata.filters > 1000 && idata.colors == 3 && !idata.is_foveon
+            && libraw_internal_data.internal_output_params.fuji_width == 0 && sizes.pixel_aspect == 1.0
+            && !params.half_size && !params.four_color_rgb && params.user_qual == 2
+            && params.threshold == 0 && params.aber[0] == 1.0 && params.aber[2] == 1.0
+            && !params.bad_pixels && !params.dark_frame && !params.green_matching
+            && params.med_passes <= 0 && params.highlight == 0 && params.fbdd_noiserd <= 0
+            && params.exp_correc <= 0 && params.no_auto_bright && params.no_auto_scale == 0
+            && !libraw_internal_data.internal_output_params.zero_is_bad;
+    }
+
+    // dcraw_process with the plan captured and the pixel loops skipped.
+    // *ok is false when the frame needs LibRaw's own pass after all.
+    int plan_bayer(BayerPlan &out, bool *ok) {
+        plan = &out;
+        callbacks.pre_preinterpolate_cb = &Processor::hide_rows;
+        callbacks.pre_interpolate_cb = &Processor::show_rows;
+        callbacks.interpolate_bayer_cb = &Processor::skip_ppg;
+        const int err = dcraw_process();
+        callbacks.pre_preinterpolate_cb = nullptr;
+        callbacks.pre_interpolate_cb = nullptr;
+        callbacks.interpolate_bayer_cb = nullptr;
+        plan = nullptr;
+        *ok = err == LIBRAW_SUCCESS && out.copied && out.scaled && out.interpolated
+            && !out.unsupported && bayer_after(out);
+        return err;
+    }
+
+protected:
+    void copy_bayer(unsigned short cblack[4], unsigned short *dmaxp) override {
+        if (!plan) return LibRaw::copy_bayer(cblack, dmaxp);
+        const auto &sizes = imgdata.sizes;
+        plan->copied = true;
+        plan->top = sizes.top_margin;
+        plan->left = sizes.left_margin;
+        plan->width = sizes.width;
+        plan->height = sizes.height;
+        plan->pitch = sizes.raw_pitch / 2;
+        plan->filters = imgdata.idata.filters;
+        std::copy_n(cblack, 4, plan->black);
+        if (sizes.top_margin + sizes.height > sizes.raw_height
+            || sizes.left_margin + sizes.width > sizes.raw_width) {
+            plan->unsupported = true;
+        }
+        // Any nonzero maximum: LibRaw only checks it isn't zero.
+        *dmaxp = 1;
+    }
+
+    void scale_colors_loop(float scale_mul[4]) override {
+        if (!plan) return LibRaw::scale_colors_loop(scale_mul);
+        const auto &color = imgdata.color;
+        plan->scaled = true;
+        std::copy_n(scale_mul, 4, plan->scale);
+        if ((color.cblack[4] && color.cblack[5]) || color.cblack[0] || color.cblack[1]
+            || color.cblack[2] || color.cblack[3]) {
+            plan->unsupported = true;
+        }
+    }
+
+    void convert_to_rgb_loop(float out_cam[3][4]) override {
+        // The histogram it fills feeds auto-brightness, which is off.
+        if (!plan) LibRaw::convert_to_rgb_loop(out_cam);
+    }
+
+private:
+    BayerPlan *plan = nullptr;
+    unsigned short saved_height = 0;
+
+    // pre_interpolate moves the second green over the whole image; with no
+    // rows it only rewrites the pattern.
+    static void hide_rows(void *self) {
+        auto *p = static_cast<Processor *>(self);
+        p->saved_height = p->imgdata.sizes.height;
+        p->imgdata.sizes.height = 0;
+    }
+    static void show_rows(void *self) {
+        auto *p = static_cast<Processor *>(self);
+        p->imgdata.sizes.height = p->saved_height;
+    }
+    static void skip_ppg(void *self) {
+        auto *p = static_cast<Processor *>(self);
+        if (p->plan) p->plan->interpolated = true;
+    }
+
+    // What dcraw_process decided after the copy: PPG on a 2x2 RGB pattern
+    // (not VNG), no green mixing, and an identity output curve.
+    bool bayer_after(BayerPlan &out) {
+        const unsigned filters = imgdata.idata.filters;
+        out.filters_ppg = filters;
+        if (imgdata.idata.colors != 3 || libraw_internal_data.internal_output_params.mix_green)
+            return false;
+        int real_colors = imgdata.idata.colors, bad_bayer = 0;
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 8; c++) {
+                real_colors = std::max(COLOR(r, c) + 1, real_colors);
+                bad_bayer += FC(r, c) == FC(r + 1, c);
+                bad_bayer += FC(r, c) == FC(r, c + 1);
+            }
+        if (real_colors > 3 || bad_bayer) return false;
+        // Both patterns repeat every 2 rows, and pre_interpolate moved
+        // exactly the second greens: each pixel's value is in the channel
+        // of its PPG color, so the GPU reads a plain 2x2 mosaic.
+        const auto fc = [](unsigned f, int r, int c) { return f >> (((r << 1 & 14) | (c & 1)) << 1) & 3; };
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; c < 2; c++) {
+                const unsigned copied = fc(out.filters, r, c);
+                const bool moved = (r & 1) == int(fc(out.filters, 1, 0) >> 1)
+                    && (c & 1) == int(fc(out.filters, r, 1) & 1);
+                if (fc(filters, r, c) != fc(filters, r & 1, c) || copied != fc(out.filters, r & 1, c)
+                    || moved != (copied == 3) || fc(filters, r, c) != (copied == 3 ? 1 : copied))
+                    return false;
+            }
+        const auto &params = imgdata.params;
+        gamma_curve(params.gamm[0], params.gamm[1], 2, int((0x2000 << 3) / params.bright));
+        for (int i = 0; i < 0x10000; i++)
+            if (imgdata.color.curve[i] != i) return false;
+        return true;
+    }
 };
 
 // The `LibRaw` object is ≈ 750 KB, too big for a worker thread's stack
@@ -121,6 +263,7 @@ public:
 // needs little stack: a PPG decode of CR3/ORF/DNG/RAF fits in 64 KB.
 struct DtRawDecode {
     Processor processor;
+    BayerPlan bayer;
 };
 
 // A preview LibRaw unpacked: a JPEG points into the processor's buffer; a
@@ -437,15 +580,19 @@ bool too_large(LibRaw &processor, uint64_t max_pixels) {
     return std::max(sensor, image) > max_pixels;
 }
 
+// LibRaw's own processing.
+int dcraw(Processor &processor) { return processor.dcraw_process(); }
+
 // Open, unpack and process `path` in `decode` with the params `configure`
-// sets, then let `finish` read what came out. `cancel` (may be NULL) stops
+// sets (`process` in place of dcraw_process), then let `finish` read what
+// came out. `cancel` (may be NULL) stops
 // it between stages; dt_raw_interrupt stops it inside one. `threads` (0:
 // LibRaw's own) sizes OpenMP's team for the regions this thread starts.
 // More than `max_pixels` is refused before unpacking (LIBRAW_TOO_BIG).
-template <typename Configure, typename Finish>
+template <typename Configure, typename Process, typename Finish>
 int32_t decode_with(DtRawDecode *decode, const DtRawPathChar *path, int32_t fd,
                     const uint8_t *cancel, int32_t threads, uint64_t max_pixels,
-                    Configure configure, Finish finish) {
+                    Configure configure, Process process, Finish finish) {
     return guarded([&]() -> int32_t {
         Processor &processor = decode->processor;
         processor.set_progress_handler(stop_when_canceled, const_cast<uint8_t *>(cancel));
@@ -463,7 +610,7 @@ int32_t decode_with(DtRawDecode *decode, const DtRawPathChar *path, int32_t fd,
             return LIBRAW_TOO_BIG;
         }
         if ((err = processor.unpack()) != LIBRAW_SUCCESS
-            || (err = processor.dcraw_process()) != LIBRAW_SUCCESS) {
+            || (err = process(processor)) != LIBRAW_SUCCESS) {
             return err;
         }
         return finish(processor);
@@ -550,13 +697,13 @@ int32_t dt_raw_decode_half(
     }
     return decode_with(
         decode, path, fd, cancel, threads, max_pixels,
-        [](LibRaw &processor) {
+        [](Processor &processor) {
             libraw_output_params_t &params = processor.imgdata.params;
             params.half_size = 1;
             params.use_camera_wb = 1;
             params.output_bps = 8;
         },
-        [&](LibRaw &processor) -> int32_t {
+        dcraw, [&](Processor &processor) -> int32_t {
             int channels = 0, bps = 0;
             processor.get_mem_image_format(width, height, &channels, &bps);
             return channels == 3 && bps == 8 ? LIBRAW_SUCCESS : LIBRAW_UNSPECIFIED_ERROR;
@@ -633,12 +780,78 @@ int32_t dt_raw_decode(
     if (!path || !meta || !decode || !width || !height || !channels) {
         return LIBRAW_UNSPECIFIED_ERROR;
     }
-    return decode_with(decode, path, fd, cancel, threads, max_pixels, configure_linear,
-                       [&](LibRaw &processor) -> int32_t {
+    return decode_with(decode, path, fd, cancel, threads, max_pixels, configure_linear, dcraw,
+                       [&](Processor &processor) -> int32_t {
         fill_metadata(meta, processor.imgdata);
         int bps = 0;
         processor.get_mem_image_format(width, height, channels, &bps);
         return bps == 16 ? LIBRAW_SUCCESS : LIBRAW_UNSPECIFIED_ERROR;
+    });
+}
+
+int32_t dt_raw_decode_bayer(
+    const DtRawPathChar *path,
+    int32_t fd,
+    DtRawMetadata *meta,
+    DtRawDecode *decode,
+    int32_t *width,
+    int32_t *height,
+    int32_t *channels,
+    DtRawBayer *bayer,
+    const uint8_t *cancel,
+    int32_t threads,
+    uint64_t max_pixels) {
+    if (!path || !meta || !decode || !width || !height || !channels || !bayer) {
+        return LIBRAW_UNSPECIFIED_ERROR;
+    }
+    *bayer = DtRawBayer{};
+    const auto process = [&](Processor &processor) -> int {
+        if (processor.bayer_candidate()) {
+            decode->bayer = BayerPlan{};
+            bool ok = false;
+            const int err = processor.plan_bayer(decode->bayer, &ok);
+            if (err != LIBRAW_SUCCESS || ok) return err;
+            // LibRaw's own pass after all, read as RGB.
+            decode->bayer = BayerPlan{};
+        }
+        return processor.dcraw_process();
+    };
+    return decode_with(decode, path, fd, cancel, threads, max_pixels, configure_linear, process,
+                       [&](Processor &processor) -> int32_t {
+        fill_metadata(meta, processor.imgdata);
+        int bps = 0;
+        processor.get_mem_image_format(width, height, channels, &bps);
+        const BayerPlan &plan = decode->bayer;
+        if (plan.filters_ppg && plan.copied && !plan.unsupported) {
+            bayer->is_bayer = 1;
+            bayer->width = static_cast<int32_t>(plan.width);
+            bayer->height = static_cast<int32_t>(plan.height);
+            bayer->filters = plan.filters;
+            bayer->filters_ppg = plan.filters_ppg;
+            std::copy_n(plan.black, 4, bayer->black);
+            std::copy_n(plan.scale, 4, bayer->scale);
+            bayer->flip = processor.imgdata.sizes.flip;
+        }
+        return bps == 16 ? LIBRAW_SUCCESS : LIBRAW_UNSPECIFIED_ERROR;
+    });
+}
+
+int32_t dt_raw_copy_mosaic(DtRawDecode *decode, uint16_t *dest, size_t count) {
+    if (!decode || !dest) {
+        return LIBRAW_UNSPECIFIED_ERROR;
+    }
+    return guarded([&]() -> int32_t {
+        const BayerPlan &plan = decode->bayer;
+        const ushort *raw = decode->processor.imgdata.rawdata.raw_image;
+        if (!raw || !plan.filters_ppg || count != size_t(plan.width) * plan.height) {
+            return LIBRAW_UNSPECIFIED_ERROR;
+        }
+        for (unsigned row = 0; row < plan.height; row++) {
+            std::memcpy(dest + size_t(row) * plan.width,
+                        raw + size_t(row + plan.top) * plan.pitch + plan.left,
+                        plan.width * sizeof(uint16_t));
+        }
+        return LIBRAW_SUCCESS;
     });
 }
 

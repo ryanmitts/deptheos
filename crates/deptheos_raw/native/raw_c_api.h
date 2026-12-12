@@ -120,6 +120,41 @@ int32_t dt_raw_decode(
 // width * height * channels.
 int32_t dt_raw_copy_pixels(DtRawDecode *decode, uint16_t *dest, size_t count);
 
+// What the GPU needs to finish a Bayer frame as dt_raw_decode would
+// (ADR-179): the visible mosaic as stored, the black LibRaw subtracts and
+// the gains it scales by per pattern color, and its patterns before and
+// after the second green becomes green.
+typedef struct DtRawBayer {
+    int32_t is_bayer; // 0: the decode holds RGB, as dt_raw_decode's
+    int32_t width;    // the mosaic, before the flip
+    int32_t height;
+    uint32_t filters;     // as copied: color 3 is the second green
+    uint32_t filters_ppg; // as PPG reads it: greens are 1
+    uint16_t black[4];
+    float scale[4];
+    int32_t flip; // LibRaw's: 1 mirror columns, 2 rows, 4 transpose first
+} DtRawBayer;
+
+// dt_raw_decode, leaving a Bayer frame that PPG would demosaic as its mosaic
+// (`bayer->is_bayer`): copy it out with dt_raw_copy_mosaic. *width and
+// *height are the upright size either way.
+int32_t dt_raw_decode_bayer(
+    const DtRawPathChar *path,
+    int32_t fd,
+    DtRawMetadata *meta,
+    DtRawDecode *decode,
+    int32_t *width,
+    int32_t *height,
+    int32_t *channels,
+    DtRawBayer *bayer,
+    const uint8_t *cancel,
+    int32_t threads,
+    uint64_t max_pixels);
+
+// Copy a Bayer decode's mosaic into `dest`, `count` u16: the bayer width
+// times height, row by row.
+int32_t dt_raw_copy_mosaic(DtRawDecode *decode, uint16_t *dest, size_t count);
+
 // Release a decode. NULL is a no-op.
 void dt_raw_decode_free(DtRawDecode *decode);
 

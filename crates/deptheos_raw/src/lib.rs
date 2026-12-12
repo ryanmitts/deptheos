@@ -14,6 +14,12 @@ use std::sync::{Arc, Mutex};
 use deptheos_open::MAX_FRAME_PIXELS;
 use thiserror::Error;
 
+mod mosaic;
+use mosaic::DtRawBayer;
+pub use mosaic::Mosaic;
+#[cfg(any(test, feature = "test-support"))]
+pub use mosaic::reference;
+
 #[derive(Error, Debug)]
 pub enum RawError {
     #[error("path is not valid for the C API: {0}")]
@@ -295,6 +301,20 @@ unsafe extern "C" {
         max_pixels: u64,
     ) -> c_int;
     fn dt_raw_copy_pixels(decode: *mut DtRawDecode, dest: *mut u16, count: usize) -> c_int;
+    fn dt_raw_decode_bayer(
+        path: *const PathChar,
+        fd: c_int,
+        meta: *mut DtRawMetadata,
+        decode: *mut DtRawDecode,
+        width: *mut i32,
+        height: *mut i32,
+        channels: *mut i32,
+        bayer: *mut DtRawBayer,
+        cancel: *const u8,
+        threads: i32,
+        max_pixels: u64,
+    ) -> c_int;
+    fn dt_raw_copy_mosaic(decode: *mut DtRawDecode, dest: *mut u16, count: usize) -> c_int;
     fn dt_raw_decode_free(decode: *mut DtRawDecode);
     fn dt_raw_preview(
         path: *const PathChar,
@@ -531,6 +551,83 @@ fn read_within(path: &Path, budget: Budget, max_pixels: u64) -> Result<RawImage>
     check(path, unsafe { dt_raw_copy_pixels(decode.ptr, pixels.as_mut_ptr(), pixels.len()) })?;
 
     Ok(RawImage { pixels, width, height, metadata: meta })
+}
+
+/// A frame as [`read_mosaic`] leaves it.
+pub enum RawPixels {
+    /// Interleaved RGB, as [`read`] gives.
+    Rgb(Vec<u16>),
+    /// A Bayer mosaic still to demosaic, which ends as those pixels.
+    Mosaic(Mosaic),
+}
+
+/// [`read_mosaic`]'s frame: its upright size and metadata either way.
+pub struct RawFrame {
+    pub pixels: RawPixels,
+    pub width: u32,
+    pub height: u32,
+    pub metadata: RawMetadata,
+}
+
+/// [`read`], but a Bayer frame LibRaw would demosaic with PPG comes back as
+/// its mosaic, LibRaw's own processing skipped (ADR-179).
+pub fn read_mosaic(path: &Path, budget: Budget) -> Result<RawFrame> {
+    let max_pixels = MAX_FRAME_PIXELS;
+    let source = Source::open(path)?;
+    let mut meta = RawMetadata::zeroed();
+    let decode = Decode::new(path, &budget)?;
+    let (mut width, mut height, mut channels) = (0, 0, 0);
+    let mut bayer = DtRawBayer::default();
+    // SAFETY: the C side fills the structs and the out-parameters on success.
+    decode.ended(path, &budget, unsafe {
+        dt_raw_decode_bayer(
+            source.path(),
+            source.fd(),
+            &mut *meta.0,
+            decode.ptr,
+            &mut width,
+            &mut height,
+            &mut channels,
+            &mut bayer,
+            budget.flag(),
+            budget.threads(),
+            max_pixels,
+        )
+    })?;
+    if width <= 0 || height <= 0 || channels != 3 {
+        let reason =
+            format!("decoder returned {width}x{height} with {channels} channels, need RGB");
+        return Err(failed(path, Cause::Other(reason)));
+    }
+    let (width, height) = (width as u32, height as u32);
+    let pixels = if bayer.is_bayer != 0 {
+        let (w, h) = (bayer.width.max(0) as u32, bayer.height.max(0) as u32);
+        let len = w as usize * h as usize;
+        let mut mosaic = Vec::new();
+        mosaic.try_reserve_exact(len).map_err(|_| failed(path, Cause::OutOfMemory))?;
+        mosaic.resize(len, 0u16);
+        // SAFETY: `mosaic` holds exactly the `count` u16 the C side writes.
+        check(path, unsafe { dt_raw_copy_mosaic(decode.ptr, mosaic.as_mut_ptr(), len) })?;
+        let mosaic = Mosaic {
+            pixels: mosaic,
+            width: w,
+            height: h,
+            filters: bayer.filters,
+            black: bayer.black,
+            scale: bayer.scale,
+            flip: bayer.flip as u32,
+        };
+        if mosaic.upright() != (width, height) {
+            return Err(failed(path, Cause::Other("mosaic and image sizes differ".into())));
+        }
+        RawPixels::Mosaic(mosaic)
+    } else {
+        let mut pixels = frame_buffer::<u16>(path, width, height, max_pixels)?;
+        // SAFETY: `pixels` holds exactly the `count` u16 the C side writes.
+        check(path, unsafe { dt_raw_copy_pixels(decode.ptr, pixels.as_mut_ptr(), pixels.len()) })?;
+        RawPixels::Rgb(pixels)
+    };
+    Ok(RawFrame { pixels, width, height, metadata: meta })
 }
 
 /// The pixels of an embedded preview.
@@ -781,6 +878,19 @@ fn c_string(bytes: &[c_char]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mosaic, finished as the GPU does, is LibRaw's own decode bit
+    /// for bit (ADR-179).
+    #[test]
+    fn a_mosaic_finishes_as_libraw_decodes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../deptheos_core/tests/fixtures/mosaic.dng");
+        let full = read(&path, Budget::unlimited()).unwrap();
+        let frame = read_mosaic(&path, Budget::unlimited()).unwrap();
+        assert_eq!((frame.width, frame.height), (full.width, full.height));
+        let RawPixels::Mosaic(mosaic) = frame.pixels else { panic!("a Bayer DNG reads as RGB") };
+        assert!(reference::demosaic(&mosaic) == full.pixels);
+    }
 
     /// A made-up name is cut between characters to fit the C array, less
     /// its NUL: 31 two-byte characters fit 63 bytes, not 31 and a half.

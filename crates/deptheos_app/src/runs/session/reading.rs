@@ -442,14 +442,27 @@ fn footprint_rise<T>(decode: impl FnOnce() -> T) -> (T, Option<u64>) {
                 std::thread::park_timeout(FOOTPRINT_SAMPLE);
             }
         });
-        let out = decode();
-        done.store(true, Ordering::Relaxed);
-        if let Ok(sampler) = &sampler {
-            sampler.thread().unpark();
-        }
-        out
+        // Stops the sampler even if `decode` panics; otherwise the scope
+        // would wait on it forever.
+        let _stop = StopSampler { done: &done, sampler: sampler.ok().map(|s| s.thread().clone()) };
+        decode()
     });
     (out, Some(peak.into_inner().saturating_sub(start)))
+}
+
+/// Stops [`footprint_rise`]'s sampler when dropped.
+struct StopSampler<'a> {
+    done: &'a AtomicBool,
+    sampler: Option<std::thread::Thread>,
+}
+
+impl Drop for StopSampler<'_> {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(sampler) = &self.sampler {
+            sampler.unpark();
+        }
+    }
 }
 
 /// `path` loaded by `load` for a stack of `depth` that shares its memory
@@ -532,6 +545,15 @@ impl MemoryNeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A decode that panics passes its panic on rather than leaving the
+    /// sampler running.
+    #[test]
+    fn footprint_rise_survives_a_panicking_decode() {
+        let caught = std::panic::catch_unwind(|| footprint_rise(|| panic!("decoder")));
+        assert!(caught.is_err());
+        assert_eq!(footprint_rise(|| 7).0, 7);
+    }
 
     /// Only iOS stops, and only under the floor.
     #[test]

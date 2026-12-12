@@ -22,6 +22,7 @@ use crate::accum::{FinishBuffers, check_accum_fits, create_accum, level_sizes};
 use crate::bands::{BandPass, RING_ROWS, Rows, reach, ring_bytes};
 use crate::error::{CoreError, Result};
 use crate::focus::{BlurParams, blur_half_width, iir_blur_sigma};
+use crate::passes::Passes;
 use crate::plane::FramePlane;
 use crate::scalar::ScalarMap;
 use crate::stacker::{self, Intake};
@@ -490,55 +491,54 @@ impl PyramidStacker {
 
         // Unpack the upload into source, warp into the pyramid base.
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
-        if deptheos_gpu::profile::is_active() {
-            self.encode_accumulate(&mut AccumDispatch::Profile(&mut encoder), r);
-        } else {
-            // Batch every Pyramid dispatch of this frame into a single compute
-            // pass unless GPU profiling needs per-pass timestamp boundaries.
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("pyramid_accumulate"),
-                timestamp_writes: None,
-            });
-            self.encode_accumulate(&mut AccumDispatch::Batched(&mut cpass), r);
-        }
+        Passes::record(&mut encoder, "pyramid_accumulate", |passes| {
+            self.encode_accumulate(passes, r);
+        });
 
         self.ctx.submit(encoder);
         self.intake.frames.push_stacked(index);
         Ok(())
     }
 
-    /// Record all Pyramid passes for one frame through `dispatch`, keeping
-    /// profiled and batched paths in exact lockstep.
-    fn encode_accumulate<'a>(
-        &'a self,
-        dispatch: &mut AccumDispatch<'_, 'a>,
-        r: &'a AccumResources,
-    ) {
+    /// Record all Pyramid passes for one frame.
+    fn encode_accumulate(&self, dispatch: &mut Passes, r: &AccumResources) {
         let p = &self.pipelines;
         let width = |level: usize| r.sizes[level].0;
-        let down = |d: &mut AccumDispatch<'_, 'a>, bp: &'a BandPass, level: usize| {
+        let down = |d: &mut Passes, bp: &BandPass, level: usize| {
             // 8×8 workgroups (`downsample` in the shader).
-            d.band(
-                bp,
+            bp.dispatch(
+                d,
                 &p.downsample,
                 (&r.downsample_bgs[level], None),
                 "downsample",
                 (width(level + 1), 8),
             );
         };
-        let focus = |d: &mut AccumDispatch<'_, 'a>, bp: &'a BandPass, level: usize| {
+        let focus = |d: &mut Passes, bp: &BandPass, level: usize| {
             let (pipeline, extra) = if level == r.record_level {
                 (&p.focus_wta_record, Some(&r.focus_record_bg))
             } else {
                 (&p.focus_wta, None)
             };
-            d.band(bp, pipeline, (&r.focus_wta_bgs[level], extra), "focus_wta", (width(level), 16));
+            bp.dispatch(
+                d,
+                pipeline,
+                (&r.focus_wta_bgs[level], extra),
+                "focus_wta",
+                (width(level), 16),
+            );
         };
 
         // Level 1's focus writes the prior level 0's reads.
         for step in &r.steps {
             if let Some(bp) = &step.warp {
-                dispatch.band(bp, &p.warp_rgba, (&r.warp_bg, None), "warp_ingest", (width(0), 16));
+                bp.dispatch(
+                    dispatch,
+                    &p.warp_rgba,
+                    (&r.warp_bg, None),
+                    "warp_ingest",
+                    (width(0), 16),
+                );
             }
             for (level, bp) in step.down.iter().enumerate() {
                 if let Some(bp) = bp {
@@ -560,7 +560,7 @@ impl PyramidStacker {
         // Prior level `l` is the size of the pyramid's level `l`.
         let prior_levels = &r.sizes[r.record_level + 1..];
         for (&size, bg) in prior_levels.iter().zip(&r.prior_downsample_bgs) {
-            dispatch.plain(&p.prior_downsample, bg, "prior_downsample", size, 8);
+            dispatch.dispatch(&p.prior_downsample, &[bg], "prior_downsample", size, 8);
         }
         for (level, bp) in (2..).zip(&r.coarse_focus) {
             focus(dispatch, bp, level);
@@ -568,9 +568,9 @@ impl PyramidStacker {
 
         let last = r.levels() - 1;
         // Coarsest level: mask-weighted running sum, averaged at finalize.
-        dispatch.plain(
+        dispatch.dispatch(
             &p.accumulate_sum,
-            &r.accumulate_sum_bg,
+            &[&r.accumulate_sum_bg],
             "accumulate_sum",
             r.sizes[last],
             WORKGROUP_SIZE,
@@ -1344,56 +1344,6 @@ impl PyramidStacker {
 
 /// [`PyramidStacker::prior_chain`]'s views and downsample chain, which hold
 /// its textures.
-/// Where [`PyramidStacker::encode_accumulate`] records each dispatch:
-/// separate timed passes when profiling, or one batched pass otherwise.
-enum AccumDispatch<'p, 'a> {
-    Profile(&'p mut wgpu::CommandEncoder),
-    Batched(&'p mut wgpu::ComputePass<'a>),
-}
-
-impl<'a> AccumDispatch<'_, 'a> {
-    fn band(
-        &mut self,
-        bp: &'a BandPass,
-        pipeline: &'a wgpu::ComputePipeline,
-        (resources, extra): (&'a wgpu::BindGroup, Option<&'a wgpu::BindGroup>),
-        label: &str,
-        (width, group): (u32, u32),
-    ) {
-        match self {
-            Self::Profile(encoder) => match extra {
-                Some(extra) => {
-                    bp.encode_with_extra(encoder, pipeline, (resources, extra), label, width, group)
-                }
-                None => bp.encode(encoder, pipeline, resources, label, width, group),
-            },
-            Self::Batched(pass) => {
-                bp.record_in_pass(pass, pipeline, resources, extra, width, group);
-            }
-        }
-    }
-
-    fn plain(
-        &mut self,
-        pipeline: &'a wgpu::ComputePipeline,
-        bg: &'a wgpu::BindGroup,
-        label: &str,
-        (width, height): (u32, u32),
-        group: u32,
-    ) {
-        match self {
-            Self::Profile(encoder) => {
-                dispatch_compute_with(encoder, pipeline, &[bg], label, width, height, group);
-            }
-            Self::Batched(pass) => {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, bg, &[]);
-                pass.dispatch_workgroups(width.div_ceil(group), height.div_ceil(group), 1);
-            }
-        }
-    }
-}
-
 struct PriorChain {
     views: Vec<wgpu::TextureView>,
     downsample_bgs: Vec<wgpu::BindGroup>,

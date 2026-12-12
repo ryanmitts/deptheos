@@ -22,8 +22,8 @@ pub(crate) use curves::{MAP_SCALE, iir_post_blur_sigma};
 use curves::{SMOOTHING_PASSES, feather_power, iir_pre_blur_sigma, iir_smoothing_k1, map_grid};
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::{
-    create_bind_group, dispatch_compute, dispatch_compute_textures, dispatch_compute_with,
-    encode_clear, tex,
+    WORKGROUP_SIZE, create_bind_group, dispatch_compute, dispatch_compute_textures,
+    dispatch_compute_with, encode_clear, tex,
 };
 use pipeline::DepthPipelines;
 use std::sync::Arc;
@@ -36,6 +36,7 @@ use crate::bands::ring_bytes;
 use crate::error::{CoreError, Result, Setting};
 use crate::focus::{FocusBindings, FocusUniforms, iir_sigma};
 use crate::ledger::FrameLedger;
+use crate::passes::Passes;
 use crate::plane::{FramePlane, stacked_neighbors};
 use crate::scalar::ScalarMap;
 use crate::stacker::{self, Intake};
@@ -350,8 +351,11 @@ impl DepthStacker {
         // The metric runs on the frame's own grid and only the finished
         // focus map is warped, by the WTA: warping first would make it
         // sensitive to subpixel phase (`warped_focus` in depth.wgsl).
-        p.focus.encode(&mut encoder, &r.focus_bgs, w, h);
-        dispatch_compute(&mut encoder, &p.depth_wta_accumulate, &r.wta_bg, "depth_wta", w, h);
+        Passes::record(&mut encoder, "depth_accumulate", |passes| {
+            p.focus.encode(passes, &r.focus_bgs, w, h);
+            let wta = (&p.depth_wta_accumulate, &r.wta_bg);
+            passes.dispatch(wta.0, &[wta.1], "depth_wta", (w, h), WORKGROUP_SIZE);
+        });
 
         self.ctx.submit(encoder);
         self.intake.frames.push_stacked(index);

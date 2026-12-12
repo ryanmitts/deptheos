@@ -19,6 +19,7 @@ pub mod io;
 mod ledger;
 mod map;
 pub mod pack;
+mod passes;
 pub mod pipelines;
 mod plane;
 pub mod pyramid;

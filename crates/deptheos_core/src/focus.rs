@@ -4,10 +4,11 @@
 
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::{
-    create_bind_group, create_compute_pipeline, create_tiled_compute_pipeline, dispatch_compute,
-    tex,
+    WORKGROUP_SIZE, create_bind_group, create_compute_pipeline, create_tiled_compute_pipeline, tex,
 };
 use wgpu::{ComputePipeline, Texture};
+
+use crate::passes::Passes;
 
 /// Gain of the bandpass metric. The same for every frame, it only sets where
 /// the metric saturates at 1: at very hard edges.
@@ -200,14 +201,9 @@ impl FocusKernels {
     }
 
     /// Encode the seven passes over the map grid (the first over the rows).
-    pub fn encode(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        b: &FocusBindings,
-        width: u32,
-        height: u32,
-    ) {
-        dispatch_compute(encoder, &self.gray_h, &b.gray_h, "focus_gray_h", width, b.rows_height);
+    pub fn encode(&self, passes: &mut Passes, b: &FocusBindings, width: u32, height: u32) {
+        let rows = (width, b.rows_height);
+        passes.dispatch(&self.gray_h, &[&b.gray_h], "focus_gray_h", rows, WORKGROUP_SIZE);
         for (pipeline, group, label) in [
             (&self.gray_v, &b.gray_v, "focus_gray_v"),
             (&self.blur_h, &b.pre_h, "focus_pre_blur_h"),
@@ -216,7 +212,7 @@ impl FocusKernels {
             (&self.blur_h, &b.post_h, "focus_post_blur_h"),
             (&self.blur_v, &b.post_v, "focus_post_blur_v"),
         ] {
-            dispatch_compute(encoder, pipeline, group, label, width, height);
+            passes.dispatch(pipeline, &[group], label, (width, height), WORKGROUP_SIZE);
         }
     }
 }

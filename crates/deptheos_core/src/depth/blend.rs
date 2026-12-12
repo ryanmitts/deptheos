@@ -1,9 +1,7 @@
 //! Pass 2: each frame's Laplacian pyramid blended per level by depth
 //! proximity, then collapsed into the result.
 
-use deptheos_gpu::gpu_utils::{
-    create_bind_group, dispatch_compute, dispatch_compute_textures, tex,
-};
+use deptheos_gpu::gpu_utils::{WORKGROUP_SIZE, create_bind_group, dispatch_compute_textures, tex};
 use std::ops::Range;
 use tracing::{debug, info};
 use wgpu::Texture;
@@ -15,6 +13,7 @@ use crate::accum::{FinishBuffers, create_accum, level_sizes};
 use crate::bands::{BandPass, RING_ROWS, Rows, reach};
 use crate::error::{CoreError, Result};
 use crate::ledger::SecondPass;
+use crate::passes::Passes;
 use crate::transform::{FrameAlignment, WarpParams};
 use crate::upload::{FrameInput, Source};
 
@@ -366,41 +365,42 @@ impl DepthStacker {
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
         let p = &self.pipelines;
         let width = |level: usize| r.sizes[level].0;
-        let down = |encoder: &mut _, pass: &BandPass, level: usize| {
-            // 8×8 workgroups (`gauss_down2` in the shader).
-            let bg = &r.down_bgs[level];
-            pass.encode(encoder, &p.gauss_down2, bg, "gauss_down2", width(level + 1), 8);
-        };
-        for step in &r.steps {
-            if let Some(pass) = &step.warp {
-                pass.encode(&mut encoder, &p.blend_warp, &r.warp_bg, "blend_warp", width(0), 16);
+        Passes::record(&mut encoder, "depth_blend_frame", |passes| {
+            let down = |passes: &mut Passes, band: &BandPass, level: usize| {
+                // 8×8 workgroups (`gauss_down2` in the shader).
+                let bg = (&r.down_bgs[level], None);
+                band.dispatch(passes, &p.gauss_down2, bg, "gauss_down2", (width(level + 1), 8));
+            };
+            for step in &r.steps {
+                if let Some(band) = &step.warp {
+                    let bg = (&r.warp_bg, None);
+                    band.dispatch(passes, &p.blend_warp, bg, "blend_warp", (width(0), 16));
+                }
+                if let Some(band) = &step.down {
+                    down(passes, band, 0);
+                }
+                if let Some(band) = &step.blend {
+                    let (pipeline, bg) = (p.blend_level_at(0), (&r.blend_bgs[0], None));
+                    band.dispatch(passes, pipeline, bg, "blend_level", (width(0), 16));
+                }
             }
-            if let Some(pass) = &step.down {
-                down(&mut encoder, pass, 0);
+            for (level, band) in (1..).zip(&r.coarse_down) {
+                down(passes, band, level);
             }
-            if let Some(pass) = &step.blend {
-                let (pipeline, bg) = (p.blend_level_at(0), &r.blend_bgs[0]);
-                pass.encode(&mut encoder, pipeline, bg, "blend_level", width(0), 16);
+            for (level, bg) in r.blend_bgs.iter().enumerate().skip(1) {
+                let pipeline = p.blend_level_at(level);
+                passes.dispatch(pipeline, &[bg], "blend_level", r.sizes[level], WORKGROUP_SIZE);
             }
-        }
-        for (level, pass) in (1..).zip(&r.coarse_down) {
-            down(&mut encoder, pass, level);
-        }
-        for (level, bg) in r.blend_bgs.iter().enumerate().skip(1) {
-            let (width, height) = r.sizes[level];
-            let pipeline = p.blend_level_at(level);
-            dispatch_compute(&mut encoder, pipeline, bg, "blend_level", width, height);
-        }
-        let top = r.sizes.len() - 1;
-        let (width, height) = r.sizes[top];
-        dispatch_compute(
-            &mut encoder,
-            p.blend_top_at(top),
-            &r.blend_top_bg,
-            "blend_top",
-            width,
-            height,
-        );
+            let top = r.sizes.len() - 1;
+            let pipeline = p.blend_top_at(top);
+            passes.dispatch(
+                pipeline,
+                &[&r.blend_top_bg],
+                "blend_top",
+                r.sizes[top],
+                WORKGROUP_SIZE,
+            );
+        });
         self.ctx.submit(encoder);
         r.pass.mark(frame_index);
         Ok(())

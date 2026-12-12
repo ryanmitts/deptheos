@@ -21,7 +21,7 @@ mod pipeline;
 
 use deptheos_gpu::GpuContext;
 use deptheos_gpu::gpu_utils::{
-    create_bind_group, dispatch_compute, dispatch_compute_textures, tex,
+    WORKGROUP_SIZE, create_bind_group, dispatch_compute, dispatch_compute_textures, tex,
 };
 use pipeline::WaveletPipelines;
 use std::sync::Arc;
@@ -32,6 +32,7 @@ use crate::StackInfo;
 use crate::accum::check_binding_fits;
 use crate::error::{CoreError, Result};
 use crate::ledger::SecondPass;
+use crate::passes::Passes;
 use crate::plane::FramePlane;
 use crate::stacker::{self, Intake};
 use crate::transform::{FrameAlignment, WarpParams};
@@ -372,39 +373,23 @@ impl WaveletStacker {
         let p = &self.pipelines;
         let mut encoder = self.ctx.encoder("wavelet_accumulate");
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
-        dispatch_compute(
-            &mut encoder,
-            &p.ingest,
-            &r.ingest_bg,
-            "ingest",
-            r.padded_width,
-            r.padded_height,
-        );
-        let last = r.levels.len() - 1;
-        for (i, level) in r.levels.iter().enumerate() {
-            let (hw, hh) = (level.half_w, level.half_h);
-            dispatch_compute(
-                &mut encoder,
-                &p.forward,
-                &level.fd_h_bg,
-                "forward_h",
-                hw,
-                level.full_h,
-            );
-            dispatch_compute(&mut encoder, &p.forward, &level.fd_v_low_bg, "forward_v", hw, hh);
-            dispatch_compute(
-                &mut encoder,
-                &p.forward_v_packed,
-                &level.fd_v_high_bg,
-                "forward_v",
-                hw,
-                hh,
-            );
-            dispatch_compute(&mut encoder, &p.wta, &level.wta_bg, "wta", hw, hh);
-            if i == last {
-                dispatch_compute(&mut encoder, &p.ll_accumulate, &r.ll_bg, "ll_accumulate", hw, hh);
+        Passes::record(&mut encoder, "wavelet_accumulate", |passes| {
+            let mut run = |pipeline, bg, label, size| {
+                passes.dispatch(pipeline, &[bg], label, size, WORKGROUP_SIZE);
+            };
+            run(&p.ingest, &r.ingest_bg, "ingest", (r.padded_width, r.padded_height));
+            let last = r.levels.len() - 1;
+            for (i, level) in r.levels.iter().enumerate() {
+                let half = (level.half_w, level.half_h);
+                run(&p.forward, &level.fd_h_bg, "forward_h", (level.half_w, level.full_h));
+                run(&p.forward, &level.fd_v_low_bg, "forward_v", half);
+                run(&p.forward_v_packed, &level.fd_v_high_bg, "forward_v", half);
+                run(&p.wta, &level.wta_bg, "wta", half);
+                if i == last {
+                    run(&p.ll_accumulate, &r.ll_bg, "ll_accumulate", half);
+                }
             }
-        }
+        });
         self.ctx.submit(encoder);
         self.intake.frames.push_stacked(index);
         Ok(())

@@ -44,7 +44,7 @@ mod params {
         pub(super) src_h: f32,
         /// Where the level reads the frame's focus prior ([`prior_source`]).
         pub(super) prior_source: u32,
-        /// Ratio below which `pow(ratio, exponent) < 1e-7`.
+        /// Ratio below which a losing frame's `pow(ratio, exponent) < 1e-8`.
         pub(super) min_ratio: f32,
     }
 
@@ -1310,7 +1310,7 @@ impl PyramidStacker {
                     src_w: width as f32,
                     src_h: height as f32,
                     prior_source: prior_source(level, record_level),
-                    min_ratio: 1e-7_f32.powf(1.0 / exponent),
+                    min_ratio: 1e-8_f32.powf(1.0 / exponent),
                 },
                 &format!("level_params_{level}"),
             ));

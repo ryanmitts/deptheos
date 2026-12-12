@@ -150,7 +150,7 @@ struct LevelParams {
     // PRIOR_FROM_LEVEL (this level of the prior pyramid) or
     // PRIOR_FROM_UPSAMPLE (level 0).
     prior_source: u32,
-    // Ratio below which pow(ratio, exponent) < 1e-7 (below f32 ULP vs acc.a >= 1.0).
+    // Ratio below which a losing frame's weight pow(ratio, exponent) < 1e-8.
     min_ratio: f32,
 }
 
@@ -398,8 +398,10 @@ fn record_winner(pixel: vec2u, width: u32, pooled: f32, m: f32) {
 }
 
 // Add this frame's Laplacian to the pixel's running sum under `key`.
-// Skips reading and writing `fw_best_rgb` when a losing frame contributes
-// weight < 1e-7 (below f32 ULP relative to `acc.a >= 1.0`).
+// On a losing frame, skips reading and writing `fw_best_rgb` when the frame
+// is in a lower class or its weight `pow(ratio, exponent) < 1e-8`. On a new
+// winner, only skips the read across classes where the prior weight is
+// strictly zero (including frame 0), so large accumulators are never truncated.
 fn accumulate_soft_wta(pixel: vec2u, width: u32, key: f32, lap_pixel: vec4f) {
     let acc_index = pixel.y * width + pixel.x;
     let best = fw_best_focus[acc_index];
@@ -411,11 +413,11 @@ fn accumulate_soft_wta(pixel: vec2u, width: u32, key: f32, lap_pixel: vec4f) {
     let f_best = max(key_focus(best), 0.0);
 
     if (key > best) {
-        let ratio = select(0.0, clamp(f_best / max(f_new, THRESHOLD), 0.0, 1.0), same_class);
-        if (ratio < fw_level.min_ratio) {
+        if (!same_class) {
             fw_best_rgb[acc_index] = vec4f(lap_pixel.rgb, 1.0);
         } else {
             let acc = fw_best_rgb[acc_index];
+            let ratio = clamp(f_best / max(f_new, THRESHOLD), 0.0, 1.0);
             let weight = pow(ratio, fw_level.exponent);
             fw_best_rgb[acc_index] = vec4f(
                 acc.rgb * weight + lap_pixel.rgb,

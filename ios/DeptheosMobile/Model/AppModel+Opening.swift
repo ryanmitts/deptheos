@@ -62,6 +62,14 @@ struct Opening {
             }
         }
 
+        /// May go through `switchStack`, which keeps the stack it leaves.
+        var switchesStack: Bool {
+            switch self {
+            case .render, .failure, .stack, .newStack, .capture, .sample: true
+            case .revert, .result: false
+            }
+        }
+
         /// The switch makes the stack, so it is the switch's fallback.
         var makesStack: Bool {
             switch self {

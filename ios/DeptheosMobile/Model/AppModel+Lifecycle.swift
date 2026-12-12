@@ -36,7 +36,9 @@ extension AppModel {
     func enteredBackground() {
         leaveForeground()
         adjust.away()
-        saveList()
+        // A switch in flight keeps the stack it leaves; this stack's save
+        // now would land after it, over the stack switched to.
+        if opening?.target.switchesStack != true { saveList() }
         let background = BackgroundTask("Save on leaving")
         let engine = engine
         Task {

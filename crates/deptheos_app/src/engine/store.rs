@@ -45,7 +45,9 @@ struct Inner {
 /// The jobs in the order sent, and the kept values by key until due.
 #[derive(Default)]
 struct Queue {
-    jobs: VecDeque<Job>,
+    /// Each with its key when a flush made it of a kept value, so a
+    /// [`Store::forget`] still finds it.
+    jobs: VecDeque<(Option<String>, Job)>,
     /// Kept values not written yet, by key: the newest, and when it is due.
     kept: HashMap<String, (Instant, Job)>,
     mode: Mode,
@@ -91,16 +93,16 @@ impl Queue {
     /// Every kept value as a job now, after the jobs sent, soonest due
     /// first; then the count of jobs run once all sent so far are.
     fn flush(&mut self) -> u64 {
-        let mut kept: Vec<_> = self.kept.drain().map(|(_, kept)| kept).collect();
-        kept.sort_by_key(|(at, _)| *at);
-        self.jobs.extend(kept.into_iter().map(|(_, job)| job));
+        let mut kept: Vec<_> = self.kept.drain().collect();
+        kept.sort_by_key(|(_, (at, _))| *at);
+        self.jobs.extend(kept.into_iter().map(|(key, (_, job))| (Some(key), job)));
         let running = u64::from(self.mode == Mode::Writing);
         self.done + running + self.jobs.len() as u64
     }
 
     /// The next job to run now, or how long until a kept one is due.
     fn next(&mut self) -> Result<Job, Option<Duration>> {
-        if let Some(job) = self.jobs.pop_front() {
+        if let Some((_, job)) = self.jobs.pop_front() {
             return Ok(job);
         }
         let now = Instant::now();
@@ -109,6 +111,20 @@ impl Queue {
             return Ok(self.kept.remove(&key).expect("a key just found").1);
         }
         Err(self.kept.values().map(|(at, _)| at.saturating_duration_since(now)).min())
+    }
+
+    /// Drops `key`'s value, kept or flushed and not yet run; a flushed one
+    /// becomes a job that does nothing, so a flush's count still holds.
+    fn forget(&mut self, key: &str) -> bool {
+        let mut found = self.kept.remove(key).is_some();
+        for (flushed, job) in &mut self.jobs {
+            if flushed.as_deref() == Some(key) {
+                *flushed = None;
+                *job = Box::new(|| {});
+                found = true;
+            }
+        }
+        found
     }
 }
 
@@ -143,7 +159,7 @@ impl Store {
             let inner = self.inner.clone();
             std::thread::spawn(move || {
                 let _ = futures::executor::block_on(opened);
-                lock(&inner.queue).jobs.push_back(job);
+                lock(&inner.queue).jobs.push_back((None, job));
                 inner.changed.notify_all();
             });
             return Written(rx);
@@ -161,16 +177,17 @@ impl Store {
         self.inner.changed.notify_all();
     }
 
-    /// Drops `key`'s unwritten kept value, for a write that supersedes it.
+    /// Drops `key`'s unwritten kept value, for a write that supersedes it,
+    /// even one a flush has already queued.
     pub fn forget(&self, key: &str) {
-        if lock(&self.inner.queue).kept.remove(key).is_some() {
+        if lock(&self.inner.queue).forget(key) {
             tracing::debug!("store: {key}'s kept value dropped for a write over it");
         }
         self.inner.changed.notify_all();
     }
 
     fn send(&self, job: Job) {
-        lock(&self.inner.queue).jobs.push_back(job);
+        lock(&self.inner.queue).jobs.push_back((None, job));
         self.inner.changed.notify_all();
     }
 
@@ -319,6 +336,39 @@ mod tests {
         assert!(written.lock().unwrap().is_empty());
     }
 
+    /// A value a flush queued behind a write is still dropped when that
+    /// write forgets it: a stack switch in flight as the app backgrounds.
+    #[test]
+    fn a_flushed_value_forgotten_before_it_runs_is_not_written() {
+        let store = Store::start();
+        let (started, release) = (Arc::new(Mutex::new(false)), Arc::new(Mutex::new(false)));
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let kept = written.clone();
+        store.keep("store-flushed-test", move || kept.lock().unwrap().push("stale"));
+        let switch = {
+            let (started, release) = (started.clone(), release.clone());
+            store.write(move || {
+                *started.lock().unwrap() = true;
+                while !*release.lock().unwrap() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        while !*started.lock().unwrap() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::scope(|scope| {
+            let flushed = scope.spawn(|| store.flush(Duration::from_secs(5)));
+            std::thread::sleep(Duration::from_millis(20));
+            // What the switch does as it runs, now behind the flush.
+            store.forget("store-flushed-test");
+            *release.lock().unwrap() = true;
+            assert!(flushed.join().unwrap(), "the flush's count holds");
+        });
+        assert_eq!(switch.wait(), Some(()));
+        assert!(written.lock().unwrap().is_empty());
+    }
+
     /// A write that panics is reported, and the next one still runs.
     #[test]
     fn a_panicking_write_does_not_stop_the_thread() {
@@ -345,7 +395,7 @@ mod tests {
             Box::new(move || order.lock().unwrap().push(n))
         };
         let mut queue = Queue { done: 5, ..Queue::default() };
-        queue.jobs.push_back(push(1));
+        queue.jobs.push_back((None, push(1)));
         let now = Instant::now();
         queue.kept.insert("late".into(), (now + KEEP_AFTER, push(3)));
         queue.kept.insert("soon".into(), (now, push(2)));

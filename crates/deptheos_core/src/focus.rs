@@ -54,8 +54,8 @@ pub(crate) fn blur_half_width(sigma: f32) -> u32 {
     ((sigma * BLUR_HALF_WIDTH_SIGMAS).ceil() as u32).max(1)
 }
 
-/// The widest half-width `focus.wgsl`'s 512-weight table (`MAX_BLUR_TAPS`)
-/// holds.
+/// The widest half-width `focus.wgsl`'s 256-weight table (`MAX_BLUR_TAPS`,
+/// one weight per distance from the center) holds.
 pub(crate) const MAX_BLUR_HALF_WIDTH: u32 = 255;
 
 /// The blur uniform for `sigma`. Panics past [`MAX_BLUR_HALF_WIDTH`]: that
@@ -248,9 +248,9 @@ mod tests {
     #[test]
     fn blur_limit_matches_the_shader_table() {
         let shader = include_str!("shaders/focus.wgsl");
-        assert!(shader.contains("const MAX_BLUR_TAPS: u32 = 512u;"));
+        assert!(shader.contains("const MAX_BLUR_TAPS: u32 = 256u;"));
         assert!(shader.contains("array<f32, MAX_BLUR_TAPS>"));
-        const { assert!(2 * MAX_BLUR_HALF_WIDTH < 512) };
+        const { assert!(MAX_BLUR_HALF_WIDTH < 256) };
     }
 
     /// A blur wider than the table fails loudly instead of being clamped.

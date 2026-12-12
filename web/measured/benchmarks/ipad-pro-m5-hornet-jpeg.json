@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "label": "iPad Pro 13\" (M5)",
   "machine": {
     "os": "iPadOS 27.2.1",
@@ -9,7 +9,7 @@
     "memory_gb": 11.2,
     "gpu": "Apple M5 GPU",
     "gpu_backend": "Metal",
-    "power": "Battery Power",
+    "power": "AC Power",
     "power_mode": "automatic"
   },
   "stack": {
@@ -25,28 +25,28 @@
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 8.3365085,
+        "fastest": 7.760189625,
         "left_out": 0,
-        "mpx_per_s": 353.49027578745984,
-        "ms_per_frame": 126.62608016666667,
+        "mpx_per_s": 374.2393489937066,
+        "ms_per_frame": 119.60550946969695,
         "phases": {
           "blend": 0.0,
-          "complete": 0.043814375,
-          "finalize": 0.10034525,
-          "pass1": 8.162315542
+          "complete": 0.050960666,
+          "finalize": 0.098050625,
+          "pass1": 7.687793042
         },
         "repeats": [
-          8.3365085,
-          8.357321291,
-          8.361060708
+          7.760189625,
+          7.893963625,
+          8.0476275
         ],
         "result": [
           8138,
           5449
         ],
         "reversed": false,
-        "seconds": 8.357321291,
-        "slowest": 8.361060708
+        "seconds": 7.893963625,
+        "slowest": 8.0476275
       }
     }
   }

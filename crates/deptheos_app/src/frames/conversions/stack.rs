@@ -47,6 +47,8 @@ struct Conversions {
     asked: usize,
     /// No more conversions start: dropped.
     stopped: bool,
+    /// Conversion worker threads still running.
+    active_workers: usize,
 }
 
 enum Slot {
@@ -82,6 +84,7 @@ impl StackConversions {
             next: 0,
             asked: 0,
             stopped: false,
+            active_workers: 0,
         };
         let shared = Arc::new(Shared {
             cache,
@@ -94,15 +97,25 @@ impl StackConversions {
             halt: Cancel::root(),
         });
         shared.plan(&shared.paths);
-        let workers = (0..jobs)
-            .filter_map(|i| {
+        let workers = {
+            // Hold the lock while spawning so `active_workers` is exact before
+            // any worker inspects or decrements it.
+            let mut state = lock(&shared.state);
+            let mut workers = Vec::with_capacity(jobs);
+            for i in 0..jobs {
                 let shared = shared.clone();
-                crate::engine::work::thread(format!("dng-convert-{i}"))
+                match crate::engine::work::thread(format!("dng-convert-{i}"))
                     .spawn(move || shared.work())
-                    .inspect_err(|e| tracing::warn!("could not start a DNG conversion thread: {e}"))
-                    .ok()
-            })
-            .collect();
+                {
+                    Ok(handle) => {
+                        state.active_workers += 1;
+                        workers.push(handle);
+                    }
+                    Err(e) => tracing::warn!("could not start a DNG conversion thread: {e}"),
+                }
+            }
+            workers
+        };
         Self { shared, workers }
     }
 }
@@ -124,6 +137,7 @@ impl Shared {
 
     /// One conversion thread: the next waiting frame within reach.
     fn work(&self) {
+        let _worker = WorkerGuard(self);
         loop {
             let i = {
                 let mut state = lock(&self.state);
@@ -149,6 +163,7 @@ impl Shared {
                     state = self.changed.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
             };
+            let mut slot_guard = ConvertingGuard::new(self, i);
             let result = self.cache.open_until(&self.paths[i], &self.halt);
             let mut state = lock(&self.state);
             // A failed frame fails alone: the session leaves it out.
@@ -159,6 +174,7 @@ impl Shared {
                     Slot::Failed(Some(e), message)
                 }
             };
+            slot_guard.disarm();
             self.changed.notify_all();
         }
     }
@@ -174,6 +190,7 @@ impl Shared {
         }
         loop {
             let stopped = state.stopped;
+            let no_workers = state.active_workers == 0;
             match state.slots[i] {
                 Slot::Ready(ref file) => return Ok(file.path().to_path_buf()),
                 Slot::Failed(ref mut error, ref message) => {
@@ -189,14 +206,18 @@ impl Shared {
                 Slot::Waiting if stopped => {
                     return Err(ConverterError::Stopped(path.to_path_buf()).into());
                 }
+                // No worker is running (e.g. thread creation failed or workers
+                // exited): convert synchronously rather than blocking forever.
+                Slot::Waiting if no_workers => break,
                 Slot::Waiting | Slot::Converting => {}
             }
             state = self.changed.wait(state).unwrap_or_else(|e| e.into_inner());
         }
-        // Read again after release (a restarted pass): held again, and
-        // reconverted if evicted.
+        // Read again after release (a restarted pass), or synchronously when no
+        // background worker is alive: held again, and reconverted if evicted.
         state.slots[i] = Slot::Converting;
         drop(state);
+        let mut slot_guard = ConvertingGuard::new(self, i);
         let result = self.cache.open_until(path, &self.halt);
         let mut state = lock(&self.state);
         let (slot, result) = match result {
@@ -207,6 +228,7 @@ impl Shared {
             Err(e) => (Slot::Released, Err(e)),
         };
         state.slots[i] = slot;
+        slot_guard.disarm();
         self.changed.notify_all();
         result
     }
@@ -295,6 +317,50 @@ impl Drop for StackConversions {
         self.stop();
         for worker in self.workers.drain(..) {
             let _ = worker.join();
+        }
+    }
+}
+
+/// Decrements `active_workers` and wakes waiters when a worker thread exits,
+/// including on panic, so `Shared::file` falls back to synchronous conversion
+/// instead of waiting forever.
+struct WorkerGuard<'a>(&'a Shared);
+
+impl Drop for WorkerGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = lock(&self.0.state);
+        state.active_workers = state.active_workers.saturating_sub(1);
+        self.0.changed.notify_all();
+    }
+}
+
+/// Releases a claimed `Slot::Converting` on unwind so a panicking conversion
+/// fails its frame instead of hanging waiters forever.
+struct ConvertingGuard<'a> {
+    shared: &'a Shared,
+    index: usize,
+    disarmed: bool,
+}
+
+impl<'a> ConvertingGuard<'a> {
+    fn new(shared: &'a Shared, index: usize) -> Self {
+        Self { shared, index, disarmed: false }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for ConvertingGuard<'_> {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let mut state = lock(&self.shared.state);
+        if matches!(state.slots[self.index], Slot::Converting) {
+            state.slots[self.index] = Slot::Failed(None, "DNG conversion panicked".into());
+            self.shared.changed.notify_all();
         }
     }
 }

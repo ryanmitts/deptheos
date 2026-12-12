@@ -209,7 +209,6 @@ var<workgroup> fw_coarse: array<vec4f, 196>; // FW_COARSE_TILE²
 var<workgroup> fw_focus: array<f32, 484>; // FW_TILE², the unblurred metric
 var<workgroup> fw_rows: array<f32, 352>; // FW_TILE rows × FW_GROUP columns, blurred along x
 var<workgroup> fw_pool_rows: array<f32, 352>; // the same, pooled for the winner record
-var<workgroup> fw_lap: array<vec4f, 256>; // FW_GROUP², the outputs' Laplacians
 // The tap weights, taps −FW_HALO…FW_HALO: the focus blur's from FW_BLUR,
 // the pooling's from FW_POOL, made once per group by `load_weights`.
 var<workgroup> fw_weights: array<f32, 14>;
@@ -247,10 +246,52 @@ fn encode_key(focus: f32, m: f32) -> f32 {
     return select(-1.0 / (1.0 + max(focus, 0.0)), focus * m, m > 0.0);
 }
 
-// The metric over the tile into `fw_focus` and the group's own Laplacians
-// into `fw_lap`. The halo is skipped when neither the blur nor the winner
-// record's pooling reads it.
-fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
+// Compute one tile pixel's Laplacian and store its focus metric in `fw_focus`.
+fn compute_tile_pixel(tile: vec2i, origin: vec2i, level_max: vec2i, c_origin: vec2i) -> vec4f {
+    let p = vec2u(clamp(origin + tile, vec2i(0), level_max));
+    let c = vec2i(p / 2u) - c_origin;
+    let odd = (p & vec2u(1u)) == vec2u(1u);
+    var upsampled = vec4f(0.0);
+    let j0 = select(0, 1, odd.y);
+    let i0 = select(0, 1, odd.x);
+    for (var jj: i32 = j0; jj < 3; jj++) {
+        let row = u32(c.y - 1 + jj) * FW_COARSE_TILE;
+        let wy = parity_weight(odd.y, jj);
+        for (var ii: i32 = i0; ii < 3; ii++) {
+            let wx = parity_weight(odd.x, ii);
+            upsampled += fw_coarse[row + u32(c.x - 1 + ii)] * (wx * wy);
+        }
+    }
+    upsampled *= 4.0;
+    let lap_pixel = textureLoad(fw_gauss_fine, band_texel(p, band), 0) - upsampled;
+    fw_focus[u32(tile.y) * FW_TILE + u32(tile.x)] = focus_metric(lap_pixel, upsampled);
+    return lap_pixel;
+}
+
+// Map halo thread index `li` in 0..228 to its (x, y) in the 22×22 tile border.
+fn halo_tile(li: u32) -> vec2i {
+    const TOP_END: u32 = FW_HALO * FW_TILE; // 66
+    const BOT_END: u32 = 2u * TOP_END; // 132
+    const LEFT_END: u32 = BOT_END + FW_GROUP * FW_HALO; // 180
+    if (li < TOP_END) {
+        return vec2i(i32(li % FW_TILE), i32(li / FW_TILE));
+    }
+    if (li < BOT_END) {
+        let h = li - TOP_END;
+        return vec2i(i32(h % FW_TILE), i32(FW_HALO + FW_GROUP + h / FW_TILE));
+    }
+    if (li < LEFT_END) {
+        let h = li - BOT_END;
+        return vec2i(i32(h % FW_HALO), i32(FW_HALO + h / FW_HALO));
+    }
+    let h = li - LEFT_END;
+    return vec2i(i32(FW_HALO + FW_GROUP + h % FW_HALO), i32(FW_HALO + h / FW_HALO));
+}
+
+// The metric over the tile into `fw_focus`, returning this thread's own output
+// Laplacian in a register (no workgroup `fw_lap` array needed). The halo is
+// skipped when neither the blur nor the winner record's pooling reads it.
+fn load_tile(li: u32, lid: vec2u, origin: vec2i, level_max: vec2i, r: i32, record: bool) -> vec4f {
     let cmax = vec2i(textureDimensions(fw_gauss_coarse)) - 1;
     let p_min = clamp(origin, vec2i(0), level_max);
     let c_origin = vec2i(vec2u(p_min) / 2u) - 1;
@@ -261,35 +302,14 @@ fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
     }
     workgroupBarrier();
 
-    for (var k = li; k < FW_TILE * FW_TILE; k += FW_GROUP * FW_GROUP) {
-        // `t` is relative to the group's outputs (negative in the halo).
-        let tile = vec2i(i32(k % FW_TILE), i32(k / FW_TILE));
-        let t = tile - i32(FW_HALO);
-        let inner = all(t >= vec2i(0)) && all(t < vec2i(i32(FW_GROUP)));
-        if (r == 0 && !record && !inner) {
-            continue;
-        }
-        let p = vec2u(clamp(origin + tile, vec2i(0), level_max));
-        let c = vec2i(p / 2u) - c_origin;
-        let odd = (p & vec2u(1u)) == vec2u(1u);
-        var upsampled = vec4f(0.0);
-        let j0 = select(0, 1, odd.y);
-        let i0 = select(0, 1, odd.x);
-        for (var jj: i32 = j0; jj < 3; jj++) {
-            let row = u32(c.y - 1 + jj) * FW_COARSE_TILE;
-            let wy = parity_weight(odd.y, jj);
-            for (var ii: i32 = i0; ii < 3; ii++) {
-                let wx = parity_weight(odd.x, ii);
-                upsampled += fw_coarse[row + u32(c.x - 1 + ii)] * (wx * wy);
-            }
-        }
-        upsampled *= 4.0;
-        let lap_pixel = textureLoad(fw_gauss_fine, band_texel(p, band), 0) - upsampled;
-        fw_focus[k] = focus_metric(lap_pixel, upsampled);
-        if (inner) {
-            fw_lap[u32(t.y) * FW_GROUP + u32(t.x)] = lap_pixel;
-        }
+    let inner_tile = vec2i(lid + vec2u(FW_HALO));
+    let lap_pixel = compute_tile_pixel(inner_tile, origin, level_max, c_origin);
+
+    const HALO_PIXELS: u32 = FW_TILE * FW_TILE - FW_GROUP * FW_GROUP; // 228
+    if ((r > 0 || record) && li < HALO_PIXELS) {
+        let _halo_lap = compute_tile_pixel(halo_tile(li), origin, level_max, c_origin);
     }
+    return lap_pixel;
 }
 
 // The blur's and the pooling's tap weights into `fw_weights`, before the
@@ -408,7 +428,14 @@ fn focus_wta(
     let pool_r = i32(FW_HALO);
     let record = level_records(fw_level);
 
-    load_tile(li, vec2i(wg.xy * FW_GROUP + vec2u(0u, band.first_row)) - i32(FW_HALO), vec2i(dims) - 1, r, record);
+    let lap_pixel = load_tile(
+        li,
+        lid.xy,
+        vec2i(wg.xy * FW_GROUP + vec2u(0u, band.first_row)) - i32(FW_HALO),
+        vec2i(dims) - 1,
+        r,
+        record,
+    );
     load_weights(li);
     workgroupBarrier();
 
@@ -458,7 +485,7 @@ fn focus_wta(
     if (record) {
         record_winner(pixel, dims.x, pooled, m);
     }
-    accumulate_soft_wta(pixel, dims.x, encode_key(focus, m), fw_lap[li]);
+    accumulate_soft_wta(pixel, dims.x, encode_key(focus, m), lap_pixel);
 }
 
 // =============================================================================

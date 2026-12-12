@@ -165,7 +165,9 @@ impl Stack for PyramidStacker {
         self.result_texture().unwrap()
     }
     fn frame_map(&self) -> Option<&wgpu::Texture> {
-        PyramidStacker::frame_map(self)
+        // Match `StackingSession::complete`: read back the compact winner
+        // record instead of expanding a full-resolution GPU intermediate.
+        self.winner_record().map(|r| r.texture)
     }
 }
 

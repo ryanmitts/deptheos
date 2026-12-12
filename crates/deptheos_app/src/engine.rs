@@ -20,6 +20,7 @@ pub mod work;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use deptheos_core::converter::parallel_jobs as converter_parallel_jobs;
 use deptheos_core::{CommonPipelines, FrameAlignment, io};
@@ -577,13 +578,25 @@ impl Engine {
                     }
                 })
                 .map_err(|e| Error::Core(e.into()))?;
+            const LIVE_MAP_MIN_INTERVAL: Duration = Duration::from_millis(33);
+            let mut last_live: Option<Instant> = None;
             session.run(
                 &mut |event, live| {
-                    let changed =
-                        matches!(event, SessionEvent::Accumulated { .. } | SessionEvent::Finalized);
-                    if changed {
+                    let render_live = match event {
+                        SessionEvent::Finalized => true,
+                        SessionEvent::Accumulated { current, total } => {
+                            let is_edge = current == 1 || current == total;
+                            is_edge
+                                || (!mailbox.has_waiting()
+                                    && last_live
+                                        .is_none_or(|t| t.elapsed() >= LIVE_MAP_MIN_INTERVAL))
+                        }
+                        _ => false,
+                    };
+                    if render_live {
                         let _t = cpu_scope("live map render");
                         if let Some(map) = live.render(live_side) {
+                            last_live = Some(Instant::now());
                             mailbox.offer(map);
                         }
                     }
@@ -1035,6 +1048,11 @@ enum Slot<T> {
 }
 
 impl<T> LiveMapMailbox<T> {
+    /// Whether an unread map is already waiting in the mailbox.
+    fn has_waiting(&self) -> bool {
+        matches!(*lock(&self.slot), Slot::Waiting(_) | Slot::Draining(_))
+    }
+
     /// Replace whatever is waiting with `map`.
     fn offer(&self, map: T) {
         let mut slot = lock(&self.slot);

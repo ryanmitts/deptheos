@@ -39,7 +39,7 @@ pub(crate) use contributions::Contributions;
 pub use live::{LiveFeed, LiveStep};
 pub use progress::{Progress, Step};
 
-use readback::{crop_texture, download_planes};
+use readback::{crop_texture, download_planes, download_winner_planes};
 pub(crate) use readback::{download_gray, download_rgb};
 use reading::{FrameShape, Reading};
 use stack::flip;
@@ -280,8 +280,10 @@ pub struct StackingSession {
     /// Whether the run takes snapshots, each a full-size texture beside
     /// the stack.
     takes_snapshots: bool,
-    /// The aligner's pool ([`SessionOptions::align_threads`]).
-    align_pool: Arc<rayon::ThreadPool>,
+    /// The aligner's pool ([`SessionOptions::align_threads`]), built lazily
+    /// on first alignment so unaligned and replay sessions spawn no alignment
+    /// threads.
+    align_pool: std::sync::OnceLock<Arc<rayon::ThreadPool>>,
     /// Where frames are read, when not from `paths` themselves.
     files: Option<Arc<StackConversions>>,
     /// The language a left-out frame's reason is worded in.
@@ -304,13 +306,6 @@ impl StackingSession {
             return Err(Error::NoFrames);
         }
         check_same_kind(&paths, options.raw_backend)?;
-        let align_threads = options.align_threads.unwrap_or_else(SessionOptions::align_threads);
-        let align_pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(align_threads)
-            .thread_name(|i| format!("align-{i}"))
-            .stack_size(crate::engine::work::STACK_SIZE)
-            .build()
-            .map_err(|e| Error::InvalidState(format!("aligner thread pool: {e}")))?;
         Ok(Self {
             ctx,
             common,
@@ -319,10 +314,29 @@ impl StackingSession {
             options,
             recorded: None,
             takes_snapshots: false,
-            align_pool: Arc::new(align_pool),
+            align_pool: std::sync::OnceLock::new(),
             files: None,
             words,
         })
+    }
+
+    /// The alignment thread pool, built once on demand.
+    fn align_pool(&self) -> Result<Arc<rayon::ThreadPool>> {
+        if let Some(pool) = self.align_pool.get() {
+            return Ok(Arc::clone(pool));
+        }
+        let align_threads = self
+            .options
+            .align_threads
+            .unwrap_or_else(SessionOptions::align_threads);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(align_threads)
+            .thread_name(|i| format!("align-{i}"))
+            .stack_size(crate::engine::work::STACK_SIZE)
+            .build()
+            .map_err(|e| Error::InvalidState(format!("aligner thread pool: {e}")))?;
+        let pool = Arc::new(pool);
+        Ok(Arc::clone(self.align_pool.get_or_init(|| pool)))
     }
 
     /// Read each frame from its Adobe conversion in `files`, made while
@@ -426,7 +440,7 @@ impl StackingSession {
         on_event(SessionEvent::Started { total }, &LiveMap(None));
         let read = self.to_read(&self.paths);
         let mut reading = self.reading(read.first().unwrap_or(&self.paths[0]))?;
-        let mut frames = self.prefetcher(&reading, &read, None, false, false, cancel);
+        let mut frames = self.prefetcher(&reading, &read, None, false, false, cancel)?;
         let mut snapper = Snapper { plan, region, sink: on_snapshot };
         let pass: Pass = self
             .accumulate(&mut reading, false, &mut frames, on_event, cancel, Some(&mut snapper))?
@@ -501,12 +515,15 @@ impl StackingSession {
         // Off a phone, pass 2's first reads overlap the end of pass 1; a
         // phone's memory has no room for them beside its peak (ADR-116).
         let mut early = match self.config.needs_blend() && !reading.shared() {
-            true => Some(self.pass_two_frames(&reading, &pass, cancel)),
+            true => Some(self.pass_two_frames(&reading, &pass, cancel)?),
             false => None,
         };
         {
             let _t = cpu_scope("end_pass_one");
-            pass.stacker.end_pass_one()?;
+            let crop = pass
+                .crop
+                .filter(|r| trims(r, pass.reference.size.0, pass.reference.size.1));
+            pass.stacker.end_pass_one(crop, self.common.packer.is_some())?;
             self.gpu_check()?;
         }
         on_event(SessionEvent::Finalized, &LiveMap::of(&self.ctx, &self.options, &pass.stacker));
@@ -516,7 +533,7 @@ impl StackingSession {
         if self.config.needs_blend() {
             let mut frames = match early.take() {
                 Some(frames) => frames,
-                None => self.pass_two_frames(&reading, &pass, cancel),
+                None => self.pass_two_frames(&reading, &pass, cancel)?,
             };
             for i in 0..pass.order.len() {
                 check_cancel(cancel)?;
@@ -561,7 +578,7 @@ impl StackingSession {
         let read = self.to_read(&order);
         let mut reading = self.reading(read.first().unwrap_or(&order[0]))?;
         let preparer = self.new_aligner().map(|a| a.preparer());
-        let mut frames = self.prefetcher(&reading, &read, preparer, false, true, cancel);
+        let mut frames = self.prefetcher(&reading, &read, preparer, false, true, cancel)?;
         let pass = loop {
             match self.accumulate(&mut reading, reversed, &mut frames, on_event, cancel, None)? {
                 Some(pass) => break pass,
@@ -575,12 +592,9 @@ impl StackingSession {
                     self.ctx.wait_all().map_err(CoreError::from)?;
                     self.gpu_check()?;
                     let order = self.to_read(&self.order(true));
-                    if let Some(files) = &self.files {
-                        files.plan(&order);
-                    }
                     drop(frames);
                     let preparer = self.new_aligner().map(|a| a.preparer());
-                    frames = self.prefetcher(&reading, &order, preparer, false, true, cancel);
+                    frames = self.prefetcher(&reading, &order, preparer, false, true, cancel)?;
                     on_event(SessionEvent::Reversed, &LiveMap(None));
                 }
             }
@@ -889,7 +903,10 @@ impl StackingSession {
                 let aligned = match (prev_stacked, frame.precomputed_step) {
                     (true, Some(Ok(step))) => aligner.commit_prepared_step(prepared, step),
                     (true, Some(Err(e))) => Err(e),
-                    _ => self.align_pool.install(|| aligner.align_prepared(prepared)),
+                    _ => {
+                        let pool = self.align_pool()?;
+                        pool.install(|| aligner.align_prepared(prepared))
+                    }
                 };
                 match aligned {
                     Ok(aligned) => Some(frame_alignment(aligned)),
@@ -913,7 +930,7 @@ impl StackingSession {
         reading: &Reading,
         pass: &Pass,
         cancel: &Cancel,
-    ) -> io::FramePrefetcher<LoadedFrame> {
+    ) -> Result<io::FramePrefetcher<LoadedFrame>> {
         // A left-out frame is not read again.
         if let Some(files) = &self.files {
             for l in &pass.left_out {
@@ -941,10 +958,10 @@ impl StackingSession {
         last_read: bool,
         speculative_ecc: bool,
         cancel: &Cancel,
-    ) -> io::FramePrefetcher<LoadedFrame> {
+    ) -> Result<io::FramePrefetcher<LoadedFrame>> {
         let ctx = self.ctx.clone();
         let staging = reading.staging.clone();
-        let align_pool = self.align_pool.clone();
+        let align_pool = if preparer.is_some() { Some(self.align_pool()?) } else { None };
         let files = self.files.clone();
         if let Some(files) = &files {
             files.plan(order);
@@ -978,7 +995,7 @@ impl StackingSession {
             let mut slot_guard = slots.as_ref().map(|s| SlotGuard::new(Arc::clone(s), idx));
             let ctx = Arc::clone(&ctx);
             let staging = staging.clone();
-            let align_pool = Arc::clone(&align_pool);
+            let align_pool = align_pool.clone();
             let files = files.clone();
             let cache = Arc::clone(&cache);
             let space = space.clone();
@@ -1018,6 +1035,8 @@ impl StackingSession {
                             let prepared = {
                                 let _t = cpu_scope("prepare alignment (worker)");
                                 align_pool
+                                    .as_ref()
+                                    .expect("align_pool initialized when preparer is Some")
                                     .install(|| p.prepare(&image))
                                     .map(|p| p.with_data_area(data_area))
                             };
@@ -1044,6 +1063,8 @@ impl StackingSession {
                         {
                             let _t = cpu_scope("align (worker)");
                             let step = align_pool
+                                .as_ref()
+                                .expect("align_pool initialized when preparer is Some")
                                 .install(|| Aligner::compute_ecc_step(&cfg, &prev_tmpl, prep));
                             prep.strip_ecc_gradients();
                             precomputed_step = Some(step);
@@ -1053,7 +1074,7 @@ impl StackingSession {
                 })
             })
         });
-        io::FramePrefetcher::with_task_factory(order.to_vec(), decodes, factory, cancel)
+        Ok(io::FramePrefetcher::with_task_factory(order.to_vec(), decodes, factory, cancel))
     }
 
     /// Crop and read back the result and package the stack. The stacker
@@ -1067,23 +1088,29 @@ impl StackingSession {
         let result_texture = stacker
             .result_texture()
             .ok_or_else(|| Error::InvalidState("no result texture".into()))?;
-        let (full_w, full_h) = (result_texture.width(), result_texture.height());
+        let (full_w, full_h) = reference.size;
         let crop = crop.filter(|r| trims(r, full_w, full_h));
         let (width, height) = crop.map_or((full_w, full_h), |r| (r.width, r.height));
 
-        // With Rgba16Unorm, the crop is packed to it with the CPU's rounding:
-        // the readback source and render input, read after the stacker is
-        // gone. Elsewhere the rgba32f crop is read back now and, for a
-        // linear stack, copied to render from.
+        // With Rgba16Unorm, either the stacker already fused crop + pack into
+        // `result_texture` (Pyramid), or the crop is packed here with the CPU's
+        // rounding: the readback source and render input, read after the
+        // stacker is gone. Elsewhere the rgba32f crop is read back now and,
+        // for a linear stack, copied to render from.
         let region = crop.unwrap_or(Rect { x: 0, y: 0, width: full_w, height: full_h });
-        let readback = match &self.common.packer {
-            Some(packer) => {
-                let _t = cpu_scope("complete: pack");
-                Readback::Packed(packer.pack(&self.ctx, result_texture, region))
-            }
-            None => {
-                let _t = cpu_scope("complete: download + convert");
-                Readback::Downloaded(download_rgb(&self.ctx, result_texture, region)?)
+        let readback = if result_texture.format() == wgpu::TextureFormat::Rgba16Unorm {
+            debug_assert_eq!((result_texture.width(), result_texture.height()), (width, height));
+            Readback::Packed(result_texture.clone())
+        } else {
+            match &self.common.packer {
+                Some(packer) => {
+                    let _t = cpu_scope("complete: pack");
+                    Readback::Packed(packer.pack(&self.ctx, result_texture, region))
+                }
+                None => {
+                    let _t = cpu_scope("complete: download + convert");
+                    Readback::Downloaded(download_rgb(&self.ctx, result_texture, region)?)
+                }
             }
         };
 
@@ -1091,12 +1118,14 @@ impl StackingSession {
         // image size changes, so an uncropped map would reset the zoom on
         // every toggle. Only the CPU copy is kept.
         let map_timer = cpu_scope("complete: frame map download");
-        let frame_map = match stacker.frame_map() {
-            Some(planes) => {
-                debug_assert_eq!((planes.width(), planes.height()), (full_w, full_h));
-                Some(download_planes(&self.ctx, planes, region)?)
-            }
-            None => None,
+        let frame_map = if let Some(record) = stacker.winner_record() {
+            debug_assert_eq!(record.full_size, (full_w, full_h));
+            Some(download_winner_planes(&self.ctx, record, region)?)
+        } else if let Some(planes) = stacker.frame_map() {
+            debug_assert_eq!((planes.width(), planes.height()), (full_w, full_h));
+            Some(download_planes(&self.ctx, planes, region)?)
+        } else {
+            None
         };
         drop(map_timer);
 

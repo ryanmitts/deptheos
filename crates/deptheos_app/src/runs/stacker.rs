@@ -257,11 +257,23 @@ impl Stacker {
         }
     }
 
-    /// End the first pass: pyramid's final step, depth's and wavelet's
-    /// preparation for their second.
-    pub(crate) fn end_pass_one(&mut self) -> Result<()> {
+    /// End the first pass: pyramid's final step (fused to `Rgba16Unorm` over
+    /// `crop` when `pack_u16` is set), depth's and wavelet's preparation for
+    /// their second.
+    pub(crate) fn end_pass_one(
+        &mut self,
+        crop: Option<image::math::Rect>,
+        pack_u16: bool,
+    ) -> Result<()> {
         match self {
-            Self::Pyramid(s) => s.finalize(),
+            Self::Pyramid(s) => {
+                if pack_u16 && let Some((width, height)) = s.size() {
+                    let region = crop.unwrap_or(image::math::Rect { x: 0, y: 0, width, height });
+                    s.finalize_u16(region)
+                } else {
+                    s.finalize()
+                }
+            }
             Self::Depth(s) => s.end_pass_one(),
             Self::Wavelet(s) => s.end_pass_one(),
         }
@@ -333,10 +345,21 @@ impl Stacker {
     }
 
     /// End a stack at the frames it took, fewer than it was made for
-    /// (pyramid only, `PyramidStacker::finalize_taken`).
-    pub(crate) fn finalize_taken(&mut self) -> Result<()> {
+    /// (pyramid only, `PyramidStacker::finalize_taken` / `finalize_taken_u16`).
+    pub(crate) fn finalize_taken(
+        &mut self,
+        crop: Option<image::math::Rect>,
+        pack_u16: bool,
+    ) -> Result<()> {
         match self {
-            Self::Pyramid(s) => s.finalize_taken(),
+            Self::Pyramid(s) => {
+                if pack_u16 && let Some((width, height)) = s.size() {
+                    let region = crop.unwrap_or(image::math::Rect { x: 0, y: 0, width, height });
+                    s.finalize_taken_u16(region)
+                } else {
+                    s.finalize_taken()
+                }
+            }
             _ => Err(deptheos_core::CoreError::InvalidState(
                 "only a pyramid stack ends at the frames it took".into(),
             )),
@@ -364,6 +387,15 @@ impl Stacker {
             Self::Pyramid(s) => s.render_live(max_side, format),
             Self::Depth(s) => s.render_live(max_side, format),
             Self::Wavelet(s) => s.render_live(max_side, format),
+        }
+    }
+
+    /// The compact winner record (pyramid only): avoids expanding and
+    /// downloading a full-resolution `R32Float` intermediate texture.
+    pub(crate) fn winner_record(&self) -> Option<deptheos_core::pyramid::WinnerRecord<'_>> {
+        match self {
+            Self::Pyramid(s) => s.winner_record(),
+            Self::Depth(_) | Self::Wavelet(_) => None,
         }
     }
 

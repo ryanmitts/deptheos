@@ -116,6 +116,12 @@ fn measure<T>(what: &'static str, step: impl FnOnce() -> Result<T>) -> Result<St
     let before = footprint();
     let started = Instant::now();
     let done = AtomicBool::new(false);
+    struct StopOnDrop<'a>(&'a AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
     let (out, peak) = std::thread::scope(|s| {
         let sampler = s.spawn(|| {
             let mut top = 0;
@@ -125,8 +131,9 @@ fn measure<T>(what: &'static str, step: impl FnOnce() -> Result<T>) -> Result<St
             }
             top
         });
+        let stop = StopOnDrop(&done);
         let out = step();
-        done.store(true, Ordering::Relaxed);
+        drop(stop);
         (out, sampler.join().unwrap_or(0))
     });
     out?;
@@ -252,5 +259,18 @@ impl AdjustTicks {
         let started = Instant::now();
         let picture = self.copies.draw_preview(engine, &constants, shown, draft, &self.slot)?;
         Ok((picture, started.elapsed()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measure_stops_sampler_on_panic() {
+        let caught = std::panic::catch_unwind(|| {
+            let _ = measure::<()>("panic", || panic!("boom"));
+        });
+        assert!(caught.is_err());
     }
 }

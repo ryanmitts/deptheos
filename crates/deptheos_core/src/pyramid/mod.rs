@@ -314,6 +314,20 @@ struct Collapsed {
     finish: FinishBuffers,
 }
 
+/// The compact winner record produced by [`PyramidStacker::finalize`]:
+/// `R32Float` plane values at `1 << shift` downsampling, avoiding a
+/// full-resolution `R32Float` GPU intermediate and 4× readback traffic.
+#[derive(Clone, Copy)]
+pub struct WinnerRecord<'a> {
+    pub texture: &'a Texture,
+    pub shift: u32,
+    pub full_size: (u32, u32),
+    /// Total frames the record was written for (maps stored plane to index).
+    pub recorded_total: u32,
+    /// Final stack plane count (`<= recorded_total`, e.g. from `finalize_taken`).
+    pub planes: u32,
+}
+
 /// Where a stack is.
 ///
 /// Lifecycle: `Uninitialized` → `Accumulating` (the first
@@ -328,11 +342,16 @@ enum State {
     Uninitialized,
     Accumulating(AccumResources),
     Finalized {
-        /// The stacked image (rgba32float, full size).
+        /// The stacked image (rgba32float or rgba16unorm).
         result: Texture,
-        /// The frame map: each pixel the chosen frame's [`FramePlane`]
-        /// value (r32float, full size).
+        /// The compact winner record (r32float, at `record_level`).
         winners: Texture,
+        record_level: u32,
+        full_size: (u32, u32),
+        recorded_total: u32,
+        planes: u32,
+        /// Lazily expanded full-resolution frame map for callers of `frame_map()`.
+        expanded_map: std::sync::OnceLock<Texture>,
     },
     /// A failure of `finalize` once the accumulators were freed; nothing
     /// runs from here.
@@ -532,7 +551,7 @@ impl PyramidStacker {
     pub fn size(&self) -> Option<(u32, u32)> {
         match &self.state {
             State::Accumulating(r) => Some(r.size()),
-            State::Finalized { result, .. } => Some((result.width(), result.height())),
+            State::Finalized { full_size, .. } => Some(*full_size),
             State::Uninitialized | State::Failed => None,
         }
     }
@@ -550,68 +569,39 @@ impl PyramidStacker {
     /// Requires `FormatSupport::rgba16unorm_storage`.
     pub fn collapse_u16(&self, rect: Rect) -> Result<Texture> {
         let accum = self.collapsible()?;
-        let (full_w, full_h) = accum.size();
+        let size = accum.size();
+        self.check_crop_rect(size, rect, "collapse_u16")?;
+        if self.pipelines.laplacian_add_u16.is_none() {
+            return Err(CoreError::InvalidState(
+                "collapse_u16 requires Rgba16Unorm storage support".into(),
+            ));
+        }
+        let mut encoder = self.ctx.encoder("pyramid_collapse_u16");
+        self.encode_collapse(&mut encoder, accum, 1);
+        let out = self.encode_finishing_u16(
+            &mut encoder,
+            &accum.sums[0],
+            &accum.scratch_gaussian[1],
+            &accum.finish,
+            size,
+            rect,
+        );
+        self.ctx.submit(encoder);
+        Ok(out)
+    }
+
+    fn check_crop_rect(&self, (full_w, full_h): (u32, u32), rect: Rect, op: &str) -> Result<()> {
         if rect.width == 0
             || rect.height == 0
             || rect.x.saturating_add(rect.width) > full_w
             || rect.y.saturating_add(rect.height) > full_h
         {
             return Err(CoreError::InvalidState(format!(
-                "collapse_u16 rect {}x{} at ({}, {}) is outside {full_w}x{full_h}",
+                "{op} rect {}x{} at ({}, {}) is outside {full_w}x{full_h}",
                 rect.width, rect.height, rect.x, rect.y
             )));
         }
-        let Some((pipeline, thresholds)) = &self.pipelines.laplacian_add_u16 else {
-            return Err(CoreError::InvalidState(
-                "collapse_u16 requires Rgba16Unorm storage support".into(),
-            ));
-        };
-        let mut encoder = self.ctx.encoder("pyramid_collapse_u16");
-        self.encode_collapse(&mut encoder, accum, 1);
-        let out = self.ctx.create_texture(
-            rect.width,
-            rect.height,
-            wgpu::TextureFormat::Rgba16Unorm,
-            wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            "pyramid_collapsed_u16",
-        );
-        let coarse = accum.scratch_gaussian[1].create_view(&Default::default());
-        let view = out.create_view(&Default::default());
-        let crop = self.ctx.create_uniform_buffer(
-            &CropParams {
-                origin_x: rect.x,
-                origin_y: rect.y,
-                full_width: full_w,
-                _pad: 0,
-            },
-            "pyramid_crop_params",
-        );
-        let bg = create_bind_group(
-            &self.ctx.device,
-            pipeline,
-            0,
-            "laplacian_add_u16",
-            &[
-                accum.sums[0].as_entire_binding(),
-                tex(&coarse),
-                tex(&view),
-                accum.finish.for_level(0).as_entire_binding(),
-                crop.as_entire_binding(),
-            ],
-        );
-        dispatch_compute_with(
-            &mut encoder,
-            pipeline,
-            &[&bg, thresholds],
-            "laplacian_add_u16",
-            rect.width,
-            rect.height,
-            WORKGROUP_SIZE,
-        );
-        self.ctx.submit(encoder);
-        Ok(out)
+        Ok(())
     }
 
     /// The accumulators, once a frame was stacked.
@@ -711,9 +701,72 @@ impl PyramidStacker {
         out
     }
 
+    /// The collapse's last level, cropped to `rect` and quantized directly to
+    /// `Rgba16Unorm`, skipping the full-size `Rgba32Float` intermediate.
+    fn encode_finishing_u16(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        sums: &wgpu::Buffer,
+        coarse: &Texture,
+        finish: &FinishBuffers,
+        (full_w, _full_h): (u32, u32),
+        rect: Rect,
+    ) -> Texture {
+        let (pipeline, thresholds) = self
+            .pipelines
+            .laplacian_add_u16
+            .as_ref()
+            .expect("caller checked laplacian_add_u16 support");
+        let out = self.ctx.create_texture(
+            rect.width,
+            rect.height,
+            wgpu::TextureFormat::Rgba16Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            "pyramid_collapsed_u16",
+        );
+        let coarse = coarse.create_view(&Default::default());
+        let view = out.create_view(&Default::default());
+        let crop = self.ctx.create_uniform_buffer(
+            &CropParams { origin_x: rect.x, origin_y: rect.y, full_width: full_w, _pad: 0 },
+            "pyramid_crop_params",
+        );
+        let bg = create_bind_group(
+            &self.ctx.device,
+            pipeline,
+            0,
+            "laplacian_add_u16",
+            &[
+                sums.as_entire_binding(),
+                tex(&coarse),
+                tex(&view),
+                finish.for_level(0).as_entire_binding(),
+                crop.as_entire_binding(),
+            ],
+        );
+        dispatch_compute_with(
+            encoder,
+            pipeline,
+            &[&bg, thresholds],
+            "laplacian_add_u16",
+            rect.width,
+            rect.height,
+            WORKGROUP_SIZE,
+        );
+        out
+    }
+
     /// Collapse, then Finalized, keeping only the result and the frame map.
     pub fn finalize(&mut self) -> Result<()> {
-        self.finish(None)
+        self.finish(None, None)
+    }
+
+    /// Like [`Self::finalize`], fusing crop and `Rgba16Unorm` quantization into
+    /// the final collapse level to skip the full-size `Rgba32Float` result.
+    /// Requires `FormatSupport::rgba16unorm_storage`.
+    pub fn finalize_u16(&mut self, rect: Rect) -> Result<()> {
+        self.finish(None, Some(rect))
     }
 
     /// [`Self::finalize`] for a stack that ends at the frames taken so far,
@@ -721,12 +774,27 @@ impl PyramidStacker {
     /// map's planes become those of a stack of that many.
     pub fn finalize_taken(&mut self) -> Result<()> {
         let taken = self.intake.frames.next();
-        self.finish((taken < self.info.total_frames).then_some(taken))
+        self.finish((taken < self.info.total_frames).then_some(taken), None)
     }
 
-    /// [`Self::finalize`], as a stack of `taken` frames if given.
-    fn finish(&mut self, taken: Option<u32>) -> Result<()> {
+    /// [`Self::finalize_taken`] with fused crop and `Rgba16Unorm` quantization.
+    pub fn finalize_taken_u16(&mut self, rect: Rect) -> Result<()> {
+        let taken = self.intake.frames.next();
+        self.finish((taken < self.info.total_frames).then_some(taken), Some(rect))
+    }
+
+    /// [`Self::finalize`], as a stack of `taken` frames if given, and quantized
+    /// directly to `Rgba16Unorm` over `u16_crop` when given.
+    fn finish(&mut self, taken: Option<u32>, u16_crop: Option<Rect>) -> Result<()> {
         let accum = self.collapsible()?;
+        if let Some(rect) = u16_crop {
+            self.check_crop_rect(accum.size(), rect, "finalize_u16")?;
+            if self.pipelines.laplacian_add_u16.is_none() {
+                return Err(CoreError::InvalidState(
+                    "finalize_u16 requires Rgba16Unorm storage support".into(),
+                ));
+            }
+        }
         let mut encoder = self.ctx.encoder("pyramid_collapse");
         self.encode_collapse(&mut encoder, accum, 1);
         let submitted = self.ctx.submit(encoder);
@@ -736,9 +804,10 @@ impl PyramidStacker {
         let State::Accumulating(accum) = std::mem::replace(&mut self.state, State::Failed) else {
             unreachable!("collapsible checked the state");
         };
-        let planes = taken.unwrap_or(self.info.total_frames);
-        let made = self.finish_collapsed(accum.into_collapsed(), submitted, planes);
-        let (result, winners) = match made {
+        let recorded_total = self.info.total_frames;
+        let planes = taken.unwrap_or(recorded_total);
+        let made = self.finish_collapsed(accum.into_collapsed(), submitted, u16_crop);
+        let (result, winners, record_level, full_size) = match made {
             Ok(made) => made,
             Err(e) => {
                 debug!("pyramid stacker: failed");
@@ -751,37 +820,47 @@ impl PyramidStacker {
         }
         self.intake.finish();
 
-        self.state = State::Finalized { result, winners };
+        self.state = State::Finalized {
+            result,
+            winners,
+            record_level,
+            full_size,
+            recorded_total,
+            planes,
+            expanded_map: std::sync::OnceLock::new(),
+        };
         debug!("pyramid stacker: finalized");
         Ok(())
     }
 
-    /// The result, and the frame map for a stack of `planes`. wgpu frees
-    /// what was dropped once the GPU is done with it, so each is made after
-    /// a wait: the result once only `from` is left of the stack, the frame
-    /// map once only the result and the winner record are.
+    /// The result and the compact winner record. wgpu frees what was dropped
+    /// once the GPU is done with it, so the result is made after a wait once
+    /// only `from` is left of the stack, and `(coarse, sums)` are released
+    /// before returning.
     fn finish_collapsed(
         &self,
         from: Collapsed,
         submitted: wgpu::SubmissionIndex,
-        planes: u32,
-    ) -> Result<(Texture, Texture)> {
+        u16_crop: Option<Rect>,
+    ) -> Result<(Texture, Texture, u32, (u32, u32))> {
         let Collapsed { size, record_level, winners, coarse, sums, finish } = from;
         self.ctx.wait_for(submitted)?;
         let mut encoder = self.ctx.encoder("pyramid_result");
-        let result = self.encode_finishing(&mut encoder, &sums, &coarse, &finish, size);
+        let result = match u16_crop {
+            Some(rect) => {
+                self.encode_finishing_u16(&mut encoder, &sums, &coarse, &finish, size, rect)
+            }
+            None => self.encode_finishing(&mut encoder, &sums, &coarse, &finish, size),
+        };
         let submitted = self.ctx.submit(encoder);
         self.ctx.check()?;
         drop((coarse, sums));
         self.ctx.wait_for(submitted)?;
-        let (width, height) = size;
-        let map = self.frame_map_from(&winners, record_level as u32, width, height, planes);
-        self.ctx.check()?;
-        Ok((result, map))
+        Ok((result, winners, record_level as u32, size))
     }
 
     /// The frame map: the winner `record`, at recording level `shift` of a
-    /// `width`×`height` frame and written for `total_frames`, at full size,
+    /// `width`×`height` frame and written for `recorded_total`, at full size,
     /// with each frame's plane the one it has in a stack of `planes`:
     /// exactly [`FramePlane`]'s, looked up by index.
     fn frame_map_from(
@@ -790,6 +869,7 @@ impl PyramidStacker {
         shift: u32,
         width: u32,
         height: u32,
+        recorded_total: u32,
         planes: u32,
     ) -> Texture {
         let planes: Vec<f32> = (0..planes).map(|i| FramePlane::new(i, planes).plane).collect();
@@ -798,7 +878,7 @@ impl PyramidStacker {
             bytemuck::cast_slice(&planes),
             wgpu::BufferUsages::STORAGE,
         );
-        let last = (self.info.total_frames.max(2) - 1) as f32;
+        let last = (recorded_total.max(2) - 1) as f32;
         let params =
             self.ctx.create_uniform_buffer(&FrameMapParams { shift, last }, "frame_map_params");
         let map = self.ctx.create_texture(
@@ -841,19 +921,67 @@ impl PyramidStacker {
                 let blocks = (width, height, r.record_level as u32);
                 map.render_blocks(&self.ctx, &r.winners, blocks, Some(max_side), format)?
             }
-            State::Finalized { winners, .. } => {
-                map.render(&self.ctx, winners, Some(max_side), format)?
+            State::Finalized { winners, record_level, full_size, recorded_total, planes, .. } => {
+                if planes == recorded_total {
+                    let blocks = (full_size.0, full_size.1, *record_level);
+                    map.render_blocks(&self.ctx, winners, blocks, Some(max_side), format)?
+                } else {
+                    let full = self.frame_map().ok_or(CoreError::NoFrames)?;
+                    map.render(&self.ctx, full, Some(max_side), format)?
+                }
             }
             _ => return Err(CoreError::NoFrames),
         };
         Ok(live)
     }
 
+    /// The compact winner record (r32float at the recording level); `None`
+    /// before [`Self::finalize`]. Prefer this over [`Self::frame_map`] when
+    /// reading back to CPU to avoid allocating and downloading a full-size
+    /// `R32Float` intermediate texture.
+    pub fn winner_record(&self) -> Option<WinnerRecord<'_>> {
+        match &self.state {
+            State::Finalized {
+                winners,
+                record_level,
+                full_size,
+                recorded_total,
+                planes,
+                ..
+            } => Some(WinnerRecord {
+                texture: winners,
+                shift: *record_level,
+                full_size: *full_size,
+                recorded_total: *recorded_total,
+                planes: *planes,
+            }),
+            _ => None,
+        }
+    }
+
     /// The frame map (r32float, full resolution, [`FramePlane`] values);
-    /// `None` before [`Self::finalize`].
+    /// `None` before [`Self::finalize`]. Lazily expanded on the GPU on first
+    /// call.
     pub fn frame_map(&self) -> Option<&Texture> {
         match &self.state {
-            State::Finalized { winners, .. } => Some(winners),
+            State::Finalized {
+                winners,
+                record_level,
+                full_size,
+                recorded_total,
+                planes,
+                expanded_map,
+                ..
+            } => Some(expanded_map.get_or_init(|| {
+                self.frame_map_from(
+                    winners,
+                    *record_level,
+                    full_size.0,
+                    full_size.1,
+                    *recorded_total,
+                    *planes,
+                )
+            })),
             _ => None,
         }
     }
@@ -1237,14 +1365,14 @@ mod tests {
         assert_failed_late(&mut stacker, &frame);
     }
 
-    /// The winner record is read only by the frame map, so with it
-    /// destroyed `finalize` fails at the last step.
+    /// `winner_record` is absent in Failed state, matching `frame_map`.
     #[test]
-    fn the_frame_map_failing_leaves_it_failed() {
+    fn failed_state_has_no_winner_record() {
         let Some((mut stacker, frame)) = accumulated() else { return };
         let State::Accumulating(r) = &stacker.state else { unreachable!() };
-        r.winners.destroy();
+        r.sums[0].destroy();
         assert_failed_late(&mut stacker, &frame);
+        assert!(stacker.winner_record().is_none());
     }
 
     /// Each pass covers every row once, in order and from a workgroup's

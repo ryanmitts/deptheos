@@ -183,7 +183,7 @@ impl StackingSession {
         let preparer = aligner.as_ref().map(Aligner::preparer);
         // Streaming capture appends frames dynamically, so disable speculative
         // pairwise ECC (which sizes its handoff slots to a fixed frame list).
-        let mut frames = self.prefetcher(&reading, &self.paths, preparer, false, false, cancel);
+        let mut frames = self.prefetcher(&reading, &self.paths, preparer, false, false, cancel)?;
         let mut stacker = self.new_stacker(most);
 
         // Sized from the first header, so allocating overlaps its decode.
@@ -325,16 +325,16 @@ impl StackingSession {
                 reason: first.reason.clone(),
             });
         }
-        tracing::debug!("live stack: taking → finishing");
-        on_step(LiveStep::Finishing { taken: n as u32, left_out: left_out.len() as u32 });
-        check_cancel(cancel)?;
-        stacker.finalize_taken()?;
-        self.gpu_check()?;
-
         let crops = self.options.alignment.crops();
         let crop = aligner.as_ref().filter(|_| crops).and_then(Aligner::crop);
         let reference =
             reference.ok_or_else(|| Error::InvalidState("no frame was stacked".into()))?;
+        let finalize_crop = crop.filter(|r| super::trims(r, reference.size.0, reference.size.1));
+        tracing::debug!("live stack: taking → finishing");
+        on_step(LiveStep::Finishing { taken: n as u32, left_out: left_out.len() as u32 });
+        check_cancel(cancel)?;
+        stacker.finalize_taken(finalize_crop, self.common.packer.is_some())?;
+        self.gpu_check()?;
         let mut notes: Vec<String> =
             notes.into_iter().map(|(note, n)| load_note(&note, n, &self.words)).collect();
         if crops && aligner.is_some() && crop.is_none() {

@@ -149,20 +149,21 @@ are in `wavelet/`.
     key = |luma(rgb) − target| + (on_frame(pixel) ? 0 : OUTSIDE)
     ```
 
-    with `OUTSIDE` = 1e6. The pixel keeps `(rgb, key)` and the frame's plane
-    if `key` is lower, or equal with a lower plane. `finish_planes` writes
-    the planes as the frame map, then, with `plane` freed, `finish_result`
+    with `OUTSIDE` = 1e6. The pixel keeps `key` and the frame's plane in
+    `best` and `rgb` in `pick` if `key` is lower, or equal with a lower
+    plane; a losing frame reads only `best`. `finish_planes` writes the
+    planes as the frame map, then, with `best` freed, `finish_result`
     writes `clamp(rgb, 0, 1)` with alpha 1.
 11. **Held and streamed.** Pass 1 holds one uploaded frame, the padded luma
     and transform scratch, each level's `best` (3 × 16 B per coefficient,
     doubled by `runner` with consistency on), the coarsest sums and the
     energy record. `end_pass_one` releases them all but the source texture.
-    Pass 2 holds the merged target and 20 B per pixel (`pick`, `plane`).
+    Pass 2 holds the merged target and 20 B per pixel (`pick`, `best`).
     `finalize` refuses until every stacked frame has been through pass 2
     (`ledger.rs:SecondPass`). `gpu_bytes` gives the peak, pass 1's: about
     37 B per padded pixel besides the source, Metal's padding included (53
     with consistency on),
-    against `finalize`'s 36 B per frame pixel.
+    against `finalize`'s 32 B per frame pixel.
 12. **Settings.** `denoise`: 0–10 in steps of 0.1, default 1.0
     (`DENOISE_RANGE`, `DENOISE_STEP`, `DEFAULT_DENOISE`). `consistency`:
     0–2, default 0 (`MAX_CONSISTENCY`).

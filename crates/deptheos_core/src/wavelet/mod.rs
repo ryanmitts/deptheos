@@ -235,9 +235,10 @@ struct ReassignResources {
     merged: Texture,
     /// Pass 1's picture as it ended, shown until the result lands.
     live: Texture,
-    /// Each pixel's closest frame so far: (r, g, b, key), and its plane.
+    /// Each pixel's closest frame so far: its r, g, b in `pick` (12 B), its
+    /// (key, plane) in `best` (8 B), which every frame reads.
     pick: wgpu::Buffer,
-    plane: wgpu::Buffer,
+    best: wgpu::Buffer,
     warp_buffer: wgpu::Buffer,
     bg: wgpu::BindGroup,
     /// The pass's latest submission, which `finalize` waits for.
@@ -349,7 +350,7 @@ impl WaveletStacker {
     /// What the accumulate phase holds a padded pixel besides the source,
     /// Metal's 1/16 texture padding included: scratch (16 B) and live
     /// picture (1 B), padded, and winners (16 B, twice with the runner-up).
-    /// `finalize` holds 36 B per frame pixel and no source.
+    /// `finalize` holds 32 B per frame pixel and no source.
     pub fn bytes_per_padded_pixel(config: &WaveletConfig) -> u64 {
         if config.runner_up() { 51 } else { 35 }
     }
@@ -594,8 +595,8 @@ impl WaveletStacker {
         self.ctx.wait_for(merged_at)?;
 
         let pixels = u64::from(width) * u64::from(height);
-        let pick = storage_buffer(&self.ctx, pixels * ENTRY, "wavelet_reassign_pick");
-        let plane = storage_buffer(&self.ctx, pixels * 4, "wavelet_reassign_plane");
+        let pick = storage_buffer(&self.ctx, pixels * 12, "wavelet_reassign_pick");
+        let best = storage_buffer(&self.ctx, pixels * 8, "wavelet_reassign_best");
         let warp_buffer =
             self.ctx.create_uniform_buffer(&WarpParams::identity(false), "wavelet_reassign_warp");
         let params = ReassignParams { width, height };
@@ -611,7 +612,7 @@ impl WaveletStacker {
                     tex(&views[0]),                    // cr_src
                     tex(&views[1]),                    // cr_merged
                     pick.as_entire_binding(),          // cr_pick
-                    plane.as_entire_binding(),         // cr_plane
+                    best.as_entire_binding(),          // cr_best
                     warp_buffer.as_entire_binding(),   // cr_warp
                     params_buffer.as_entire_binding(), // cr_params
                 ],
@@ -626,7 +627,7 @@ impl WaveletStacker {
             &p.reassign_init,
             "reassign_init",
             &[],
-            &[pick.as_entire_binding(), plane.as_entire_binding(), dims.as_entire_binding()],
+            &[pick.as_entire_binding(), best.as_entire_binding(), dims.as_entire_binding()],
             width,
             height,
         );
@@ -639,7 +640,7 @@ impl WaveletStacker {
             merged,
             live,
             pick,
-            plane,
+            best,
             warp_buffer,
             bg,
             last,
@@ -691,12 +692,10 @@ impl WaveletStacker {
             unreachable!("checked above");
         };
         // Free the pass's inputs before the result is made.
-        let ReassignResources {
-            width, height, merged, pick, plane, source, live, bg, last, ..
-        } = r;
+        let ReassignResources { width, height, merged, pick, best, source, live, bg, last, .. } = r;
         drop((source, merged, live, bg));
         self.intake.finish();
-        let (result, planes) = match self.finish(width, height, pick, plane, last) {
+        let (result, planes) = match self.finish(width, height, pick, best, last) {
             Ok(textures) => textures,
             Err(e) => {
                 // The reassign state is gone, so a failure leaves it failed.
@@ -712,13 +711,13 @@ impl WaveletStacker {
 
     /// The result (rgba32float) and the frame map (r32float) from the
     /// reassigned colors and planes once the `last` reassign is done: the
-    /// frame map first, so `plane` is freed before the result is made.
+    /// frame map first, so `best` is freed before the result is made.
     fn finish(
         &self,
         width: u32,
         height: u32,
         pick: wgpu::Buffer,
-        plane: wgpu::Buffer,
+        best: wgpu::Buffer,
         last: wgpu::SubmissionIndex,
     ) -> Result<(Texture, Texture)> {
         // wgpu frees a dropped buffer only once its work is done.
@@ -744,7 +743,7 @@ impl WaveletStacker {
                 self.ctx.submit(encoder)
             };
         let planes = texture(wgpu::TextureFormat::R32Float, "wavelet_frame_map");
-        let written = write(&self.pipelines.finish_planes, "finish_planes", &planes, plane);
+        let written = write(&self.pipelines.finish_planes, "finish_planes", &planes, best);
         self.ctx.wait_for(written)?;
         let result = texture(wgpu::TextureFormat::Rgba32Float, "wavelet_result");
         write(&self.pipelines.finish_result, "finish_result", &result, pick);

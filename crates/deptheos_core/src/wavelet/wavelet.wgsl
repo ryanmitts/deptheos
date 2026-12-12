@@ -603,15 +603,16 @@ fn inverse_horizontal_real(@builtin(global_invocation_id) gid: vec3u) {
 
 // =============================================================================
 // REASSIGN — each pixel keeps the color of the frame whose luma is closest
-// to the merged target: (r, g, b, key) in `pick`, the plane in `plane`. A
-// key off the footprint is offset by `OUTSIDE`, so smear never beats data.
+// to the merged target: (key, plane) in `best`, read by every frame, and
+// r, g, b in `pick`, written only by a winner. A key off the footprint is
+// offset by `OUTSIDE`, so smear never beats data.
 // =============================================================================
 
 const OUTSIDE: f32 = 1e6;
 const EMPTY: f32 = 1e30;
 
-@group(0) @binding(0) var<storage, read_write> ri_pick: array<vec4f>;
-@group(0) @binding(1) var<storage, read_write> ri_plane: array<f32>;
+@group(0) @binding(0) var<storage, read_write> ri_pick: array<f32>;
+@group(0) @binding(1) var<storage, read_write> ri_best: array<vec2f>;
 @group(0) @binding(2) var<uniform> ri_dims: LevelDims;
 
 @compute @workgroup_size(16, 16)
@@ -620,8 +621,10 @@ fn reassign_init(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let i = gid.y * ri_dims.width + gid.x;
-    ri_pick[i] = vec4f(0.0, 0.0, 0.0, EMPTY);
-    ri_plane[i] = 0.0;
+    ri_pick[3u * i] = 0.0;
+    ri_pick[3u * i + 1u] = 0.0;
+    ri_pick[3u * i + 2u] = 0.0;
+    ri_best[i] = vec2f(EMPTY, 0.0);
 }
 
 // The frame's size; `cr_merged` is padded past it.
@@ -632,8 +635,8 @@ struct ReassignParams {
 
 @group(0) @binding(0) var cr_src: texture_2d<f32>;
 @group(0) @binding(1) var cr_merged: texture_2d<f32>;
-@group(0) @binding(2) var<storage, read_write> cr_pick: array<vec4f>;
-@group(0) @binding(3) var<storage, read_write> cr_plane: array<f32>;
+@group(0) @binding(2) var<storage, read_write> cr_pick: array<f32>;
+@group(0) @binding(3) var<storage, read_write> cr_best: array<vec2f>;
 @group(0) @binding(4) var<uniform> cr_warp: WarpParams;
 @group(0) @binding(5) var<uniform> cr_params: ReassignParams;
 
@@ -649,17 +652,19 @@ fn reassign(@builtin(global_invocation_id) gid: vec3u) {
     let key = abs(frame_luma(rgb, cr_warp.apply_srgb) - target_luma) + select(OUTSIDE, 0.0, inside);
     // Ties go to the earlier frame, so feed order doesn't matter.
     let i = gid.y * dims.x + gid.x;
-    let best = cr_pick[i].w;
-    if (key < best || (key == best && cr_warp.plane < cr_plane[i])) {
-        cr_pick[i] = vec4f(rgb, key);
-        cr_plane[i] = cr_warp.plane;
+    let best = cr_best[i];
+    if (key < best.x || (key == best.x && cr_warp.plane < best.y)) {
+        cr_best[i] = vec2f(key, cr_warp.plane);
+        cr_pick[3u * i] = rgb.r;
+        cr_pick[3u * i + 1u] = rgb.g;
+        cr_pick[3u * i + 2u] = rgb.b;
     }
 }
 
 // The frame map, then the result (opaque, in the source's encoding): the
 // planes are freed before the result is made.
 @group(0) @binding(0) var fp_planes: texture_storage_2d<r32float, write>;
-@group(0) @binding(1) var<storage, read> fp_plane: array<f32>;
+@group(0) @binding(1) var<storage, read> fp_best: array<vec2f>;
 
 @compute @workgroup_size(16, 16)
 fn finish_planes(@builtin(global_invocation_id) gid: vec3u) {
@@ -667,11 +672,11 @@ fn finish_planes(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    textureStore(fp_planes, gid.xy, vec4f(fp_plane[gid.y * dims.x + gid.x], 0.0, 0.0, 0.0));
+    textureStore(fp_planes, gid.xy, vec4f(fp_best[gid.y * dims.x + gid.x].y, 0.0, 0.0, 0.0));
 }
 
 @group(0) @binding(0) var fr_result: texture_storage_2d<rgba32float, write>;
-@group(0) @binding(1) var<storage, read> fr_pick: array<vec4f>;
+@group(0) @binding(1) var<storage, read> fr_pick: array<f32>;
 
 @compute @workgroup_size(16, 16)
 fn finish_result(@builtin(global_invocation_id) gid: vec3u) {
@@ -679,6 +684,7 @@ fn finish_result(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let rgb = fr_pick[gid.y * dims.x + gid.x].rgb;
+    let i = 3u * (gid.y * dims.x + gid.x);
+    let rgb = vec3f(fr_pick[i], fr_pick[i + 1u], fr_pick[i + 2u]);
     textureStore(fr_result, gid.xy, vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), 1.0));
 }

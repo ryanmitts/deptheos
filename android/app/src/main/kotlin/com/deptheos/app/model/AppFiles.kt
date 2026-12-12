@@ -31,6 +31,9 @@ class AppFiles(private val context: Context) {
     /** Frames copied into Deptheos: a sample's, the Photo Picker's, a share's and a folder's copy. */
     val imports: File get() = File(app, "Imports").apply { mkdirs() }
 
+    /** Copies on their way into Imports, under the name each will take; only ever unfinished. */
+    private val importing: File get() = File(app, "Importing").apply { mkdirs() }
+
     /** The camera's bursts, a folder each (ADR-162): the frames' only copy, so a transfer to a new phone takes them. */
     val captures: File get() = File(app, "Captures").apply { mkdirs() }
 
@@ -40,19 +43,19 @@ class AppFiles(private val context: Context) {
 
     /**
      * A new copy in Imports, made whole before it is used: written into
-     * `part`, then renamed to `folder` (`Import.commit`), so a copy stopped
-     * or cut short never leaves half a folder to be listed. `named` for a
-     * folder's copy, which names its stack as the original would; else
-     * "Import" and the time. Blocking.
+     * `part` in Importing, then renamed to `folder` (`Import.commit`), so a
+     * copy stopped or cut short never leaves half a folder to be listed.
+     * `named` for a folder's copy, which names its stack as the original
+     * would; else "Import" and the time. Blocking.
      */
     fun newImport(named: String? = null): Import {
         val name = named ?: SimpleDateFormat("'Import' yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
-        val root = imports
+        val (root, staging) = imports to importing
         var n = 1
         while (true) {
             val candidate = if (n == 1) name else "$name $n"
             val folder = File(root, candidate)
-            val part = File(root, "$candidate$PART")
+            val part = File(staging, candidate)
             if (!folder.exists() && !part.exists()) {
                 if (part.mkdirs()) return Import(folder, part)
                 throw IOException("a folder couldn't be made in Imports")
@@ -111,9 +114,12 @@ class AppFiles(private val context: Context) {
         val isEmpty: Boolean get() = part.listFiles().isNullOrEmpty()
     }
 
-    /** Copies an earlier launch left unfinished. Blocking; nothing copies at launch. */
+    /**
+     * Copies an earlier launch left unfinished. Only Importing: a folder in
+     * Imports is whole whatever its name. Blocking; nothing copies at launch.
+     */
     fun sweepParts() {
-        imports.listFiles()?.filter { it.isDirectory && it.name.endsWith(PART) }?.forEach { it.deleteRecursively() }
+        importing.listFiles()?.forEach { it.deleteRecursively() }
     }
 
     /** Bytes the app may write where it keeps its files, the system's cache it can clear counted in. */
@@ -142,8 +148,6 @@ class AppFiles(private val context: Context) {
     }
 
     private companion object {
-        const val PART = ".part"
-
         /** A folder's entries written to the disk. Best effort: a failure is logged. */
         fun sync(folder: File) {
             try {

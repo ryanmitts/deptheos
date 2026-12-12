@@ -203,6 +203,9 @@ const FW_GROUP: u32 = 16u;
 // Largest blur half-width the tile holds (asserted where the params are built).
 const FW_HALO: u32 = 3u;
 const FW_TILE: u32 = 22u; // FW_GROUP + 2 · FW_HALO
+// Coarse region needed to upsample a 22×22 fine tile: at most 11 + 3 = 14 per axis.
+const FW_COARSE_TILE: u32 = 14u;
+var<workgroup> fw_coarse: array<vec4f, 196>; // FW_COARSE_TILE²
 var<workgroup> fw_focus: array<f32, 484>; // FW_TILE², the unblurred metric
 var<workgroup> fw_rows: array<f32, 352>; // FW_TILE rows × FW_GROUP columns, blurred along x
 var<workgroup> fw_pool_rows: array<f32, 352>; // the same, pooled for the winner record
@@ -248,6 +251,16 @@ fn encode_key(focus: f32, m: f32) -> f32 {
 // into `fw_lap`. The halo is skipped when neither the blur nor the winner
 // record's pooling reads it.
 fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
+    let cmax = vec2i(textureDimensions(fw_gauss_coarse)) - 1;
+    let p_min = clamp(origin, vec2i(0), level_max);
+    let c_origin = vec2i(vec2u(p_min) / 2u) - 1;
+    if (li < FW_COARSE_TILE * FW_COARSE_TILE) {
+        let ct = vec2i(i32(li % FW_COARSE_TILE), i32(li / FW_COARSE_TILE));
+        let cp = clamp(c_origin + ct, vec2i(0), cmax);
+        fw_coarse[li] = textureLoad(fw_gauss_coarse, cp, 0);
+    }
+    workgroupBarrier();
+
     for (var k = li; k < FW_TILE * FW_TILE; k += FW_GROUP * FW_GROUP) {
         // `t` is relative to the group's outputs (negative in the halo).
         let tile = vec2i(i32(k % FW_TILE), i32(k / FW_TILE));
@@ -257,7 +270,20 @@ fn load_tile(li: u32, origin: vec2i, level_max: vec2i, r: i32, record: bool) {
             continue;
         }
         let p = vec2u(clamp(origin + tile, vec2i(0), level_max));
-        let upsampled = gaussian_upsample(p, fw_gauss_coarse);
+        let c = vec2i(p / 2u) - c_origin;
+        let odd = (p & vec2u(1u)) == vec2u(1u);
+        var upsampled = vec4f(0.0);
+        let j0 = select(0, 1, odd.y);
+        let i0 = select(0, 1, odd.x);
+        for (var jj: i32 = j0; jj < 3; jj++) {
+            let row = u32(c.y - 1 + jj) * FW_COARSE_TILE;
+            let wy = select(GAUSSIAN[2 * jj], GAUSSIAN[2 * jj - 1], odd.y);
+            for (var ii: i32 = i0; ii < 3; ii++) {
+                let wx = select(GAUSSIAN[2 * ii], GAUSSIAN[2 * ii - 1], odd.x);
+                upsampled += fw_coarse[row + u32(c.x - 1 + ii)] * (wx * wy);
+            }
+        }
+        upsampled *= 4.0;
         let lap_pixel = textureLoad(fw_gauss_fine, band_texel(p, band), 0) - upsampled;
         fw_focus[k] = focus_metric(lap_pixel, upsampled);
         if (inner) {

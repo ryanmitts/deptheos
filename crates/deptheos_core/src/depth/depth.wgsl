@@ -36,17 +36,21 @@ fn gray_downscale_v(@builtin(global_invocation_id) gid: vec3u) {
 @compute @workgroup_size(16, 16)
 fn gaussian_blur_h(
     @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_index) local_idx: u32,
 ) {
-    focus::gaussian_blur_h_kernel(gid, local_idx);
+    focus::gaussian_blur_h_kernel(gid, lid, wg, local_idx);
 }
 
 @compute @workgroup_size(16, 16)
 fn gaussian_blur_v(
     @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_index) local_idx: u32,
 ) {
-    focus::gaussian_blur_v_kernel(gid, local_idx);
+    focus::gaussian_blur_v_kernel(gid, lid, wg, local_idx);
 }
 
 @compute @workgroup_size(16, 16)

@@ -30,7 +30,7 @@ pub struct FramePrefetcher<T: Send + 'static> {
     next_spawn: usize,
     next_yield: usize,
     pending: VecDeque<std::io::Result<JoinHandle<Result<T>>>>,
-    loader: Loader<T>,
+    loader: IndexedLoader<T>,
     /// The loads' token, a child of the run's, canceled when the window is
     /// abandoned (drop, reorder).
     stop: Cancel,
@@ -41,6 +41,9 @@ pub struct FramePrefetcher<T: Send + 'static> {
 /// Loads one frame on a prefetch thread. Once the token is canceled the
 /// loader may return early with any result, which is thrown away.
 pub type Loader<T> = Arc<dyn Fn(&Path, &Cancel) -> Result<T> + Send + Sync>;
+
+/// Indexed variant of [`Loader`], receiving the frame's position in `paths`.
+pub type IndexedLoader<T> = Arc<dyn Fn(usize, &Path, &Cancel) -> Result<T> + Send + Sync>;
 
 /// The name prefetch threads run under, for profilers and crash reports.
 const THREAD_NAME: &str = "frame-prefetch";
@@ -53,6 +56,17 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         paths: Vec<PathBuf>,
         decodes: usize,
         loader: Loader<T>,
+        run: &Cancel,
+    ) -> Self {
+        let indexed: IndexedLoader<T> = Arc::new(move |_, path, stop| loader(path, stop));
+        Self::with_indexed_loader(paths, decodes, indexed, run)
+    }
+
+    /// Like [`Self::with_loader`], passing each frame's index in `paths`.
+    pub fn with_indexed_loader(
+        paths: Vec<PathBuf>,
+        decodes: usize,
+        loader: IndexedLoader<T>,
         run: &Cancel,
     ) -> Self {
         assert!(decodes >= 1, "a prefetcher that decodes no frames");
@@ -82,7 +96,7 @@ impl<T: Send + 'static> FramePrefetcher<T> {
     pub fn reorder(self, paths: Vec<PathBuf>) -> Self {
         let (decodes, loader, run) = (self.decodes, self.loader.clone(), self.run.clone());
         drop(self);
-        Self::with_loader(paths, decodes, loader, &run)
+        Self::with_indexed_loader(paths, decodes, loader, &run)
     }
 
     /// One more frame at the end, for a stack fed as its frames are shot;
@@ -95,10 +109,11 @@ impl<T: Send + 'static> FramePrefetcher<T> {
     /// Start loads until `ahead` are pending.
     fn top_up(&mut self, ahead: usize) {
         while self.pending.len() < ahead && self.next_spawn < self.paths.len() {
-            let path = self.paths[self.next_spawn].clone();
+            let idx = self.next_spawn;
+            let path = self.paths[idx].clone();
             let (loader, stop) = (self.loader.clone(), self.stop.clone());
             let thread = crate::threads::thread(THREAD_NAME);
-            self.pending.push_back(thread.spawn(move || loader(&path, &stop)));
+            self.pending.push_back(thread.spawn(move || loader(idx, &path, &stop)));
             self.next_spawn += 1;
         }
     }

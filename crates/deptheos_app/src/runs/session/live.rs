@@ -229,7 +229,7 @@ impl StackingSession {
                 None => Placing::AsIs,
             };
             let attempt =
-                self.take_frame(&mut frames, &path, placing, reference.as_ref())?.map_err(|e| {
+                self.take_frame(&mut frames, &path, placing, reference.as_ref(), false)?.map_err(|e| {
                     tracing::warn!("{} can't be stacked: {e}", path.display());
                     crate::words::explain::left_out_reason(&e, &self.words)
                 });

@@ -10,7 +10,6 @@ use nalgebra::{Affine2, SMatrix, SVector};
 use rayon::prelude::*;
 use rten_simd::ops::NumOps;
 use rten_simd::{Isa, Simd, SimdOp};
-use std::hint::black_box;
 
 /// Pixels per rayon task: lanes sum in f32 within it, tasks merge in f64 in
 /// row order. Part of the result: another size (or SIMD lane count) moves
@@ -149,7 +148,8 @@ impl FusedAccum {
     }
 }
 
-/// [`FusedAccum`]'s sums in one f32 per SIMD lane.
+/// [`FusedAccum`]'s sums in one f32 per SIMD lane (used by test reference `OnePass`).
+#[cfg(test)]
 struct LaneSums<F> {
     hess: [[F; 6]; 6],
     ip: [F; 6],
@@ -163,6 +163,7 @@ struct LaneSums<F> {
     si2: F,
 }
 
+#[cfg(test)]
 impl<F: Simd<Elem = f32>> LaneSums<F> {
     fn new(zero: F) -> Self {
         let z = zero;
@@ -221,59 +222,6 @@ struct ChunkFusedOp<'a> {
     row_end: usize,
 }
 
-/// One row's buffers in [`ChunkFusedOp`].
-struct RowBufs<'a> {
-    img: &'a [f32],
-    gx: &'a [f32],
-    gy: &'a [f32],
-    valid: &'a [f32],
-    tmpl: &'a [f32],
-    /// `u` of each pixel (the same in every row).
-    u: &'a [f32],
-}
-
-impl RowBufs<'_> {
-    /// The Jacobian `[gx·u, gy·u, gx·v, gy·v, gx, gy]` at `x`.
-    #[inline(always)]
-    fn jacobian<I: Isa>(&self, isa: I, v: I::F32, x: usize) -> [I::F32; 6] {
-        let ops = isa.f32();
-        let (gx, gy, u) =
-            (ops.load(&self.gx[x..]), ops.load(&self.gy[x..]), ops.load(&self.u[x..]));
-        [ops.mul(gx, u), ops.mul(gy, u), ops.mul(gx, v), ops.mul(gy, v), gx, gy]
-    }
-
-    /// Image and template at `x`, shifted and masked, and the mask.
-    #[inline(always)]
-    fn values<I: Isa>(&self, isa: I, shift: I::F32, x: usize) -> (I::F32, I::F32, I::F32) {
-        let ops = isa.f32();
-        let m = ops.load(&self.valid[x..]);
-        let iz = ops.mul(m, ops.sub(ops.load(&self.img[x..]), shift));
-        let tz = ops.mul(m, ops.sub(ops.load(&self.tmpl[x..]), shift));
-        (iz, tz, m)
-    }
-}
-
-/// Accumulate rows `$rows` of the upper-triangular Hessian in one
-/// register-bounded pass; `black_box` keeps `sums` in memory between passes.
-macro_rules! accum_hess_rows {
-    ($ops:expr, $isa:expr, $bufs:expr, $v:expr, $xs:expr, $sums:expr, [$($row:literal),+]) => {{
-        let s = black_box(&mut $sums);
-        let mut h = [$(s.hess[$row]),+];
-        for x0 in $xs {
-            let j = $bufs.jacobian($isa, $v, x0);
-            let mut r = 0;
-            $(
-                for jj in $row..6 {
-                    h[r][jj] = $ops.mul_add(j[$row], j[jj], h[r][jj]);
-                }
-                r += 1;
-            )+
-            let _ = r;
-        }
-        [$(s.hess[$row]),+] = h;
-    }};
-}
-
 impl SimdOp for ChunkFusedOp<'_> {
     type Output = FusedAccum;
 
@@ -293,7 +241,7 @@ impl SimdOp for ChunkFusedOp<'_> {
         let (gxr, rest) = rest.split_at_mut(w);
         let (gyr, valid) = rest.split_at_mut(w);
 
-        let mut sums = LaneSums::new(ops.zero());
+        let mut acc = FusedAccum::zero();
         let mut tail = FusedAccum::zero();
 
         for row in self.row_start..self.row_end {
@@ -302,35 +250,66 @@ impl SimdOp for ChunkFusedOp<'_> {
             let base = row * w;
             let tmpl_row = &self.template[base..base + w];
             let v_f = (row as f32 - cy) * inv_l;
-            let v = ops.splat(v_f);
-            let bufs = RowBufs { img, gx: gxr, gy: gyr, valid, tmpl: tmpl_row, u: ur };
-            // 2. The sums in four passes per block, each with only the
-            // accumulators that fit in registers (one pass spills). Terms
-            // arrive in the same order, so the values match one pass.
+            let v64 = v_f as f64;
+            let v2 = v64 * v64;
+
+            // 2. Row moments: `v` is constant along the row, so accumulate 9
+            // Hessian moments (gx², gx·gy, gy² weighted by 1, u, u²) and 4 each
+            // for img_proj, tmpl_proj, jac_sum, plus the 6 scalar stats.
+            let z = ops.zero();
+            let (mut xx0, mut xy0, mut yy0) = (z, z, z);
+            let (mut xx1, mut xy1, mut yy1) = (z, z, z);
+            let (mut xx2, mut xy2, mut yy2) = (z, z, z);
+            let (mut ipx0, mut ipy0, mut ipx1, mut ipy1) = (z, z, z, z);
+            let (mut tpx0, mut tpy0, mut tpx1, mut tpy1) = (z, z, z, z);
+            let (mut jx0, mut jy0, mut jx1, mut jy1) = (z, z, z, z);
+            let (mut corr, mut cnt, mut st, mut st2, mut si, mut si2) = (z, z, z, z, z, z);
+
             for block in (0..simd_w).step_by(BLOCK) {
-                let xs = (block..(block + BLOCK).min(simd_w)).step_by(lanes);
-                accum_hess_rows!(ops, isa, bufs, v, xs.clone(), sums, [0, 1]);
-                accum_hess_rows!(ops, isa, bufs, v, xs.clone(), sums, [2, 3, 4, 5]);
-                let s = black_box(&mut sums);
-                let (mut ip, mut tp) = (s.ip, s.tp);
-                for x0 in xs.clone() {
-                    let j = bufs.jacobian(isa, v, x0);
-                    let (iz, tz, _) = bufs.values(isa, shift_v, x0);
-                    for i in 0..6 {
-                        ip[i] = ops.mul_add(j[i], iz, ip[i]);
-                        tp[i] = ops.mul_add(j[i], tz, tp[i]);
-                    }
+                let end = (block + BLOCK).min(simd_w);
+                // Pass 1: 9 Hessian row moments.
+                for x0 in (block..end).step_by(lanes) {
+                    let gx = ops.load(&gxr[x0..]);
+                    let gy = ops.load(&gyr[x0..]);
+                    let u = ops.load(&ur[x0..]);
+                    let gxx = ops.mul(gx, gx);
+                    let gxy = ops.mul(gx, gy);
+                    let gyy = ops.mul(gy, gy);
+                    xx0 = ops.add(xx0, gxx);
+                    xy0 = ops.add(xy0, gxy);
+                    yy0 = ops.add(yy0, gyy);
+                    let gxx_u = ops.mul(gxx, u);
+                    let gxy_u = ops.mul(gxy, u);
+                    let gyy_u = ops.mul(gyy, u);
+                    xx1 = ops.add(xx1, gxx_u);
+                    xy1 = ops.add(xy1, gxy_u);
+                    yy1 = ops.add(yy1, gyy_u);
+                    xx2 = ops.mul_add(gxx_u, u, xx2);
+                    xy2 = ops.mul_add(gxy_u, u, xy2);
+                    yy2 = ops.mul_add(gyy_u, u, yy2);
                 }
-                (s.ip, s.tp) = (ip, tp);
-                let s = black_box(&mut sums);
-                let (mut js, [mut corr, mut cnt, mut st, mut st2, mut si, mut si2]) =
-                    (s.js, [s.corr, s.cnt, s.st, s.st2, s.si, s.si2]);
-                for x0 in xs {
-                    let j = bufs.jacobian(isa, v, x0);
-                    let (iz, tz, m) = bufs.values(isa, shift_v, x0);
-                    for i in 0..6 {
-                        js[i] = ops.add(js[i], j[i]);
-                    }
+                // Pass 2: projections (8), Jacobian sums (4), scalar stats (6).
+                for x0 in (block..end).step_by(lanes) {
+                    let gx = ops.load(&gxr[x0..]);
+                    let gy = ops.load(&gyr[x0..]);
+                    let u = ops.load(&ur[x0..]);
+                    let m = ops.load(&valid[x0..]);
+                    let iz = ops.mul(m, ops.sub(ops.load(&img[x0..]), shift_v));
+                    let tz = ops.mul(m, ops.sub(ops.load(&tmpl_row[x0..]), shift_v));
+                    let gxu = ops.mul(gx, u);
+                    let gyu = ops.mul(gy, u);
+                    ipx0 = ops.mul_add(gx, iz, ipx0);
+                    ipy0 = ops.mul_add(gy, iz, ipy0);
+                    ipx1 = ops.mul_add(gxu, iz, ipx1);
+                    ipy1 = ops.mul_add(gyu, iz, ipy1);
+                    tpx0 = ops.mul_add(gx, tz, tpx0);
+                    tpy0 = ops.mul_add(gy, tz, tpy0);
+                    tpx1 = ops.mul_add(gxu, tz, tpx1);
+                    tpy1 = ops.mul_add(gyu, tz, tpy1);
+                    jx0 = ops.add(jx0, gx);
+                    jy0 = ops.add(jy0, gy);
+                    jx1 = ops.add(jx1, gxu);
+                    jy1 = ops.add(jy1, gyu);
                     corr = ops.mul_add(iz, tz, corr);
                     cnt = ops.add(cnt, m);
                     st = ops.add(st, tz);
@@ -338,9 +317,68 @@ impl SimdOp for ChunkFusedOp<'_> {
                     si = ops.add(si, iz);
                     si2 = ops.mul_add(iz, iz, si2);
                 }
-                s.js = js;
-                [s.corr, s.cnt, s.st, s.st2, s.si, s.si2] = [corr, cnt, st, st2, si, si2];
             }
+
+            let hsum = |v: I::F32| -> f64 { v.to_array().as_ref().iter().map(|&x| x as f64).sum() };
+            let (s_xx0, s_xy0, s_yy0) = (hsum(xx0), hsum(xy0), hsum(yy0));
+            let (s_xx1, s_xy1, s_yy1) = (hsum(xx1), hsum(xy1), hsum(yy1));
+            let (s_xx2, s_xy2, s_yy2) = (hsum(xx2), hsum(xy2), hsum(yy2));
+
+            acc.hessian[(0, 0)] += s_xx2;
+            acc.hessian[(0, 1)] += s_xy2;
+            acc.hessian[(0, 2)] += v64 * s_xx1;
+            acc.hessian[(0, 3)] += v64 * s_xy1;
+            acc.hessian[(0, 4)] += s_xx1;
+            acc.hessian[(0, 5)] += s_xy1;
+            acc.hessian[(1, 1)] += s_yy2;
+            acc.hessian[(1, 2)] += v64 * s_xy1;
+            acc.hessian[(1, 3)] += v64 * s_yy1;
+            acc.hessian[(1, 4)] += s_xy1;
+            acc.hessian[(1, 5)] += s_yy1;
+            acc.hessian[(2, 2)] += v2 * s_xx0;
+            acc.hessian[(2, 3)] += v2 * s_xy0;
+            acc.hessian[(2, 4)] += v64 * s_xx0;
+            acc.hessian[(2, 5)] += v64 * s_xy0;
+            acc.hessian[(3, 3)] += v2 * s_yy0;
+            acc.hessian[(3, 4)] += v64 * s_xy0;
+            acc.hessian[(3, 5)] += v64 * s_yy0;
+            acc.hessian[(4, 4)] += s_xx0;
+            acc.hessian[(4, 5)] += s_xy0;
+            acc.hessian[(5, 5)] += s_yy0;
+
+            let (r_ipx0, r_ipy0, r_ipx1, r_ipy1) =
+                (hsum(ipx0), hsum(ipy0), hsum(ipx1), hsum(ipy1));
+            acc.img_proj[0] += r_ipx1;
+            acc.img_proj[1] += r_ipy1;
+            acc.img_proj[2] += v64 * r_ipx0;
+            acc.img_proj[3] += v64 * r_ipy0;
+            acc.img_proj[4] += r_ipx0;
+            acc.img_proj[5] += r_ipy0;
+
+            let (r_tpx0, r_tpy0, r_tpx1, r_tpy1) =
+                (hsum(tpx0), hsum(tpy0), hsum(tpx1), hsum(tpy1));
+            acc.tmpl_proj[0] += r_tpx1;
+            acc.tmpl_proj[1] += r_tpy1;
+            acc.tmpl_proj[2] += v64 * r_tpx0;
+            acc.tmpl_proj[3] += v64 * r_tpy0;
+            acc.tmpl_proj[4] += r_tpx0;
+            acc.tmpl_proj[5] += r_tpy0;
+
+            let (r_jx0, r_jy0, r_jx1, r_jy1) = (hsum(jx0), hsum(jy0), hsum(jx1), hsum(jy1));
+            acc.jac_sum[0] += r_jx1;
+            acc.jac_sum[1] += r_jy1;
+            acc.jac_sum[2] += v64 * r_jx0;
+            acc.jac_sum[3] += v64 * r_jy0;
+            acc.jac_sum[4] += r_jx0;
+            acc.jac_sum[5] += r_jy0;
+
+            acc.correlation += hsum(corr);
+            acc.count += hsum(cnt);
+            acc.sum_t += hsum(st);
+            acc.sum_t2 += hsum(st2);
+            acc.sum_i += hsum(si);
+            acc.sum_i2 += hsum(si2);
+
             // 3. The pixels past the last full vector, in f64.
             for x in simd_w..w {
                 let shifted = [img[x] - self.shift, tmpl_row[x] - self.shift];
@@ -348,7 +386,7 @@ impl SimdOp for ChunkFusedOp<'_> {
                 tail.add_pixel(valid[x], [gxr[x], gyr[x]], uv, shifted);
             }
         }
-        sums.finish(tail)
+        acc.merge(tail)
     }
 }
 
@@ -477,7 +515,7 @@ pub(crate) struct EccResult {
 /// ahead of the chain (`EccAligner::prepare`); the blur then serves as the
 /// next frame's template.
 pub(crate) struct EccInput {
-    pub blurred: Plane,
+    pub blurred: std::sync::Arc<Plane>,
     /// The blur and its gradients interleaved for [`PackedWarp`].
     pub packed: Vec<[f32; 4]>,
 }
@@ -487,7 +525,7 @@ impl EccInput {
     pub fn new(image: &Plane, blur_sigma: f32) -> Self {
         let blurred = blur(image, blur_sigma);
         let packed = pack_with_gradients(&blurred);
-        Self { blurred, packed }
+        Self { blurred: std::sync::Arc::new(blurred), packed }
     }
 }
 
@@ -557,9 +595,14 @@ pub(crate) fn find_transform_ecc(
     let mut best = (f64::NEG_INFINITY, warp_matrix);
     let mut since_best = 0;
 
+    // Recompute packed gradients on demand if stripped after a speculative
+    // pairwise step and needed again (e.g., because the previous frame was left out).
+    let repacked = input.packed.is_empty().then(|| pack_with_gradients(&input.blurred));
+    let packed: &[[f32; 4]] = repacked.as_deref().unwrap_or(&input.packed);
+
     // One iteration from `warp_matrix`; `last` marks the final one.
     let mut iterate = |warp_matrix: Affine2<f32>, last: bool| -> Flow {
-        let warp = PackedWarp::new(&input.packed, input.blurred.width, &warp_matrix);
+        let warp = PackedWarp::new(packed, input.blurred.width, &warp_matrix);
         let acc = fused_iteration(&warp, tmpl_slice, &ur, tmpl_w, tmpl_h, shift, coords);
 
         // Only pixels whose source lies inside the input count, for both
@@ -887,16 +930,32 @@ mod tests {
         }
     }
 
-    fn accum_bits(a: &FusedAccum) -> Vec<u64> {
+    fn accum_vals(a: &FusedAccum) -> Vec<f64> {
         let scalars = [a.correlation, a.count, a.sum_t, a.sum_t2, a.sum_i, a.sum_i2];
         (a.hessian.iter().chain(&a.img_proj).chain(&a.tmpl_proj).chain(&a.jac_sum))
             .chain(&scalars)
-            .map(|v| v.to_bits())
+            .copied()
             .collect()
     }
 
-    /// Split passes match one pass bit for bit, dispatched and generic, with
-    /// scalar tails, several blocks and warp edges mid-row.
+    fn assert_accum_close(got: &FusedAccum, want: &FusedAccum, label: &str) {
+        let gv = accum_vals(got);
+        let wv = accum_vals(want);
+        assert_eq!(gv.len(), wv.len());
+        for (idx, (&g, &w)) in gv.iter().zip(&wv).enumerate() {
+            let tol = 1e-4 * (1.0 + g.abs().max(w.abs()));
+            assert!(
+                (g - w).abs() <= tol,
+                "{label} term {idx}: got {g}, want {w} (diff {}, tol {tol})",
+                (g - w).abs()
+            );
+        }
+        assert_eq!(got.count, want.count, "{label} valid count");
+    }
+
+    /// Row-moment passes match the naive one-pass reference within f32
+    /// accumulation tolerance, dispatched and generic, with scalar tails,
+    /// several blocks and warp edges mid-row.
     #[test]
     fn split_passes_match_one_pass() {
         use crate::test_util::scale_rotate;
@@ -928,10 +987,14 @@ mod tests {
                     row_start: 0,
                     row_end: h,
                 };
-                let want = accum_bits(&OnePass(op()).dispatch());
-                assert_eq!(accum_bits(&op().dispatch()), want, "dispatched {w}x{h}");
-                let want = accum_bits(&OnePass(op()).eval(GenericIsa::new()));
-                assert_eq!(accum_bits(&op().eval(GenericIsa::new())), want, "generic {w}x{h}");
+                let want = OnePass(op()).dispatch();
+                assert_accum_close(&op().dispatch(), &want, &format!("dispatched {w}x{h}"));
+                let want = OnePass(op()).eval(GenericIsa::new());
+                assert_accum_close(
+                    &op().eval(GenericIsa::new()),
+                    &want,
+                    &format!("generic {w}x{h}"),
+                );
                 let count = op().dispatch().count;
                 assert!(count > 0.0 && count < (w * h) as f64, "edges inside {w}x{h}: {count}");
             }

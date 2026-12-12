@@ -114,6 +114,10 @@ fn gray_downscale_v_kernel(gid: vec3u) {
 // past 255 (`focus::blur_params`), so the `min` never cuts a kernel short.
 const MAX_BLUR_TAPS: u32 = 512u;
 var<workgroup> blur_weights: array<f32, MAX_BLUR_TAPS>;
+// Shared tile for 16×16 workgroups when r <= 48: 16 lines × (16 + 2·48) = 1792 floats (7 KiB).
+const BLUR_TILE_MAX_R: i32 = 48;
+const BLUR_TILE_STRIDE: u32 = 112u; // 16 + 2 * 48
+var<workgroup> blur_tile: array<f32, 1792>; // 16 * BLUR_TILE_STRIDE
 
 fn preload_blur_weights(r: i32, local_idx: u32) {
     let n_taps = min(u32(2 * r + 1), MAX_BLUR_TAPS);
@@ -123,14 +127,39 @@ fn preload_blur_weights(r: i32, local_idx: u32) {
     workgroupBarrier();
 }
 
-fn gaussian_blur_h_kernel(gid: vec3u, local_idx: u32) {
+fn gaussian_blur_h_kernel(gid: vec3u, lid: vec3u, wg: vec3u, local_idx: u32) {
     let r = i32(blur_params.half_width);
     preload_blur_weights(r, local_idx);
     let dims = textureDimensions(blur_dst);
+    let w = i32(dims.x);
+    let h = i32(dims.y);
+    if (r <= BLUR_TILE_MAX_R) {
+        let span = 16u + u32(2 * r);
+        let row_base = lid.y * BLUR_TILE_STRIDE;
+        let x_origin = i32(wg.x * 16u) - r;
+        let y = u32(clamp(i32(gid.y), 0, h - 1));
+        for (var k = lid.x; k < span; k += 16u) {
+            let x = u32(clamp(x_origin + i32(k), 0, w - 1));
+            blur_tile[row_base + k] = textureLoad(blur_src, vec2u(x, y), 0).r;
+        }
+        workgroupBarrier();
+        if (gid.x >= dims.x || gid.y >= dims.y) {
+            return;
+        }
+        var sum = 0.0;
+        var weight_sum = 0.0;
+        let center = row_base + lid.x + u32(r);
+        for (var i: i32 = -r; i <= r; i++) {
+            let wt = blur_weights[u32(i + r)];
+            sum += blur_tile[u32(i32(center) + i)] * wt;
+            weight_sum += wt;
+        }
+        textureStore(blur_dst, gid.xy, vec4f(sum / weight_sum, 0.0, 0.0, 0.0));
+        return;
+    }
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let w = i32(dims.x);
     var sum = 0.0;
     var weight_sum = 0.0;
     for (var i: i32 = -r; i <= r; i++) {
@@ -142,14 +171,39 @@ fn gaussian_blur_h_kernel(gid: vec3u, local_idx: u32) {
     textureStore(blur_dst, gid.xy, vec4f(sum / weight_sum, 0.0, 0.0, 0.0));
 }
 
-fn gaussian_blur_v_kernel(gid: vec3u, local_idx: u32) {
+fn gaussian_blur_v_kernel(gid: vec3u, lid: vec3u, wg: vec3u, local_idx: u32) {
     let r = i32(blur_params.half_width);
     preload_blur_weights(r, local_idx);
     let dims = textureDimensions(blur_dst);
+    let w = i32(dims.x);
+    let h = i32(dims.y);
+    if (r <= BLUR_TILE_MAX_R) {
+        let span = 16u + u32(2 * r);
+        let col_base = lid.x * BLUR_TILE_STRIDE;
+        let y_origin = i32(wg.y * 16u) - r;
+        let x = u32(clamp(i32(gid.x), 0, w - 1));
+        for (var k = lid.y; k < span; k += 16u) {
+            let y = u32(clamp(y_origin + i32(k), 0, h - 1));
+            blur_tile[col_base + k] = textureLoad(blur_src, vec2u(x, y), 0).r;
+        }
+        workgroupBarrier();
+        if (gid.x >= dims.x || gid.y >= dims.y) {
+            return;
+        }
+        var sum = 0.0;
+        var weight_sum = 0.0;
+        let center = col_base + lid.y + u32(r);
+        for (var i: i32 = -r; i <= r; i++) {
+            let wt = blur_weights[u32(i + r)];
+            sum += blur_tile[u32(i32(center) + i)] * wt;
+            weight_sum += wt;
+        }
+        textureStore(blur_dst, gid.xy, vec4f(sum / weight_sum, 0.0, 0.0, 0.0));
+        return;
+    }
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    let h = i32(dims.y);
     var sum = 0.0;
     var weight_sum = 0.0;
     for (var i: i32 = -r; i <= r; i++) {

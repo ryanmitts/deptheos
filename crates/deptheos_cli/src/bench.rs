@@ -96,6 +96,14 @@ pub struct BenchArgs {
     #[arg(long, value_name = "DIR")]
     compare_raw: Option<PathBuf>,
 
+    /// Override concurrent decode count (`ahead + 1`) for benchmarking
+    #[arg(long, value_name = "N")]
+    prefetch_decodes: Option<usize>,
+
+    /// Override aligner thread pool size for benchmarking
+    #[arg(long, value_name = "N")]
+    align_threads: Option<usize>,
+
     #[command(flatten)]
     decode: DecodeArgs,
 }
@@ -287,6 +295,8 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
     let base_options = SessionOptions {
         raw_backend: backend,
         camera_profile: args.decode.profile(),
+        prefetch_decodes: args.prefetch_decodes,
+        align_threads: args.align_threads,
         ..Default::default()
     };
     let options = |align: Aligner| SessionOptions {

@@ -112,7 +112,13 @@ fn lanczos3_weights(x0: f32) -> array<f32, 6> {
 fn lanczos_sample(tex: texture_2d<f32>, pos: vec2f) -> vec4f {
     let dims = vec2i(textureDimensions(tex));
     let src_pos = clamp(pos, vec2f(0.0), vec2f(dims) - 1.0);
-    let base = vec2i(floor(src_pos)) - 2;
+    let fl = floor(src_pos);
+    // Exact integer coordinates (identity / frame 0 / integer shifts) reproduce
+    // the source texel directly without 36 taps.
+    if (src_pos.x == fl.x && src_pos.y == fl.y) {
+        return clamp(textureLoad(tex, vec2u(fl), 0), vec4f(0.0), vec4f(1.0));
+    }
+    let base = vec2i(fl) - 2;
 
     let wx = lanczos3_weights(src_pos.x - f32(base.x));
     let wy = lanczos3_weights(src_pos.y - f32(base.y));
@@ -175,13 +181,31 @@ fn keys_weight(x: f32) -> f32 {
 fn keys_sample(tex: texture_2d<f32>, pos: vec2f) -> vec4f {
     let dims = vec2i(textureDimensions(tex));
     let src_pos = clamp(pos, vec2f(0.0), vec2f(dims) - 1.0);
-    let base = vec2i(floor(src_pos)) - 1;
+    let fl = floor(src_pos);
+    if (src_pos.x == fl.x && src_pos.y == fl.y) {
+        return clamp(textureLoad(tex, vec2u(fl), 0), vec4f(0.0), vec4f(1.0));
+    }
+    let base = vec2i(fl) - 1;
 
     var wx: array<f32, 4>;
     var wy: array<f32, 4>;
     for (var i: i32 = 0; i < 4; i++) {
         wx[i] = keys_weight(src_pos.x - f32(base.x + i));
         wy[i] = keys_weight(src_pos.y - f32(base.y + i));
+    }
+
+    // Away from the edges all 16 taps exist: no bounds checks.
+    if (all(base >= vec2i(0)) && all(base + 3 < dims)) {
+        var sum = vec4f(0.0);
+        for (var dy: i32 = 0; dy < 4; dy++) {
+            var row = vec4f(0.0);
+            for (var dx: i32 = 0; dx < 4; dx++) {
+                row += textureLoad(tex, vec2u(u32(base.x + dx), u32(base.y + dy)), 0) * wx[dx];
+            }
+            sum += row * wy[dy];
+        }
+        let total = (wx[0] + wx[1] + wx[2] + wx[3]) * (wy[0] + wy[1] + wy[2] + wy[3]);
+        return clamp(sum / total, vec4f(0.0), vec4f(1.0));
     }
 
     var color = vec4f(0.0);

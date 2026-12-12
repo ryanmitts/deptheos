@@ -26,7 +26,7 @@ mod simd;
 #[cfg(test)]
 mod test_util;
 
-pub use ecc::EccConfig;
+pub use ecc::{EccConfig, EccTemplate};
 pub use error::{AlignmentError, Motion};
 pub use grid::GridConfig;
 
@@ -236,6 +236,22 @@ impl PreparedFrame {
     pub fn with_data_area(self, area: Option<Rect>) -> Self {
         Self { data_area: area, ..self }
     }
+
+    /// Cheap `Arc`-backed ECC template for the next frame's parallel pairwise solve.
+    pub fn ecc_template(&self) -> Option<(u32, u32, EccTemplate)> {
+        match &self.data {
+            Prepared::Ecc(levels) => Some((self.width, self.height, levels.template())),
+            Prepared::Grid(_) => None,
+        }
+    }
+
+    /// Drop ECC gradient buffers (~60 MB/frame) after a worker's pairwise step
+    /// finishes so queued frames don't pin them until the main thread consumes them.
+    pub fn strip_ecc_gradients(&mut self) {
+        if let Prepared::Ecc(levels) = &mut self.data {
+            levels.strip_gradients();
+        }
+    }
 }
 
 enum Prepared {
@@ -288,7 +304,87 @@ enum Sequence {
     },
 }
 
+/// A precomputed pairwise alignment step between two adjacent ECC frames
+/// ([`Aligner::compute_ecc_step`]), ready to commit in order via
+/// [`Aligner::commit_prepared_step`].
+pub struct PreparedStep {
+    step: Step,
+}
+
 impl Aligner {
+    /// Whether this aligner supports stateless pairwise ECC steps
+    /// ([`Self::compute_ecc_step`]).
+    pub fn supports_parallel_steps(&self) -> bool {
+        matches!(self.method, Method::Ecc(_))
+    }
+
+    /// Compute the pairwise ECC step from `prev` to `next` without mutating
+    /// the chain. Only valid when [`Self::supports_parallel_steps`] is true.
+    pub fn compute_ecc_step(
+        config: &EccConfig,
+        prev: &(u32, u32, EccTemplate),
+        next: &PreparedFrame,
+    ) -> Result<PreparedStep, AlignmentError> {
+        if (prev.0, prev.1) != (next.width, next.height) {
+            return Err(AlignmentError::ProcessingFailed(format!(
+                "frame is {}x{}, previous is {}x{}",
+                next.width, next.height, prev.0, prev.1
+            )));
+        }
+        match &next.data {
+            Prepared::Ecc(n) => {
+                let aligner = EccAligner::with_config(*config);
+                let step = aligner.step(&prev.2, n, next.width, next.height)?;
+                Ok(PreparedStep { step })
+            }
+            Prepared::Grid(_) => Err(mismatched_preparer()),
+        }
+    }
+
+    /// The ECC config, when this aligner is ECC.
+    pub fn ecc_config(&self) -> Option<EccConfig> {
+        match &self.method {
+            Method::Ecc(a) => Some(*a.config()),
+            Method::Grid(_) => None,
+        }
+    }
+
+    /// Commit a precomputed [`PreparedStep`] onto the sequence, advancing
+    /// the chain and reference just like [`Self::align_prepared`].
+    pub fn commit_prepared_step(
+        &mut self,
+        frame: PreparedFrame,
+        prepared_step: PreparedStep,
+    ) -> Result<AlignedFrame, AlignmentError> {
+        let PreparedFrame { width, height, data_area, data } = frame;
+        let whole = Rect { x: 0, y: 0, width, height };
+        let data_area = data_area.map_or(whole, |area| whole.intersection(area));
+        let Sequence::Running { size, last, chain, valid_area, reference } = &mut self.sequence
+        else {
+            return Err(AlignmentError::ProcessingFailed(
+                "cannot commit step before frame 0".into(),
+            ));
+        };
+        if (width, height) != *size {
+            return Err(AlignmentError::ProcessingFailed(format!(
+                "frame is {width}x{height}, reference is {}x{}",
+                size.0, size.1
+            )));
+        }
+        let step = prepared_step.step;
+        *reference = data.into();
+        *chain = Affine2::from_matrix_unchecked(step.transform.matrix().cast::<f64>()) * *chain;
+        *last = AlignedFrame {
+            transform: Affine2::from_matrix_unchecked(chain.matrix().cast::<f32>()),
+            brightness: step.brightness * last.brightness,
+        };
+        if let Some(inverse) = last.transform.try_inverse() {
+            let covered = whole.intersection(data_area.inside_after_transform(&inverse));
+            *valid_area = valid_area.intersection(covered);
+        }
+        Ok(*last)
+    }
+
     /// An aligner with no frames yet, running `mode` with its defaults. The
     /// first frame it accepts becomes frame 0, the reference.
     pub fn new(mode: AlignMode) -> Self {

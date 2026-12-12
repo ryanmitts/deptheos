@@ -148,7 +148,8 @@ pub(crate) struct EccLevels(pub(crate) Vec<EccInput>);
 
 /// The reference's blurred levels, coarse to fine: all a template is read
 /// for, its gradients let go ([`EccLevels::into_template`]).
-pub(crate) struct EccTemplate(Vec<Plane>);
+#[derive(Clone)]
+pub struct EccTemplate(Vec<std::sync::Arc<Plane>>);
 
 impl EccTemplate {
     /// The bytes its levels hold.
@@ -159,9 +160,23 @@ impl EccTemplate {
 }
 
 impl EccLevels {
-    /// The levels as the next frame's template.
+    /// The levels as the next frame's template (dropping gradients).
     pub fn into_template(self) -> EccTemplate {
         EccTemplate(self.0.into_iter().map(|level| level.blurred).collect())
+    }
+
+    /// Borrow a cheap `Arc`-backed template handle without dropping gradients.
+    pub fn template(&self) -> EccTemplate {
+        EccTemplate(self.0.iter().map(|level| std::sync::Arc::clone(&level.blurred)).collect())
+    }
+
+    /// Release the packed gradient buffers (~60 MB/frame) once a speculative
+    /// pairwise step has finished, keeping only the blurred planes needed as
+    /// the next template (or to rebuild gradients if a predecessor is left out).
+    pub fn strip_gradients(&mut self) {
+        for level in &mut self.0 {
+            level.packed = Vec::new();
+        }
     }
 }
 
@@ -174,6 +189,10 @@ pub(crate) struct EccAligner {
 impl EccAligner {
     pub fn new() -> Self {
         Self { config: EccConfig::default() }
+    }
+
+    pub fn with_config(config: EccConfig) -> Self {
+        Self { config }
     }
 
     /// A frame resized to every level, blurred, with its gradients. Depends
@@ -239,6 +258,17 @@ impl EccAligner {
         width: u32,
         height: u32,
     ) -> Result<Step, AlignmentError> {
+        let planes: Vec<&Plane> = template.0.iter().map(|p| p.as_ref()).collect();
+        self.step_against(&planes, frame, width, height)
+    }
+
+    fn step_against(
+        &self,
+        template: &[&Plane],
+        frame: &EccLevels,
+        width: u32,
+        height: u32,
+    ) -> Result<Step, AlignmentError> {
         let (transform, correlations) = pairwise(&self.config, template, frame, width, height)?;
         debug!(
             "ECC: step translation=({:.2}, {:.2}), ρ by level {}",
@@ -253,12 +283,12 @@ impl EccAligner {
 /// Coarse-to-fine ECC of `frame` against `template`, from the identity.
 fn pairwise(
     config: &EccConfig,
-    template: &EccTemplate,
+    template: &[&Plane],
     frame: &EccLevels,
     width: u32,
     height: u32,
 ) -> PairResult {
-    let num_levels = template.0.len();
+    let num_levels = template.len();
     if frame.0.len() != num_levels {
         return Err(AlignmentError::ProcessingFailed(format!(
             "frame prepared at {} levels, the chain has {num_levels}",
@@ -269,7 +299,7 @@ fn pairwise(
     let mut correlations = Vec::with_capacity(num_levels);
 
     for i in 0..num_levels {
-        let (input, level) = (&frame.0[i], &template.0[i]);
+        let (input, level) = (&frame.0[i], template[i]);
         let criteria = config.criteria_for_level(i, num_levels);
         let (level_w, level_h) = (level.width, level.height);
 

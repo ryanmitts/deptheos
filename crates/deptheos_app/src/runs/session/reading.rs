@@ -86,12 +86,14 @@ impl StackingSession {
                 let chosen = match phone {
                     true if self.options.two_decodes_on_a_phone => ReadAhead::PHONE_MOST,
                     true => ReadAhead::FEWEST,
-                    false => SessionOptions::decodes(
-                        first,
-                        header,
-                        self.options.prefetch_bytes,
-                        self.options.raw_backend,
-                    ),
+                    false => self.options.prefetch_decodes.map(|d| d.max(1)).unwrap_or_else(|| {
+                        SessionOptions::decodes(
+                            first,
+                            header,
+                            self.options.prefetch_bytes,
+                            self.options.raw_backend,
+                        )
+                    }),
                 };
                 let frame = FrameShape::new(header.width, header.height, depth);
                 let decodes = self.fit(budget, ReadAhead::FEWEST.min(chosen)..=chosen, frame)?;
@@ -332,11 +334,6 @@ impl ReadAhead {
         match self {
             Self::Unsized { decodes } | Self::Sized { decodes, .. } => decodes,
         }
-    }
-
-    /// The frames loaded ahead while one is fed, which share the cores.
-    pub(super) fn ahead(self) -> usize {
-        (self.decodes() - 1).max(1)
     }
 
     /// The staging buffers `decodes` at once take: the frames ahead, the

@@ -7,7 +7,7 @@
 //! - [`vectorized`] runs a plain closure compiled for that instruction set,
 //!   so LLVM's own vectorized loops use the wide vectors too.
 
-use rten_simd::ops::NumOps;
+use rten_simd::ops::BitOps;
 use rten_simd::{Isa, SimdOp};
 
 /// Maximum `f32` lanes across all supported SIMD instruction sets (AVX-512 = 16).

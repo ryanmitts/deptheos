@@ -28,7 +28,7 @@ pub(crate) use crate::simd::vectorized;
 use crate::simd::{blend4, iota_f32, transpose_store4};
 use image::DynamicImage;
 use nalgebra::Affine2;
-use rten_simd::ops::{FloatOps, NumOps, ToFloat};
+use rten_simd::ops::{BitOps, FloatOps, NumOps, ToFloat};
 use rten_simd::{Isa, Simd};
 
 /// The aligners read 8- or 16-bit RGB only (`deptheos_core::io` loads every

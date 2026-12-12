@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "commit": "3af00404",
+  "commit": "55e56300",
   "date": "2026-12-11",
   "label": "Apple M5 Max (32-core GPU)",
   "machine": {
@@ -27,140 +27,140 @@
   "runs": {
     "depth": {
       "ecc": {
-        "fastest": 5.333158084,
+        "fastest": 5.454348083,
         "left_out": 0,
-        "mpx_per_s": 1678.5959574042133,
-        "ms_per_frame": 26.665790419999997,
+        "mpx_per_s": 1641.2992833922879,
+        "ms_per_frame": 27.271740415,
         "phases": {
-          "blend": 2.003123292,
-          "complete": 0.167571875,
-          "finalize": 0.028882333,
-          "pass1": 3.1057893749999987
+          "blend": 2.07843525,
+          "complete": 0.154228959,
+          "finalize": 0.045010041,
+          "pass1": 3.1490647090000006
         },
         "repeats": [
-          5.333158084
+          5.454348083
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 5.333158084,
-        "slowest": 5.333158084
+        "seconds": 5.454348083,
+        "slowest": 5.454348083
       },
       "grid": {
-        "fastest": 5.042603708,
+        "fastest": 5.141277417,
         "left_out": 0,
-        "mpx_per_s": 1775.3165067874495,
-        "ms_per_frame": 25.213018539999997,
+        "mpx_per_s": 1741.2438337598462,
+        "ms_per_frame": 25.706387085000003,
         "phases": {
-          "blend": 2.016182208,
-          "complete": 0.152005167,
-          "finalize": 0.032730709,
-          "pass1": 2.8157330000000016
+          "blend": 1.9944329159999998,
+          "complete": 0.224865917,
+          "finalize": 0.033871084,
+          "pass1": 2.8530997500000006
         },
         "repeats": [
-          5.042603708
+          5.141277417
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 5.042603708,
-        "slowest": 5.042603708
+        "seconds": 5.141277417,
+        "slowest": 5.141277417
       }
     },
     "pyramid": {
       "ecc": {
-        "fastest": 5.138941209,
+        "fastest": 5.026354667,
         "left_out": 0,
-        "mpx_per_s": 1742.0354185647582,
-        "ms_per_frame": 25.694706045000004,
+        "mpx_per_s": 1781.0556940549457,
+        "ms_per_frame": 25.131773335,
         "phases": {
           "blend": 0.0,
-          "complete": 0.032160166,
-          "finalize": 0.041102542,
-          "pass1": 5.0394950000000005
+          "complete": 0.026382667,
+          "finalize": 0.170778958,
+          "pass1": 4.805173792
         },
         "repeats": [
-          5.138941209
+          5.026354667
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 5.138941209,
-        "slowest": 5.138941209
+        "seconds": 5.026354667,
+        "slowest": 5.026354667
       },
       "grid": {
-        "fastest": 5.1690155,
+        "fastest": 5.196570292,
         "left_out": 0,
-        "mpx_per_s": 1731.8999333625522,
-        "ms_per_frame": 25.845077500000002,
+        "mpx_per_s": 1722.7165412891138,
+        "ms_per_frame": 25.982851459999996,
         "phases": {
           "blend": 0.0,
-          "complete": 0.048641667,
-          "finalize": 0.076514625,
-          "pass1": 5.016360958000003
+          "complete": 0.034049583,
+          "finalize": 0.084365209,
+          "pass1": 5.050516500000002
         },
         "repeats": [
-          5.1690155
+          5.196570292
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 5.1690155,
-        "slowest": 5.1690155
+        "seconds": 5.196570292,
+        "slowest": 5.196570292
       }
     },
     "wavelet": {
       "ecc": {
-        "fastest": 5.827324542,
+        "fastest": 5.495227542,
         "left_out": 0,
-        "mpx_per_s": 1536.248330683759,
-        "ms_per_frame": 29.13662271,
+        "mpx_per_s": 1629.0895202388326,
+        "ms_per_frame": 27.476137710000003,
         "phases": {
-          "blend": 2.0144019579999983,
-          "complete": 0.113911792,
-          "finalize": 0.045660959,
-          "pass1": 3.6275767500000002
+          "blend": 1.6782982500000003,
+          "complete": 0.224778541,
+          "finalize": 0.08289675,
+          "pass1": 3.480606708999999
         },
         "repeats": [
-          5.827324542
+          5.495227542
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 5.827324542,
-        "slowest": 5.827324542
+        "seconds": 5.495227542,
+        "slowest": 5.495227542
       },
       "grid": {
-        "fastest": 6.056099042,
+        "fastest": 5.823018334,
         "left_out": 0,
-        "mpx_per_s": 1478.2151906557278,
-        "ms_per_frame": 30.280495209999998,
+        "mpx_per_s": 1537.3844089978095,
+        "ms_per_frame": 29.11509167,
         "phases": {
-          "blend": 2.0569922499999995,
-          "complete": 0.136956041,
-          "finalize": 0.032157625,
-          "pass1": 3.805222791999997
+          "blend": 1.695341958,
+          "complete": 0.254215584,
+          "finalize": 0.04646125,
+          "pass1": 3.7987131670000003
         },
         "repeats": [
-          6.056099042
+          5.823018334
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 6.056099042,
-        "slowest": 6.056099042
+        "seconds": 5.823018334,
+        "slowest": 5.823018334
       }
     }
   }

@@ -378,11 +378,13 @@ private enum BenchSource: Hashable {
 
 private enum BenchMode: CaseIterable, Hashable {
     case quick
+    case standard
     case thorough
 
     var repeats: UInt32 {
         switch self {
         case .quick: 3
+        case .standard: 3
         case .thorough: 5
         }
     }
@@ -390,6 +392,7 @@ private enum BenchMode: CaseIterable, Hashable {
     var coolSecs: UInt64 {
         switch self {
         case .quick: 5
+        case .standard: 30
         case .thorough: 30
         }
     }
@@ -397,6 +400,7 @@ private enum BenchMode: CaseIterable, Hashable {
     var label: String {
         switch self {
         case .quick: "Quick (3 runs · 5 s pause)"
+        case .standard: "Standard (3 runs · 30 s cooldown)"
         case .thorough: "Thorough (5 runs · 30 s cooldown)"
         }
     }

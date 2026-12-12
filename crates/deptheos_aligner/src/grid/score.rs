@@ -9,7 +9,7 @@ use super::{MAX_MATCH_RATIO, Samples, Similarity};
 use crate::FEATURELESS_STD;
 use crate::error::AlignmentError;
 use crate::plane::Plane;
-use rten_simd::ops::{FloatOps, MaskOps, NumOps, ToFloat};
+use rten_simd::ops::{BitOps, FloatOps, MaskOps, NumOps, ToFloat};
 use rten_simd::{Isa, Mask, Simd, SimdOp};
 
 /// Standard deviation of the frame-minus-reference difference over the

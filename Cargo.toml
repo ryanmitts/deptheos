@@ -96,7 +96,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # CPU alignment (ECC with SIMD)
 nalgebra = "0.34"
 rayon = "1.11"
-rten-simd = "0.24"
+rten-simd = "0.27"
 fast_image_resize = { version = "5.4", features = ["rayon"] }
 
 # Project store (deptheos_app::project): JSON manifests, time-sortable ids,

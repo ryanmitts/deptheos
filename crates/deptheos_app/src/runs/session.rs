@@ -973,9 +973,10 @@ impl StackingSession {
         // A phone's decodes are watched against their plan.
         let (watched, depth) = (reading.shared(), reading.depth);
         // Each decode gets its share of the cores the aligner leaves
-        // (ADR-143) and watches the window's token.
-        let decodes = reading.ahead.decodes();
-        let ahead = reading.ahead.ahead();
+        // (ADR-143) and watches the window's token. In Pass 2 (`preparer` is
+        // `None`), use the higher `blend_decodes` window.
+        let decodes = if preparer.is_some() { reading.ahead.decodes() } else { reading.blend_decodes };
+        let ahead = reading::ReadAhead::ahead_for(decodes);
         let align_threads =
             self.options.align_threads.unwrap_or_else(SessionOptions::align_threads);
         let codec_threads = if preparer.is_some() {
@@ -1047,6 +1048,7 @@ impl StackingSession {
                         None => (stage(), None),
                     };
                     drop(image);
+                    let staged = staged?;
                     // Publish this frame's ECC template so frame idx+1 can align
                     // against it in parallel, then solve (idx-1 -> idx) here and
                     // drop the ~60 MB gradient buffers before the frame sits in the queue.
@@ -1070,7 +1072,7 @@ impl StackingSession {
                             precomputed_step = Some(step);
                         }
                     }
-                    Ok(LoadedFrame { staged: staged?, prepared, precomputed_step, profile, notes })
+                    Ok(LoadedFrame { staged, prepared, precomputed_step, profile, notes })
                 })
             })
         });

@@ -8,7 +8,7 @@ use crate::plane::Plane;
 use crate::simd;
 use nalgebra::{Affine2, SMatrix, SVector};
 use rayon::prelude::*;
-use rten_simd::ops::NumOps;
+use rten_simd::ops::{BitOps, NumOps};
 use rten_simd::{Isa, Simd, SimdOp};
 
 /// Pixels per rayon task: lanes sum in f32 within it, tasks merge in f64 in

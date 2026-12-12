@@ -36,7 +36,17 @@ impl SessionOptions {
     /// `budget` bytes for standard images ([`Self::PREFETCH_BYTES`] by
     /// default), and the frame being waited for. A conversion decodes as
     /// DNG. A run may decode fewer ([`ReadAhead`]).
-    fn decodes(first: &Path, header: io::Header, budget: u64, backend: RawBackend) -> usize {
+    ///
+    /// When `aligning` is false (Pass 2 `blend`, or alignment disabled), no
+    /// aligner shares the CPU cores or RAM, so standard images can decode
+    /// across more cores.
+    fn decodes(
+        first: &Path,
+        header: io::Header,
+        budget: u64,
+        backend: RawBackend,
+        aligning: bool,
+    ) -> usize {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let ahead = if io::is_dng(first) || backend.converts(first) {
             Self::PREFETCH_DNG
@@ -47,10 +57,17 @@ impl SessionOptions {
         } else {
             let pixels = u64::from(header.width) * u64::from(header.height);
             let frame = header.depth.rgb_bytes(pixels);
-            let by_bytes = (budget / frame.max(1)) as usize;
-            // At most half the hardware threads: on 18 threads, 8 in flight
-            // beat 6 by 7–9% for 0.8 GB more peak memory.
-            by_bytes.clamp(2, (threads / 2).max(2))
+            let (effective_budget, max_threads) = if aligning {
+                // At most half the hardware threads: on 18 threads, 8 in flight
+                // beat 6 by 7–9% for 0.8 GB more peak memory.
+                (budget, (threads / 2).max(2))
+            } else {
+                // No aligner competing for cores or RAM: leave 2 cores for GPU
+                // submission/OS and allow up to 2× the prefetch byte cap.
+                (budget.saturating_mul(2), threads.saturating_sub(2).max(2))
+            };
+            let by_bytes = (effective_budget / frame.max(1)) as usize;
+            by_bytes.clamp(2, max_threads)
         };
         ahead + 1
     }
@@ -81,7 +98,8 @@ impl StackingSession {
             None => io::header_info(first, self.options.raw_backend.camera_raw()),
         };
         let phone = budget.is_some_and(|b| b.pool == MemoryPool::Shared);
-        let ahead = match header {
+        let aligning = matches!(self.options.alignment, super::Alignment::On(_));
+        let (ahead, blend_decodes) = match header {
             Some(header) => {
                 let chosen = match phone {
                     true if self.options.two_decodes_on_a_phone => ReadAhead::PHONE_MOST,
@@ -92,6 +110,7 @@ impl StackingSession {
                             header,
                             self.options.prefetch_bytes,
                             self.options.raw_backend,
+                            aligning,
                         )
                     }),
                 };
@@ -102,16 +121,38 @@ impl StackingSession {
                         "read-ahead: {decodes} decodes at once, not {chosen}: the stack doesn't fit in memory beside {chosen}"
                     );
                 }
-                ReadAhead::Sized { decodes, frame }
+                let blend = if !phone
+                    && self.config.needs_blend()
+                    && self.options.prefetch_decodes.is_none()
+                    && aligning
+                {
+                    let unaligned = SessionOptions::decodes(
+                        first,
+                        header,
+                        self.options.prefetch_bytes,
+                        self.options.raw_backend,
+                        false,
+                    );
+                    if unaligned > decodes {
+                        self.fit(budget, decodes..=unaligned, frame).unwrap_or(decodes)
+                    } else {
+                        decodes
+                    }
+                } else {
+                    decodes
+                };
+                (ReadAhead::Sized { decodes, frame }, blend)
             }
-            None => ReadAhead::Unsized {
-                decodes: if phone { ReadAhead::FEWEST } else { ReadAhead::UNSIZED },
-            },
+            None => {
+                let decodes = if phone { ReadAhead::FEWEST } else { ReadAhead::UNSIZED };
+                (ReadAhead::Unsized { decodes }, decodes)
+            }
         };
-        tracing::debug!("read-ahead: {ahead:?}");
+        tracing::debug!("read-ahead: {ahead:?}, blend_decodes: {blend_decodes}");
         Ok(Reading {
             ahead,
-            staging: StagingPool::new(ReadAhead::staged(ahead.decodes())),
+            blend_decodes,
+            staging: StagingPool::new(ReadAhead::staged(ahead.decodes().max(blend_decodes))),
             budget,
             depth,
             space,
@@ -337,8 +378,13 @@ impl ReadAhead {
     }
 
     /// The frames loaded ahead while one is fed, which share the cores.
-    pub(super) fn ahead(self) -> usize {
-        (self.decodes() - 1).max(1)
+    pub(super) fn ahead_for(decodes: usize) -> usize {
+        (decodes - 1).max(1)
+    }
+
+    #[cfg(test)]
+    fn ahead(self) -> usize {
+        Self::ahead_for(self.decodes())
     }
 
     /// The staging buffers `decodes` at once take: the frames ahead, the
@@ -356,6 +402,9 @@ impl ReadAhead {
 /// How a run reads its frames ([`StackingSession::reading`]).
 pub(super) struct Reading {
     pub(super) ahead: ReadAhead,
+    /// Concurrent decodes for Pass 2 (`blend`), where no aligner competes for
+    /// CPU cores or memory. Always `>= ahead.decodes()`.
+    pub(super) blend_decodes: usize,
     /// Staging buffers for the window, shared by both passes' prefetchers.
     pub(super) staging: StagingPool,
     /// What the stack may use, read once before the first decode.

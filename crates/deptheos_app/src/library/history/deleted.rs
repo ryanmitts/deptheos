@@ -219,7 +219,10 @@ impl History {
                 continue;
             }
             let stack = read_versioned::<DeletedFile>(&dir.join(RECORD_FILE)).ok().map(|f| f.stack);
-            for entry in entries(&dir.join(RENDERS_DIR)) {
+            // Every entry is read before the record goes: a listing that
+            // fails stops the restore rather than leaving a render behind
+            // to be removed with the record.
+            for entry in all_entries(&dir.join(RENDERS_DIR))? {
                 let name = entry.file_name();
                 let to = self.renders_dir().join(&name);
                 if to.exists() {
@@ -228,17 +231,18 @@ impl History {
                 rename(&entry.path(), &to)?;
             }
             let failed = self.root().join(FAILED_DIR);
-            for entry in entries(&dir.join(FAILED_DIR)) {
+            for entry in all_entries(&dir.join(FAILED_DIR))? {
                 std::fs::create_dir_all(&failed).map_err(io_error(&failed))?;
                 rename(&entry.path(), &failed.join(entry.file_name()))?;
             }
-            for entry in entries(&dir.join(STACKS_DIR)) {
+            for entry in all_entries(&dir.join(STACKS_DIR))? {
                 let Some(stack) = entry
                     .file_name()
                     .to_str()
                     .and_then(|n| n.strip_suffix(".json"))
                     .and_then(StackId::parse)
                 else {
+                    tracing::warn!("deleted {}: a stray file in its stacks left out", id.as_str());
                     continue;
                 };
                 self.restore_stack_file(&stack, &entry.path())?;
@@ -534,6 +538,16 @@ fn records_in(root: &Path) -> Result<Vec<(DeletedId, PathBuf)>> {
         .collect())
 }
 
+/// The entries of `dir`: none when missing, an error when it or any entry
+/// can't be read.
+fn all_entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => entries.collect::<std::io::Result<_>>().map_err(io_error(dir)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(io_error(dir)(e)),
+    }
+}
+
 fn listing(dir: &Path) -> Option<Vec<std::fs::DirEntry>> {
     match std::fs::read_dir(dir) {
         Ok(entries) => entries.map(|e| e.ok()).collect(),
@@ -645,6 +659,26 @@ mod tests {
         assert_eq!(listed_files(&history), before, "back byte for byte");
         assert!(history.deleted().unwrap().is_empty());
         history.restore(&deletion.ids()).unwrap();
+    }
+
+    /// A record whose renders can't be listed isn't restored, and keeps them.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_that_cant_be_listed_keeps_its_renders() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_root, history) = library();
+        let one = [render_id(2)];
+        let deletion = history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
+        let renders = history.deleted_path(&deletion.0[0].id).join(RENDERS_DIR);
+        let mode = |m| std::fs::set_permissions(&renders, std::fs::Permissions::from_mode(m));
+
+        mode(0o000).unwrap();
+        let restored = history.restore(&deletion.ids());
+        mode(0o755).unwrap();
+        assert!(restored.is_err());
+        assert_eq!(std::fs::read_dir(&renders).unwrap().count(), 1, "the render is still there");
+        history.restore(&deletion.ids()).unwrap();
+        assert!(history.deleted().unwrap().is_empty());
     }
 
     /// A stack deleted whole is one record and restores as it was.

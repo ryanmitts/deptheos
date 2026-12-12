@@ -1,7 +1,7 @@
 {
-  "version": "0.2.4",
-  "commit": "e80198e0",
-  "date": "2026-12-09",
+  "version": "0.2.5",
+  "commit": "f801141a",
+  "date": "2026-12-11",
   "label": "Galaxy S26",
   "machine": {
     "os": "Android 17",
@@ -25,26 +25,26 @@
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 43.380328316,
+        "fastest": 47.830727899,
         "left_out": 0,
-        "mpx_per_s": 206.36583325945335,
-        "ms_per_frame": 216.90164158000005,
+        "mpx_per_s": 187.16456958178895,
+        "ms_per_frame": 239.15363949500002,
         "phases": {
           "blend": 0.0,
-          "complete": 0.287775886,
-          "finalize": 0.272667864,
-          "pass1": 42.675296754999984
+          "complete": 0.296527396,
+          "finalize": 0.383829999,
+          "pass1": 46.998529305000005
         },
         "repeats": [
-          43.380328316
+          47.830727899
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 43.380328316,
-        "slowest": 43.380328316
+        "seconds": 47.830727899,
+        "slowest": 47.830727899
       }
     }
   }

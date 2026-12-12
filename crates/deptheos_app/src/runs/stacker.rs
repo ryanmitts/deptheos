@@ -291,11 +291,30 @@ impl Stacker {
         }
     }
 
+    /// The frame's full dimensions once allocated (pyramid only for now).
+    pub(crate) fn size(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Pyramid(s) => s.size(),
+            _ => None,
+        }
+    }
+
     /// The stack so far (pyramid only, `PyramidStacker::collapse`), in a
     /// texture of its own.
     pub(crate) fn collapse(&self) -> Result<wgpu::Texture> {
         match self {
             Self::Pyramid(s) => s.collapse(),
+            _ => Err(deptheos_core::CoreError::InvalidState(
+                "only a pyramid stack has a picture partway through".into(),
+            )),
+        }
+    }
+
+    /// The stack so far cropped and quantized to `Rgba16Unorm` (pyramid only,
+    /// `PyramidStacker::collapse_u16`), avoiding a full-size `Rgba32Float` temporary.
+    pub(crate) fn collapse_u16(&self, rect: image::math::Rect) -> Result<wgpu::Texture> {
+        match self {
+            Self::Pyramid(s) => s.collapse_u16(rect),
             _ => Err(deptheos_core::CoreError::InvalidState(
                 "only a pyramid stack has a picture partway through".into(),
             )),

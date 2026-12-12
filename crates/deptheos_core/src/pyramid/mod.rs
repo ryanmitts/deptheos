@@ -6,7 +6,11 @@
 pub(crate) mod pipeline;
 
 use deptheos_gpu::GpuContext;
-use deptheos_gpu::gpu_utils::{self, create_bind_group, dispatch_compute, encode_clear, tex};
+use deptheos_gpu::gpu_utils::{
+    self, WORKGROUP_SIZE, create_bind_group, dispatch_compute, dispatch_compute_with, encode_clear,
+    tex,
+};
+use image::math::Rect;
 use pipeline::PyramidPipelines;
 use std::ops::Range;
 use std::sync::Arc;
@@ -51,8 +55,16 @@ mod params {
         /// The last plane's index in the stack the record was written for.
         pub(super) last: f32,
     }
+    /// Crop origin and full level-0 width for `laplacian_add_u16`.
+    #[derive(Clone, Copy, encase::ShaderType)]
+    pub(super) struct CropParams {
+        pub(super) origin_x: u32,
+        pub(super) origin_y: u32,
+        pub(super) full_width: u32,
+        pub(super) _pad: u32,
+    }
 }
-use params::{FrameMapParams, LevelParams};
+use params::{CropParams, FrameMapParams, LevelParams};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PyramidConfig {
@@ -416,12 +428,16 @@ impl PyramidStacker {
     /// What a [`Self::collapse`] makes, per pixel, with Metal's padding.
     const COLLAPSE_BYTES_PER_PIXEL: u64 = 17;
 
-    /// What taking a snapshot adds to a stack's peak: the collapse, the
-    /// rgba16 copy packed from it when `packs`, and the readback's staging.
+    /// What taking a snapshot adds to a stack's peak: the fused rgba16unorm
+    /// collapse when `packs`, else the rgba32float collapse, plus readback staging.
     pub fn snapshot_bytes(width: u32, height: u32, packs: bool) -> u64 {
         let pixels = stacker::pixels(width, height);
-        let packed = if packs { pixels * 8 + pixels * 8 / 16 } else { 0 };
-        pixels * Self::COLLAPSE_BYTES_PER_PIXEL + packed + gpu_utils::READBACK_BYTES
+        let output = if packs {
+            pixels * 8 + pixels * 8 / 16
+        } else {
+            pixels * Self::COLLAPSE_BYTES_PER_PIXEL
+        };
+        output + gpu_utils::READBACK_BYTES
     }
 
     /// `finalize`'s peak: level 0's sums, level 1 of the collapse, the
@@ -512,12 +528,90 @@ impl PyramidStacker {
         Ok(())
     }
 
+    /// The frame's full dimensions once allocated.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        match &self.state {
+            State::Accumulating(r) => Some(r.size()),
+            State::Finalized { result, .. } => Some((result.width(), result.height())),
+            State::Uninitialized | State::Failed => None,
+        }
+    }
+
     /// The stack so far, in a texture of its own (rgba32float, full size),
     /// leaving the stacker accumulating. A collapse after `k` frames
     /// equals a `k`-frame stack of them, up to float rounding.
     /// [`CoreError::NoFrames`] before any frame was stacked.
     pub fn collapse(&self) -> Result<Texture> {
         Ok(self.collapse_at(self.collapsible()?, 0))
+    }
+
+    /// The stack so far cropped to `rect` and quantized directly into an
+    /// `Rgba16Unorm` texture, skipping the full-size `Rgba32Float` temporary.
+    /// Requires `FormatSupport::rgba16unorm_storage`.
+    pub fn collapse_u16(&self, rect: Rect) -> Result<Texture> {
+        let accum = self.collapsible()?;
+        let (full_w, full_h) = accum.size();
+        if rect.width == 0
+            || rect.height == 0
+            || rect.x.saturating_add(rect.width) > full_w
+            || rect.y.saturating_add(rect.height) > full_h
+        {
+            return Err(CoreError::InvalidState(format!(
+                "collapse_u16 rect {}x{} at ({}, {}) is outside {full_w}x{full_h}",
+                rect.width, rect.height, rect.x, rect.y
+            )));
+        }
+        let Some((pipeline, thresholds)) = &self.pipelines.laplacian_add_u16 else {
+            return Err(CoreError::InvalidState(
+                "collapse_u16 requires Rgba16Unorm storage support".into(),
+            ));
+        };
+        let mut encoder = self.ctx.encoder("pyramid_collapse_u16");
+        self.encode_collapse(&mut encoder, accum, 1);
+        let out = self.ctx.create_texture(
+            rect.width,
+            rect.height,
+            wgpu::TextureFormat::Rgba16Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            "pyramid_collapsed_u16",
+        );
+        let coarse = accum.scratch_gaussian[1].create_view(&Default::default());
+        let view = out.create_view(&Default::default());
+        let crop = self.ctx.create_uniform_buffer(
+            &CropParams {
+                origin_x: rect.x,
+                origin_y: rect.y,
+                full_width: full_w,
+                _pad: 0,
+            },
+            "pyramid_crop_params",
+        );
+        let bg = create_bind_group(
+            &self.ctx.device,
+            pipeline,
+            0,
+            "laplacian_add_u16",
+            &[
+                accum.sums[0].as_entire_binding(),
+                tex(&coarse),
+                tex(&view),
+                accum.finish.for_level(0).as_entire_binding(),
+                crop.as_entire_binding(),
+            ],
+        );
+        dispatch_compute_with(
+            &mut encoder,
+            pipeline,
+            &[&bg, thresholds],
+            "laplacian_add_u16",
+            rect.width,
+            rect.height,
+            WORKGROUP_SIZE,
+        );
+        self.ctx.submit(encoder);
+        Ok(out)
     }
 
     /// The accumulators, once a frame was stacked.

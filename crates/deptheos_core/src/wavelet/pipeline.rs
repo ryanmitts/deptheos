@@ -7,6 +7,7 @@ use crate::map::{MapPipelines, MapReduce};
 pub struct WaveletPipelines {
     pub ingest: ComputePipeline,
     pub forward: ComputePipeline,
+    pub forward_v_packed: ComputePipeline,
     pub wta: ComputePipeline,
     pub ll_accumulate: ComputePipeline,
     pub ll_normalize: ComputePipeline,
@@ -37,6 +38,7 @@ impl WaveletPipelines {
         Self {
             ingest: make("ingest"),
             forward: make("forward"),
+            forward_v_packed: make("forward_v_packed"),
             wta: make("wta"),
             ll_accumulate: make("ll_accumulate"),
             ll_normalize: make("ll_normalize"),

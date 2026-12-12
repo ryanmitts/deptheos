@@ -118,18 +118,20 @@ fn complete<S: Stack>(ctx: &GpuContext, stacker: S, packer: Option<&U16Packer>) 
 }
 
 /// A snapshot as the session takes one (`snapshot` in
-/// `crates/deptheos_app/src/runs/session.rs`): the collapse, packed to
-/// rgba16 where a `packer` is given and then dropped, read back.
+/// `crates/deptheos_app/src/runs/session.rs`): fused rgba16unorm collapse
+/// where `packer` is available, else full rgba32float collapse, read back.
 fn snapshot(ctx: &GpuContext, stacker: &PyramidStacker, packer: Option<&U16Packer>) {
-    let texture = stacker.collapse().unwrap();
     match packer {
-        Some(packer) => {
-            let region = Rect { x: 0, y: 0, width: texture.width(), height: texture.height() };
-            let packed = packer.pack(ctx, &texture, region);
-            drop(texture);
+        Some(_) => {
+            let (width, height) = stacker.size().unwrap();
+            let region = Rect { x: 0, y: 0, width, height };
+            let packed = stacker.collapse_u16(region).unwrap();
             read_back(ctx, &packed);
         }
-        None => read_back(ctx, &texture),
+        None => {
+            let texture = stacker.collapse().unwrap();
+            read_back(ctx, &texture);
+        }
     }
 }
 

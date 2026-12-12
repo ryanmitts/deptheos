@@ -208,20 +208,20 @@ impl AccumResources {
 /// The forward transform's scratch, reused by the inverse in
 /// [`WaveletStacker::end_pass_one`]: the padded luma r32float, the rest
 /// rg32float. Each level reads `ll` before it writes the next one there,
-/// and its HL band goes into `temp_low` once that is read.
+/// and its HL and HH bands pack into the top and bottom halves of `temp_low`
+/// once that is read.
 struct Scratch {
     padded_luma: Texture,
     temp_low: Texture,
     temp_high: Texture,
     ll: Texture,
     lh: Texture,
-    hh: Texture,
 }
 
 impl Scratch {
-    /// The detail bands, LH, HL and HH, each in its level's top left.
-    fn subbands(&self) -> [&Texture; 3] {
-        [&self.lh, &self.temp_low, &self.hh]
+    /// The detail scratch textures: LH in `lh`, HL + HH packed in `temp_low`.
+    fn subbands(&self) -> [&Texture; 2] {
+        [&self.lh, &self.temp_low]
     }
 }
 
@@ -346,11 +346,11 @@ impl WaveletStacker {
     }
 
     /// What the accumulate phase holds a padded pixel besides the source,
-    /// Metal's 1/16 texture padding included: scratch (18 B) and live
+    /// Metal's 1/16 texture padding included: scratch (16 B) and live
     /// picture (1 B), padded, and winners (16 B, twice with the runner-up).
-    /// `finalize` holds less, 36 B per frame pixel and no source.
+    /// `finalize` holds 36 B per frame pixel and no source.
     pub fn bytes_per_padded_pixel(config: &WaveletConfig) -> u64 {
-        if config.runner_up() { 53 } else { 37 }
+        if config.runner_up() { 51 } else { 35 }
     }
 
     pub fn accumulate<'a>(
@@ -392,7 +392,14 @@ impl WaveletStacker {
                 level.full_h,
             );
             dispatch_compute(&mut encoder, &p.forward, &level.fd_v_low_bg, "forward_v", hw, hh);
-            dispatch_compute(&mut encoder, &p.forward, &level.fd_v_high_bg, "forward_v", hw, hh);
+            dispatch_compute(
+                &mut encoder,
+                &p.forward_v_packed,
+                &level.fd_v_high_bg,
+                "forward_v",
+                hw,
+                hh,
+            );
             dispatch_compute(&mut encoder, &p.wta, &level.wta_bg, "wta", hw, hh);
             if i == last {
                 dispatch_compute(&mut encoder, &p.ll_accumulate, &r.ll_bg, "ll_accumulate", hw, hh);
@@ -855,7 +862,6 @@ impl WaveletStacker {
             temp_high: rg(pw / 2, ph, "wavelet_temp_high"),
             ll: rg(pw / 2, ph / 2, "wavelet_ll"),
             lh: rg(pw / 2, ph / 2, "wavelet_lh"),
-            hh: rg(pw / 2, ph / 2, "wavelet_hh"),
         };
         let (ll_w, ll_h) = (pw >> num_levels, ph >> num_levels);
         let ll_state = storage_buffer(
@@ -1008,7 +1014,16 @@ impl WaveletStacker {
         };
         let fd_h_bg = forward_bg(input, &t.temp_low, &t.temp_high, &h_dims);
         let fd_v_low_bg = forward_bg(&t.temp_low, &t.ll, &t.lh, &v_dims);
-        let fd_v_high_bg = forward_bg(&t.temp_high, &t.temp_low, &t.hh, &v_dims);
+        let fd_v_high_bg = {
+            let (s, d) = (view(&t.temp_high), view(&t.temp_low));
+            create_bind_group(
+                device,
+                &p.forward_v_packed,
+                0,
+                "wavelet_forward_v_packed_bg",
+                &[tex(&s), tex(&d), v_dims.as_entire_binding()],
+            )
+        };
 
         let wta = WtaParams {
             width: hw,
@@ -1031,8 +1046,7 @@ impl WaveletStacker {
                 "wavelet_wta_bg",
                 &[
                     tex(&views[0]),                 // wta_lh
-                    tex(&views[1]),                 // wta_hl
-                    tex(&views[2]),                 // wta_hh
+                    tex(&views[1]),                 // wta_hl_hh
                     best.as_entire_binding(),       // wta_best
                     runner.as_entire_binding(),     // wta_runner
                     wta_params.as_entire_binding(), // wta_params

@@ -444,8 +444,9 @@ impl StackingSession {
         stacked: u32,
     ) -> Result<Snapshot> {
         let _t = cpu_scope("snapshot");
-        let texture = stacker.collapse()?;
-        let (w, h) = (texture.width(), texture.height());
+        let (w, h) = stacker
+            .size()
+            .ok_or_else(|| Error::InvalidState("snapshot before stacker was allocated".into()))?;
         let rect = match region {
             Some(r) if r.x + r.width > w || r.y + r.height > h => {
                 return Err(Error::InvalidState(format!(
@@ -456,14 +457,14 @@ impl StackingSession {
             Some(r) if trims(&r, w, h) => r,
             _ => Rect { x: 0, y: 0, width: w, height: h },
         };
-        // Packed to rgba16 on the GPU where possible: half the read-back.
-        let pixels = match &self.common.packer {
-            Some(packer) => {
-                let packed = packer.pack(&self.ctx, &texture, rect);
-                drop(texture);
-                download_rgb(&self.ctx, &packed, Rect { x: 0, y: 0, ..rect })?
-            }
-            None => download_rgb(&self.ctx, &texture, rect)?,
+        // Fused collapse + crop + rgba16unorm pack where supported: skips the
+        // full-size rgba32float temporary (720 MB at 45 MP) and halves readback.
+        let pixels = if self.common.packer.is_some() {
+            let packed = stacker.collapse_u16(rect)?;
+            download_rgb(&self.ctx, &packed, Rect { x: 0, y: 0, ..rect })?
+        } else {
+            let texture = stacker.collapse()?;
+            download_rgb(&self.ctx, &texture, rect)?
         };
         self.gpu_check()?;
         Ok(Snapshot { frame, stacked, width: rect.width, height: rect.height, pixels })

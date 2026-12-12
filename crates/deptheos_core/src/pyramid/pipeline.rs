@@ -3,12 +3,16 @@ use deptheos_gpu::gpu_utils::{create_compute_pipeline, create_tiled_compute_pipe
 use wgpu::ComputePipeline;
 
 use crate::map::{MapPipelines, MapReduce};
+use crate::pack::{QUANTIZE_MODULE, threshold_bind_group};
 use crate::scalar::FillPipeline;
 
 pub struct PyramidPipelines {
     pub warp_rgba: ComputePipeline,
     pub downsample: ComputePipeline,
     pub laplacian_add: ComputePipeline,
+    /// Fused final collapse + crop + u16 pack into Rgba16Unorm (pipeline + threshold BG),
+    /// available when the adapter supports `rgba16unorm_storage`.
+    pub laplacian_add_u16: Option<(ComputePipeline, wgpu::BindGroup)>,
     pub focus_wta: ComputePipeline,
     pub accumulate_sum: ComputePipeline,
     pub normalize: ComputePipeline,
@@ -31,11 +35,25 @@ impl PyramidPipelines {
         let device = &ctx.device;
         let make = |name| create_compute_pipeline(device, &module, name);
 
+        let laplacian_add_u16 = ctx.format_support.rgba16unorm_storage.then(|| {
+            let mut modules = crate::pipelines::SHARED_SHADER_MODULES.to_vec();
+            modules.push(QUANTIZE_MODULE);
+            let u16_module = ctx.create_shader_module_composed(
+                include_str!("collapse_u16.wgsl"),
+                "pyramid_collapse_u16",
+                &modules,
+            );
+            let pipeline = create_compute_pipeline(device, &u16_module, "laplacian_add_u16");
+            let thresholds = threshold_bind_group(ctx, &pipeline);
+            (pipeline, thresholds)
+        });
+
         Self {
             warp_rgba: make("warp_rgba"),
             // Tiled kernel: every tile entry is written before it is read.
             downsample: create_tiled_compute_pipeline(device, &module, "downsample"),
             laplacian_add: make("laplacian_add"),
+            laplacian_add_u16,
             // Tiled kernel: every tile entry it reads is written first.
             focus_wta: create_tiled_compute_pipeline(device, &module, "focus_wta"),
             accumulate_sum: make("accumulate_sum"),

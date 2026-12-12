@@ -185,6 +185,31 @@ fn forward(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(fd_dst_high, gid.xy, vec4f(hi, 0.0, 0.0));
 }
 
+// Vertical forward step packing both low (HL, top) and high (HH, offset by
+// dst_height) into one `temp_low` texture, eliminating a separate HH scratch.
+@group(0) @binding(0) var fdp_src: texture_2d<f32>;
+@group(0) @binding(1) var fdp_dst: texture_storage_2d<rg32float, write>;
+@group(0) @binding(2) var<uniform> fdp_dims: WaveletDims;
+
+@compute @workgroup_size(16, 16)
+fn forward_v_packed(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x >= fdp_dims.dst_width || gid.y >= fdp_dims.dst_height) {
+        return;
+    }
+    let center = i32(gid.y) * 2;
+    let size = i32(fdp_dims.src_height);
+    var lo = vec2f(0.0);
+    var hi = vec2f(0.0);
+    for (var i: i32 = 0; i < 6; i++) {
+        let t = u32(mirror(center - 2 + i, size));
+        let v = textureLoad(fdp_src, vec2u(gid.x, t), 0).rg;
+        lo += cmul(v, LOWPASS[i]);
+        hi += cmul(v, HIGHPASS[i]);
+    }
+    textureStore(fdp_dst, gid.xy, vec4f(lo, 0.0, 0.0));
+    textureStore(fdp_dst, vec2u(gid.x, gid.y + fdp_dims.dst_height), vec4f(hi, 0.0, 0.0));
+}
+
 // =============================================================================
 // WTA — winner-take-all on one level's three detail subbands, by energy over
 // a center-weighted 3×3. Each coefficient keeps its winner as (re, im,
@@ -208,22 +233,25 @@ struct WtaParams {
 }
 
 @group(0) @binding(0) var wta_lh: texture_2d<f32>;
-@group(0) @binding(1) var wta_hl: texture_2d<f32>;
-@group(0) @binding(2) var wta_hh: texture_2d<f32>;
-@group(0) @binding(3) var<storage, read_write> wta_best: array<vec4f>;
-@group(0) @binding(4) var<storage, read_write> wta_runner: array<vec4f>;
-@group(0) @binding(5) var<uniform> wta_params: WtaParams;
-@group(0) @binding(6) var<uniform> wta_warp: WarpParams;
+// HL in rows 0..height, HH in rows height..2*height.
+@group(0) @binding(1) var wta_hl_hh: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read_write> wta_best: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> wta_runner: array<vec4f>;
+@group(0) @binding(4) var<uniform> wta_params: WtaParams;
+@group(0) @binding(5) var<uniform> wta_warp: WarpParams;
 
 // Center-weighted 4, 2, 1 (center, edges, corners), chosen over a flat 3×3
 // and a per-coefficient pick (ADR-120). Returns (center.re, center.im,
 // energy), so the caller reuses the center tap.
-fn energy3x3(subband: texture_2d<f32>, p: vec2i, w: i32, h: i32, mask: f32) -> vec3f {
+fn energy3x3(subband: texture_2d<f32>, p: vec2i, w: i32, h: i32, y_offset: i32, mask: f32) -> vec3f {
     var sum = 0.0;
     var center = vec2f(0.0);
     for (var dy: i32 = -1; dy <= 1; dy++) {
         for (var dx: i32 = -1; dx <= 1; dx++) {
-            let q = vec2u(u32(clamp(p.x + dx, 0, w - 1)), u32(clamp(p.y + dy, 0, h - 1)));
+            let q = vec2u(
+                u32(clamp(p.x + dx, 0, w - 1)),
+                u32(clamp(p.y + dy, 0, h - 1) + y_offset),
+            );
             let c = textureLoad(subband, q, 0).rg;
             if (dx == 0 && dy == 0) {
                 center = c;
@@ -259,9 +287,9 @@ fn wta(@builtin(global_invocation_id) gid: vec3u) {
     let src_dims = vec2f(wta_params.src_w, wta_params.src_h);
     let center = reflect_pos(coeff_center(gid.xy, wta_params.scale), src_dims);
     let mask = frame_weight(wta_warp, center, src_dims);
-    let lh = energy3x3(wta_lh, p, w, h, mask);
-    let hl = energy3x3(wta_hl, p, w, h, mask);
-    let hh = energy3x3(wta_hh, p, w, h, mask);
+    let lh = energy3x3(wta_lh, p, w, h, 0, mask);
+    let hl = energy3x3(wta_hl_hh, p, w, h, 0, mask);
+    let hh = energy3x3(wta_hl_hh, p, w, h, h, mask);
     let i = winner_index(gid.xy, wta_params.width, 0u);
     wta_subband(i, lh.xy, lh.z);
     wta_subband(i + 1u, hl.xy, hl.z);
@@ -401,10 +429,10 @@ fn subband_consistency(@builtin(global_invocation_id) gid: vec3u) {
 // Snapshot of the winning frames (into the free detail scratch), so the
 // neighbor filter reads its neighbors before any of them changed.
 @group(0) @binding(0) var snap_lh: texture_storage_2d<rg32float, write>;
-@group(0) @binding(1) var snap_hl: texture_storage_2d<rg32float, write>;
-@group(0) @binding(2) var snap_hh: texture_storage_2d<rg32float, write>;
-@group(0) @binding(3) var<storage, read> snap_best: array<vec4f>;
-@group(0) @binding(4) var<uniform> snap_dims: LevelDims;
+// HL in rows 0..height, HH in rows height..2*height.
+@group(0) @binding(1) var snap_hl_hh: texture_storage_2d<rg32float, write>;
+@group(0) @binding(2) var<storage, read> snap_best: array<vec4f>;
+@group(0) @binding(3) var<uniform> snap_dims: LevelDims;
 
 @compute @workgroup_size(16, 16)
 fn snapshot_frames(@builtin(global_invocation_id) gid: vec3u) {
@@ -413,19 +441,22 @@ fn snapshot_frames(@builtin(global_invocation_id) gid: vec3u) {
     }
     let i = winner_index(gid.xy, snap_dims.width, 0u);
     textureStore(snap_lh, gid.xy, vec4f(winner_frame(snap_best[i]), 0.0, 0.0, 0.0));
-    textureStore(snap_hl, gid.xy, vec4f(winner_frame(snap_best[i + 1u]), 0.0, 0.0, 0.0));
-    textureStore(snap_hh, gid.xy, vec4f(winner_frame(snap_best[i + 2u]), 0.0, 0.0, 0.0));
+    textureStore(snap_hl_hh, gid.xy, vec4f(winner_frame(snap_best[i + 1u]), 0.0, 0.0, 0.0));
+    textureStore(
+        snap_hl_hh,
+        vec2u(gid.x, gid.y + snap_dims.height),
+        vec4f(winner_frame(snap_best[i + 2u]), 0.0, 0.0, 0.0),
+    );
 }
 
 // A winner whose frame is above all four neighbors' or below all of them
 // is an outlier: it takes its runner-up if that is the neighbors' rounded
 // mean.
 @group(0) @binding(0) var nc_snap_lh: texture_2d<f32>;
-@group(0) @binding(1) var nc_snap_hl: texture_2d<f32>;
-@group(0) @binding(2) var nc_snap_hh: texture_2d<f32>;
-@group(0) @binding(3) var<storage, read_write> nc_best: array<vec4f>;
-@group(0) @binding(4) var<storage, read> nc_runner: array<vec4f>;
-@group(0) @binding(5) var<uniform> nc_dims: LevelDims;
+@group(0) @binding(1) var nc_snap_hl_hh: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read_write> nc_best: array<vec4f>;
+@group(0) @binding(3) var<storage, read> nc_runner: array<vec4f>;
+@group(0) @binding(4) var<uniform> nc_dims: LevelDims;
 
 // The five frames (center, left, right, top, bottom) of one subband.
 fn nc_cross(t: texture_2d<f32>, p: vec2u) -> array<f32, 5> {
@@ -462,8 +493,8 @@ fn neighbor_consistency(@builtin(global_invocation_id) gid: vec3u) {
     }
     let i = winner_index(gid.xy, nc_dims.width, 0u);
     nc_subband(i, nc_cross(nc_snap_lh, gid.xy));
-    nc_subband(i + 1u, nc_cross(nc_snap_hl, gid.xy));
-    nc_subband(i + 2u, nc_cross(nc_snap_hh, gid.xy));
+    nc_subband(i + 1u, nc_cross(nc_snap_hl_hh, gid.xy));
+    nc_subband(i + 2u, nc_cross(nc_snap_hl_hh, vec2u(gid.x, gid.y + nc_dims.height)));
 }
 
 // =============================================================================

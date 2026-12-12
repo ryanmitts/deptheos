@@ -109,6 +109,13 @@ pub(crate) struct Step {
 #[derive(Clone, Copy)]
 enum Frame<'a> {
     Image(&'a DynamicImage),
+    /// A `width`×`height` frame given at a smaller size (a Bayer frame's
+    /// superpixels), covering the same view.
+    Reduced {
+        image: &'a DynamicImage,
+        width: u32,
+        height: u32,
+    },
     #[cfg_attr(not(test), allow(dead_code))]
     Gray(&'a Plane),
 }
@@ -119,6 +126,7 @@ impl<'a> Frame<'a> {
     fn size(self) -> (u32, u32) {
         match self {
             Frame::Image(image) => (image.width(), image.height()),
+            Frame::Reduced { width, height, .. } => (width, height),
             Frame::Gray(gray) => (gray.width as u32, gray.height as u32),
         }
     }
@@ -126,14 +134,16 @@ impl<'a> Frame<'a> {
     /// ECC's gray, resized to `width`×`height`.
     fn ecc_gray(self, width: usize, height: usize) -> Result<Plane, AlignmentError> {
         match self {
-            Frame::Image(image) => image_ops::image_to_grayscale_resized(image, width, height),
+            Frame::Image(image) | Frame::Reduced { image, .. } => {
+                image_ops::image_to_grayscale_resized(image, width, height)
+            }
             Frame::Gray(gray) => image_ops::resize_plane(gray, width, height),
         }
     }
 
     fn grid_rows(self) -> image_ops::GrayRows<'a> {
         match self {
-            Frame::Image(image) => image_ops::GrayRows::Image(image),
+            Frame::Image(image) | Frame::Reduced { image, .. } => image_ops::GrayRows::Image(image),
             Frame::Gray(gray) => image_ops::GrayRows::Plane(gray),
         }
     }
@@ -167,6 +177,28 @@ impl FramePreparer {
     /// any rayon pool. Used when many prefetch workers already saturate the CPU.
     pub fn prepare_serial(&self, image: &DynamicImage) -> Result<PreparedFrame, AlignmentError> {
         image_ops::run_serial(|| self.prepare_frame(Frame::Image(image)))
+    }
+
+    /// [`Self::prepare_serial`] for a `width`×`height` frame given as
+    /// `image` at a smaller size over the same view (a Bayer frame's
+    /// superpixels, ADR-179).
+    pub fn prepare_reduced_serial(
+        &self,
+        image: &DynamicImage,
+        width: u32,
+        height: u32,
+    ) -> Result<PreparedFrame, AlignmentError> {
+        image_ops::run_serial(|| self.prepare_frame(Frame::Reduced { image, width, height }))
+    }
+
+    /// [`Self::prepare`] for a frame given at a smaller size.
+    pub fn prepare_reduced(
+        &self,
+        image: &DynamicImage,
+        width: u32,
+        height: u32,
+    ) -> Result<PreparedFrame, AlignmentError> {
+        self.prepare_frame(Frame::Reduced { image, width, height })
     }
 
     /// About the bytes a `width`×`height` frame holds once prepared, for
@@ -221,7 +253,7 @@ impl FramePreparer {
                 height as usize,
                 |w, h| frame.ecc_gray(w, h),
             )?),
-            Preparer::Grid => Prepared::Grid(GridAligner::prepare(frame.grid_rows())?),
+            Preparer::Grid => Prepared::Grid(GridAligner::prepare(frame.grid_rows(), width)?),
         };
         Ok(PreparedFrame { width, height, data_area: None, data })
     }
@@ -474,6 +506,32 @@ mod tests {
                 && crop.y + crop.height <= 220,
             "{crop:?}"
         );
+    }
+
+    /// A frame given at half size over the same view (a Bayer frame's
+    /// superpixels) aligns where the full frame does, with either method.
+    #[test]
+    fn a_reduced_frame_aligns_as_the_full_frame() {
+        let (w, h) = (1200u32, 800u32);
+        let big = crate::test_util::fixture("spider.jpg", w + 40, h + 40);
+        let at = |x: u32, y: u32| DynamicImage::ImageRgb8(big.crop_imm(x, y, w, h).to_rgb8());
+        let frames = [at(20, 20), at(26, 16)];
+        let half =
+            |f: &DynamicImage| f.resize_exact(w / 2, h / 2, image::imageops::FilterType::Triangle);
+        for mode in AlignMode::ALL {
+            let mut full = Aligner::new(mode);
+            let mut reduced = Aligner::new(mode);
+            let mut last = None;
+            for frame in &frames {
+                let a = full.align(frame).unwrap();
+                let prepared = reduced.preparer().prepare_reduced(&half(frame), w, h).unwrap();
+                let b = reduced.align_prepared(prepared).unwrap();
+                last = Some((a.transform, b.transform));
+            }
+            let (a, b) = last.unwrap();
+            let err = crate::test_util::max_corner_error(&a, &b, w as f32, h as f32);
+            assert!(err < 0.5, "{mode:?}: reduced is {err} px off the full frame");
+        }
     }
 
     fn aligner_preparer() -> FramePreparer {

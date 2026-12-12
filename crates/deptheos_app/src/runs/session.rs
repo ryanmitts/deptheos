@@ -965,10 +965,10 @@ impl StackingSession {
                 let cache_for = |file: &Path| *cache.get_or_init(|| file_cache_for(frames, file));
                 let into = io::Target::Stack(&space);
                 let load = |file: &Path| {
-                    let load = || io::load_frame(file, cache_for(file), raw, into);
+                    let load = || io::load_stack_frame(file, cache_for(file), raw, into);
                     if watched { reading::load_watched(file, raw, depth, load) } else { load() }
                 };
-                let io::Frame { image, profile, data_area, notes } = match &files {
+                let frame = match &files {
                     Some(files) => {
                         let file = files.file(path)?;
                         let frame = load(&file);
@@ -982,45 +982,44 @@ impl StackingSession {
                 // The decode can't be stopped; what follows is skipped once
                 // the frame isn't wanted.
                 stop.check()?;
-                let stage = || {
-                    let _t = cpu_scope("stage upload (worker)");
-                    StagedUpload::with_pool(&ctx, &image, Some(&staging))
-                };
-                // When many prefetch workers are already running, prepare
-                // sequentially on this worker to avoid piling into
-                // `align_pool` and spawning extra `stage-upload` threads.
-                let (staged, prepared) = match preparer {
-                    Some(p) if decodes >= 4 => {
-                        let prepared = {
-                            let _t = cpu_scope("prepare alignment (worker)");
-                            p.prepare_serial(&image).map(|p| p.with_data_area(data_area))
+                let ready = Ready { preparer, decodes, align_pool: align_pool.as_deref() };
+                let (staged, prepared, profile, notes) = match frame {
+                    io::StackFrame::Decoded(io::Frame { image, profile, data_area, notes }) => {
+                        let stage = || {
+                            let _t = cpu_scope("stage upload (worker)");
+                            StagedUpload::with_pool(&ctx, &image, Some(&staging))
                         };
-                        (stage(), Some(prepared))
+                        let size = (image.width(), image.height());
+                        let (staged, prepared) = ready.run(stage, &image, size, data_area)?;
+                        // Only standard decoders reuse a parked buffer; a
+                        // RAW's would sit unused on the worker.
+                        if watched || io::is_raw_file(path) {
+                            drop(image);
+                        } else {
+                            io::recycle_image_buffer(image);
+                        }
+                        (staged, prepared, profile, notes)
                     }
-                    Some(p) => std::thread::scope(|scope| {
-                        let staged = crate::engine::work::thread("stage-upload")
-                            .spawn_scoped(scope, stage)
-                            .map_err(CoreError::from)?;
-                        let prepared = {
-                            let _t = cpu_scope("prepare alignment (worker)");
-                            align_pool
-                                .as_ref()
-                                .expect("align_pool initialized when preparer is Some")
-                                .install(|| p.prepare(&image))
-                                .map(|p| p.with_data_area(data_area))
+                    io::StackFrame::Mosaic(mosaic) => {
+                        let stage = || {
+                            let _t = cpu_scope("stage upload (worker)");
+                            StagedUpload::mosaic(&ctx, &mosaic, Some(&staging))
                         };
-                        let staged = staged.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-                        Ok::<_, CoreError>((staged, Some(prepared)))
-                    })?,
-                    None => (stage(), None),
+                        // Aligned from its superpixels (ADR-179).
+                        let gray = match preparer {
+                            Some(_) => {
+                                let _t = cpu_scope("superpixels (worker)");
+                                let (w, h, rgb) = mosaic.superpixels();
+                                image::ImageBuffer::from_raw(w, h, rgb)
+                                    .map(image::DynamicImage::ImageRgb16)
+                            }
+                            None => None,
+                        };
+                        let gray = gray.unwrap_or_else(|| image::DynamicImage::new_rgb16(0, 0));
+                        let (staged, prepared) = ready.run(stage, &gray, mosaic.upright(), None)?;
+                        (staged, prepared, None, Vec::new())
+                    }
                 };
-                // Only standard decoders reuse a parked buffer; a RAW's would
-                // sit unused on the worker.
-                if watched || io::is_raw_file(path) {
-                    drop(image);
-                } else {
-                    io::recycle_image_buffer(image);
-                }
                 let staged = staged?;
                 Ok(LoadedFrame { staged, prepared, profile, notes })
             })
@@ -1231,6 +1230,72 @@ struct LoadedFrame {
     profile: Option<io::IccProfile>,
     /// What the load had to assume or could not keep.
     notes: Vec<io::LoadNote>,
+}
+
+/// How a prefetch worker stages a frame and prepares it for alignment.
+#[derive(Clone, Copy)]
+struct Ready<'a> {
+    preparer: Option<FramePreparer>,
+    decodes: usize,
+    align_pool: Option<&'a rayon::ThreadPool>,
+}
+
+impl Ready<'_> {
+    /// `stage` the frame and prepare it from `image`, the `size` frame
+    /// itself or its superpixels. When many decodes run at once, prepare on
+    /// this worker rather than piling into the aligner's pool and spawning
+    /// a staging thread.
+    #[allow(clippy::type_complexity)]
+    fn run(
+        self,
+        stage: impl FnOnce() -> deptheos_core::Result<StagedUpload> + Send,
+        image: &image::DynamicImage,
+        size: (u32, u32),
+        data_area: Option<Rect>,
+    ) -> deptheos_core::Result<(
+        deptheos_core::Result<StagedUpload>,
+        Option<std::result::Result<PreparedFrame, AlignmentError>>,
+    )> {
+        let whole = (image.width(), image.height()) == size;
+        let serial = |p: FramePreparer| {
+            let _t = cpu_scope("prepare alignment (worker)");
+            let prepared = if whole {
+                p.prepare_serial(image)
+            } else {
+                p.prepare_reduced_serial(image, size.0, size.1)
+            };
+            prepared.map(|p| p.with_data_area(data_area))
+        };
+        Ok(match (self.preparer, self.align_pool) {
+            (Some(p), _) if self.decodes >= 4 => {
+                let prepared = serial(p);
+                (stage(), Some(prepared))
+            }
+            (Some(p), Some(pool)) => std::thread::scope(|scope| {
+                let staged = crate::engine::work::thread("stage-upload")
+                    .spawn_scoped(scope, stage)
+                    .map_err(CoreError::from)?;
+                let prepared = {
+                    let _t = cpu_scope("prepare alignment (worker)");
+                    pool.install(|| {
+                        if whole {
+                            p.prepare(image)
+                        } else {
+                            p.prepare_reduced(image, size.0, size.1)
+                        }
+                    })
+                    .map(|p| p.with_data_area(data_area))
+                };
+                let staged = staged.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+                Ok::<_, CoreError>((staged, Some(prepared)))
+            })?,
+            (Some(p), None) => {
+                let prepared = serial(p);
+                (stage(), Some(prepared))
+            }
+            (None, _) => (stage(), None),
+        })
+    }
 }
 
 /// Threads each concurrent codec decode may use on a `cores`-thread machine

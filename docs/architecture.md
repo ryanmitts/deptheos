@@ -86,7 +86,7 @@ sequenceDiagram
   participant St as store thread
   UI->>S: Engine::stack
   S->>P: FramePrefetcher
-  P-->>S: io::load_frame, frame by frame
+  P-->>S: io::load_stack_frame, frame by frame
   S->>S: align, accumulate, blend, finalize (GPU)
   S-->>UI: SessionEvent, then CompletedStack
   UI->>W: History::save → encode_render ("render-encode")
@@ -98,7 +98,7 @@ sequenceDiagram
 ## The main paths
 
 - Stack: `Engine::stack` → `StackingSession::run` → `pass_one`
-  (`FramePrefetcher` → `io::load_frame` → `Aligner::align_prepared` →
+  (`FramePrefetcher` → `io::load_stack_frame` → `Aligner::align_prepared` →
   `Stacker::accumulate`) → `end_pass_one` → `blend_frame` (depth and
   wavelet) → `finalize` → `CompletedStack` → `History::save`, every app's
   one save: `History::encode_render` on the pool → `History::save_encoded`
@@ -113,7 +113,10 @@ sequenceDiagram
   `deptheos_raw::read` (LibRaw) → 16-bit linear camera RGB with its
   `LinearColor` (ADR-130). With Adobe DNG Converter chosen,
   `StackConversions` converts each frame to DNG first. Shown and exported
-  in a look through `DngRenderPipeline::draw` (ADR-130, ADR-135).
+  in a look through `DngRenderPipeline::draw` (ADR-130, ADR-135). A
+  stack loads a Bayer frame LibRaw would finish with PPG as its mosaic
+  (`io::load_stack_frame` → `deptheos_raw::read_mosaic`), demosaiced on
+  the GPU as it is uploaded, to the same pixels (ADR-179).
 - Phone decode: JPEG, PNG and TIFF through the engine's own decoders, as
   on the desktop. HEIF (and WebP on Android): `io::load_frame` →
   `HostAdapter` (`crates/deptheos_ffi/src/decode.rs`,

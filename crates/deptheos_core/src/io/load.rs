@@ -214,6 +214,59 @@ pub fn load_frame(
     Ok(frame)
 }
 
+/// A frame as a stack reads it: decoded, or a Bayer mosaic the GPU
+/// demosaics as LibRaw would as the frame is uploaded (ADR-179).
+pub enum StackFrame {
+    Decoded(Frame),
+    Mosaic(deptheos_raw::Mosaic),
+}
+
+impl StackFrame {
+    /// The upright size.
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Decoded(frame) => (frame.image.width(), frame.image.height()),
+            Self::Mosaic(mosaic) => mosaic.upright(),
+        }
+    }
+}
+
+/// [`load_frame`], but a camera RAW or mosaic DNG that LibRaw would
+/// demosaic with PPG is left as its mosaic.
+pub fn load_stack_frame(
+    path: &Path,
+    cache: FileCache,
+    raw: CameraRaw,
+    into: Target<'_>,
+) -> Result<StackFrame> {
+    match decoder_for(path, raw) {
+        Decoder::LibRaw => {}
+        Decoder::DngSdk if is_mosaic_dng(path) => {}
+        _ => return load_frame(path, cache, raw, into).map(StackFrame::Decoded),
+    }
+    let _t = deptheos_gpu::profile::cpu_scope("decode (worker)");
+    if is_dng(path) {
+        // The SDK still reads it first, so a DNG it refuses is left out
+        // as it is from any stack (ADR-131).
+        use deptheos_dng::{DngImage, DngRead};
+        let read = crate::cancel::codec(|budget| DngImage::read_with_pixels(path, cache, budget))
+            .inspect_err(|e| {
+            tracing::warn!("DNG SDK could not read {}: {e}", path.display())
+        })?;
+        if let DngRead::Linear(..) = read {
+            return load_frame(path, cache, raw, into).map(StackFrame::Decoded);
+        }
+    }
+    let frame = crate::cancel::codec(|budget| deptheos_raw::read_mosaic(path, budget))?;
+    Ok(match frame.pixels {
+        deptheos_raw::RawPixels::Mosaic(mosaic) => StackFrame::Mosaic(mosaic),
+        deptheos_raw::RawPixels::Rgb(pixels) => {
+            let image = rgb16_image(path, frame.width, frame.height, pixels)?;
+            StackFrame::Decoded(Frame { image, profile: None, data_area: None, notes: Vec::new() })
+        }
+    })
+}
+
 /// A standard image opened by its decoder (the engine's own, or the
 /// host's); `None` for a frame that decodes to linear camera RGB.
 fn open_frame(path: &Path, raw: CameraRaw) -> Result<Option<Box<dyn OpenFrame>>> {

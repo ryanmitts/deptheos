@@ -892,6 +892,38 @@ mod tests {
         assert!(reference::demosaic(&mosaic) == full.pixels);
     }
 
+    /// Superpixels turn with the frame: each orientation's are the
+    /// upright ones moved as LibRaw moves pixels.
+    #[test]
+    fn superpixels_follow_the_flip() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../deptheos_core/tests/fixtures/mosaic.dng");
+        let frame = read_mosaic(&path, Budget::unlimited()).unwrap();
+        let RawPixels::Mosaic(mut mosaic) = frame.pixels else {
+            panic!("a Bayer DNG reads as RGB")
+        };
+        mosaic.flip = 0;
+        let (w0, h0, upright) = mosaic.superpixels();
+        for flip in 1..8 {
+            mosaic.flip = flip;
+            let (w, h, turned) = mosaic.superpixels();
+            for row in 0..h {
+                for col in 0..w {
+                    let (mut y, mut x) = if flip & 4 != 0 { (col, row) } else { (row, col) };
+                    if flip & 2 != 0 {
+                        y = h0 - 1 - y;
+                    }
+                    if flip & 1 != 0 {
+                        x = w0 - 1 - x;
+                    }
+                    let i = ((row * w + col) * 3) as usize;
+                    let j = ((y * w0 + x) * 3) as usize;
+                    assert_eq!(turned[i..i + 3], upright[j..j + 3], "flip {flip}");
+                }
+            }
+        }
+    }
+
     /// A made-up name is cut between characters to fit the C array, less
     /// its NUL: 31 two-byte characters fit 63 bytes, not 31 and a half.
     #[test]

@@ -53,6 +53,41 @@ impl Mosaic {
         ((f32::from(v) * self.scale[c]) as i32).clamp(0, 65535) as u16
     }
 
+    /// Half-size upright RGB, one pixel per 2×2 block (its red, the mean
+    /// of its greens, its blue, each as [`Self::scaled`]), for aligning a
+    /// frame without demosaicing it on the CPU (ADR-179). The width and
+    /// height, then the interleaved values.
+    pub fn superpixels(&self) -> (u32, u32, Vec<u16>) {
+        let (hw, hh) = (self.width / 2, self.height / 2);
+        let (w, h) = if self.flip & 4 != 0 { (hh, hw) } else { (hw, hh) };
+        let mut out = vec![0u16; w as usize * h as usize * 3];
+        for row in 0..h {
+            for col in 0..w {
+                let (mut y, mut x) = if self.flip & 4 != 0 { (col, row) } else { (row, col) };
+                if self.flip & 2 != 0 {
+                    y = hh - 1 - y;
+                }
+                if self.flip & 1 != 0 {
+                    x = hw - 1 - x;
+                }
+                let mut sum = [0u32; 3];
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    let (r, c) = (2 * y + dy, 2 * x + dx);
+                    let channel = match self.color(r, c) {
+                        3 => 1,
+                        c => c,
+                    };
+                    sum[channel] += u32::from(self.scaled(r, c));
+                }
+                let i = (row as usize * w as usize + col as usize) * 3;
+                out[i] = sum[0] as u16;
+                out[i + 1] = (sum[1] / 2) as u16;
+                out[i + 2] = sum[2] as u16;
+            }
+        }
+        (w, h, out)
+    }
+
     /// The source pixel of upright `row`, `col` (LibRaw's flip_index).
     pub fn source(&self, row: u32, col: u32) -> (u32, u32) {
         let (mut r, mut c) = if self.flip & 4 != 0 { (col, row) } else { (row, col) };

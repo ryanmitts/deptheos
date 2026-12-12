@@ -525,11 +525,12 @@ pub(super) fn load_watched(
     path: &Path,
     raw: io::CameraRaw,
     depth: FrameDepth,
-    load: impl FnOnce() -> deptheos_core::Result<io::Frame>,
-) -> deptheos_core::Result<io::Frame> {
+    load: impl FnOnce() -> deptheos_core::Result<io::StackFrame>,
+) -> deptheos_core::Result<io::StackFrame> {
     let (frame, rose) = footprint_rise(load);
     if let (Ok(frame), Some(rose)) = (&frame, rose) {
-        let pixels = u64::from(frame.image.width()) * u64::from(frame.image.height());
+        let (width, height) = frame.size();
+        let pixels = u64::from(width) * u64::from(height);
         let planned = io::decode_bytes(path, raw, depth, pixels);
         let (rose_mb, planned_mb) = (rose >> 20, planned >> 20);
         if rose > planned {

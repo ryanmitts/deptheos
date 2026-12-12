@@ -310,10 +310,12 @@ impl GridAligner {
         MAP_SCALE.min(MAP_MAX_DIMENSION / width.max(1) as f32)
     }
 
-    /// A frame's pyramid. Depends on the frame alone, so it runs ahead of
-    /// the search on any thread.
-    pub fn prepare(gray: GrayRows<'_>) -> Result<Pyramid, AlignmentError> {
-        let map_scale = Self::map_scale_for(gray.size().0);
+    /// A `width` pixels wide frame's pyramid, from `gray` at that or a
+    /// smaller size. Depends on the frame alone, so it runs ahead of the
+    /// search on any thread.
+    pub fn prepare(gray: GrayRows<'_>, width: u32) -> Result<Pyramid, AlignmentError> {
+        let given = gray.size().0.max(1) as f32;
+        let map_scale = Self::map_scale_for(width as usize) * (width as f32 / given);
         let map = crate::image_ops::resize_keys_scaled(gray, map_scale)?;
         Ok(Pyramid::build(map, MIN_LAYER_SIZE))
     }
@@ -865,7 +867,7 @@ mod tests {
     #[test]
     fn featureless_frame_is_the_identity() {
         let flat = Plane::from_vec(W as usize, H as usize, vec![0.5; (W * H) as usize]);
-        let pyramid = GridAligner::prepare(crate::image_ops::GrayRows::Plane(&flat)).unwrap();
+        let pyramid = GridAligner::prepare(crate::image_ops::GrayRows::Plane(&flat), W).unwrap();
         let aligner = GridAligner::new(GridConfig::default());
         let r = aligner.step(&pyramid, &pyramid, &Affine2::identity(), W).unwrap();
         assert!(corner_error(&r.transform, &Affine2::identity()) < 1e-3, "{:?}", r.transform);
@@ -930,10 +932,10 @@ mod tests {
         let gray = spider_gray();
         let gray_rows = || crate::image_ops::GrayRows::Plane(&gray);
         let aligner = GridAligner::new(GridConfig::default());
-        let reference = GridAligner::prepare(gray_rows()).unwrap();
+        let reference = GridAligner::prepare(gray_rows(), W).unwrap();
         aligner.first(&reference).unwrap();
         let far = translation(10.0 * W as f32, 10.0 * H as f32);
-        let frame = GridAligner::prepare(gray_rows()).unwrap();
+        let frame = GridAligner::prepare(gray_rows(), W).unwrap();
         let Err(err) = aligner.step(&reference, &frame, &far, W) else {
             panic!("an unjudged step was accepted");
         };

@@ -513,7 +513,7 @@ pub(crate) struct EccResult {
 /// ahead of the chain (`EccAligner::prepare`); the blur then serves as the
 /// next frame's template.
 pub(crate) struct EccInput {
-    pub blurred: std::sync::Arc<Plane>,
+    pub blurred: Plane,
     /// The blur and its gradients interleaved for [`PackedWarp`].
     pub packed: Vec<[f32; 4]>,
 }
@@ -523,7 +523,7 @@ impl EccInput {
     pub fn new(image: &Plane, blur_sigma: f32) -> Self {
         let blurred = blur(image, blur_sigma);
         let packed = pack_with_gradients(&blurred);
-        Self { blurred: std::sync::Arc::new(blurred), packed }
+        Self { blurred, packed }
     }
 }
 
@@ -593,14 +593,9 @@ pub(crate) fn find_transform_ecc(
     let mut best = (f64::NEG_INFINITY, warp_matrix);
     let mut since_best = 0;
 
-    // Recompute packed gradients on demand if stripped after a speculative
-    // pairwise step and needed again (e.g., because the previous frame was left out).
-    let repacked = input.packed.is_empty().then(|| pack_with_gradients(&input.blurred));
-    let packed: &[[f32; 4]] = repacked.as_deref().unwrap_or(&input.packed);
-
     // One iteration from `warp_matrix`; `last` marks the final one.
     let mut iterate = |warp_matrix: Affine2<f32>, last: bool| -> Flow {
-        let warp = PackedWarp::new(packed, input.blurred.width, &warp_matrix);
+        let warp = PackedWarp::new(&input.packed, input.blurred.width, &warp_matrix);
         let acc = fused_iteration(&warp, tmpl_slice, &ur, tmpl_w, tmpl_h, shift, coords);
 
         // Only pixels whose source lies inside the input count, for both

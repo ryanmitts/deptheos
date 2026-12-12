@@ -51,7 +51,7 @@ pub struct FramePrefetcher<T: Send + 'static> {
     pool: Arc<WorkerPool<T>>,
     workers: Vec<JoinHandle<()>>,
     spawn_error: Option<std::io::ErrorKind>,
-    loader: TaskFactory<T>,
+    loader: Loader<T>,
     /// The loads' token, a child of the run's, canceled when the window is
     /// abandoned (drop, reorder).
     stop: Cancel,
@@ -62,13 +62,6 @@ pub struct FramePrefetcher<T: Send + 'static> {
 /// Loads one frame on a prefetch thread. Once the token is canceled the
 /// loader may return early with any result, which is thrown away.
 pub type Loader<T> = Arc<dyn Fn(&Path, &Cancel) -> Result<T> + Send + Sync>;
-
-/// Prepares one frame's task on the calling thread before enqueueing it.
-/// If no worker could be started, the returned closure is dropped immediately
-/// on the calling thread so any RAII guards release cleanly.
-pub type TaskFactory<T> = Arc<
-    dyn Fn(usize, PathBuf, Cancel) -> Box<dyn FnOnce() -> Result<T> + Send + 'static> + Send + Sync,
->;
 
 /// The name prefetch threads run under, for profilers and crash reports.
 const THREAD_NAME: &str = "frame-prefetch";
@@ -81,21 +74,6 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         paths: Vec<PathBuf>,
         decodes: usize,
         loader: Loader<T>,
-        run: &Cancel,
-    ) -> Self {
-        let factory: TaskFactory<T> = Arc::new(move |_, path, stop| {
-            let loader = Arc::clone(&loader);
-            Box::new(move || loader(&path, &stop))
-        });
-        Self::with_task_factory(paths, decodes, factory, run)
-    }
-
-    /// Like [`Self::with_loader`], building each frame's task on the calling
-    /// thread with its index in `paths` so RAII guards drop cleanly on error.
-    pub fn with_task_factory(
-        paths: Vec<PathBuf>,
-        decodes: usize,
-        loader: TaskFactory<T>,
         run: &Cancel,
     ) -> Self {
         assert!(decodes >= 1, "a prefetcher that decodes no frames");
@@ -144,7 +122,7 @@ impl<T: Send + 'static> FramePrefetcher<T> {
     pub fn reorder(self, paths: Vec<PathBuf>) -> Self {
         let (decodes, loader, run) = (self.decodes, self.loader.clone(), self.run.clone());
         drop(self);
-        Self::with_task_factory(paths, decodes, loader, &run)
+        Self::with_loader(paths, decodes, loader, &run)
     }
 
     /// One more frame at the end, for a stack fed as its frames are shot;
@@ -159,7 +137,8 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         while self.pending.len() < ahead && self.next_spawn < self.paths.len() {
             let idx = self.next_spawn;
             let path = self.paths[idx].clone();
-            let task = (self.loader)(idx, path, self.stop.clone());
+            let (loader, stop) = (Arc::clone(&self.loader), self.stop.clone());
+            let task: Task<T> = Box::new(move || loader(&path, &stop));
             self.next_spawn += 1;
             if self.workers.is_empty() {
                 drop(task);

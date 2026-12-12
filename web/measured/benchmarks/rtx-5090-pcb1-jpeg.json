@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "commit": "9c7a2313",
+  "commit": "b450421a",
   "date": "2026-12-12",
   "label": "Ryzen 9 9950X3D + RTX 5090",
   "machine": {
@@ -25,140 +25,140 @@
   "runs": {
     "depth": {
       "ecc": {
-        "fastest": 6.9683692,
+        "fastest": 7.0684014,
         "left_out": 0,
-        "mpx_per_s": 1284.6933540777375,
-        "ms_per_frame": 34.841846000000004,
+        "mpx_per_s": 1266.51234039991,
+        "ms_per_frame": 35.342006999999995,
         "phases": {
-          "blend": 1.9399434999999998,
-          "complete": 0.1581339,
-          "finalize": 0.0309987,
-          "pass1": 4.7842905000000036
+          "blend": 2.3521390000000024,
+          "complete": 0.1274437,
+          "finalize": 0.0274484,
+          "pass1": 4.506708799999999
         },
         "repeats": [
-          6.9683692
+          7.0684014
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 6.9683692,
-        "slowest": 6.9683692
+        "seconds": 7.0684014,
+        "slowest": 7.0684014
       },
       "grid": {
-        "fastest": 6.8055278,
+        "fastest": 7.5862441,
         "left_out": 0,
-        "mpx_per_s": 1315.4332570649406,
-        "ms_per_frame": 34.027639,
+        "mpx_per_s": 1180.0592601548374,
+        "ms_per_frame": 37.9312205,
         "phases": {
-          "blend": 2.007767299999999,
-          "complete": 0.1342814,
-          "finalize": 0.0341552,
-          "pass1": 4.5390556
+          "blend": 2.2628301000000004,
+          "complete": 0.1310107,
+          "finalize": 0.0202743,
+          "pass1": 5.118989299999999
         },
         "repeats": [
-          6.8055278
+          7.5862441
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 6.8055278,
-        "slowest": 6.8055278
+        "seconds": 7.5862441,
+        "slowest": 7.5862441
       }
     },
     "pyramid": {
       "ecc": {
-        "fastest": 5.0741428,
+        "fastest": 4.595106,
         "left_out": 0,
-        "mpx_per_s": 1764.2817620347619,
-        "ms_per_frame": 25.370714,
+        "mpx_per_s": 1948.2069836909093,
+        "ms_per_frame": 22.975530000000003,
         "phases": {
           "blend": 0.0,
-          "complete": 0.069212,
-          "finalize": 0.0287744,
-          "pass1": 4.926656500000001
+          "complete": 0.0808246,
+          "finalize": 0.0277086,
+          "pass1": 4.4316259
         },
         "repeats": [
-          5.0741428
+          4.595106
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 5.0741428,
-        "slowest": 5.0741428
+        "seconds": 4.595106,
+        "slowest": 4.595106
       },
       "grid": {
-        "fastest": 4.8648999,
+        "fastest": 5.3919307,
         "left_out": 0,
-        "mpx_per_s": 1840.164809968649,
-        "ms_per_frame": 24.3244995,
+        "mpx_per_s": 1660.2990835917087,
+        "ms_per_frame": 26.959653499999998,
         "phases": {
           "blend": 0.0,
-          "complete": 0.073619,
-          "finalize": 0.0308398,
-          "pass1": 4.710590799999998
+          "complete": 0.0851937,
+          "finalize": 0.0264256,
+          "pass1": 5.223035599999998
         },
         "repeats": [
-          4.8648999
+          5.3919307
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 4.8648999,
-        "slowest": 4.8648999
+        "seconds": 5.3919307,
+        "slowest": 5.3919307
       }
     },
     "wavelet": {
       "ecc": {
-        "fastest": 7.2180405,
+        "fastest": 7.2404678,
         "left_out": 0,
-        "mpx_per_s": 1240.2559392677279,
-        "ms_per_frame": 36.090202500000004,
+        "mpx_per_s": 1236.4142548910997,
+        "ms_per_frame": 36.202339,
         "phases": {
-          "blend": 1.9721142999999988,
-          "complete": 0.1553861,
-          "finalize": 0.0546992,
-          "pass1": 4.936707100000002
+          "blend": 2.4716483,
+          "complete": 0.134839,
+          "finalize": 0.0383728,
+          "pass1": 4.541552599999999
         },
         "repeats": [
-          7.2180405
+          7.2404678
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 7.2180405,
-        "slowest": 7.2180405
+        "seconds": 7.2404678,
+        "slowest": 7.2404678
       },
       "grid": {
-        "fastest": 6.779342,
+        "fastest": 7.1500455,
         "left_out": 0,
-        "mpx_per_s": 1320.5142327972244,
-        "ms_per_frame": 33.89671,
+        "mpx_per_s": 1252.0504380007092,
+        "ms_per_frame": 35.7502275,
         "phases": {
-          "blend": 1.9926704000000008,
-          "complete": 0.1467994,
-          "finalize": 0.0521831,
-          "pass1": 4.532425100000001
+          "blend": 2.3254496999999983,
+          "complete": 0.1424537,
+          "finalize": 0.0385275,
+          "pass1": 4.591364499999998
         },
         "repeats": [
-          6.779342
+          7.1500455
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 6.779342,
-        "slowest": 6.779342
+        "seconds": 7.1500455,
+        "slowest": 7.1500455
       }
     }
   }

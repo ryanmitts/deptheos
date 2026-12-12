@@ -310,6 +310,14 @@ impl GpuContext {
         self.wait(None)
     }
 
+    /// Drive pending GPU callbacks (such as buffer maps) without draining
+    /// the queue.
+    pub fn poll(&self) -> Result<()> {
+        let polled = self.device.poll(wgpu::PollType::Poll);
+        self.check_lost()?;
+        polled.map(drop).map_err(crate::error::poll_error)
+    }
+
     fn wait(&self, submission_index: Option<wgpu::SubmissionIndex>) -> Result<()> {
         let timeout = Some(crate::WAIT_LIMIT);
         let waited = self.device.poll(wgpu::PollType::Wait { submission_index, timeout });

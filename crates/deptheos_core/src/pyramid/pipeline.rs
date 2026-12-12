@@ -14,6 +14,7 @@ pub struct PyramidPipelines {
     /// available when the adapter supports `rgba16unorm_storage`.
     pub laplacian_add_u16: Option<(ComputePipeline, wgpu::BindGroup)>,
     pub focus_wta: ComputePipeline,
+    pub focus_wta_record: ComputePipeline,
     pub accumulate_sum: ComputePipeline,
     pub normalize: ComputePipeline,
     pub prior_downsample: ComputePipeline,
@@ -50,15 +51,15 @@ impl PyramidPipelines {
 
         Self {
             warp_rgba: make("warp_rgba"),
-            // Tiled kernel: every tile entry is written before it is read.
+            // Tiled kernels: every tile entry they read is written first.
             downsample: create_tiled_compute_pipeline(device, &module, "downsample"),
             laplacian_add: make("laplacian_add"),
             laplacian_add_u16,
-            // Tiled kernel: every tile entry it reads is written first.
             focus_wta: create_tiled_compute_pipeline(device, &module, "focus_wta"),
+            focus_wta_record: create_tiled_compute_pipeline(device, &module, "focus_wta_record"),
             accumulate_sum: make("accumulate_sum"),
             normalize: make("normalize_coarsest"),
-            prior_downsample: make("prior_downsample"),
+            prior_downsample: create_tiled_compute_pipeline(device, &module, "prior_downsample"),
             frame_map: make("frame_map"),
             live_map: MapPipelines::new(ctx, MapReduce::Pick),
             fill: FillPipeline::new(ctx),

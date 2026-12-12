@@ -68,6 +68,11 @@ pub fn enable(ctx: &GpuContext) {
     ENABLED.store(true, Ordering::Relaxed);
 }
 
+/// Whether profiling is currently recording per-pass GPU timestamps.
+pub fn is_active() -> bool {
+    is_enabled()
+}
+
 fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }

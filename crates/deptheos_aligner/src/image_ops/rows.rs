@@ -9,22 +9,57 @@
 
 use super::vectorized;
 use rayon::prelude::*;
+use std::cell::Cell;
+
+thread_local! {
+    static SERIAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether image ops on this thread should run sequentially without rayon.
+#[inline]
+pub(crate) fn is_serial() -> bool {
+    SERIAL.with(Cell::get)
+}
+
+/// Run `f` with image ops executing sequentially on the current thread.
+pub(crate) fn run_serial<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SERIAL.with(|s| s.set(self.0));
+        }
+    }
+    let prev = SERIAL.with(|s| s.replace(true));
+    let _reset = Reset(prev);
+    f()
+}
 
 /// Run `row(y, out_row)` for every `width`-long row of `out`, in parallel
-/// and vectorized. `row` must be `#[inline(always)]`.
+/// (unless inside [`run_serial`]) and vectorized. `row` must be `#[inline(always)]`.
 #[inline(always)]
 pub(crate) fn par_rows(out: &mut [f32], width: usize, row: impl Fn(usize, &mut [f32]) + Sync) {
-    out.par_chunks_mut(width).enumerate().for_each(|(y, out_row)| {
+    if is_serial() {
         vectorized(
             #[inline(always)]
-            || row(y, out_row),
-        )
-    });
+            || {
+                for (y, out_row) in out.chunks_mut(width).enumerate() {
+                    row(y, out_row);
+                }
+            },
+        );
+    } else {
+        out.par_chunks_mut(width).enumerate().for_each(|(y, out_row)| {
+            vectorized(
+                #[inline(always)]
+                || row(y, out_row),
+            )
+        });
+    }
 }
 
 /// Run `band(y0, out_band, scratch)` for every band of `rows` rows of
-/// `out`, in parallel, each thread reusing its own `scratch()`. Not
-/// vectorized: `band` wraps what it wants in [`vectorized`].
+/// `out`, in parallel (unless inside [`run_serial`]), each thread reusing its
+/// own `scratch()`. Not vectorized: `band` wraps what it wants in [`vectorized`].
 #[inline(always)]
 pub(crate) fn par_bands<S>(
     out: &mut [f32],
@@ -33,9 +68,16 @@ pub(crate) fn par_bands<S>(
     scratch: impl Fn() -> S + Sync + Send,
     band: impl Fn(usize, &mut [f32], &mut S) + Sync + Send,
 ) {
-    out.par_chunks_mut(width * rows)
-        .enumerate()
-        .for_each_init(scratch, |s, (b, out_band)| band(b * rows, out_band, s));
+    if is_serial() {
+        let mut s = scratch();
+        for (b, out_band) in out.chunks_mut(width * rows).enumerate() {
+            band(b * rows, out_band, &mut s);
+        }
+    } else {
+        out.par_chunks_mut(width * rows)
+            .enumerate()
+            .for_each_init(scratch, |s, (b, out_band)| band(b * rows, out_band, s));
+    }
 }
 
 /// `acc[i] += src[i] · w`: one tap of a separable filter, a row at a time.

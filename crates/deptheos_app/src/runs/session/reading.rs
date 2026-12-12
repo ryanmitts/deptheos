@@ -63,8 +63,9 @@ impl SessionOptions {
                 (budget, (threads / 2).max(2))
             } else {
                 // No aligner competing for cores or RAM: leave 2 cores for GPU
-                // submission/OS and allow up to 2× the prefetch byte cap.
-                (budget.saturating_mul(2), threads.saturating_sub(2).max(2))
+                // submission/OS, cap at 11 ahead (12 decodes total) so high-core
+                // desktops don't oversubscribe DDR5 or pin ~2.7 GB of staging.
+                (budget.saturating_mul(2), threads.saturating_sub(2).clamp(2, 11))
             };
             let by_bytes = (effective_budget / frame.max(1)) as usize;
             by_bytes.clamp(2, max_threads)

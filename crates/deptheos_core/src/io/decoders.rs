@@ -2,9 +2,81 @@
 //! opening a file once for header and pixels, handed over as a [`Decoded`]
 //! (ADR-132). What they can't read is refused by name.
 
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+thread_local! {
+    static RECYCLING_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static RECYCLED_U8: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    static RECYCLED_U16: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
+}
+
+/// Enables per-thread pixel buffer recycling for the lifetime of a prefetch
+/// worker and guarantees any parked buffers are released on exit or panic.
+pub(super) struct BufferRecycleScope(bool);
+
+impl BufferRecycleScope {
+    pub(super) fn enter() -> Self {
+        let prev = RECYCLING_ACTIVE.with(|flag| flag.replace(true));
+        Self(prev)
+    }
+}
+
+impl Drop for BufferRecycleScope {
+    fn drop(&mut self) {
+        RECYCLING_ACTIVE.with(|flag| flag.set(self.0));
+        if !self.0 {
+            RECYCLED_U8.with(|cell| *cell.borrow_mut() = None);
+            RECYCLED_U16.with(|cell| *cell.borrow_mut() = None);
+        }
+    }
+}
+
+fn take_u8_buf(len: usize) -> Vec<u8> {
+    RECYCLED_U8.with(|cell| {
+        if let Some(buf) = cell.borrow_mut().take()
+            && buf.len() == len
+        {
+            return buf;
+        }
+        vec![0u8; len]
+    })
+}
+
+fn take_u16_buf(len: usize) -> Vec<u16> {
+    RECYCLED_U16.with(|cell| {
+        if let Some(buf) = cell.borrow_mut().take()
+            && buf.len() == len
+        {
+            return buf;
+        }
+        vec![0u16; len]
+    })
+}
+
+/// Park `image`'s backing pixel buffer on this thread for the next decode of
+/// the same size, avoiding repeated large `mmap`/zero-fill/munmap cycles on
+/// persistent prefetch workers. Only takes effect inside a prefetch worker's
+/// [`BufferRecycleScope`]; on any other thread `image` is dropped immediately.
+/// Callers under tight shared memory budgets (phones, ADR-116) should drop
+/// `image` directly instead.
+pub fn recycle_image_buffer(image: image::DynamicImage) {
+    if !RECYCLING_ACTIVE.with(Cell::get) {
+        drop(image);
+        return;
+    }
+    match image {
+        image::DynamicImage::ImageRgb8(buf) => {
+            RECYCLED_U8.with(|cell| *cell.borrow_mut() = Some(buf.into_raw()));
+        }
+        image::DynamicImage::ImageRgb16(buf) => {
+            RECYCLED_U16.with(|cell| *cell.borrow_mut() = Some(buf.into_raw()));
+        }
+        other => drop(other),
+    }
+}
 
 use image::metadata::Orientation;
 
@@ -160,7 +232,7 @@ impl OpenFrame for JpegFrame {
         limits.max_alloc = Some(MAX_DECODE_ALLOC);
         limits.reserve(decoder.total_bytes())?;
         decoder.set_limits(limits)?;
-        let mut pixels = vec![0u8; decoder.total_bytes() as usize];
+        let mut pixels = take_u8_buf(decoder.total_bytes() as usize);
         decoder.read_image(&mut pixels)?;
         Ok(Decoded { header, samples: Samples::U8(pixels) })
     }
@@ -427,13 +499,13 @@ impl OpenFrame for PngFrame {
         let samples = match header.depth {
             StoredDepth::U16 => {
                 // Read into the u16s' own bytes, then from big-endian.
-                let mut pixels = vec![0u16; bytes / 2];
+                let mut pixels = take_u16_buf(bytes / 2);
                 reader.next_frame(bytemuck::cast_slice_mut(&mut pixels)).map_err(failed)?;
                 pixels.iter_mut().for_each(|v| *v = u16::from_be(*v));
                 Samples::U16(pixels)
             }
             _ => {
-                let mut pixels = vec![0u8; bytes];
+                let mut pixels = take_u8_buf(bytes);
                 reader.next_frame(&mut pixels).map_err(failed)?;
                 Samples::U8(pixels)
             }

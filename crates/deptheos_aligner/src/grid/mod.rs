@@ -194,7 +194,7 @@ impl Plane {
         let width = self.width.div_ceil(2);
         let height = self.height.div_ceil(2);
         let mut data = vec![0.0f32; width * height];
-        data.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        let fill = |(y, row): (usize, &mut [f32])| {
             let sy = 2 * y;
             let sy2 = (sy + 1).min(self.height - 1);
             for (x, out) in row.iter_mut().enumerate() {
@@ -207,7 +207,12 @@ impl Plane {
                         * 0.25
                 };
             }
-        });
+        };
+        if crate::image_ops::is_serial() {
+            data.chunks_mut(width).enumerate().for_each(fill);
+        } else {
+            data.par_chunks_mut(width).enumerate().for_each(fill);
+        }
         Plane { width, height, data }
     }
 

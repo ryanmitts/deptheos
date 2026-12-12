@@ -298,8 +298,7 @@ fn pairwise(
     let mut transform = Affine2::identity();
     let mut correlations = Vec::with_capacity(num_levels);
 
-    for i in 0..num_levels {
-        let (input, level) = (&frame.0[i], template[i]);
+    for (i, (input, &level)) in frame.0.iter().zip(template.iter()).enumerate() {
         let criteria = config.criteria_for_level(i, num_levels);
         let (level_w, level_h) = (level.width, level.height);
 

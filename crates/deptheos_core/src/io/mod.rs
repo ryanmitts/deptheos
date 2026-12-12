@@ -33,7 +33,7 @@ mod replace;
 mod save;
 mod tiff;
 
-pub use decoders::OpenFrame;
+pub use decoders::{OpenFrame, recycle_image_buffer};
 pub use deptheos_dng::FileCache;
 pub use input::{
     Alpha, ColorTag, Decoded, DecodedHeader, Layout, LoadNote, Refused, Samples, StackSpace,

@@ -346,8 +346,7 @@ impl SimdOp for ChunkFusedOp<'_> {
             acc.hessian[(4, 5)] += s_xy0;
             acc.hessian[(5, 5)] += s_yy0;
 
-            let (r_ipx0, r_ipy0, r_ipx1, r_ipy1) =
-                (hsum(ipx0), hsum(ipy0), hsum(ipx1), hsum(ipy1));
+            let (r_ipx0, r_ipy0, r_ipx1, r_ipy1) = (hsum(ipx0), hsum(ipy0), hsum(ipx1), hsum(ipy1));
             acc.img_proj[0] += r_ipx1;
             acc.img_proj[1] += r_ipy1;
             acc.img_proj[2] += v64 * r_ipx0;
@@ -355,8 +354,7 @@ impl SimdOp for ChunkFusedOp<'_> {
             acc.img_proj[4] += r_ipx0;
             acc.img_proj[5] += r_ipy0;
 
-            let (r_tpx0, r_tpy0, r_tpx1, r_tpy1) =
-                (hsum(tpx0), hsum(tpy0), hsum(tpx1), hsum(tpy1));
+            let (r_tpx0, r_tpy0, r_tpx1, r_tpy1) = (hsum(tpx0), hsum(tpy0), hsum(tpx1), hsum(tpy1));
             acc.tmpl_proj[0] += r_tpx1;
             acc.tmpl_proj[1] += r_tpy1;
             acc.tmpl_proj[2] += v64 * r_tpx0;

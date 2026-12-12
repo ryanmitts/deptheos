@@ -120,7 +120,11 @@ pub(crate) fn resize_keys_scaled(src: GrayRows<'_>, scale: f32) -> Result<Plane,
     }
     if scale == 1.0 {
         let mut out = Plane::new(src_w, src_h);
-        out.data.par_chunks_mut(src_w).enumerate().for_each(|(y, row)| src.fill(y, row));
+        if super::rows::is_serial() {
+            out.data.chunks_mut(src_w).enumerate().for_each(|(y, row)| src.fill(y, row));
+        } else {
+            out.data.par_chunks_mut(src_w).enumerate().for_each(|(y, row)| src.fill(y, row));
+        }
         return Ok(out);
     }
     let dst_w = ((src_w as f32 * scale + 0.01) as usize).max(1);

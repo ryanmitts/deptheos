@@ -163,6 +163,12 @@ impl FramePreparer {
         self.prepare_frame(Frame::Image(image))
     }
 
+    /// Prepare one frame sequentially on the calling thread without touching
+    /// any rayon pool. Used when many prefetch workers already saturate the CPU.
+    pub fn prepare_serial(&self, image: &DynamicImage) -> Result<PreparedFrame, AlignmentError> {
+        image_ops::run_serial(|| self.prepare_frame(Frame::Image(image)))
+    }
+
     /// About the bytes a `width`×`height` frame holds once prepared, for
     /// planning memory. ECC holds 20 bytes a pixel per level (about 74 MB
     /// at the default 2048 px finest level); the grid a float pyramid.

@@ -241,11 +241,7 @@ mod tests {
             ] {
                 let cpu = download_winner_planes(&ctx, record, rect).unwrap();
                 let gpu = download_planes(&ctx, full, rect).unwrap();
-                assert_eq!(
-                    cpu.as_raw(),
-                    gpu.as_raw(),
-                    "mismatch for taken={taken}, rect={rect:?}"
-                );
+                assert_eq!(cpu.as_raw(), gpu.as_raw(), "mismatch for taken={taken}, rect={rect:?}");
             }
         }
     }

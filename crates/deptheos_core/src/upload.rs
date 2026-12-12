@@ -572,13 +572,13 @@ impl StagingPool {
                 return created;
             }
             drop(state);
-            ctx.wait_all()?;
+            ctx.poll()?;
             state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
             // None came back from the poll: wait briefly for another's.
             if state.free.is_empty() && state.out >= inner.capacity {
                 state = inner
                     .returned
-                    .wait_timeout(state, Duration::from_millis(5))
+                    .wait_timeout(state, Duration::from_millis(1))
                     .unwrap_or_else(|e| e.into_inner())
                     .0;
             }

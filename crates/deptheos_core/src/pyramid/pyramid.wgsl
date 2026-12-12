@@ -56,10 +56,12 @@ fn warp_rgba(@builtin(global_invocation_id) gid: vec3u) {
 const DS_GROUP: u32 = 8u;
 const DS_TILE: u32 = 19u; // 2 · DS_GROUP + 3
 var<workgroup> ds_tile: array<vec4f, 361>; // DS_TILE²
+var<workgroup> ds_h: array<vec4f, 152>; // DS_TILE × DS_GROUP, blurred along x
 
 @compute @workgroup_size(8, 8)
 fn downsample(
     @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
     @builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_index) li: u32,
 ) {
@@ -71,24 +73,33 @@ fn downsample(
         let p = clamp(origin + vec2i(i32(k % DS_TILE), i32(k / DS_TILE)), vec2i(0), src_max);
         ds_tile[k] = textureLoad(downsample_src, band_texel(vec2u(p), band), 0);
     }
-    // Every thread, in range or not, must reach the barrier.
+    // Every thread, in range or not, must reach the barriers.
+    workgroupBarrier();
+
+    // Separable horizontal 5-tap pass at the 8 output columns across all 19 rows.
+    for (var k = li; k < DS_TILE * DS_GROUP; k += DS_GROUP * DS_GROUP) {
+        let row = k / DS_GROUP;
+        let ox = k % DS_GROUP;
+        let base = row * DS_TILE + 2u * ox;
+        ds_h[k] = ds_tile[base] * GAUSSIAN[0]
+            + ds_tile[base + 1u] * GAUSSIAN[1]
+            + ds_tile[base + 2u] * GAUSSIAN[2]
+            + ds_tile[base + 3u] * GAUSSIAN[3]
+            + ds_tile[base + 4u] * GAUSSIAN[4];
+    }
     workgroupBarrier();
 
     let dst_dims = textureDimensions(downsample_dst);
     if (pixel.x >= dst_dims.x || pixel.y >= dst_dims.y) {
         return;
     }
-    // Tile index of this output's center tap (source 2·gid).
-    let c = 2 * vec2i(pixel) - origin;
-
-    var sum = vec4f(0.0);
-    for (var j: i32 = -2; j <= 2; j++) {
-        let row = u32(c.y + j) * DS_TILE;
-        let wy = GAUSSIAN[j + 2];
-        for (var i: i32 = -2; i <= 2; i++) {
-            sum += ds_tile[row + u32(c.x + i)] * (wy * GAUSSIAN[i + 2]);
-        }
-    }
+    // Separable vertical 5-tap pass at this output's center row (2·lid.y + 2).
+    let r0 = 2u * lid.y;
+    let sum = ds_h[r0 * DS_GROUP + lid.x] * GAUSSIAN[0]
+        + ds_h[(r0 + 1u) * DS_GROUP + lid.x] * GAUSSIAN[1]
+        + ds_h[(r0 + 2u) * DS_GROUP + lid.x] * GAUSSIAN[2]
+        + ds_h[(r0 + 3u) * DS_GROUP + lid.x] * GAUSSIAN[3]
+        + ds_h[(r0 + 4u) * DS_GROUP + lid.x] * GAUSSIAN[4];
 
     textureStore(downsample_dst, pixel, sum);
 }
@@ -139,6 +150,8 @@ struct LevelParams {
     // PRIOR_FROM_LEVEL (this level of the prior pyramid) or
     // PRIOR_FROM_UPSAMPLE (level 0).
     prior_source: u32,
+    // Ratio below which pow(ratio, exponent) < 1e-7 (below f32 ULP vs acc.a >= 1.0).
+    min_ratio: f32,
 }
 
 const PRIOR_FROM_POOLED: u32 = 0u;
@@ -146,13 +159,8 @@ const PRIOR_FROM_LEVEL: u32 = 1u;
 const PRIOR_FROM_UPSAMPLE: u32 = 2u;
 // Keeps a frame with no fine detail at all from scoring exactly zero.
 const PRIOR_EPSILON: f32 = 1e-6;
-// The stacker's `PRIOR_EXPONENT`.
+// The stacker's `PRIOR_EXPONENT`, evaluated by `prior_scale` as sqrt(p) * sqrt(sqrt(p)).
 const PRIOR_EXPONENT: f32 = 0.75;
-
-// Whether this level records the winners (and computes the prior).
-fn level_records(level: LevelParams) -> bool {
-    return level.prior_source == PRIOR_FROM_POOLED;
-}
 
 fn level_mask(gid: vec2u, warp: WarpParams, level: LevelParams) -> f32 {
     return footprint_weight(
@@ -205,10 +213,15 @@ const FW_HALO: u32 = 3u;
 const FW_TILE: u32 = 22u; // FW_GROUP + 2 · FW_HALO
 // Coarse region needed to upsample a 22×22 fine tile: at most 11 + 3 = 14 per axis.
 const FW_COARSE_TILE: u32 = 14u;
+// Prior region needed to upsample a 16×16 output tile at level 0: 8 + 3 = 11 per axis.
+const FW_PRIOR_TILE: u32 = 11u;
 var<workgroup> fw_coarse: array<vec4f, 196>; // FW_COARSE_TILE²
 var<workgroup> fw_focus: array<f32, 484>; // FW_TILE², the unblurred metric
 var<workgroup> fw_rows: array<f32, 352>; // FW_TILE rows × FW_GROUP columns, blurred along x
+// Only referenced by `focus_wta_record`, so `focus_wta` does not allocate it.
 var<workgroup> fw_pool_rows: array<f32, 352>; // the same, pooled for the winner record
+// Only referenced by `focus_wta`, so `focus_wta_record` does not allocate it.
+var<workgroup> fw_prior_tile: array<f32, 121>; // FW_PRIOR_TILE²
 // The tap weights, taps −FW_HALO…FW_HALO: the focus blur's from FW_BLUR,
 // the pooling's from FW_POOL, made once per group by `load_weights`.
 var<workgroup> fw_weights: array<f32, 14>;
@@ -232,14 +245,13 @@ const FW_POOL_SIGMA: f32 = 1.5;
 @group(0) @binding(4) var<uniform> fw_level: LevelParams;
 @group(0) @binding(5) var<uniform> fw_warp: WarpParams;
 @group(0) @binding(6) var<uniform> fw_blur: BlurParams;
-// The winner record and each pixel's best pooled key, both at the
-// recording level's size; touched only at the recording level.
-@group(0) @binding(7) var fw_winner: texture_storage_2d<r32float, write>;
-@group(0) @binding(8) var<storage, read_write> fw_winner_best: array<f32>;
-// The frame's prior: written at the recording level, read by the others.
-// A level binds a 1×1 placeholder for the one it does not use.
-@group(0) @binding(9) var fw_prior_out: texture_storage_2d<r32float, write>;
-@group(0) @binding(10) var fw_prior_in: texture_2d<f32>;
+// The frame's prior, read by non-recording levels (`focus_wta`).
+@group(0) @binding(7) var fw_prior_in: texture_2d<f32>;
+// The winner record, best pooled key, and prior output, used only by
+// `focus_wta_record` (at the recording level).
+@group(2) @binding(0) var fw_winner: texture_storage_2d<r32float, write>;
+@group(2) @binding(1) var<storage, read_write> fw_winner_best: array<f32>;
+@group(2) @binding(2) var fw_prior_out: texture_storage_2d<r32float, write>;
 
 // The stored key for `focus` under mask `m`; `key_focus` decodes it.
 fn encode_key(focus: f32, m: f32) -> f32 {
@@ -386,10 +398,11 @@ fn record_winner(pixel: vec2u, width: u32, pooled: f32, m: f32) {
 }
 
 // Add this frame's Laplacian to the pixel's running sum under `key`.
+// Skips reading and writing `fw_best_rgb` when a losing frame contributes
+// weight < 1e-7 (below f32 ULP relative to `acc.a >= 1.0`).
 fn accumulate_soft_wta(pixel: vec2u, width: u32, key: f32, lap_pixel: vec4f) {
     let acc_index = pixel.y * width + pixel.x;
     let best = fw_best_focus[acc_index];
-    let acc = fw_best_rgb[acc_index];
     // Floor on the divisor of the soft-WTA ratio.
     let THRESHOLD = 1e-10;
     // Across classes the loser gets nothing.
@@ -399,20 +412,39 @@ fn accumulate_soft_wta(pixel: vec2u, width: u32, key: f32, lap_pixel: vec4f) {
 
     if (key > best) {
         let ratio = select(0.0, clamp(f_best / max(f_new, THRESHOLD), 0.0, 1.0), same_class);
-        let weight = pow(ratio, fw_level.exponent);
-        fw_best_rgb[acc_index] = vec4f(
-            acc.rgb * weight + lap_pixel.rgb,
-            acc.a * weight + 1.0
-        );
+        if (ratio < fw_level.min_ratio) {
+            fw_best_rgb[acc_index] = vec4f(lap_pixel.rgb, 1.0);
+        } else {
+            let acc = fw_best_rgb[acc_index];
+            let weight = pow(ratio, fw_level.exponent);
+            fw_best_rgb[acc_index] = vec4f(
+                acc.rgb * weight + lap_pixel.rgb,
+                acc.a * weight + 1.0
+            );
+        }
         fw_best_focus[acc_index] = key;
     } else {
-        let ratio = select(0.0, clamp(f_new / max(f_best, THRESHOLD), 0.0, 1.0), same_class);
+        if (!same_class) {
+            return;
+        }
+        let ratio = clamp(f_new / max(f_best, THRESHOLD), 0.0, 1.0);
+        if (ratio < fw_level.min_ratio) {
+            return;
+        }
+        let acc = fw_best_rgb[acc_index];
         let weight = pow(ratio, fw_level.exponent);
         fw_best_rgb[acc_index] = vec4f(
             acc.rgb + lap_pixel.rgb * weight,
             acc.a + weight
         );
     }
+}
+
+// `prior^0.75 = sqrt(p) * sqrt(sqrt(p))` (PRIOR_EXPONENT = 0.75).
+fn prior_scale(prior: f32) -> f32 {
+    let p = max(prior, 0.0) + PRIOR_EPSILON;
+    let s = sqrt(p);
+    return s * sqrt(s);
 }
 
 @compute @workgroup_size(16, 16)
@@ -425,31 +457,35 @@ fn focus_wta(
     let dims = vec2u(textureDimensions(fw_gauss_fine).x, band.height);
     let pixel = vec2u(gid.x, gid.y + band.first_row);
     let r = i32(fw_blur.half_width);
-    let pool_r = i32(FW_HALO);
-    let record = level_records(fw_level);
+    let wg_origin = wg.xy * FW_GROUP + vec2u(0u, band.first_row);
 
     let lap_pixel = load_tile(
         li,
         lid.xy,
-        vec2i(wg.xy * FW_GROUP + vec2u(0u, band.first_row)) - i32(FW_HALO),
+        vec2i(wg_origin) - i32(FW_HALO),
         vec2i(dims) - 1,
         r,
-        record,
+        false,
     );
-    load_weights(li);
+    if (li < FW_TAPS) {
+        let offset = f32(i32(li) - i32(FW_HALO));
+        fw_weights[li] = gaussian_weight(offset, fw_blur.sigma);
+    }
+    // Tile the level-0 prior upsample before the existing barrier.
+    let p_origin = vec2i(wg_origin / 2u) - 1;
+    if (fw_level.prior_source == PRIOR_FROM_UPSAMPLE && li < FW_PRIOR_TILE * FW_PRIOR_TILE) {
+        let p_max = vec2i(textureDimensions(fw_prior_in)) - 1;
+        let pt = vec2i(i32(li % FW_PRIOR_TILE), i32(li / FW_PRIOR_TILE));
+        let pp = clamp(p_origin + pt, vec2i(0), p_max);
+        fw_prior_tile[li] = textureLoad(fw_prior_in, vec2u(pp), 0).r;
+    }
     workgroupBarrier();
 
-    // Blur every tile row along x, for the focus blur and the record's pooling.
-    if (r > 0 || record) {
+    // Blur every tile row along x for the focus blur.
+    if (r > 0) {
         for (var k = li; k < FW_TILE * FW_GROUP; k += FW_GROUP * FW_GROUP) {
-            if (r > 0) {
-                fw_rows[k] = row_blur(row_center(k), r, FW_BLUR);
-            }
-            if (record) {
-                fw_pool_rows[k] = row_blur(row_center(k), pool_r, FW_POOL);
-            }
+            fw_rows[k] = row_blur(row_center(k), r, FW_BLUR);
         }
-        // Every thread, in range or not, must reach the barriers.
         workgroupBarrier();
     }
 
@@ -457,7 +493,6 @@ fn focus_wta(
         return;
     }
 
-    // Blur along y at this pixel (or the raw metric when the blur is off).
     var raw_focus: f32;
     if (r > 0) {
         raw_focus = column_blur_rows(lid.xy, r);
@@ -467,24 +502,78 @@ fn focus_wta(
 
     let m = level_mask(pixel, fw_warp, fw_level);
 
-    // The pooled metric: the winner record's score and the frame's prior.
-    var pooled = 0.0;
-    if (record) {
-        pooled = column_blur_pool(lid.xy, pool_r);
-        textureStore(fw_prior_out, pixel, vec4f(max(pooled, 0.0), 0.0, 0.0, 0.0));
-    }
-
     var prior: f32;
-    switch fw_level.prior_source {
-        case PRIOR_FROM_LEVEL: { prior = textureLoad(fw_prior_in, pixel, 0).r; }
-        case PRIOR_FROM_UPSAMPLE: { prior = gaussian_upsample(pixel, fw_prior_in).r; }
-        default: { prior = pooled; }
+    if (fw_level.prior_source == PRIOR_FROM_UPSAMPLE) {
+        let pc = vec2i(pixel / 2u) - p_origin;
+        let odd = (pixel & vec2u(1u)) == vec2u(1u);
+        var up = 0.0;
+        let j0 = select(0, 1, odd.y);
+        let i0 = select(0, 1, odd.x);
+        for (var jj: i32 = j0; jj < 3; jj++) {
+            let row = u32(pc.y - 1 + jj) * FW_PRIOR_TILE;
+            let wy = parity_weight(odd.y, jj);
+            for (var ii: i32 = i0; ii < 3; ii++) {
+                up += fw_prior_tile[row + u32(pc.x - 1 + ii)] * (parity_weight(odd.x, ii) * wy);
+            }
+        }
+        prior = up * 4.0;
+    } else {
+        prior = textureLoad(fw_prior_in, pixel, 0).r;
     }
-    let focus = max(raw_focus, 0.0) * pow(max(prior, 0.0) + PRIOR_EPSILON, PRIOR_EXPONENT);
+    let focus = max(raw_focus, 0.0) * prior_scale(prior);
 
-    if (record) {
-        record_winner(pixel, dims.x, pooled, m);
+    accumulate_soft_wta(pixel, dims.x, encode_key(focus, m), lap_pixel);
+}
+
+@compute @workgroup_size(16, 16)
+fn focus_wta_record(
+    @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(local_invocation_index) li: u32,
+) {
+    let dims = vec2u(textureDimensions(fw_gauss_fine).x, band.height);
+    let pixel = vec2u(gid.x, gid.y + band.first_row);
+    let r = i32(fw_blur.half_width);
+    let pool_r = i32(FW_HALO);
+
+    let lap_pixel = load_tile(
+        li,
+        lid.xy,
+        vec2i(wg.xy * FW_GROUP + vec2u(0u, band.first_row)) - i32(FW_HALO),
+        vec2i(dims) - 1,
+        r,
+        true,
+    );
+    load_weights(li);
+    workgroupBarrier();
+
+    // Blur every tile row along x, for the focus blur and the record's pooling.
+    for (var k = li; k < FW_TILE * FW_GROUP; k += FW_GROUP * FW_GROUP) {
+        if (r > 0) {
+            fw_rows[k] = row_blur(row_center(k), r, FW_BLUR);
+        }
+        fw_pool_rows[k] = row_blur(row_center(k), pool_r, FW_POOL);
     }
+    workgroupBarrier();
+
+    if (pixel.x >= dims.x || pixel.y >= dims.y) {
+        return;
+    }
+
+    var raw_focus: f32;
+    if (r > 0) {
+        raw_focus = column_blur_rows(lid.xy, r);
+    } else {
+        raw_focus = fw_focus[(lid.y + FW_HALO) * FW_TILE + lid.x + FW_HALO];
+    }
+
+    let m = level_mask(pixel, fw_warp, fw_level);
+    let pooled = column_blur_pool(lid.xy, pool_r);
+    textureStore(fw_prior_out, pixel, vec4f(max(pooled, 0.0), 0.0, 0.0, 0.0));
+
+    let focus = max(raw_focus, 0.0) * prior_scale(pooled);
+    record_winner(pixel, dims.x, pooled, m);
     accumulate_soft_wta(pixel, dims.x, encode_key(focus, m), lap_pixel);
 }
 
@@ -543,27 +632,53 @@ fn normalize_coarsest(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 // =============================================================================
-// PRIOR DOWNSAMPLE — `downsample` for the one-channel prior, untiled (the
-// prior maps are a quarter of full size or smaller).
+// PRIOR DOWNSAMPLE — tiled separable 5+5 `downsample` for the one-channel prior.
+// Dispatched in `DS_GROUP` workgroups (`dispatch_compute_with(.., 8)`).
 // =============================================================================
 
 @group(0) @binding(0) var prior_src: texture_2d<f32>;
 @group(0) @binding(1) var prior_dst: texture_storage_2d<r32float, write>;
 
-@compute @workgroup_size(16, 16)
-fn prior_downsample(@builtin(global_invocation_id) gid: vec3u) {
+var<workgroup> pd_tile: array<f32, 361>; // DS_TILE²
+var<workgroup> pd_h: array<f32, 152>; // DS_TILE × DS_GROUP
+
+@compute @workgroup_size(8, 8)
+fn prior_downsample(
+    @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(workgroup_id) wg: vec3u,
+    @builtin(local_invocation_index) li: u32,
+) {
+    let src_max = vec2i(textureDimensions(prior_src)) - 1;
+    let origin = 2 * vec2i(wg.xy * DS_GROUP) - 2;
+    for (var k = li; k < DS_TILE * DS_TILE; k += DS_GROUP * DS_GROUP) {
+        let p = clamp(origin + vec2i(i32(k % DS_TILE), i32(k / DS_TILE)), vec2i(0), src_max);
+        pd_tile[k] = textureLoad(prior_src, vec2u(p), 0).r;
+    }
+    workgroupBarrier();
+
+    for (var k = li; k < DS_TILE * DS_GROUP; k += DS_GROUP * DS_GROUP) {
+        let row = k / DS_GROUP;
+        let ox = k % DS_GROUP;
+        let base = row * DS_TILE + 2u * ox;
+        pd_h[k] = pd_tile[base] * GAUSSIAN[0]
+            + pd_tile[base + 1u] * GAUSSIAN[1]
+            + pd_tile[base + 2u] * GAUSSIAN[2]
+            + pd_tile[base + 3u] * GAUSSIAN[3]
+            + pd_tile[base + 4u] * GAUSSIAN[4];
+    }
+    workgroupBarrier();
+
     let dst_dims = textureDimensions(prior_dst);
     if (gid.x >= dst_dims.x || gid.y >= dst_dims.y) {
         return;
     }
-    let src_max = vec2i(textureDimensions(prior_src)) - 1;
-    var sum = 0.0;
-    for (var j: i32 = -2; j <= 2; j++) {
-        for (var i: i32 = -2; i <= 2; i++) {
-            let p = clamp(2 * vec2i(gid.xy) + vec2i(i, j), vec2i(0), src_max);
-            sum += textureLoad(prior_src, vec2u(p), 0).r * GAUSSIAN[i + 2] * GAUSSIAN[j + 2];
-        }
-    }
+    let r0 = 2u * lid.y;
+    let sum = pd_h[r0 * DS_GROUP + lid.x] * GAUSSIAN[0]
+        + pd_h[(r0 + 1u) * DS_GROUP + lid.x] * GAUSSIAN[1]
+        + pd_h[(r0 + 2u) * DS_GROUP + lid.x] * GAUSSIAN[2]
+        + pd_h[(r0 + 3u) * DS_GROUP + lid.x] * GAUSSIAN[3]
+        + pd_h[(r0 + 4u) * DS_GROUP + lid.x] * GAUSSIAN[4];
     textureStore(prior_dst, gid.xy, vec4f(sum, 0.0, 0.0, 0.0));
 }
 

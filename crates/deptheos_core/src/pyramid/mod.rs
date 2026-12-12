@@ -44,6 +44,8 @@ mod params {
         pub(super) src_h: f32,
         /// Where the level reads the frame's focus prior ([`prior_source`]).
         pub(super) prior_source: u32,
+        /// Ratio below which `pow(ratio, exponent) < 1e-7`.
+        pub(super) min_ratio: f32,
     }
 
     /// The winner record expanded to the frame map (`frame_map`).
@@ -267,6 +269,8 @@ struct AccumResources {
     warp_params_buffer: wgpu::Buffer, // rewritten each frame
     downsample_bgs: Vec<wgpu::BindGroup>,
     focus_wta_bgs: Vec<wgpu::BindGroup>,
+    /// `@group(2)` for `focus_wta_record`: winner map, best pooled key, prior out.
+    focus_record_bg: wgpu::BindGroup,
     accumulate_sum_bg: wgpu::BindGroup,
     normalize_coarsest_bg: wgpu::BindGroup,
     /// From level 1; [`PyramidStacker::encode_finishing`] makes the last.
@@ -486,65 +490,91 @@ impl PyramidStacker {
 
         // Unpack the upload into source, warp into the pyramid base.
         prep.dispatch_to_rgba(&self.ctx, &mut encoder, r.source.texture());
-        let p = &self.pipelines;
-        let width = |level: usize| r.sizes[level].0;
-        let down = |encoder: &mut _, pass: &BandPass, level: usize| {
-            // 8×8 workgroups (`downsample` in the shader).
-            let bg = &r.downsample_bgs[level];
-            pass.encode(encoder, &p.downsample, bg, "downsample", width(level + 1), 8);
-        };
-        let focus = |encoder: &mut _, pass: &BandPass, level: usize| {
-            let bg = &r.focus_wta_bgs[level];
-            pass.encode(encoder, &p.focus_wta, bg, "focus_wta", width(level), 16);
-        };
-
-        // Level 1's focus writes the prior level 0's reads.
-        for step in &r.steps {
-            if let Some(pass) = &step.warp {
-                pass.encode(&mut encoder, &p.warp_rgba, &r.warp_bg, "warp_ingest", width(0), 16);
-            }
-            for (level, pass) in step.down.iter().enumerate() {
-                if let Some(pass) = pass {
-                    down(&mut encoder, pass, level);
-                }
-            }
-            if let Some(pass) = &step.record {
-                focus(&mut encoder, pass, 1);
-            }
-            if let Some(pass) = &step.finest {
-                focus(&mut encoder, pass, 0);
-            }
+        if deptheos_gpu::profile::is_active() {
+            self.encode_accumulate(&mut AccumDispatch::Profile(&mut encoder), r);
+        } else {
+            // Batch every Pyramid dispatch of this frame into a single compute
+            // pass unless GPU profiling needs per-pass timestamp boundaries.
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("pyramid_accumulate"),
+                timestamp_writes: None,
+            });
+            self.encode_accumulate(&mut AccumDispatch::Batched(&mut cpass), r);
         }
-
-        for (level, pass) in (2..).zip(&r.coarse_down) {
-            down(&mut encoder, pass, level);
-        }
-        // The prior is pyramided down before the coarser levels read it.
-        // Prior level `l` is the size of the pyramid's level `l`.
-        let prior_levels = &r.sizes[r.record_level + 1..];
-        for (&(width, height), bg) in prior_levels.iter().zip(&r.prior_downsample_bgs) {
-            let label = "prior_downsample";
-            dispatch_compute(&mut encoder, &p.prior_downsample, bg, label, width, height);
-        }
-        for (level, pass) in (2..).zip(&r.coarse_focus) {
-            focus(&mut encoder, pass, level);
-        }
-
-        let last = r.levels() - 1;
-        // Coarsest level: mask-weighted running sum, averaged at finalize.
-        let (width, height) = r.sizes[last];
-        dispatch_compute(
-            &mut encoder,
-            &p.accumulate_sum,
-            &r.accumulate_sum_bg,
-            "accumulate_sum",
-            width,
-            height,
-        );
 
         self.ctx.submit(encoder);
         self.intake.frames.push_stacked(index);
         Ok(())
+    }
+
+    /// Record all Pyramid passes for one frame through `dispatch`, keeping
+    /// profiled and batched paths in exact lockstep.
+    fn encode_accumulate<'a>(
+        &'a self,
+        dispatch: &mut AccumDispatch<'_, 'a>,
+        r: &'a AccumResources,
+    ) {
+        let p = &self.pipelines;
+        let width = |level: usize| r.sizes[level].0;
+        let down = |d: &mut AccumDispatch<'_, 'a>, bp: &'a BandPass, level: usize| {
+            // 8×8 workgroups (`downsample` in the shader).
+            d.band(
+                bp,
+                &p.downsample,
+                (&r.downsample_bgs[level], None),
+                "downsample",
+                (width(level + 1), 8),
+            );
+        };
+        let focus = |d: &mut AccumDispatch<'_, 'a>, bp: &'a BandPass, level: usize| {
+            let (pipeline, extra) = if level == r.record_level {
+                (&p.focus_wta_record, Some(&r.focus_record_bg))
+            } else {
+                (&p.focus_wta, None)
+            };
+            d.band(bp, pipeline, (&r.focus_wta_bgs[level], extra), "focus_wta", (width(level), 16));
+        };
+
+        // Level 1's focus writes the prior level 0's reads.
+        for step in &r.steps {
+            if let Some(bp) = &step.warp {
+                dispatch.band(bp, &p.warp_rgba, (&r.warp_bg, None), "warp_ingest", (width(0), 16));
+            }
+            for (level, bp) in step.down.iter().enumerate() {
+                if let Some(bp) = bp {
+                    down(dispatch, bp, level);
+                }
+            }
+            if let Some(bp) = &step.record {
+                focus(dispatch, bp, 1);
+            }
+            if let Some(bp) = &step.finest {
+                focus(dispatch, bp, 0);
+            }
+        }
+
+        for (level, bp) in (2..).zip(&r.coarse_down) {
+            down(dispatch, bp, level);
+        }
+        // The prior is pyramided down before the coarser levels read it.
+        // Prior level `l` is the size of the pyramid's level `l`.
+        let prior_levels = &r.sizes[r.record_level + 1..];
+        for (&size, bg) in prior_levels.iter().zip(&r.prior_downsample_bgs) {
+            dispatch.plain(&p.prior_downsample, bg, "prior_downsample", size, 8);
+        }
+        for (level, bp) in (2..).zip(&r.coarse_focus) {
+            focus(dispatch, bp, level);
+        }
+
+        let last = r.levels() - 1;
+        // Coarsest level: mask-weighted running sum, averaged at finalize.
+        dispatch.plain(
+            &p.accumulate_sum,
+            &r.accumulate_sum_bg,
+            "accumulate_sum",
+            r.sizes[last],
+            WORKGROUP_SIZE,
+        );
     }
 
     /// The frame's full dimensions once allocated.
@@ -921,7 +951,9 @@ impl PyramidStacker {
                 let blocks = (width, height, r.record_level as u32);
                 map.render_blocks(&self.ctx, &r.winners, blocks, Some(max_side), format)?
             }
-            State::Finalized { winners, record_level, full_size, recorded_total, planes, .. } => {
+            State::Finalized {
+                winners, record_level, full_size, recorded_total, planes, ..
+            } => {
                 if planes == recorded_total {
                     let blocks = (full_size.0, full_size.1, *record_level);
                     map.render_blocks(&self.ctx, winners, blocks, Some(max_side), format)?
@@ -942,12 +974,7 @@ impl PyramidStacker {
     pub fn winner_record(&self) -> Option<WinnerRecord<'_>> {
         match &self.state {
             State::Finalized {
-                winners,
-                record_level,
-                full_size,
-                recorded_total,
-                planes,
-                ..
+                winners, record_level, full_size, recorded_total, planes, ..
             } => Some(WinnerRecord {
                 texture: winners,
                 shift: *record_level,
@@ -1077,36 +1104,56 @@ impl PyramidStacker {
         }
 
         let winners_view = winners.create_view(&Default::default());
+        let focus_record_bg = create_bind_group(
+            &self.ctx.device,
+            &self.pipelines.focus_wta_record,
+            2,
+            "focus_record_bg",
+            &[
+                tex(&winners_view),     // fw_winner
+                winners_best.binding(), // fw_winner_best
+                tex(&prior.views[0]),   // fw_prior_out
+            ],
+        );
         let mut focus_wta_bgs = Vec::with_capacity(last);
         for level in 0..last {
             let fine = scratch_gaussian[level].create_view(&Default::default());
             let coarse = scratch_gaussian[level + 1].create_view(&Default::default());
-            // The recording level writes the prior; level 0 reads the
-            // recording level's, the others their own.
-            let (prior_out, prior_in) = if level == record_level {
-                (&prior.views[0], &prior.placeholder)
+            if level == record_level {
+                focus_wta_bgs.push(create_bind_group(
+                    &self.ctx.device,
+                    &self.pipelines.focus_wta_record,
+                    0,
+                    &format!("focus_wta_record_bg_{level}"),
+                    &[
+                        tex(&fine),                                      // fw_gauss_fine
+                        tex(&coarse),                                    // fw_gauss_coarse
+                        best_rgb_pyramid[level].as_entire_binding(),     // fw_best_rgb
+                        best_focus_pyramid[level].binding(),             // fw_best_focus
+                        level_params_buffers[level].as_entire_binding(), // fw_level
+                        warp_params_buffer.as_entire_binding(),          // fw_warp
+                        focus_blur_params_buffer.as_entire_binding(),    // fw_blur
+                    ],
+                ));
             } else {
-                (&prior.placeholder, &prior.views[level.saturating_sub(record_level)])
-            };
-            focus_wta_bgs.push(create_bind_group(
-                &self.ctx.device,
-                &self.pipelines.focus_wta,
-                0,
-                &format!("focus_wta_bg_{level}"),
-                &[
-                    tex(&fine),                                      // fw_gauss_fine
-                    tex(&coarse),                                    // fw_gauss_coarse
-                    best_rgb_pyramid[level].as_entire_binding(),     // fw_best_rgb
-                    best_focus_pyramid[level].binding(),             // fw_best_focus
-                    level_params_buffers[level].as_entire_binding(), // fw_level
-                    warp_params_buffer.as_entire_binding(),          // fw_warp
-                    focus_blur_params_buffer.as_entire_binding(),    // fw_blur
-                    tex(&winners_view),                              // fw_winner
-                    winners_best.binding(),                          // fw_winner_best
-                    tex(prior_out),                                  // fw_prior_out
-                    tex(prior_in),                                   // fw_prior_in
-                ],
-            ));
+                let prior_in = &prior.views[level.saturating_sub(record_level)];
+                focus_wta_bgs.push(create_bind_group(
+                    &self.ctx.device,
+                    &self.pipelines.focus_wta,
+                    0,
+                    &format!("focus_wta_bg_{level}"),
+                    &[
+                        tex(&fine),                                      // fw_gauss_fine
+                        tex(&coarse),                                    // fw_gauss_coarse
+                        best_rgb_pyramid[level].as_entire_binding(),     // fw_best_rgb
+                        best_focus_pyramid[level].binding(),             // fw_best_focus
+                        level_params_buffers[level].as_entire_binding(), // fw_level
+                        warp_params_buffer.as_entire_binding(),          // fw_warp
+                        focus_blur_params_buffer.as_entire_binding(),    // fw_blur
+                        tex(prior_in),                                   // fw_prior_in
+                    ],
+                ));
+            }
         }
 
         let coarse_gauss = scratch_gaussian[last].create_view(&Default::default());
@@ -1155,7 +1202,7 @@ impl PyramidStacker {
 
         self.clear_accumulators(&best_rgb_pyramid, &best_focus_pyramid, &winners, &winners_best);
 
-        let steps = self.step_passes(base, &sizes);
+        let steps = self.step_passes(base, &sizes, record_level);
         let whole = |pipeline, image: (u32, u32), out: (u32, u32)| {
             BandPass::new(&self.ctx, pipeline, Rows::whole(image.1), 0..out.1)
                 .expect("a level has rows")
@@ -1178,6 +1225,7 @@ impl PyramidStacker {
             warp_params_buffer,
             downsample_bgs,
             focus_wta_bgs,
+            focus_record_bg,
             accumulate_sum_bg,
             normalize_coarsest_bg,
             laplacian_add_bgs,
@@ -1187,25 +1235,30 @@ impl PyramidStacker {
     }
 
     /// [`schedule`]'s dispatches for levels of `sizes`.
-    fn step_passes(&self, base: Rows, sizes: &[(u32, u32)]) -> Vec<StepPasses> {
+    fn step_passes(
+        &self,
+        base: Rows,
+        sizes: &[(u32, u32)],
+        record_level: usize,
+    ) -> Vec<StepPasses> {
         let heights: Vec<u32> = sizes.iter().map(|size| size.1).collect();
         let level1 = Rows::whole(heights[1]);
         let p = &self.pipelines;
         let pass = |pipeline, image, rows| BandPass::new(&self.ctx, pipeline, image, rows);
+        let finest_pipeline = if record_level == 0 { &p.focus_wta_record } else { &p.focus_wta };
         schedule(base, &heights)
             .into_iter()
             .map(|Step { warp, down: [first, second], record, finest }| StepPasses {
                 warp: pass(&p.warp_rgba, base, warp),
                 down: [pass(&p.downsample, base, first), pass(&p.downsample, level1, second)],
-                record: pass(&p.focus_wta, level1, record),
-                finest: pass(&p.focus_wta, base, finest),
+                record: pass(&p.focus_wta_record, level1, record),
+                finest: pass(finest_pipeline, base, finest),
             })
             .collect()
     }
 
     /// The focus prior per level from the recording level to the one above
-    /// the coarsest, its downsample chain, and a 1×1 placeholder for the
-    /// binding a level does not use.
+    /// the coarsest, and its downsample chain.
     fn prior_chain(&self, sizes: &[(u32, u32)], record_level: usize, last: usize) -> PriorChain {
         let prior_usage =
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
@@ -1221,16 +1274,8 @@ impl PyramidStacker {
                 )
             })
             .collect();
-        let prior_placeholder = self.ctx.create_texture(
-            1,
-            1,
-            wgpu::TextureFormat::R32Float,
-            prior_usage,
-            "prior_placeholder",
-        );
         let prior_views: Vec<wgpu::TextureView> =
             prior_pyramid.iter().map(|t| t.create_view(&Default::default())).collect();
-        let placeholder_view = prior_placeholder.create_view(&Default::default());
         let prior_downsample_bgs: Vec<wgpu::BindGroup> = prior_views
             .windows(2)
             .map(|pair| {
@@ -1243,11 +1288,7 @@ impl PyramidStacker {
                 )
             })
             .collect();
-        PriorChain {
-            views: prior_views,
-            placeholder: placeholder_view,
-            downsample_bgs: prior_downsample_bgs,
-        }
+        PriorChain { views: prior_views, downsample_bgs: prior_downsample_bgs }
     }
 
     /// One [`LevelParams`] buffer per level, the coarsest included (mask
@@ -1269,6 +1310,7 @@ impl PyramidStacker {
                     src_w: width as f32,
                     src_h: height as f32,
                     prior_source: prior_source(level, record_level),
+                    min_ratio: 1e-7_f32.powf(1.0 / exponent),
                 },
                 &format!("level_params_{level}"),
             ));
@@ -1302,9 +1344,58 @@ impl PyramidStacker {
 
 /// [`PyramidStacker::prior_chain`]'s views and downsample chain, which hold
 /// its textures.
+/// Where [`PyramidStacker::encode_accumulate`] records each dispatch:
+/// separate timed passes when profiling, or one batched pass otherwise.
+enum AccumDispatch<'p, 'a> {
+    Profile(&'p mut wgpu::CommandEncoder),
+    Batched(&'p mut wgpu::ComputePass<'a>),
+}
+
+impl<'a> AccumDispatch<'_, 'a> {
+    fn band(
+        &mut self,
+        bp: &'a BandPass,
+        pipeline: &'a wgpu::ComputePipeline,
+        (resources, extra): (&'a wgpu::BindGroup, Option<&'a wgpu::BindGroup>),
+        label: &str,
+        (width, group): (u32, u32),
+    ) {
+        match self {
+            Self::Profile(encoder) => match extra {
+                Some(extra) => {
+                    bp.encode_with_extra(encoder, pipeline, (resources, extra), label, width, group)
+                }
+                None => bp.encode(encoder, pipeline, resources, label, width, group),
+            },
+            Self::Batched(pass) => {
+                bp.record_in_pass(pass, pipeline, resources, extra, width, group);
+            }
+        }
+    }
+
+    fn plain(
+        &mut self,
+        pipeline: &'a wgpu::ComputePipeline,
+        bg: &'a wgpu::BindGroup,
+        label: &str,
+        (width, height): (u32, u32),
+        group: u32,
+    ) {
+        match self {
+            Self::Profile(encoder) => {
+                dispatch_compute_with(encoder, pipeline, &[bg], label, width, height, group);
+            }
+            Self::Batched(pass) => {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bg, &[]);
+                pass.dispatch_workgroups(width.div_ceil(group), height.div_ceil(group), 1);
+            }
+        }
+    }
+}
+
 struct PriorChain {
     views: Vec<wgpu::TextureView>,
-    placeholder: wgpu::TextureView,
     downsample_bgs: Vec<wgpu::BindGroup>,
 }
 

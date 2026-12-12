@@ -2,14 +2,32 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 use crate::cancel::Cancel;
 use crate::error::{CoreError, Result};
 
-/// Decodes frames ahead of the consumer on background threads and hands
-/// them out in order.
+type Task<T> = Box<dyn FnOnce() -> Result<T> + Send + 'static>;
+type Job<T> = (Task<T>, mpsc::SyncSender<Result<T>>);
+
+struct WorkerPool<T: Send + 'static> {
+    state: Mutex<QueueState<T>>,
+    wake: Condvar,
+}
+
+struct QueueState<T: Send + 'static> {
+    jobs: VecDeque<Job<T>>,
+    closed: bool,
+}
+
+enum Pending<T> {
+    Queued(mpsc::Receiver<Result<T>>),
+    SpawnFailed(std::io::Error),
+}
+
+/// Decodes frames ahead of the consumer on a fixed pool of persistent
+/// background workers and hands them out in order.
 ///
 /// Decode is the CPU-bound half of a stack (a 44 MP JPEG ~110 ms, camera
 /// RAW seconds), longer than the GPU's work per frame. At most `decodes`
@@ -18,8 +36,8 @@ use crate::error::{CoreError, Result};
 /// One fewer wait ahead while the consumer works on a frame, but always
 /// one: with a single decode the next starts once the last is handed
 /// over, so it still overlaps the consumer's work. Dropping the
-/// prefetcher cancels and joins the loads in flight, so none outlives its
-/// session.
+/// prefetcher cancels and joins the workers, so none outlives its session
+/// and any thread-local recycled pixel buffers are released.
 ///
 /// The loader is the caller's ([`with_loader`](Self::with_loader)), so
 /// per-frame work (decode, alignment preparation, staging the upload) runs
@@ -29,7 +47,10 @@ pub struct FramePrefetcher<T: Send + 'static> {
     decodes: usize,
     next_spawn: usize,
     next_yield: usize,
-    pending: VecDeque<std::io::Result<JoinHandle<Result<T>>>>,
+    pending: VecDeque<Pending<T>>,
+    pool: Arc<WorkerPool<T>>,
+    workers: Vec<JoinHandle<()>>,
+    spawn_error: Option<std::io::ErrorKind>,
     loader: TaskFactory<T>,
     /// The loads' token, a child of the run's, canceled when the window is
     /// abandoned (drop, reorder).
@@ -42,11 +63,12 @@ pub struct FramePrefetcher<T: Send + 'static> {
 /// loader may return early with any result, which is thrown away.
 pub type Loader<T> = Arc<dyn Fn(&Path, &Cancel) -> Result<T> + Send + Sync>;
 
-/// Prepares one frame's task on the spawning thread before `thread::spawn`.
-/// If thread creation fails, the returned closure is dropped immediately on
-/// the spawning thread so any RAII guards release cleanly.
-pub type TaskFactory<T> =
-    Arc<dyn Fn(usize, PathBuf, Cancel) -> Box<dyn FnOnce() -> Result<T> + Send + 'static> + Send + Sync>;
+/// Prepares one frame's task on the calling thread before enqueueing it.
+/// If no worker could be started, the returned closure is dropped immediately
+/// on the calling thread so any RAII guards release cleanly.
+pub type TaskFactory<T> = Arc<
+    dyn Fn(usize, PathBuf, Cancel) -> Box<dyn FnOnce() -> Result<T> + Send + 'static> + Send + Sync,
+>;
 
 /// The name prefetch threads run under, for profilers and crash reports.
 const THREAD_NAME: &str = "frame-prefetch";
@@ -68,9 +90,8 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         Self::with_task_factory(paths, decodes, factory, run)
     }
 
-    /// Like [`Self::with_loader`], building each frame's task on the spawning
-    /// thread with its index in `paths` so RAII guards drop even if thread
-    /// creation fails.
+    /// Like [`Self::with_loader`], building each frame's task on the calling
+    /// thread with its index in `paths` so RAII guards drop cleanly on error.
     pub fn with_task_factory(
         paths: Vec<PathBuf>,
         decodes: usize,
@@ -78,12 +99,31 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         run: &Cancel,
     ) -> Self {
         assert!(decodes >= 1, "a prefetcher that decodes no frames");
+        let pool = Arc::new(WorkerPool {
+            state: Mutex::new(QueueState { jobs: VecDeque::new(), closed: false }),
+            wake: Condvar::new(),
+        });
+        let mut workers = Vec::with_capacity(decodes);
+        let mut spawn_error = None;
+        for _ in 0..decodes {
+            let worker_pool = Arc::clone(&pool);
+            match crate::threads::thread(THREAD_NAME).spawn(move || worker_loop(worker_pool)) {
+                Ok(handle) => workers.push(handle),
+                Err(err) => {
+                    spawn_error.get_or_insert(err.kind());
+                    break;
+                }
+            }
+        }
         let mut frames = Self {
             paths,
             decodes,
             next_spawn: 0,
             next_yield: 0,
             pending: VecDeque::new(),
+            pool,
+            workers,
+            spawn_error,
             loader,
             stop: run.child(),
             run: run.clone(),
@@ -114,16 +154,56 @@ impl<T: Send + 'static> FramePrefetcher<T> {
         self.top_up(self.ahead());
     }
 
-    /// Start loads until `ahead` are pending.
+    /// Enqueue loads until `ahead` are pending.
     fn top_up(&mut self, ahead: usize) {
         while self.pending.len() < ahead && self.next_spawn < self.paths.len() {
             let idx = self.next_spawn;
             let path = self.paths[idx].clone();
             let task = (self.loader)(idx, path, self.stop.clone());
-            let thread = crate::threads::thread(THREAD_NAME);
-            self.pending.push_back(thread.spawn(task));
             self.next_spawn += 1;
+            if self.workers.is_empty() {
+                drop(task);
+                let kind = self.spawn_error.unwrap_or(std::io::ErrorKind::Other);
+                self.pending.push_back(Pending::SpawnFailed(std::io::Error::new(
+                    kind,
+                    "failed to spawn frame-prefetch worker",
+                )));
+                continue;
+            }
+            let (tx, rx) = mpsc::sync_channel(1);
+            {
+                let mut state = self.pool.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.jobs.push_back((task, tx));
+            }
+            self.pool.wake.notify_one();
+            self.pending.push_back(Pending::Queued(rx));
         }
+    }
+}
+
+fn worker_loop<T: Send + 'static>(pool: Arc<WorkerPool<T>>) {
+    let _recycle = super::decoders::BufferRecycleScope::enter();
+    loop {
+        let job = {
+            let mut state = pool.state.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if state.closed {
+                    break None;
+                }
+                if let Some(job) = state.jobs.pop_front() {
+                    break Some(job);
+                }
+                state = pool.wake.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        let Some((task, tx)) = job else {
+            break;
+        };
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(task)).unwrap_or_else(|_| {
+                Err(CoreError::InvalidState("frame decode thread panicked".into()))
+            });
+        let _ = tx.send(result);
     }
 }
 
@@ -137,32 +217,42 @@ impl<T: Send + 'static> Iterator for FramePrefetcher<T> {
             return None;
         }
         self.top_up(self.ahead());
-        let handle = self.pending.pop_front().expect("top_up spawned the next frame");
+        let pending = self.pending.pop_front().expect("top_up enqueued the next frame");
         // This frame may still be decoding: only the rest of the decodes
         // start beside it.
         self.top_up(self.decodes - 1);
         self.next_yield += 1;
-        let frame = join_load(handle);
+        let frame = recv_load(pending);
         // Keep frames ahead while the caller processes this one.
         self.top_up(self.ahead());
         Some(frame)
     }
 }
 
-/// A load's result; a thread that could not be started fails its frame.
-fn join_load<T>(handle: std::io::Result<JoinHandle<Result<T>>>) -> Result<T> {
-    handle?
-        .join()
-        .unwrap_or_else(|_| Err(CoreError::InvalidState("frame decode thread panicked".into())))
+/// A load's result; a pool that could not start any worker fails its frame.
+fn recv_load<T>(pending: Pending<T>) -> Result<T> {
+    match pending {
+        Pending::SpawnFailed(err) => Err(err.into()),
+        Pending::Queued(rx) => rx.recv().unwrap_or_else(|_| {
+            Err(CoreError::InvalidState("frame decode thread panicked".into()))
+        }),
+    }
 }
 
 impl<T: Send + 'static> Drop for FramePrefetcher<T> {
-    /// Cancel and join the decodes in flight, so none keeps decoding (≈ 1 GB
-    /// each for RAW) under the next session. They run concurrently, so this
-    /// waits about one decode.
+    /// Cancel and join the workers, so none keeps decoding (≈ 1 GB each for
+    /// RAW) under the next session and recycled pixel buffers are freed.
     fn drop(&mut self) {
         self.stop.cancel();
-        for handle in self.pending.drain(..).flatten() {
+        let unstarted: Vec<Job<T>> = {
+            let mut state = self.pool.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed = true;
+            state.jobs.drain(..).collect()
+        };
+        drop(unstarted);
+        self.pool.wake.notify_all();
+        self.pending.clear();
+        for handle in self.workers.drain(..) {
             let _ = handle.join();
         }
     }

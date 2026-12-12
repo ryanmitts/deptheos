@@ -115,6 +115,39 @@ impl BandPass {
         let groups = [resources, &self.band];
         dispatch_compute_with(encoder, pipeline, &groups, label, width, self.rows, group);
     }
+
+    /// Like [`Self::encode`], with an additional `@group(2)` bind group.
+    pub(crate) fn encode_with_extra(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        (resources, extra): (&wgpu::BindGroup, &wgpu::BindGroup),
+        label: &str,
+        width: u32,
+        group: u32,
+    ) {
+        let groups = [resources, &self.band, extra];
+        dispatch_compute_with(encoder, pipeline, &groups, label, width, self.rows, group);
+    }
+
+    /// Record this dispatch into an already-open compute pass.
+    pub(crate) fn record_in_pass<'a>(
+        &'a self,
+        pass: &mut wgpu::ComputePass<'a>,
+        pipeline: &'a wgpu::ComputePipeline,
+        resources: &'a wgpu::BindGroup,
+        extra: Option<&'a wgpu::BindGroup>,
+        width: u32,
+        group: u32,
+    ) {
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, resources, &[]);
+        pass.set_bind_group(1, &self.band, &[]);
+        if let Some(extra) = extra {
+            pass.set_bind_group(2, extra, &[]);
+        }
+        pass.dispatch_workgroups(width.div_ceil(group), self.rows.div_ceil(group), 1);
+    }
 }
 
 #[cfg(test)]

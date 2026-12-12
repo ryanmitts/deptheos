@@ -325,10 +325,8 @@ impl StackingSession {
         if let Some(pool) = self.align_pool.get() {
             return Ok(Arc::clone(pool));
         }
-        let align_threads = self
-            .options
-            .align_threads
-            .unwrap_or_else(SessionOptions::align_threads);
+        let align_threads =
+            self.options.align_threads.unwrap_or_else(SessionOptions::align_threads);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(align_threads)
             .thread_name(|i| format!("align-{i}"))
@@ -520,9 +518,7 @@ impl StackingSession {
         };
         {
             let _t = cpu_scope("end_pass_one");
-            let crop = pass
-                .crop
-                .filter(|r| trims(r, pass.reference.size.0, pass.reference.size.1));
+            let crop = pass.crop.filter(|r| trims(r, pass.reference.size.0, pass.reference.size.1));
             pass.stacker.end_pass_one(crop, self.common.packer.is_some())?;
             self.gpu_check()?;
         }
@@ -975,16 +971,12 @@ impl StackingSession {
         // Each decode gets its share of the cores the aligner leaves
         // (ADR-143) and watches the window's token. In Pass 2 (`preparer` is
         // `None`), use the higher `blend_decodes` window.
-        let decodes = if preparer.is_some() { reading.ahead.decodes() } else { reading.blend_decodes };
-        let ahead = reading::ReadAhead::ahead_for(decodes);
-        let align_threads =
-            self.options.align_threads.unwrap_or_else(SessionOptions::align_threads);
-        let codec_threads = if preparer.is_some() {
-            (crate::engine::work::cores().saturating_sub(align_threads) / ahead).max(1)
-        } else {
-            (crate::engine::work::cores() / ahead).max(1)
-        };
-        let ecc_config = if speculative_ecc && preparer.is_some() {
+        let decodes =
+            if preparer.is_some() { reading.ahead.decodes() } else { reading.blend_decodes };
+        let cores = crate::engine::work::cores();
+        let codec_threads =
+            codec_threads_for(cores, decodes, self.options.align_threads, preparer.is_some());
+        let ecc_config = if uses_speculative_ecc(speculative_ecc, decodes, preparer.is_some()) {
             self.new_aligner().and_then(|a| a.ecc_config())
         } else {
             None
@@ -1002,7 +994,8 @@ impl StackingSession {
             let space = space.clone();
             Box::new(move || {
                 crate::engine::work::within(&stop, codec_threads, || {
-                    let cache_for = |file: &Path| *cache.get_or_init(|| file_cache_for(frames, file));
+                    let cache_for =
+                        |file: &Path| *cache.get_or_init(|| file_cache_for(frames, file));
                     let into = io::Target::Stack(&space);
                     let load = |file: &Path| {
                         let load = || io::load_frame(file, cache_for(file), raw, into);
@@ -1026,9 +1019,17 @@ impl StackingSession {
                         let _t = cpu_scope("stage upload (worker)");
                         StagedUpload::with_pool(&ctx, &image, Some(&staging))
                     };
-                    // The staging copy runs beside the prep, on its own thread
-                    // rather than the busy align pool.
+                    // When many prefetch workers are already running, prepare
+                    // sequentially on this worker to avoid piling into
+                    // `align_pool` and spawning extra `stage-upload` threads.
                     let (staged, mut prepared) = match preparer {
+                        Some(p) if decodes >= 4 => {
+                            let prepared = {
+                                let _t = cpu_scope("prepare alignment (worker)");
+                                p.prepare_serial(&image).map(|p| p.with_data_area(data_area))
+                            };
+                            (stage(), Some(prepared))
+                        }
                         Some(p) => std::thread::scope(|scope| {
                             let staged = crate::engine::work::thread("stage-upload")
                                 .spawn_scoped(scope, stage)
@@ -1047,7 +1048,11 @@ impl StackingSession {
                         })?,
                         None => (stage(), None),
                     };
-                    drop(image);
+                    if watched {
+                        drop(image);
+                    } else {
+                        io::recycle_image_buffer(image);
+                    }
                     let staged = staged?;
                     // Publish this frame's ECC template so frame idx+1 can align
                     // against it in parallel, then solve (idx-1 -> idx) here and
@@ -1327,8 +1332,22 @@ impl<T> TemplateSlots<T> {
         }
     }
 
-    fn take(&self, idx: usize, stop: &Cancel) -> Option<T> {
-        let (lock, cv) = self.slots.get(idx)?;
+    fn take(self: &Arc<Self>, idx: usize, stop: &Cancel) -> Option<T>
+    where
+        T: Send + Sync + 'static,
+    {
+        if idx >= self.slots.len() {
+            return None;
+        }
+        let slots = Arc::clone(self);
+        // Under the slot lock so the notify can't land between the cancel check
+        // and `cv.wait`.
+        let _wake = stop.on_cancel(move || {
+            let (lock, cv) = &slots.slots[idx];
+            let _slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+            cv.notify_all();
+        });
+        let (lock, cv) = &self.slots[idx];
         let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             match std::mem::replace(&mut *slot, SlotState::Pending) {
@@ -1346,10 +1365,7 @@ impl<T> TemplateSlots<T> {
                 *slot = SlotState::Discarded;
                 return None;
             }
-            let (guard, _) = cv
-                .wait_timeout(slot, std::time::Duration::from_millis(2))
-                .unwrap_or_else(|e| e.into_inner());
-            slot = guard;
+            slot = cv.wait(slot).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -1376,7 +1392,10 @@ impl<T> SlotGuard<T> {
         }
     }
 
-    fn take_prev(&mut self, stop: &Cancel) -> Option<T> {
+    fn take_prev(&mut self, stop: &Cancel) -> Option<T>
+    where
+        T: Send + Sync + 'static,
+    {
         self.consumed_prev = true;
         self.idx.checked_sub(1).and_then(|prev| self.slots.take(prev, stop))
     }
@@ -1393,6 +1412,38 @@ impl<T> Drop for SlotGuard<T> {
             self.slots.discard(prev);
         }
     }
+}
+
+/// Threads each concurrent codec decode may use on a `cores`-thread machine
+/// with `decodes` frames in flight (ADR-143).
+///
+/// With one decode at a time (`decodes == 1`), alignment preparation runs after
+/// decode finishes and only the brief alignment step overlaps the next decode,
+/// so codecs reserve only a third of the cores rather than half.
+fn codec_threads_for(
+    cores: usize,
+    decodes: usize,
+    align_override: Option<usize>,
+    aligning: bool,
+) -> usize {
+    let ahead = reading::ReadAhead::ahead_for(decodes);
+    if !aligning {
+        return (cores / ahead).max(1);
+    }
+    let reserve = align_override.unwrap_or_else(|| {
+        if decodes == 1 { (cores / 3).clamp(2, 8) } else { (cores / 2).clamp(2, 10) }
+    });
+    (cores.saturating_sub(reserve) / ahead).max(1)
+}
+
+/// Whether pairwise ECC solves run speculatively on prefetch workers.
+///
+/// Overlaps adjacent solves only when more than one frame decodes at once; with
+/// a single decode in flight, running ECC on the worker serializes it with
+/// decode and prep instead of overlapping the session thread's step with the
+/// next decode.
+fn uses_speculative_ecc(speculative_ecc: bool, decodes: usize, aligning: bool) -> bool {
+    speculative_ecc && decodes > 1 && aligning
 }
 
 fn next_frame(frames: &mut io::FramePrefetcher<LoadedFrame>) -> Result<LoadedFrame> {
@@ -1537,5 +1588,24 @@ mod tests {
         g0.publish(Some(Arc::clone(&tmpl0)));
         assert_eq!(Arc::strong_count(&tmpl0), 1, "late publish dropped immediately");
         assert!(g2.take_prev(&cancel).is_none(), "worker 2 unblocked immediately");
+    }
+
+    /// Single-decode runs keep ECC on the session thread and reserve fewer
+    /// cores from multi-threaded codecs.
+    #[test]
+    fn single_decode_skips_speculative_ecc_and_preserves_codec_threads() {
+        assert!(!uses_speculative_ecc(true, 1, true));
+        assert!(uses_speculative_ecc(true, 2, true));
+        assert!(!uses_speculative_ecc(false, 4, true));
+        assert!(!uses_speculative_ecc(true, 4, false));
+
+        // 6-core iPhone, 8-core Galaxy, 9-core iPad with one decode at a time.
+        assert_eq!(codec_threads_for(6, 1, None, true), 4);
+        assert_eq!(codec_threads_for(8, 1, None, true), 6);
+        assert_eq!(codec_threads_for(9, 1, None, true), 6);
+        // Desktop multi-decode still subtracts the half-core aligner pool.
+        assert_eq!(codec_threads_for(18, 2, None, true), 9);
+        // Pass 2 / unaligned gets all cores divided by ahead.
+        assert_eq!(codec_threads_for(18, 2, None, false), 18);
     }
 }

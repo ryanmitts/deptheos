@@ -27,12 +27,17 @@ pub(crate) fn image_to_grayscale(image: &DynamicImage) -> Result<Plane, Alignmen
         let k = crate::REC709_LUMA.map(|w| w / max);
         let row = width as usize;
         let mut out = vec![0.0f32; row * height as usize];
-        out.par_chunks_mut(row).enumerate().for_each(|(y, out_row)| {
+        let convert = |(y, out_row): (usize, &mut [f32])| {
             let src = &data[y * row * 3..(y + 1) * row * 3];
             for (rgb, o) in src.as_chunks::<3>().0.iter().zip(out_row.iter_mut()) {
                 *o = rgb[0].into() * k[0] + rgb[1].into() * k[1] + rgb[2].into() * k[2];
             }
-        });
+        };
+        if super::rows::is_serial() {
+            out.chunks_mut(row).enumerate().for_each(convert);
+        } else {
+            out.par_chunks_mut(row).enumerate().for_each(convert);
+        }
         Plane::from_vec(row, height as usize, out)
     }
     let (w, h) = (image.width(), image.height());

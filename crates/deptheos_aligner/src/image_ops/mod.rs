@@ -22,6 +22,7 @@ pub(crate) use gray_resize::{image_to_grayscale_resized, resize_plane};
 #[cfg(test)]
 pub(crate) use keys_resize::image_to_gray_mean;
 pub(crate) use keys_resize::{GrayRows, resize_keys_scaled};
+pub(crate) use rows::{is_serial, run_serial};
 
 use crate::error::AlignmentError;
 pub(crate) use crate::simd::vectorized;

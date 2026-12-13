@@ -78,8 +78,6 @@ struct WorkspaceView: View {
     @State private var adjustDetent: PresentationDetent = Self.adjustCompactDetent
     /// The fold and inner camera where they cross the controls (iOS 27.1).
     @State private var reserved = ReservedAreas()
-    /// Edge where iPhone Duo places the system vertical bar (iOS 27.1).
-    @State private var verticalBarEdge: HorizontalEdge?
     /// In a wide window.
     @State private var sidebarShown = true
     /// By id.
@@ -152,12 +150,6 @@ struct WorkspaceView: View {
                         rename: rename,
                         toast: say,
                         histogramShown: $histogramShown))
-                    .modifier(VerticalBarEdgeReader { edge in
-                        if edge != verticalBarEdge {
-                            workspaceLog.debug("vertical bar edge: \(String(describing: edge), privacy: .public)")
-                            verticalBarEdge = edge
-                        }
-                    })
             }
         }
         .animation(motion, value: sidebarOn)

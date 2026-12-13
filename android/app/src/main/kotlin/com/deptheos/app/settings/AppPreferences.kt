@@ -55,10 +55,8 @@ class AppPreferences(file: File) {
 
     private data class Stored(val shared: SharedPreferences, val formats: Map<ExportKind, ExportFormat>)
 
-    private val scope = Blocking.backgroundScope()
-    private val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+    private val store = PreferenceStore<Stored>(log, "preferences", ::write) { file }
     private var stored by mutableStateOf(Stored(defaultPreferences(), emptyMap()))
-    private val pending = Channel<Stored>(Channel.CONFLATED)
 
     /** The shared preferences now, the defaults until `load`. */
     val shared: SharedPreferences get() = stored.shared
@@ -67,31 +65,9 @@ class AppPreferences(file: File) {
     val crop: CropPreferences get() = stored.shared.crop
     val stacking: StackingPreferences get() = stored.shared.stacking
 
-    init {
-        scope.launch {
-            for (next in pending) {
-                try {
-                    store.edit { write(it, next) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log.error { "preferences not written: ${e.message}" }
-                }
-            }
-        }
-    }
-
     /** Read what is stored, once at launch, before a stack or export needs it. */
     suspend fun load() {
-        val read = try {
-            store.data.first()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log.error { "preferences not read, the defaults used: ${e.message}" }
-            return
-        }
-        stored = read(read)
+        store.read()?.let { stored = read(it) }
     }
 
     fun setExport(export: ExportPreferences) {
@@ -118,7 +94,7 @@ class AppPreferences(file: File) {
 
     private fun save(next: Stored) {
         stored = next
-        pending.trySend(next)
+        store.save(next)
     }
 
     private object Key {
@@ -184,6 +160,50 @@ class AppPreferences(file: File) {
         to[Key.cropGuide] = cropGuideKey(from.shared.crop.guide)
         to[Key.fasterStacking] = from.shared.stacking.fasterStacking
         from.formats.forEach { (kind, format) -> to[Key.format(kind)] = format.stored }
+    }
+}
+
+/**
+ * A DataStore read whole and written on the background lane, the newest
+ * value only. `what` names it in the log.
+ */
+@MainThread
+class PreferenceStore<T : Any>(
+    private val log: AppLog,
+    private val what: String,
+    private val write: (MutablePreferences, T) -> Unit,
+    file: () -> File,
+) {
+    private val scope = Blocking.backgroundScope()
+    private val store = PreferenceDataStoreFactory.create(scope = scope, produceFile = file)
+    private val pending = Channel<T>(Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            for (next in pending) {
+                try {
+                    store.edit { write(it, next) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.error { "$what not written: ${e.message}" }
+                }
+            }
+        }
+    }
+
+    /** What is stored, or null, logged, when it can't be read. */
+    suspend fun read(): Preferences? = try {
+        store.data.first()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.error { "$what not read, the defaults used: ${e.message}" }
+        null
+    }
+
+    fun save(value: T) {
+        pending.trySend(value)
     }
 }
 

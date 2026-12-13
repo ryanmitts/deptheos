@@ -3,20 +3,14 @@ package com.deptheos.app.camera
 import android.content.Context
 import androidx.annotation.MainThread
 import androidx.datastore.preferences.core.MutablePreferences
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.deptheos.app.engine.AppLog
-import com.deptheos.app.engine.Blocking
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import com.deptheos.app.settings.PreferenceStore
 import uniffi.deptheos_ffi.captureOfferedRates
 
 private val log = AppLog("camera")
@@ -28,45 +22,22 @@ private val log = AppLog("camera")
  */
 @MainThread
 class CameraPreferences(context: Context) {
-    private val scope = Blocking.backgroundScope()
-    private val store = PreferenceDataStoreFactory.create(scope = scope) {
+    private val store = PreferenceStore<CameraChoices>(log, "camera choices", ::write) {
         context.preferencesDataStoreFile("camera")
     }
-    private val pending = Channel<CameraChoices>(Channel.CONFLATED)
     /** As last read or saved, so the camera opened again finds its newest choices. */
     private var cached: CameraChoices? = null
-
-    init {
-        scope.launch {
-            for (next in pending) {
-                try {
-                    store.edit { write(it, next) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log.error { "camera choices not written: ${e.message}" }
-                }
-            }
-        }
-    }
 
     /** What is stored, over the defaults, in its ranges. */
     suspend fun load(): CameraChoices {
         cached?.let { return it }
-        val from = try {
-            store.data.first()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log.error { "camera choices not read, the defaults used: ${e.message}" }
-            return CameraChoices()
-        }
+        val from = store.read() ?: return CameraChoices()
         return read(from).also { cached = it }
     }
 
     fun save(choices: CameraChoices) {
         cached = choices
-        pending.trySend(choices)
+        store.save(choices)
     }
 
     private object Key {

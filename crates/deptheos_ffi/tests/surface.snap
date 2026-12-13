@@ -481,6 +481,7 @@ method BatchSources.set_deep(deep: bool) -> BatchSourcesNow
 method CropFrame.area() -> CropArea
 method CropFrame.drag(from: CropArea, handle: CropHandle, dx: f64, dy: f64, aspect: CropAspect) -> CropArea
 method CropFrame.handle_at(area: CropArea, x: f64, y: f64, reach: f64) -> Option<CropHandle>
+method CropFrame.picture_corners() -> Vec<PicturePoint>
 method CropFrame.reframed(area: CropArea) -> Reframe
 method CropFrame.rotated(from: PicturePoint, to: PicturePoint) -> Option<Reframe>
 method CropFrame.shaped(area: CropArea, aspect: CropAspect) -> CropArea

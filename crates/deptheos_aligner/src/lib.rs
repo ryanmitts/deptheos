@@ -116,6 +116,13 @@ enum Frame<'a> {
         width: u32,
         height: u32,
     },
+    /// A `width`×`height` frame given as a smaller f32 luma plane (a Bayer
+    /// frame's superpixel luma, ADR-179), covering the same view.
+    ReducedGray {
+        gray: &'a Plane,
+        width: u32,
+        height: u32,
+    },
     #[cfg_attr(not(test), allow(dead_code))]
     Gray(&'a Plane),
 }
@@ -126,7 +133,9 @@ impl<'a> Frame<'a> {
     fn size(self) -> (u32, u32) {
         match self {
             Frame::Image(image) => (image.width(), image.height()),
-            Frame::Reduced { width, height, .. } => (width, height),
+            Frame::Reduced { width, height, .. } | Frame::ReducedGray { width, height, .. } => {
+                (width, height)
+            }
             Frame::Gray(gray) => (gray.width as u32, gray.height as u32),
         }
     }
@@ -137,14 +146,16 @@ impl<'a> Frame<'a> {
             Frame::Image(image) | Frame::Reduced { image, .. } => {
                 image_ops::image_to_grayscale_resized(image, width, height)
             }
-            Frame::Gray(gray) => image_ops::resize_plane(gray, width, height),
+            Frame::Gray(gray) | Frame::ReducedGray { gray, .. } => {
+                image_ops::resize_plane(gray, width, height)
+            }
         }
     }
 
     fn grid_rows(self) -> image_ops::GrayRows<'a> {
         match self {
             Frame::Image(image) | Frame::Reduced { image, .. } => image_ops::GrayRows::Image(image),
-            Frame::Gray(gray) => image_ops::GrayRows::Plane(gray),
+            Frame::Gray(gray) | Frame::ReducedGray { gray, .. } => image_ops::GrayRows::Plane(gray),
         }
     }
 }
@@ -199,6 +210,43 @@ impl FramePreparer {
         height: u32,
     ) -> Result<PreparedFrame, AlignmentError> {
         self.prepare_frame(Frame::Reduced { image, width, height })
+    }
+
+    /// [`Self::prepare_serial`] for a `width`×`height` frame given as a
+    /// smaller `luma_width`×`luma_height` luma plane in `[0, 1]` (a Bayer
+    /// frame's superpixel luma, ADR-179).
+    pub fn prepare_reduced_luma_serial(
+        &self,
+        luma: Vec<f32>,
+        luma_width: u32,
+        luma_height: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<PreparedFrame, AlignmentError> {
+        image_ops::run_serial(|| {
+            self.prepare_reduced_luma(luma, luma_width, luma_height, width, height)
+        })
+    }
+
+    /// [`Self::prepare`] for a `width`×`height` frame given as a smaller
+    /// `luma_width`×`luma_height` luma plane in `[0, 1]`.
+    pub fn prepare_reduced_luma(
+        &self,
+        luma: Vec<f32>,
+        luma_width: u32,
+        luma_height: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<PreparedFrame, AlignmentError> {
+        let (lw, lh) = (luma_width as usize, luma_height as usize);
+        if lw == 0 || lh == 0 || luma.len() != lw.saturating_mul(lh) {
+            return Err(AlignmentError::ProcessingFailed(format!(
+                "luma plane size mismatch ({luma_width}x{luma_height}, {} samples)",
+                luma.len()
+            )));
+        }
+        let gray = Plane::from_vec(lw, lh, luma);
+        self.prepare_frame(Frame::ReducedGray { gray: &gray, width, height })
     }
 
     /// About the bytes a `width`×`height` frame holds once prepared, for

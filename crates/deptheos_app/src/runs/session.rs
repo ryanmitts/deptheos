@@ -989,8 +989,8 @@ impl StackingSession {
                             let _t = cpu_scope("stage upload (worker)");
                             StagedUpload::with_pool(&ctx, &image, Some(&staging))
                         };
-                        let size = (image.width(), image.height());
-                        let (staged, prepared) = ready.run(stage, &image, size, data_area)?;
+                        let (staged, prepared) =
+                            ready.run(stage, PrepareSource::Image(&image), data_area)?;
                         // Only standard decoders reuse a parked buffer; a
                         // RAW's would sit unused on the worker.
                         if watched || io::is_raw_file(path) {
@@ -1005,18 +1005,9 @@ impl StackingSession {
                             let _t = cpu_scope("stage upload (worker)");
                             StagedUpload::mosaic(&ctx, &mosaic, Some(&staging))
                         };
-                        // Aligned from its superpixels (ADR-179).
-                        let gray = match preparer {
-                            Some(_) => {
-                                let _t = cpu_scope("superpixels (worker)");
-                                let (w, h, rgb) = mosaic.superpixels();
-                                image::ImageBuffer::from_raw(w, h, rgb)
-                                    .map(image::DynamicImage::ImageRgb16)
-                            }
-                            None => None,
-                        };
-                        let gray = gray.unwrap_or_else(|| image::DynamicImage::new_rgb16(0, 0));
-                        let (staged, prepared) = ready.run(stage, &gray, mosaic.upright(), None)?;
+                        // Aligned from its superpixel luma (ADR-179).
+                        let (staged, prepared) =
+                            ready.run(stage, PrepareSource::Mosaic(&mosaic), None)?;
                         (staged, prepared, None, Vec::new())
                     }
                 };
@@ -1240,29 +1231,39 @@ struct Ready<'a> {
     align_pool: Option<&'a rayon::ThreadPool>,
 }
 
+/// What [`Ready::run`] prepares the aligner from.
+enum PrepareSource<'a> {
+    Image(&'a image::DynamicImage),
+    Mosaic(&'a deptheos_raw::Mosaic),
+}
+
 impl Ready<'_> {
-    /// `stage` the frame and prepare it from `image`, the `size` frame
-    /// itself or its superpixels. When many decodes run at once, prepare on
+    /// `stage` the frame and prepare it from `source` (an image or a Bayer
+    /// mosaic's superpixel luma). When many decodes run at once, prepare on
     /// this worker rather than piling into the aligner's pool and spawning
     /// a staging thread.
     #[allow(clippy::type_complexity)]
     fn run(
         self,
         stage: impl FnOnce() -> deptheos_core::Result<StagedUpload> + Send,
-        image: &image::DynamicImage,
-        size: (u32, u32),
+        source: PrepareSource<'_>,
         data_area: Option<Rect>,
     ) -> deptheos_core::Result<(
         deptheos_core::Result<StagedUpload>,
         Option<std::result::Result<PreparedFrame, AlignmentError>>,
     )> {
-        let whole = (image.width(), image.height()) == size;
         let serial = |p: FramePreparer| {
             let _t = cpu_scope("prepare alignment (worker)");
-            let prepared = if whole {
-                p.prepare_serial(image)
-            } else {
-                p.prepare_reduced_serial(image, size.0, size.1)
+            let prepared = match source {
+                PrepareSource::Image(image) => p.prepare_serial(image),
+                PrepareSource::Mosaic(mosaic) => {
+                    let (lw, lh, luma) = {
+                        let _t = cpu_scope("superpixels (worker)");
+                        mosaic.superpixel_luma(deptheos_aligner::REC709_LUMA)
+                    };
+                    let (w, h) = mosaic.upright();
+                    p.prepare_reduced_luma_serial(luma, lw, lh, w, h)
+                }
             };
             prepared.map(|p| p.with_data_area(data_area))
         };
@@ -1277,13 +1278,17 @@ impl Ready<'_> {
                     .map_err(CoreError::from)?;
                 let prepared = {
                     let _t = cpu_scope("prepare alignment (worker)");
-                    pool.install(|| {
-                        if whole {
-                            p.prepare(image)
-                        } else {
-                            p.prepare_reduced(image, size.0, size.1)
+                    match source {
+                        PrepareSource::Image(image) => pool.install(|| p.prepare(image)),
+                        PrepareSource::Mosaic(mosaic) => {
+                            let (lw, lh, luma) = {
+                                let _t = cpu_scope("superpixels (worker)");
+                                mosaic.superpixel_luma(deptheos_aligner::REC709_LUMA)
+                            };
+                            let (w, h) = mosaic.upright();
+                            pool.install(|| p.prepare_reduced_luma(luma, lw, lh, w, h))
                         }
-                    })
+                    }
                     .map(|p| p.with_data_area(data_area))
                 };
                 let staged = staged.join().unwrap_or_else(|e| std::panic::resume_unwind(e));

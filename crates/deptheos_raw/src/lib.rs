@@ -924,6 +924,36 @@ mod tests {
         }
     }
 
+    /// Direct superpixel luma matches the Rec. 709 luma of RGB superpixels
+    /// within u16 rounding in every orientation.
+    #[test]
+    fn superpixel_luma_matches_superpixels_in_every_orientation() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../deptheos_core/tests/fixtures/mosaic.dng");
+        let frame = read_mosaic(&path, Budget::unlimited()).unwrap();
+        let RawPixels::Mosaic(mut mosaic) = frame.pixels else {
+            panic!("a Bayer DNG reads as RGB")
+        };
+        let weights = [0.2126f32, 0.7152, 0.0722];
+        for flip in 0..8 {
+            mosaic.flip = flip;
+            let (w, h, rgb) = mosaic.superpixels();
+            let (lw, lh, luma) = mosaic.superpixel_luma(weights);
+            assert_eq!((lw, lh), (w, h), "flip {flip}");
+            for i in 0..(w * h) as usize {
+                let expected = (f32::from(rgb[3 * i]) * weights[0]
+                    + f32::from(rgb[3 * i + 1]) * weights[1]
+                    + f32::from(rgb[3 * i + 2]) * weights[2])
+                    / 65535.0;
+                assert!(
+                    (luma[i] - expected).abs() < 2e-5,
+                    "flip {flip} pixel {i}: {} vs {expected}",
+                    luma[i]
+                );
+            }
+        }
+    }
+
     /// A made-up name is cut between characters to fit the C array, less
     /// its NUL: 31 two-byte characters fit 63 bytes, not 31 and a half.
     #[test]

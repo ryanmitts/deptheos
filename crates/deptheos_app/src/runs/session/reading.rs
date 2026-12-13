@@ -26,10 +26,11 @@ impl SessionOptions {
     /// and 1 stacks about twice as fast as 2, with up to 2 GB less peak
     /// memory.
     pub(crate) const PREFETCH_DNG: usize = 1;
-    /// LibRaw frames ahead: one per 8 hardware threads. Each decode holds
-    /// ≈ 0.6 GB at 44 MP and is partly parallel itself: a second gains
-    /// nothing on 10 threads, three or four are a quarter faster on 32.
-    pub(crate) const PREFETCH_RAW_MAX: usize = 4;
+    /// LibRaw frames ahead: Bayer RAWs skip `dcraw_process()` and hold
+    /// ≈ 230 MB at 45 MP (ADR-179), so one per 4 hardware threads (up to 7
+    /// ahead / 8 decodes) keeps both 4-plane CR3 and single-threaded RAW
+    /// unpackers busy without exceeding the old peak memory.
+    pub(crate) const PREFETCH_RAW_MAX: usize = 7;
 
     /// The most frames the source type decodes at once: the frames ahead
     /// it chooses, from `first`'s `header` ([`io::header_info`]) and
@@ -51,9 +52,12 @@ impl SessionOptions {
         let ahead = if io::is_dng(first) || backend.converts(first) {
             Self::PREFETCH_DNG
         } else if io::is_raw_file(first) {
-            // Apple's decoder too: a RAW decode's working memory is several
-            // frames.
-            (threads / 8).clamp(1, Self::PREFETCH_RAW_MAX)
+            match backend.camera_raw() {
+                // Apple's decoder holds several frames of working memory and
+                // is internally parallel.
+                io::CameraRaw::Host => (threads / 8).clamp(1, 4),
+                io::CameraRaw::LibRaw => (threads / 4).clamp(1, Self::PREFETCH_RAW_MAX),
+            }
         } else {
             let pixels = u64::from(header.width) * u64::from(header.height);
             let frame = header.depth.rgb_bytes(pixels);

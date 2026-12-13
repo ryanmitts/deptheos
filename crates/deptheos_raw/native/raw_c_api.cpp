@@ -70,6 +70,16 @@ static_assert(offsetof(DtRawMetadata, has_baseline_exposure) == 1068, "DtRawMeta
 static_assert(offsetof(DtRawMetadata, linear_response_limit) == 1072, "DtRawMetadata layout changed");
 static_assert(offsetof(DtRawMetadata, has_linear_response_limit) == 1076, "DtRawMetadata layout changed");
 
+static_assert(sizeof(DtRawBayer) == 48, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, is_bayer) == 0, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, width) == 4, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, height) == 8, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, filters) == 12, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, filters_ppg) == 16, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, black) == 20, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, scale) == 28, "DtRawBayer layout changed");
+static_assert(offsetof(DtRawBayer, flip) == 44, "DtRawBayer layout changed");
+
 namespace {
 
 #ifndef _WIN32
@@ -140,12 +150,14 @@ public:
         const auto &sizes = imgdata.sizes;
         const auto &params = imgdata.params;
         return imgdata.rawdata.raw_image && idata.filters > 1000 && idata.colors == 3 && !idata.is_foveon
+            && !is_phaseone_compressed() && !is_canon_600()
             && libraw_internal_data.internal_output_params.fuji_width == 0 && sizes.pixel_aspect == 1.0
             && !params.half_size && !params.four_color_rgb && params.user_qual == 2
             && params.threshold == 0 && params.aber[0] == 1.0 && params.aber[2] == 1.0
             && !params.bad_pixels && !params.dark_frame && !params.green_matching
             && params.med_passes <= 0 && params.highlight == 0 && params.fbdd_noiserd <= 0
             && params.exp_correc <= 0 && params.no_auto_bright && params.no_auto_scale == 0
+            && params.adjust_maximum_thr < 0.00001f
             && !libraw_internal_data.internal_output_params.zero_is_bad;
     }
 

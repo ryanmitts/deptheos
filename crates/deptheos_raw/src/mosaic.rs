@@ -88,6 +88,78 @@ impl Mosaic {
         (w, h, out)
     }
 
+    /// Half-size upright luma in `[0, 1]`, one sample per 2×2 block weighted
+    /// by `weights` (`[R, G, B]`, each green taking half of `weights[1]`),
+    /// for aligning a frame without building an RGB16 buffer (ADR-179).
+    pub fn superpixel_luma(&self, weights: [f32; 3]) -> (u32, u32, Vec<f32>) {
+        let (hw, hh) = ((self.width / 2) as usize, (self.height / 2) as usize);
+        let (w, h) = if self.flip & 4 != 0 { (hh, hw) } else { (hw, hh) };
+        let mut out = vec![0.0f32; w * h];
+        if hw == 0 || hh == 0 {
+            return (w as u32, h as u32, out);
+        }
+        // The 2×2 Bayer pattern is constant across every block: hoist its
+        // four blacks, gains and luma weights out of the pixel loop.
+        let mut black = [0u16; 4];
+        let mut scale = [0.0f32; 4];
+        let mut kw = [0.0f32; 4];
+        for (i, (dy, dx)) in [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().enumerate() {
+            let c = self.color(dy, dx);
+            black[i] = self.black[c];
+            scale[i] = self.scale[c];
+            kw[i] = match c {
+                0 => weights[0],
+                1 | 3 => weights[1] * 0.5,
+                _ => weights[2],
+            } / 65535.0;
+        }
+        let sample = |raw: u16, i: usize| -> f32 {
+            (f32::from(raw.saturating_sub(black[i])) * scale[i]).clamp(0.0, 65535.0) * kw[i]
+        };
+        let stride = self.width as usize;
+        let flip = self.flip;
+        if flip & 4 == 0 {
+            for y in 0..hh {
+                let row0 = &self.pixels[(2 * y) * stride..(2 * y) * stride + hw * 2];
+                let row1 = &self.pixels[(2 * y + 1) * stride..(2 * y + 1) * stride + hw * 2];
+                let dst_y = if flip & 2 != 0 { hh - 1 - y } else { y };
+                let dst = &mut out[dst_y * hw..(dst_y + 1) * hw];
+                if flip & 1 == 0 {
+                    for x in 0..hw {
+                        let x2 = 2 * x;
+                        dst[x] = sample(row0[x2], 0)
+                            + sample(row0[x2 + 1], 1)
+                            + sample(row1[x2], 2)
+                            + sample(row1[x2 + 1], 3);
+                    }
+                } else {
+                    for x in 0..hw {
+                        let x2 = 2 * x;
+                        dst[hw - 1 - x] = sample(row0[x2], 0)
+                            + sample(row0[x2 + 1], 1)
+                            + sample(row1[x2], 2)
+                            + sample(row1[x2 + 1], 3);
+                    }
+                }
+            }
+        } else {
+            for y in 0..hh {
+                let row0 = &self.pixels[(2 * y) * stride..(2 * y) * stride + hw * 2];
+                let row1 = &self.pixels[(2 * y + 1) * stride..(2 * y + 1) * stride + hw * 2];
+                let dst_x = if flip & 2 != 0 { hh - 1 - y } else { y };
+                for x in 0..hw {
+                    let x2 = 2 * x;
+                    let dst_y = if flip & 1 != 0 { hw - 1 - x } else { x };
+                    out[dst_y * w + dst_x] = sample(row0[x2], 0)
+                        + sample(row0[x2 + 1], 1)
+                        + sample(row1[x2], 2)
+                        + sample(row1[x2 + 1], 3);
+                }
+            }
+        }
+        (w as u32, h as u32, out)
+    }
+
     /// The source pixel of upright `row`, `col` (LibRaw's flip_index).
     pub fn source(&self, row: u32, col: u32) -> (u32, u32) {
         let (mut r, mut c) = if self.flip & 4 != 0 { (col, row) } else { (row, col) };

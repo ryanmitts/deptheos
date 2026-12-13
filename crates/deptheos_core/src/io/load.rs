@@ -253,8 +253,18 @@ pub fn load_stack_frame(
             .inspect_err(|e| {
             tracing::warn!("DNG SDK could not read {}: {e}", path.display())
         })?;
-        if let DngRead::Linear(..) = read {
-            return load_frame(path, cache, raw, into).map(StackFrame::Decoded);
+        if let DngRead::Linear(dng, pixels) = read {
+            if dng.channels() != 3 {
+                let channels = dng.channels();
+                return Err(CoreError::DngChannels { path: path.to_path_buf(), channels });
+            }
+            let image = rgb16_image(path, dng.width(), dng.height(), pixels)?;
+            return Ok(StackFrame::Decoded(Frame {
+                image,
+                profile: None,
+                data_area: None,
+                notes: Vec::new(),
+            }));
         }
     }
     let frame = crate::cancel::codec(|budget| deptheos_raw::read_mosaic(path, budget))?;

@@ -946,13 +946,24 @@ impl Engine {
         let file = converted.as_ref().map_or(path, |c| c.path());
         let space = io::StackSpace::new(stack.profile().cloned());
         let into = io::Target::Stack(&space);
-        self.upload(&io::load_frame(file, io::FileCache::Use, backend.camera_raw(), into)?.image)
+        match io::load_stack_frame(file, io::FileCache::Use, backend.camera_raw(), into)? {
+            io::StackFrame::Decoded(frame) => self.upload(&frame.image),
+            io::StackFrame::Mosaic(mosaic) => self.upload_mosaic(&mosaic),
+        }
     }
 
     /// `image` as a texture. The uploader's frame-sized buffer is not kept.
     fn upload(&self, image: &DynamicImage) -> Result<wgpu::Texture> {
         let mut uploader = self.common().uploader();
         let texture = preview::upload_texture(&self.gpu, &mut uploader, image);
+        uploader.release_resources();
+        Ok(texture?)
+    }
+
+    /// `mosaic` demosaiced on the GPU as a texture, with no buffer kept.
+    fn upload_mosaic(&self, mosaic: &deptheos_raw::Mosaic) -> Result<wgpu::Texture> {
+        let mut uploader = self.common().uploader();
+        let texture = preview::upload_mosaic_texture(&self.gpu, &mut uploader, mosaic);
         uploader.release_resources();
         Ok(texture?)
     }

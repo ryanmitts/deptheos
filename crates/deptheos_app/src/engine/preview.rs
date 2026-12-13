@@ -35,6 +35,18 @@ pub(crate) fn upload_rgb16_texture(
     Ok(unpack_prepared(ctx, prep))
 }
 
+/// Upload a Bayer mosaic, demosaiced on the GPU to `GpuContext::source_format()`
+/// (ADR-179).
+pub(crate) fn upload_mosaic_texture(
+    ctx: &GpuContext,
+    uploader: &mut ImageUploader,
+    mosaic: &deptheos_raw::Mosaic,
+) -> Result<wgpu::Texture> {
+    let staged = deptheos_core::upload::StagedUpload::mosaic(ctx, mosaic, None)?;
+    let prep = uploader.prepare_frame(ctx, deptheos_core::upload::FrameInput::Staged(&staged))?;
+    Ok(unpack_prepared(ctx, prep))
+}
+
 fn unpack_prepared(ctx: &GpuContext, prep: PreparedUpload<'_>) -> wgpu::Texture {
     let texture = ImageUploader::create_target(ctx, prep.width, prep.height, "display_upload");
     let mut encoder = ctx.encoder("display_upload");

@@ -244,13 +244,15 @@ fn a_frame_on_a_volume_not_there_is_not_connected(cx: &mut TestAppContext) {
     });
     crate::test_support::quit(cx, window, app);
 
-    // The folder's volume as another, not mounted.
+    // The folder's volume as another, not mounted: no mounted volume has
+    // its name either, or it would be a candidate where ids differ in kind.
     let file = root.join(deptheos_app::frames::sources::SOURCES_FILE);
     let mut json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     for (_, at) in json["roots"].as_object_mut().unwrap() {
         at["place"]["mount"] = "/Volumes/Nowhere".into();
         at["place"]["volume"]["id"] = "uuid:00000000-0000-0000-0000-000000000000".into();
+        at["place"]["volume"]["name"] = "Nowhere".into();
         at["place"].as_object_mut().unwrap().remove("bookmark");
     }
     std::fs::write(&file, json.to_string()).unwrap();

@@ -3,6 +3,7 @@
 //! `File::open`, unless the host installed an [`Opener`] that claims the
 //! path, which hands over a descriptor of its own. Android does, for a
 //! folder read in place, whose frames can't be opened again by path.
+//! A frame's size and dates are read here too ([`metadata`]).
 
 use std::fs::File;
 use std::io;
@@ -32,6 +33,15 @@ pub fn set_opener(opener: Arc<dyn Opener>) {
 /// The frame at `path` opened to read.
 pub fn open(path: &Path) -> io::Result<File> {
     hosted(path).unwrap_or_else(|| File::open(path))
+}
+
+/// The size and dates of the frame at `path`, links followed: those of
+/// the host's descriptor when it claims the path, else the file's.
+pub fn metadata(path: &Path) -> io::Result<std::fs::Metadata> {
+    match hosted(path) {
+        Some(file) => file?.metadata(),
+        None => std::fs::metadata(path),
+    }
 }
 
 /// The frame at `path` as the host opened it, or `None` when no host
@@ -126,6 +136,7 @@ mod tests {
         assert!(hosted(&plain).is_none());
         assert_eq!(Descriptor::open(&plain).unwrap().fd(), -1);
         assert_eq!(open(&mirror.join("absent.jpg")).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(metadata(&plain).unwrap().len(), 7);
 
         let host = Arc::new(Host { under: mirror.clone(), instead, opened: AtomicUsize::new(0) });
         set_opener(host.clone());
@@ -133,6 +144,7 @@ mod tests {
         let frame = mirror.join("frame.jpg");
         assert_eq!(contents(open(&frame).unwrap()), "the host's");
         assert_eq!(read(&frame).unwrap(), b"the host's");
+        assert_eq!(metadata(&frame).unwrap().len(), 10, "the host's file's size");
         assert!(hosted(&frame).is_some_and(|f| f.is_ok()));
         assert_eq!(
             open(&mirror.join("refused.jpg")).unwrap_err().kind(),
@@ -146,11 +158,12 @@ mod tests {
             Some(io::ErrorKind::PermissionDenied),
             "and a native reader's"
         );
-        let opened = if cfg!(unix) { 6 } else { 5 };
+        let opened = if cfg!(unix) { 7 } else { 6 };
         assert_eq!(host.opened.load(Ordering::Relaxed), opened);
         // Others still open by path.
         assert_eq!(contents(open(&plain).unwrap()), "on disk");
         assert!(hosted(&plain).is_none());
+        assert_eq!(metadata(&plain).unwrap().len(), 7);
         assert_eq!(host.opened.load(Ordering::Relaxed), opened);
     }
 }

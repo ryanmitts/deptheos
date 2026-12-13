@@ -79,7 +79,7 @@ impl ShotTime {
     /// The EXIF time, else the file's modified time.
     pub(crate) fn of(path: &Path, info: CaptureInfo) -> Self {
         let modified = || {
-            let time = std::fs::metadata(path).ok()?.modified().ok()?;
+            let time = deptheos_open::metadata(path).ok()?.modified().ok()?;
             Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs_f64())
         };
         let seconds = info.time.map(|t| t.as_secs_f64()).or_else(modified);

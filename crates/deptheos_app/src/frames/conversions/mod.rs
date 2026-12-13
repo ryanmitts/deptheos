@@ -504,7 +504,7 @@ fn remove_dir(dir: &Path) {
 /// 16 hex digits over the path, size and modification time. Not stable
 /// across builds, which is fine: a cache lives for one run.
 fn cache_key(path: &Path) -> Result<String, CoreError> {
-    let meta = std::fs::metadata(path)?;
+    let meta = deptheos_open::metadata(path)?;
     let modified = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default();
     let mut hasher = DefaultHasher::new();
     (path, meta.len(), modified).hash(&mut hasher);

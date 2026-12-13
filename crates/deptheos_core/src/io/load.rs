@@ -410,7 +410,7 @@ pub fn is_mosaic_dng(path: &Path) -> bool {
     if !is_dng(path) {
         return false;
     }
-    let Ok(meta) = std::fs::metadata(path) else { return false };
+    let Ok(meta) = deptheos_open::metadata(path) else { return false };
     let stamp = (meta.len(), meta.modified().ok());
     if let Some(&(len, modified, mosaic)) = known().get_or_insert_with(HashMap::new).get(path)
         && (len, modified) == stamp

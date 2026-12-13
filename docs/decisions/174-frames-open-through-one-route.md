@@ -43,8 +43,14 @@ The engine's API, its stored paths and its tests would all change for one platfo
 - Each read on Android opens its document again, a call to the storage provider, about a millisecond.
 - Writes, the Library's own files and exports still open paths.
 
+## Addendum: a frame's size and dates
+
+- **A frame's size and dates are read beside its open**: `deptheos_open::metadata`, the metadata of the host's descriptor when the host claims the path (the `Opener` it already installed, so the bridge has no call of its own for it), else `std::fs::metadata`.
+- **Its readers**: the Library's sizes and fingerprints (`Disk::stat`, `crates/deptheos_app/src/frames/sources/disk.rs`), Auto sort's file date when a frame has no EXIF time (`crates/deptheos_app/src/frames/autosort.rs`), the mosaic DNG cache (`is_mosaic_dng`, `crates/deptheos_core/src/io/load.rs`), the conversion cache's key (`crates/deptheos_app/src/frames/conversions/mod.rs`), and a run's and a benchmark's byte counts.
+- A new reader of a frame's size or dates reads them through `deptheos_open::metadata`; whether a frame exists is still asked of its path.
+
 ## Code
 
 - `crates/deptheos_open/src/lib.rs`; `crates/deptheos_core/src/io/decoders.rs`; `crates/deptheos_raw/src/lib.rs`, `crates/deptheos_raw/native/raw_c_api.cpp`; `crates/deptheos_dng/src/lib.rs`, `crates/deptheos_dng/src/mosaic.rs`, `crates/deptheos_dng/native/dng_io.cpp`, `crates/deptheos_dng/native/dng_fast_read.cpp`; `crates/deptheos_app/src/frames/capture.rs`, `crates/deptheos_app/src/frames/source_thumbnail.rs`, `crates/deptheos_app/src/frames/sources/disk.rs`; `crates/deptheos_ffi/src/open.rs`.
 - Android: `engine/FrameFiles.kt`, `engine/AndroidFrameDecoder.kt`, `engine/FileFacts.kt`, `model/Bookmarks.kt`, `model/FramesModel.kt`.
-- Tests: `crates/deptheos_open/src/lib.rs`, `crates/deptheos_core/tests/hosted_open.rs`.
+- Tests: `crates/deptheos_open/src/lib.rs`, `crates/deptheos_core/tests/hosted_open.rs`, `crates/deptheos_app/tests/hosted_dates.rs`.

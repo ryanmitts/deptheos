@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 
 use super::probe::{FileId, Mounted, Probe, Stat};
 
-/// The real file system.
+/// The real file system, a frame's size read through `deptheos_open` (ADR-174).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Disk;
 
 impl Probe for Disk {
     fn stat(&self, path: &Path) -> io::Result<Option<Stat>> {
-        let meta = match std::fs::metadata(path) {
+        let meta = match deptheos_open::metadata(path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),

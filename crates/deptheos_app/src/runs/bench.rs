@@ -481,7 +481,7 @@ pub fn format_name(path: &Path) -> String {
 fn inspect_stack(name: String, paths: &[PathBuf]) -> Result<StackBenchInfo> {
     let first = &paths[0];
     let (width, height) = frame_size(first)?;
-    let bytes = paths.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+    let bytes = paths.iter().filter_map(|p| deptheos_open::metadata(p).ok()).map(|m| m.len()).sum();
     Ok(StackBenchInfo {
         name,
         frames: paths.len(),

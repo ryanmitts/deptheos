@@ -151,7 +151,7 @@ fn file_cache_for(frames: u64, file: &Path) -> io::FileCache {
     let Some(available) = crate::engine::memory::available_physical() else {
         return io::FileCache::Use;
     };
-    let total = std::fs::metadata(file).map_or(0, |m| m.len()).saturating_mul(frames);
+    let total = deptheos_open::metadata(file).map_or(0, |m| m.len()).saturating_mul(frames);
     let cache = if total > available / 4 * 3 { io::FileCache::Bypass } else { io::FileCache::Use };
     tracing::debug!(
         "{frames} frames, {:.1} GB of DNG, {:.1} GB available: {cache:?} the file cache",

@@ -23,10 +23,10 @@ use gpui_kit::component::{
 
 use super::AppView;
 use super::actions::*;
-use super::retouch::{ALT, key_cap, redo_tip, undo_tip};
+use super::retouch::{ALT, redo_tip, shortcuts, undo_tip};
 use crate::adjust::{Adjust, Control};
 use crate::color::srgb;
-use crate::form::{disclosure, dot};
+use crate::form::dot;
 use crate::look::{Fill, Pickable as _, overlay_surface};
 use crate::r#type::TypeStyled as _;
 use crate::words::{Wording as _, say};
@@ -496,26 +496,8 @@ impl AppView {
 
     /// The keys Adjust takes, under a disclosure so the inspector stays compact.
     fn render_adjust_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let open = self.adjust.read(cx).shortcuts_open();
-        let muted = cx.theme().muted_foreground;
-        let header = disclosure(
-            "adjust-shortcuts",
-            say!(cx, "inspector-shortcuts"),
-            String::new(),
-            open,
-            None,
-            cx.listener(|this, _, _, cx| {
-                this.adjust.update(cx, |a, cx| a.toggle_shortcuts(cx));
-            }),
-            cx,
-        )
-        .debug_selector(|| "adjust-shortcuts".into());
-        let mut wrap = v_flex().gap_2().child(header);
-        if !open {
-            return wrap;
-        }
         let cropping = matches!(self.adjust_tool(cx), AdjustTool::Crop { .. });
-        let keys: Vec<(&[&'static str], String)> = if cropping {
+        let keys: Vec<(&'static [&'static str], String)> = if cropping {
             vec![
                 (&["X"], say!(cx, "adjust-key-aspect-swap")),
                 (&["O"], say!(cx, "adjust-key-guide")),
@@ -536,26 +518,11 @@ impl AppView {
                 (&["Esc"], say!(cx, "adjust-key-done")),
             ]
         };
-        let mut grid = v_flex()
-            .gap_1p5()
-            .child(div().text_xs().text_color(muted).child(say!(cx, "adjust-reset-hint")));
-        for (caps, what) in keys {
-            grid = grid.child(
-                h_flex()
-                    .gap_2()
-                    .items_start()
-                    .child(
-                        h_flex()
-                            .w(px(44.0))
-                            .flex_shrink_0()
-                            .gap_1()
-                            .children(caps.iter().map(|c| key_cap(c, cx))),
-                    )
-                    .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(what)),
-            );
-        }
-        wrap = wrap.child(grid);
-        wrap
+        let toggle = cx.listener(|this, _, _, cx| {
+            this.adjust.update(cx, |a, cx| a.toggle_shortcuts(cx));
+        });
+        let (open, hint) = (self.adjust.read(cx).shortcuts_open(), say!(cx, "adjust-reset-hint"));
+        shortcuts("adjust-shortcuts", open, toggle, Some(hint), keys, cx)
     }
 
     /// Under the panel: Before (held) and Reset All.

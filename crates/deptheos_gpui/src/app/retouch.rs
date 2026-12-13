@@ -51,6 +51,52 @@ pub(crate) fn key_cap(text: &'static str, cx: &App) -> impl IntoElement {
     cap(text).border_color(theme.border).bg(theme.secondary).text_color(theme.muted_foreground)
 }
 
+/// The inspector's Shortcuts disclosure `id`: when `open`, `hint` over a
+/// row per key, the row's text named `{id}-{row}` for tests.
+pub(super) fn shortcuts(
+    id: &'static str,
+    open: bool,
+    on_toggle: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    hint: Option<String>,
+    keys: Vec<(&'static [&'static str], String)>,
+    cx: &App,
+) -> gpui::Div {
+    let header =
+        disclosure(id, say!(cx, "inspector-shortcuts"), String::new(), open, None, on_toggle, cx)
+            .debug_selector(move || id.into());
+    let wrap = v_flex().gap_2().child(header);
+    if !open {
+        return wrap;
+    }
+    let muted = cx.theme().muted_foreground;
+    let mut grid =
+        v_flex().gap_1p5().children(hint.map(|h| div().text_xs().text_color(muted).child(h)));
+    for (ix, (caps, what)) in keys.into_iter().enumerate() {
+        grid = grid.child(
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(
+                    h_flex()
+                        .w(px(44.0))
+                        .flex_shrink_0()
+                        .gap_1()
+                        .children(caps.iter().map(|c| key_cap(c, cx))),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("{id}-{ix}"))
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(what),
+                ),
+        );
+    }
+    wrap.child(grid)
+}
+
 /// A key in a hint on [`Fill::Hud`], in the `hud` tokens, the same in both
 /// modes.
 fn hud_key_cap(text: &'static str) -> impl IntoElement {
@@ -641,26 +687,7 @@ impl AppView {
     }
 
     fn render_retouch_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let open = self.retouch_shortcuts_open;
-        let muted = cx.theme().muted_foreground;
-        let header = disclosure(
-            "retouch-shortcuts",
-            say!(cx, "inspector-shortcuts"),
-            String::new(),
-            open,
-            None,
-            cx.listener(|this, _, _, cx| {
-                this.retouch_shortcuts_open = !this.retouch_shortcuts_open;
-                cx.notify();
-            }),
-            cx,
-        )
-        .debug_selector(|| "retouch-shortcuts".into());
-        let mut wrap = v_flex().gap_2().child(header);
-        if !open {
-            return wrap;
-        }
-        let keys: [(&[&'static str], String); 8] = [
+        let keys: Vec<(&'static [&'static str], String)> = vec![
             (&["[", "]"], say!(cx, "sidebar-key-size")),
             (&["{", "}"], say!(cx, "sidebar-key-hardness")),
             (&[ALT], say!(cx, "sidebar-key-pick-frame")),
@@ -670,33 +697,11 @@ impl AppView {
             (&["Space"], say!(cx, "sidebar-key-pan")),
             (&["Esc"], say!(cx, "sidebar-key-done")),
         ];
-        let key_row = |ix: usize, caps: &[&'static str], what: String, cx: &App| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(
-                    h_flex()
-                        .w(px(44.0))
-                        .flex_shrink_0()
-                        .gap_1()
-                        .children(caps.iter().map(|c| key_cap(c, cx))),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("paint-key-{ix}"))
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(what),
-                )
-        };
-        let mut grid = v_flex().gap_1p5();
-        for (ix, (caps, what)) in keys.into_iter().enumerate() {
-            grid = grid.child(key_row(ix, caps, what, cx));
-        }
-        wrap = wrap.child(grid);
-        wrap
+        let toggle = cx.listener(|this, _, _, cx| {
+            this.retouch_shortcuts_open = !this.retouch_shortcuts_open;
+            cx.notify();
+        });
+        shortcuts("retouch-shortcuts", self.retouch_shortcuts_open, toggle, None, keys, cx)
     }
 
     /// "12 strokes from 3 frames" (or the source loading) and Reset….

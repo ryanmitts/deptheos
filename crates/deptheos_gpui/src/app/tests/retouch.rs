@@ -399,7 +399,7 @@ fn retouchs_keys_fit_the_inspector(cx: &mut TestAppContext) {
     let panel = vcx.debug_bounds("inspector").expect("the inspector");
     let mut above: Option<gpui::Bounds<gpui::Pixels>> = None;
     for row in 0..8 {
-        let hint = vcx.debug_bounds(format!("paint-key-{row}").leak()).expect("a hint");
+        let hint = vcx.debug_bounds(format!("retouch-shortcuts-{row}").leak()).expect("a hint");
         assert!(hint.left() >= panel.left(), "hint {row} starts left of the panel: {hint:?}");
         assert!(hint.right() <= panel.right(), "hint {row} runs past the panel: {hint:?}");
         if let Some(above) = above {

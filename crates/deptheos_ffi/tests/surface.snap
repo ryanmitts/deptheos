@@ -187,6 +187,10 @@ enum PaintCanvas
 enum PaintCanvas::Failed { message: String }
 enum PaintCanvas::Opening
 enum PaintCanvas::Ready
+enum PaintLeft
+enum PaintLeft::AsStacked
+enum PaintLeft::Late
+enum PaintLeft::Painted { display: PaintedDisplay }
 enum Pane
 enum Pane::Crop
 enum Pane::Result
@@ -551,6 +555,7 @@ method PaintSession.close()
 method PaintSession.end_stroke()
 method PaintSession.export(request: Arc<Request>, result: Arc<StackResult>, render_id: String, directory: PathBuf, name: String, format: ExportFormat, preferences: ExportPreferences) async -> PathBuf throws EngineError
 method PaintSession.keep_full_tiles(count: u32)
+method PaintSession.leave() -> bool
 method PaintSession.open(result: Arc<StackResult>, render_id: String, first_source: Option<PathBuf>) throws EngineError
 method PaintSession.pick_at(x: f32, y: f32)
 method PaintSession.pick_frame(path: PathBuf)
@@ -1190,11 +1195,13 @@ trait method OpenedFrame.decode_into(destination: u64, length: u64) throws Engin
 trait method OpenedFrame.header() -> FrameHeader
 trait method PaintObserver.closed(render_id: String)
 trait method PaintObserver.failed(render_id: Option<String>, message: String)
+trait method PaintObserver.left(render_id: String, left: PaintLeft)
 trait method PaintObserver.notice(render_id: String, message: String)
 trait method PaintObserver.opened(render_id: String, levels: Vec<PaintLevel>)
 trait method PaintObserver.presented(render_id: String, painted: Option<PaintedDisplay>)
 trait method PaintObserver.source_shown(render_id: String, source: SourceKind, image: DisplayImage, picture: Arc<Picture>)
 trait method PaintObserver.state_changed()
+trait method PaintObserver.thumbnail_rewritten(render_id: String)
 trait method PaintObserver.tiles_changed(render_id: String, tiles: Vec<PaintTile>)
 trait method StackObserver.live_map(image: DisplayImage)
 trait method StackObserver.progress(progress: StackProgress)

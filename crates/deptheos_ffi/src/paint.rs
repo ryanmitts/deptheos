@@ -23,13 +23,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deptheos_app::Engine as AppEngine;
-use deptheos_app::engine::present::{CpuImage, TiledLevel};
+use deptheos_app::engine::present::{CpuImage, PresentedImage, TiledLevel};
 use deptheos_app::engine::work::Lane;
 use deptheos_app::library::export::ExportFormat;
 use deptheos_app::library::history::RenderId;
 use deptheos_app::paint::{
     Brush, CanvasState, DEFAULT_TOLERANCE, Dab, FLOW_RANGE, Failure, HARDNESS_RANGE, OPACITY_RANGE,
-    Observer, OpenRender, RADIUS_RANGE, Report, SourceKind, Status, TOLERANCE_RANGE,
+    Observer, OpenRender, RADIUS_RANGE, Report, Shown, SourceKind, Status, TOLERANCE_RANGE,
     Told as SourceTold,
 };
 
@@ -72,6 +72,20 @@ pub enum SourceKind {
 pub struct PaintedDisplay {
     pub image: DisplayImage,
     pub picture: Arc<Picture>,
+}
+
+/// What a [`PaintSession::leave`] that waited ended with.
+#[derive(uniffi::Enum)]
+pub enum PaintLeft {
+    Painted {
+        display: PaintedDisplay,
+    },
+    /// Nothing painted, or the paint can't be shown, which
+    /// [`PaintObserver::failed`] said.
+    AsStacked,
+    /// Not in time, or another open came first;
+    /// [`PaintObserver::presented`] may still bring the display.
+    Late,
 }
 
 /// The brush, as the desktop's sliders describe it
@@ -270,6 +284,11 @@ pub trait PaintObserver: Send + Sync {
     fn failed(&self, render_id: Option<String>, message: String);
     /// Something to say briefly over the photo.
     fn notice(&self, render_id: String, message: String);
+    /// A [`PaintSession::leave`] that waited ended, with what it waited
+    /// for.
+    fn left(&self, render_id: String, left: PaintLeft);
+    /// `render_id`'s Library thumbnail was drawn again with its paint.
+    fn thumbnail_rewritten(&self, render_id: String);
 }
 
 /// The open render's display, as the app last heard of it.
@@ -404,11 +423,22 @@ impl Observer for Forward {
                 }
             }
             Report::Presented { key, display } => {
-                let painted = display.and_then(|display| {
-                    let image = level_image(&display, self.side)?;
-                    Some(PaintedDisplay { image, picture: Picture::of(display) })
-                });
+                let painted = self.painted(display);
                 self.observer.presented(key.as_str().to_string(), painted);
+            }
+            Report::Left { key, shown } => {
+                let left = match shown {
+                    Shown::Painted(display) => match self.painted(Some(display)) {
+                        Some(display) => PaintLeft::Painted { display },
+                        None => PaintLeft::AsStacked,
+                    },
+                    Shown::AsStacked => PaintLeft::AsStacked,
+                    Shown::Late => PaintLeft::Late,
+                };
+                self.observer.left(key.as_str().to_string(), left);
+            }
+            Report::Rewritten { key } => {
+                self.observer.thumbnail_rewritten(key.as_str().to_string())
             }
             Report::Source { key, kind, display } => {
                 if let Some(image) = level_image(&display, self.side) {
@@ -426,6 +456,15 @@ impl Observer for Forward {
             }
             Report::Notice { key, text } => self.observer.notice(key.as_str().to_string(), text),
         }
+    }
+}
+
+impl Forward {
+    /// `display` at the observer's side and at every size.
+    fn painted(&self, display: Option<PresentedImage>) -> Option<PaintedDisplay> {
+        let display = display?;
+        let image = level_image(&display, self.side)?;
+        Some(PaintedDisplay { image, picture: Picture::of(display) })
     }
 }
 
@@ -536,9 +575,21 @@ impl PaintSession {
         self.mirror(|m| crate::levels_image(m.levels.get(1..)?, self.display_side, m.space))
     }
 
-    /// The render's paint is saved, its sources let go.
+    /// The render's paint is saved, its sources let go, its thumbnail as
+    /// it is: for a render going away.
     pub fn close(&self) {
         self.session.close();
+    }
+
+    /// Leave paint mode, the render's paint saved and shown. Whether
+    /// anything changed since the open: then its thumbnail is drawn again
+    /// ([`PaintObserver::thumbnail_rewritten`]) and
+    /// [`PaintObserver::left`] follows with the painted display, or none
+    /// after ten seconds, before which the app shows Retouch. Else nothing
+    /// is waited for, and a painted render's display comes through
+    /// [`PaintObserver::presented`].
+    pub fn leave(&self) -> bool {
+        self.session.leave()
     }
 
     /// Paint the original back: the eraser.
@@ -853,6 +904,9 @@ pub(crate) mod tests {
         Source(String, SourceKind),
         Failed(Option<String>, String),
         Notice(String, String),
+        /// The render, and whether its painted display came.
+        Left(String, bool),
+        Rewritten(String),
     }
 
     struct Recorder(Mutex<Sender<Heard>>);
@@ -898,6 +952,12 @@ pub(crate) mod tests {
         }
         fn notice(&self, render_id: String, message: String) {
             self.hear(Heard::Notice(render_id, message));
+        }
+        fn left(&self, render_id: String, left: PaintLeft) {
+            self.hear(Heard::Left(render_id, matches!(left, PaintLeft::Painted { .. })));
+        }
+        fn thumbnail_rewritten(&self, render_id: String) {
+            self.hear(Heard::Rewritten(render_id));
         }
     }
 
@@ -1175,8 +1235,9 @@ pub(crate) mod tests {
         } else {
             assert!(session.canvas_image().is_none(), "no level whose tiles are all kept");
         }
-        // Closed, the render shows painted.
-        session.close();
+        // Left after painting: the leave waits for the painted display,
+        // and the thumbnail is drawn again.
+        assert!(session.leave());
         assert!(session.canvas_image().is_none(), "nothing open");
         assert_eq!(session.status(), None);
         let closed = until(&heard, "the close", |h| match h {
@@ -1184,6 +1245,18 @@ pub(crate) mod tests {
             _ => None,
         });
         assert_eq!(closed, render.id);
+        let left = until(&heard, "the leave's display", |h| match h {
+            Heard::Left(id, painted) => Some((id, painted)),
+            _ => None,
+        });
+        assert_eq!(left, (render.id.clone(), true));
+        let rewritten = until(&heard, "the thumbnail", |h| match h {
+            Heard::Rewritten(id) => Some(id),
+            _ => None,
+        });
+        assert_eq!(rewritten, render.id);
+        assert!(!session.leave(), "nothing open to leave");
+        // Asked again, the render shows painted.
         session.present(result.clone(), render.id.clone()).unwrap();
         let shown = until(&heard, "the painted display", |h| match h {
             Heard::Presented(id, painted) => Some((id, painted)),

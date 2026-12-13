@@ -51,8 +51,8 @@ func frameLabel(_ number: Int) -> LocalizedStringResource {
 ///
 /// Lifecycle: none, painting (asked of the paint worker) or made. Held in
 /// `ShownResult.displayPicture`; changed by `AppModel.fitPictures`,
-/// `stopPainting`, the paint's `onPresented`, which applies only while
-/// painting, and Adjust's settled pictures.
+/// `stopPainting`, `paintPresented` (a present's or a leave's answer),
+/// which applies only while painting, and Adjust's settled pictures.
 ///
 ///     none ──a plain display's made──▶ made
 ///     none ──a painted display's asked of the paint worker──▶ painting ──presented──▶ made, or none

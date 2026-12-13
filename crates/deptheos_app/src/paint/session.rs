@@ -21,6 +21,7 @@ use super::machine::{Action, Event, Machine, OpenRender, Order, Report, Status};
 use super::source::SourceKind;
 use super::worker::{Command, Commands, Failure, Flattened, PaintWorker, SourceLoader};
 use crate::library::history::History;
+use crate::library::thumbnails::rewrite::Rewrote;
 use crate::outbox::Outbox;
 use crate::words::say;
 use crate::{CompletedStack, Engine, Moves, RenderId};
@@ -175,9 +176,22 @@ impl PaintSession {
         self.inner.on(Event::Retry);
     }
 
-    /// Leave paint mode, saving the render's paint.
+    /// Leave paint mode, saving the render's paint, its thumbnail as it
+    /// is: for a render going away.
     pub fn close(&self) {
         self.inner.on(Event::Close);
+    }
+
+    /// Leave paint mode, saving the render's paint and showing it. Whether
+    /// anything changed since the open: then the thumbnail is drawn again
+    /// ([`Report::Rewritten`]) and [`Report::Left`] brings the painted
+    /// display, or none after [`super::machine::LEAVE_WAIT`]. Else nothing
+    /// is waited for, and a painted render's display comes as
+    /// [`Report::Presented`].
+    pub fn leave(&self) -> bool {
+        self.inner.on_then(Event::Leave, |before, machine| {
+            before.is_some() && machine.waiting_on() == before.as_ref()
+        })
     }
 
     pub fn pick_frame(&self, path: PathBuf) {
@@ -288,13 +302,32 @@ impl PaintSession {
 
 impl Inner {
     fn on(&self, event: Event) {
-        {
+        self.on_then(event, |_, _| ());
+    }
+
+    /// [`Self::on`], then `then` of the render painted before and the
+    /// machine after, under the same lock.
+    fn on_then<T>(&self, event: Event, then: impl FnOnce(Option<RenderId>, &Machine) -> T) -> T {
+        let mut rewrites = Vec::new();
+        let answer = {
             let mut core = crate::lock(&self.core);
+            let before = core.machine.painting().map(|(key, _)| key.clone());
             let actions = core.machine.on(event);
             let mut reports = Vec::new();
             for action in actions {
                 match action {
                     Action::Send(order) => self.send(&mut core, order),
+                    Action::Present { key, stack } => {
+                        self.commands.send(Command::Present { key, stack })
+                    }
+                    Action::Rewrite { key, stack } => {
+                        // Its paint asked for now, after the orders before it.
+                        let (reply, flattened) = channel();
+                        let flatten =
+                            Command::Flatten { key: key.clone(), stack: stack.clone(), reply };
+                        self.commands.send(flatten);
+                        rewrites.push((key, stack, flattened));
+                    }
                     Action::Schedule { token, after } => {
                         let me = self.me.clone();
                         self.clock.after(
@@ -311,8 +344,29 @@ impl Inner {
             }
             // Under the machine's lock, so in its order.
             self.outbox.extend(reports);
+            then(before, &core.machine)
+        };
+        for (key, stack, flattened) in rewrites {
+            self.rewrite(key, stack, flattened);
         }
         self.deliver();
+        answer
+    }
+
+    /// Draw `key`'s thumbnail again with the paint `flattened` brings.
+    fn rewrite(&self, key: RenderId, stack: Arc<CompletedStack>, flattened: Receiver<Flattened>) {
+        let me = self.me.clone();
+        let (engine, id) = (self.engine.clone(), key.clone());
+        let done = move |done| match done {
+            Ok(Rewrote::Written) => {
+                if let Some(inner) = me.upgrade() {
+                    inner.on(Event::Rewritten(id));
+                }
+            }
+            Ok(Rewrote::Overtaken) => tracing::debug!("paint: the thumbnail rewrite overtaken"),
+            Err(e) => tracing::warn!("paint: the thumbnail wasn't drawn again: {e}"),
+        };
+        self.history.rewrite_thumbnail_then(engine, key, stack, Some(flattened), done);
     }
 
     /// Deliver queued reports outside every lock, unless another thread

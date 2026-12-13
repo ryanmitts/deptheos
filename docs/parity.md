@@ -15,6 +15,7 @@ Which user-facing features each front end has, and where each one starts. Each c
 | Render Info | `gpui/src/renders/info.rs` | `Views/RenderInfoView.swift` | `ui/Inspector.kt` | ADR-103 | — |
 | Recently Deleted | `gpui/src/renders/library_deleted.rs` | `Views/RecentlyDeletedView.swift` | `ui/RecentlyDeletedScreen.kt` | ADR-103 | — |
 | Retouch | `gpui/src/app/retouch.rs` | `Views/Workspace/RetouchPanel.swift` | `ui/retouch/RetouchPanel.kt` | ADR-103 | `web/src/pages/docs/retouching/` |
+| Leaving Retouch: the paint shown, the thumbnail drawn again | `gpui/src/app/mode.rs` | `Model/AppModel+Retouch.swift` | `model/PaintModel.kt` | ADR-103 | — |
 | Adjust | `gpui/src/adjust.rs` | `Views/Workspace/AdjustToolPanel.swift` | `ui/adjust/AdjustPanel.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's typed value | `gpui/src/adjust.rs`, `gpui/src/params.rs`, `gpui/src/paint.rs` | `Views/Kit/ParamSlider.swift` | `ui/kit/ParamSlider.kt` | `cli/src/redraw.rs` | `web/src/pages/docs/adjust/` |
 | A slider's number dragged | `gpui/src/adjust.rs`, `gpui/src/params.rs`, `gpui/src/paint.rs` | none | none | none | `web/src/pages/docs/adjust/` |

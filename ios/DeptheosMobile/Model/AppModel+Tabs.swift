@@ -70,10 +70,16 @@ extension AppModel {
 
     /// A tool chosen, or `nil` to return to the Viewing Stage: Retouch and
     /// Adjust open through their own ways in, leaving either runs what Done
-    /// did. Not while Files' questions hold Sources.
+    /// did. Retouch left after changes stays until its paint shows, and the
+    /// tab chosen last opens then (`paintLeft`). Not while Files' questions
+    /// hold Sources.
     func selectTab(_ new: WorkspaceTab?) {
         guard !sourcesHeld else { return }
         if let new, !tabEnabled(new) { return }
+        if retouching, new != .retouch, stopPainting(waiting: true, then: new) {
+            stateLog.debug("tab: \(new?.rawValue ?? "view", privacy: .public) once Retouch's paint shows")
+            return
+        }
         let old = tab
         switch new {
         case nil:

@@ -51,6 +51,8 @@ struct RetouchPanel: View {
                 controls
             }
         }
+        // Leaving, the engine waits for the paint's display: nothing changes it.
+        .disabled(paint.leaving)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .sensoryFeedback(.impact(weight: .light), trigger: pickTaps)
         .onChange(of: brushSettingsOpen) { _, open in

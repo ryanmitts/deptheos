@@ -89,7 +89,7 @@ extension AppModel {
                     self.setResult(now)
                 }
             } else {
-                // Remade by the paint worker: `onPresented` replaces the
+                // Remade by the paint worker: `paintPresented` replaces the
                 // display with its picture.
                 pictureLog.debug("result's picture asked of the paint worker")
                 paint.present(stack, renderID: shown.renderID)

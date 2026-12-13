@@ -787,7 +787,7 @@ extension AppModel {
     }
 
     /// The one place `mode`'s case changes, logged. The mode left must
-    /// have closed its session first (`PaintModel.close`,
+    /// have left its session first (`PaintModel.close`, `PaintModel.leave`,
     /// `AdjustModel.close`).
     func setMode(_ new: RenderMode) {
         stateLog.debug("mode: \(self.mode.logName, privacy: .public) → \(new.logName, privacy: .public)")

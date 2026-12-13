@@ -7,7 +7,7 @@
 //! is never canceled, only outdated.
 //!
 //! ```text
-//!            open                         close
+//!            open                      leave, close
 //!   Closed ─────────▶ Open(Opening) ─────────────────▶ Leaving
 //!     ▲  ▲               │      ▲  ▲ open (another)       │ the worker's
 //!     │  │   its canvas  ▼      │  └─────────┐            │ state, none open
@@ -32,6 +32,11 @@
 //!   offers Retry.
 //! - **Reports carry their render**; one about a render no longer open is
 //!   dropped, but for display tiles of the one just left.
+//! - **Leaving** ([`Event::Leave`]): after a stroke, undo, redo or reset
+//!   since the open, the painted display is asked for while the canvas is
+//!   still open, the thumbnail is drawn again once, and the leave waits
+//!   for the display ([`Report::Left`]) up to [`LEAVE_WAIT`]. With none,
+//!   it leaves at once.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -51,6 +56,9 @@ use crate::{CompletedStack, RenderId};
 pub const SCRUB_SETTLE: Duration = Duration::from_millis(300);
 /// Quiet time after a full pick before the next frame is fetched ahead.
 pub const PREFETCH_AFTER: Duration = Duration::from_millis(500);
+/// How long a leave waits for the painted display before it ends without
+/// it.
+pub const LEAVE_WAIT: Duration = Duration::from_secs(10);
 
 /// A timer's name: its firing counts only while the state still holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +80,9 @@ pub enum Event {
     Open(OpenRender),
     /// The open failed: open the render again.
     Retry,
+    /// Leave the render, its paint shown: see the module's notes.
+    Leave,
+    /// Leave the render at once, its thumbnail as it is.
     Close,
     /// Paint from this frame: a tap in a list, a step.
     PickFrame(PathBuf),
@@ -107,6 +118,8 @@ pub enum Event {
     /// An [`Action::Schedule`] timer went off.
     Fired(Token),
     Worker(Output),
+    /// An [`Action::Rewrite`] wrote the render's thumbnail.
+    Rewritten(RenderId),
 }
 
 /// What the session tells the worker; the session builds the loaders.
@@ -187,6 +200,30 @@ pub enum Report {
     Failed { key: Option<RenderId>, message: Failure },
     /// Something to say briefly over the photo.
     Notice { key: RenderId, text: String },
+    /// A leave that waited ended, with what it waited for.
+    Left { key: RenderId, shown: Shown },
+    /// The render's thumbnail was drawn again with its paint.
+    Rewritten { key: RenderId },
+}
+
+/// What a leave's wait for the painted display ended with.
+pub enum Shown {
+    Painted(PresentedImage),
+    /// Nothing painted, or the paint can't be shown, which was reported.
+    AsStacked,
+    /// Not in time, or another open came first; a present's answer may
+    /// still come as [`Report::Presented`].
+    Late,
+}
+
+impl Shown {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Painted(_) => "painted",
+            Self::AsStacked => "as stacked",
+            Self::Late => "late",
+        }
+    }
 }
 
 impl fmt::Debug for Report {
@@ -206,12 +243,13 @@ impl fmt::Debug for Report {
                 write!(f, "Failed({:?}, {})", key.as_ref().map(RenderId::as_str), message.text)
             }
             Self::Notice { key, text } => write!(f, "Notice({}, {text})", key.as_str()),
+            Self::Left { key, shown } => write!(f, "Left({}, {})", key.as_str(), shown.name()),
+            Self::Rewritten { key } => write!(f, "Rewritten({})", key.as_str()),
         }
     }
 }
 
 /// What the session is to do, in the order given.
-#[derive(Debug)]
 pub enum Action {
     Send(Order),
     /// Start a timer: [`Event::Fired`] with `token` after `after`.
@@ -220,6 +258,29 @@ pub enum Action {
         after: Duration,
     },
     Report(Report),
+    /// Ask the worker for `key`'s painted display: [`Output::Presented`].
+    Present {
+        key: RenderId,
+        stack: Arc<CompletedStack>,
+    },
+    /// Draw `key`'s thumbnail again with its paint: [`Event::Rewritten`]
+    /// once written. A Library write, never canceled.
+    Rewrite {
+        key: RenderId,
+        stack: Arc<CompletedStack>,
+    },
+}
+
+impl fmt::Debug for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Send(order) => write!(f, "Send({order:?})"),
+            Self::Schedule { token, after } => write!(f, "Schedule({token:?}, {after:?})"),
+            Self::Report(report) => write!(f, "Report({report:?})"),
+            Self::Present { key, .. } => write!(f, "Present({})", key.as_str()),
+            Self::Rewrite { key, .. } => write!(f, "Rewrite({})", key.as_str()),
+        }
+    }
 }
 
 /// What waits on the worker or on time.
@@ -274,6 +335,8 @@ struct Open {
     sent: u64,
     pace: Pace,
     worker: Option<PaintState>,
+    /// A stroke, undo, redo or reset was sent since it opened.
+    changed: bool,
 }
 
 /// Lifecycle: closed, open, leaving, as the module's diagram shows;
@@ -295,16 +358,32 @@ impl Mode {
     }
 }
 
+/// A leave waiting for the painted display of the render it left.
+///
+/// Lifecycle: none, or waiting (`Some`) from an [`Event::Leave`] after
+/// changes until the worker presents its render, its token fires
+/// ([`LEAVE_WAIT`]), or another open; each end is a
+/// [`Report::Left`]. Changed only by [`Machine::on`].
+///
+/// ```text
+/// None ──leave, with changes──▶ Some ──its render presented, its token, an open──▶ None
+/// ```
+struct Waiting {
+    key: RenderId,
+    token: Token,
+}
+
 /// Retouch's state, one per app.
 ///
 /// Lifecycle: the render retouched (`Mode`: closed, open, leaving), its
-/// canvas ([`CanvasState`]: opening, ready, failed) and its pace (`Pace`:
-/// idle, scrubbing, settling, prefetching); changed only by
-/// [`Machine::on`], driven by [`super::PaintSession`]. The module's
-/// diagram shows the transitions.
+/// canvas ([`CanvasState`]: opening, ready, failed), its pace (`Pace`:
+/// idle, scrubbing, settling, prefetching) and a leave's wait
+/// (`Waiting`); changed only by [`Machine::on`], driven by
+/// [`super::PaintSession`]. The module's diagram shows the transitions.
 pub struct Machine {
     words: Words,
     mode: Mode,
+    waiting: Option<Waiting>,
     tokens: u64,
     picks: u64,
     reported: Option<Status>,
@@ -326,7 +405,12 @@ impl Out {
 
 impl Machine {
     pub fn new(words: Words) -> Self {
-        Self { words, mode: Mode::Closed, tokens: 0, picks: 0, reported: None }
+        Self { words, mode: Mode::Closed, waiting: None, tokens: 0, picks: 0, reported: None }
+    }
+
+    /// The render whose leave waits for its painted display.
+    pub fn waiting_on(&self) -> Option<&RenderId> {
+        self.waiting.as_ref().map(|w| &w.key)
     }
 
     /// `None` while paint mode is off.
@@ -362,6 +446,22 @@ impl Machine {
         self.mode = mode;
     }
 
+    /// Wait for `key`'s painted display from now. An open came between it
+    /// and any wait before, which ended there.
+    fn wait_for(&mut self, key: RenderId, out: &mut Out) {
+        let token = self.token();
+        tracing::debug!("paint: waiting for the painted display");
+        self.waiting = Some(Waiting { key, token });
+        out.0.push(Action::Schedule { token, after: LEAVE_WAIT });
+    }
+
+    /// The wait ended with `shown`.
+    fn end_wait(&mut self, shown: Shown, out: &mut Out) {
+        let Some(Waiting { key, .. }) = self.waiting.take() else { return };
+        tracing::debug!(shown = shown.name(), "paint: the wait for the painted display ended");
+        out.report(Report::Left { key, shown });
+    }
+
     fn token(&mut self) -> Token {
         self.tokens += 1;
         Token(self.tokens)
@@ -376,17 +476,13 @@ impl Machine {
 
     fn handle(&mut self, event: Event, out: &mut Out) {
         match event {
-            Event::Open(render) => self.open(render, out),
-            Event::Retry => self.retry(out),
-            Event::Close => {
-                if let Mode::Open(open) = &self.mode {
-                    let key = open.key.clone();
-                    out.send(Order::Close);
-                    out.report(Report::Closed { key: key.clone() });
-                    self.reported = None;
-                    self.set_mode(Mode::Leaving(key));
-                }
+            Event::Open(render) => {
+                self.end_wait(Shown::Late, out);
+                self.open(render, out);
             }
+            Event::Retry => self.retry(out),
+            Event::Leave => self.leave(out),
+            Event::Close => self.close(out),
             Event::PickFrame(path) => self.pick_frame(path, out),
             Event::ScrubTo(path) => self.scrub_to(path, out),
             Event::Step(by) => {
@@ -453,23 +549,61 @@ impl Machine {
                 let Some(open) = self.open_mut() else { return };
                 open.set_pace(Pace::Idle);
                 out.send(Order::BeginStroke(brush));
+                open.changed = true;
                 if let Some(dab) = at {
                     out.send(Order::Dabs(vec![dab]));
                 }
             }
             Event::Dabs(dabs) => self.pass(Order::Dabs(dabs), out),
             Event::EndStroke => self.pass(Order::EndStroke, out),
-            Event::Undo => self.pass(Order::Undo, out),
-            Event::Redo => self.pass(Order::Redo, out),
-            Event::Reset => self.pass(Order::Reset, out),
+            Event::Undo => self.change(Order::Undo, out),
+            Event::Redo => self.change(Order::Redo, out),
+            Event::Reset => self.change(Order::Reset, out),
             Event::Fired(token) => self.fired(token, out),
             Event::Worker(output) => self.output(output, out),
+            Event::Rewritten(key) => out.report(Report::Rewritten { key }),
         }
     }
 
     fn pass(&mut self, order: Order, out: &mut Out) {
         if self.open_mut().is_some() {
             out.send(order);
+        }
+    }
+
+    /// [`Self::pass`] of an order that may change the paint.
+    fn change(&mut self, order: Order, out: &mut Out) {
+        if let Some(open) = self.open_mut() {
+            open.changed = true;
+            out.send(order);
+        }
+    }
+
+    /// The render's paint saved and its files closed: paint mode off.
+    fn close(&mut self, out: &mut Out) {
+        let Mode::Open(open) = &self.mode else { return };
+        let key = open.key.clone();
+        out.send(Order::Close);
+        out.report(Report::Closed { key: key.clone() });
+        self.reported = None;
+        self.set_mode(Mode::Leaving(key));
+    }
+
+    /// [`Self::close`], its paint shown: asked for before the worker
+    /// closes the render, so it flattens the canvas it holds. After
+    /// changes, the thumbnail is drawn again and the display waited for.
+    fn leave(&mut self, out: &mut Out) {
+        let Mode::Open(open) = &self.mode else { return };
+        let (key, stack, changed) = (open.key.clone(), open.stack.clone(), open.changed);
+        let painted = open.worker.as_ref().is_some_and(|w| w.doc.painted);
+        tracing::debug!(changed, painted, "paint: leaving");
+        if changed || painted {
+            out.0.push(Action::Present { key: key.clone(), stack: stack.clone() });
+        }
+        self.close(out);
+        if changed {
+            out.0.push(Action::Rewrite { key: key.clone(), stack });
+            self.wait_for(key, out);
         }
     }
 
@@ -492,6 +626,7 @@ impl Machine {
             sent: 0,
             pace: Pace::Idle,
             worker: None,
+            changed: false,
         };
         tracing::debug!(selection = kind_name(&selection), "paint: opening");
         self.set_mode(Mode::Open(Box::new(open)));
@@ -593,6 +728,10 @@ impl Machine {
     }
 
     fn fired(&mut self, token: Token, out: &mut Out) {
+        if self.waiting.as_ref().is_some_and(|w| w.token == token) {
+            tracing::warn!("paint: the painted display didn't come in time: left without it");
+            return self.end_wait(Shown::Late, out);
+        }
         let Some(open) = self.open_mut() else { return };
         match open.pace.clone() {
             Pace::Settling(t) if t == token => match open.selection.clone() {
@@ -637,7 +776,13 @@ impl Machine {
                 }
                 out.report(Report::Source { key, kind, display });
             }
-            Output::Presented { key, display } => out.report(Report::Presented { key, display }),
+            Output::Presented { key, display } => {
+                if self.waiting.as_ref().is_some_and(|w| w.key == key) {
+                    self.end_wait(display.map_or(Shown::AsStacked, Shown::Painted), out);
+                } else {
+                    out.report(Report::Presented { key, display });
+                }
+            }
             Output::SourceFailed { message, .. } | Output::Failed(message) => {
                 out.report(Report::Failed { key: painting.clone(), message })
             }

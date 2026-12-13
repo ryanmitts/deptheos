@@ -26,7 +26,7 @@ pub use brush::{
 pub use canvas::Layer;
 pub use display::DisplayPatch;
 pub use frame::{Siblings, Told, frame_loader};
-pub use machine::{CanvasState, OpenRender, Report, Status};
+pub use machine::{CanvasState, OpenRender, Report, Shown, Status};
 pub use session::{Observer, PaintSession};
 pub use source::SourceKind;
 pub use tile::{TILE, TILE_PIXELS, TileData, TileId};

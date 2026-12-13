@@ -22,6 +22,7 @@ import uniffi.deptheos_ffi.FolderMove
 import uniffi.deptheos_ffi.Look
 import uniffi.deptheos_ffi.MapBack
 import uniffi.deptheos_ffi.PaintCanvas
+import uniffi.deptheos_ffi.PaintLeft
 import uniffi.deptheos_ffi.PaintLevel
 import uniffi.deptheos_ffi.PaintObserver
 import uniffi.deptheos_ffi.PaintSample
@@ -98,15 +99,12 @@ sealed interface PaintCanvasState {
 class PaintSource(val kind: SourceKind, val picture: PanePicture)
 
 /**
- * Painting, or leaving with the paint's display asked for (`ask`, by
- * number), which the photo then shows; `wait` leaves without it if it
- * doesn't come.
+ * Painting, or leaving: the engine has left the render and waits for its
+ * paint's display, which the photo then shows (`PaintSession.leave`).
  */
 sealed interface RetouchStage {
     data object Painting : RetouchStage
-    data class Leaving(val ask: Int, val wait: Job) : RetouchStage {
-        override fun toString() = "Leaving($ask)"
-    }
+    data object Leaving : RetouchStage
 }
 
 /**
@@ -120,7 +118,7 @@ sealed interface RetouchStage {
  *             opening ──the status says it failed──▶ failed ──Retry──▶ opening
  *     peek:   off ──the eye, a hold on it──▶ on (the depth map left) ──again, let go, a layout, Depth Map──▶ off
  *     touch:  paints ──Sharpest Frame──▶ picksFrame ──a tap on the photo, Sharpest Frame again──▶ paints
- *     stage:  painting ──Done, Back, with changes──▶ leaving(ask) ──the paint's display, or a wait──▶ (viewing)
+ *     stage:  painting ──Done, Back, with changes since the open──▶ leaving ──the engine's `left`──▶ (viewing)
  *             painting ──Done, Back, no changes, or the photo replaced──▶ (viewing)
  *
  * The layout and the depth map with its light are the viewer's view
@@ -142,8 +140,6 @@ data class RetouchOpen(
     /** The source shown in the canvas's place, never over the map. */
     val peeking: Boolean,
     val touch: PaintTouch,
-    /** How often the paint changed since it opened: with any, Done shows the paint and draws the thumbnail again. */
-    val edits: Int,
     val stage: RetouchStage,
 )
 
@@ -196,8 +192,6 @@ class PaintModel(private val app: AppModel) {
     private var session: PaintSession? = null
     private val reports = Channel<Report>(Channel.UNLIMITED)
     private val canvases = mutableListOf<PaintCanvasSink>()
-    /** Numbers each leaving's ask. */
-    private var leaves = 0
     /** The photo whose paint was last asked for, so a photo is asked once. */
     private var presentAsked: Photo? = null
 
@@ -277,6 +271,8 @@ class PaintModel(private val app: AppModel) {
             is Report.Tiles -> if (report.render == open?.renderId) canvases.toList().forEach { it.tilesChanged(report.tiles) }
             Report.State -> refresh()
             is Report.Presented -> presented(report.render, report.painted)
+            is Report.Left -> left(report.render, report.left)
+            is Report.Rewritten -> app.history.thumbnailRewritten(report.render)
             is Report.Source -> sourceShown(report.render, report.kind, report.image, report.picture)
             is Report.Failed -> app.error = ErrorMessage(null, report.message)
             is Report.Notice -> if (report.render == open?.renderId) say(report.message)
@@ -339,7 +335,6 @@ class PaintModel(private val app: AppModel) {
             source = null,
             peeking = false,
             touch = PaintTouch.PAINTS,
-            edits = 0,
             stage = RetouchStage.Painting,
         )
         app.viewer.showResultAlone()
@@ -357,65 +352,33 @@ class PaintModel(private val app: AppModel) {
     }
 
     /**
-     * Done, or Back: with changes, the paint's display is asked for and
-     * Retouch stays on screen until it comes, so the photo never shows
-     * the render without its last strokes; without, Retouch leaves at once.
+     * Done, or Back: the session leaves the render (`PaintSession.leave`).
+     * After changes since the open it draws the Library thumbnail again,
+     * and Retouch stays on screen until the paint's display comes (`left`),
+     * so the photo never shows the render without its last strokes;
+     * without, Retouch leaves at once and a painted render's display
+     * follows as a present's answer.
      */
     fun done() {
         val open = open ?: return
         if (open.stage is RetouchStage.Leaving) return
-        val session = session
-        if (open.edits == 0 || open.canvas !is PaintCanvasState.Ready || session == null) return leave(open, answered = false)
-        try {
-            session.present(open.result, open.renderId)
-        } catch (e: Exception) {
-            paintLog.error { "the paint's display wasn't asked for: ${e.message}" }
-            return leave(open, answered = false)
-        }
-        val ask = ++leaves
-        val wait = app.launch {
-            delay(LEAVE_WAIT_MS)
-            val now = this@PaintModel.open ?: return@launch
-            if ((now.stage as? RetouchStage.Leaving)?.ask != ask) return@launch
-            paintLog.warning { "the paint's display didn't come: Retouch left without it" }
-            leave(now, answered = false)
-        }
-        setStage(RetouchStage.Leaving(ask, wait))
+        if (leaveSession()) setStage(RetouchStage.Leaving) else close(open)
     }
 
-    /**
-     * Back to viewing: the session closes the render (saving its paint),
-     * and the photo shows `painted` if it came; else its paint is asked
-     * for again if it changed or the photo hasn't it yet (an ask Retouch
-     * overtook). A render changed draws its Library thumbnail again.
-     */
-    private fun leave(open: RetouchOpen, answered: Boolean, painted: PanePicture? = null) {
-        close(open)
-        val shown = app.photo.shown
-        when {
-            answered -> presentedForPhoto(open.renderId, painted)
-            open.edits > 0 || shown?.painted == false -> askPaint(shown, again = true)
-        }
-        if (open.edits > 0) rewriteThumbnail(open.renderId)
+    /** The session leaves the render open, if any: whether it changed since the open. */
+    private fun leaveSession(): Boolean {
+        val changed = session?.leave() ?: false
+        // The render's stored pixels changed: Adjust's copies of it are stale.
+        if (changed) app.adjust.storedChanged()
+        return changed
     }
 
-    /** The session lets the render go and the mode is viewing again, the result alone; the view keeps the layout for the next open. */
+    /** The mode is viewing again, the result alone; the view keeps the layout for the next open. */
     private fun close(open: RetouchOpen) {
-        (this.open?.stage as? RetouchStage.Leaving)?.wait?.cancel()
-        session?.finish()
         app.viewer.on(ViewEvent.Retouch(false))
         app.setMode(RenderMode.Viewing)
-        // The render's stored pixels changed: Adjust's copies of it are stale.
-        if (open.edits > 0) app.adjust.storedChanged()
         open.source?.picture?.release()
         stateLog.debug { "paint: closed" }
-    }
-
-    private fun rewriteThumbnail(id: String) {
-        app.launch {
-            val written = app.write { engine -> engine.rewriteThumbnail(id) } ?: return@launch
-            if (written) app.history.thumbnailRewritten(id) else paintLog.debug { "thumbnail rewrite overtaken" }
-        }
     }
 
     // ------------------------------------------------------------ the photo's paint
@@ -429,12 +392,12 @@ class PaintModel(private val app: AppModel) {
         val open = open
         if (open != null && now?.render != open.renderId) {
             paintLog.debug { "the photo changed under Retouch: left" }
+            leaveSession()
             close(open)
-            if (open.edits > 0) rewriteThumbnail(open.renderId)
         } else if (open != null && now != null && now.result !== open.result && open.stage == RetouchStage.Painting) {
             reopen(open, now)
         }
-        askPaint(now, again = false)
+        askPaint(now)
     }
 
     /**
@@ -449,8 +412,9 @@ class PaintModel(private val app: AppModel) {
         val from = sourceFrame?.let { frame ->
             if (frame in frames) frame else app.engine?.pathsNow(listOf(frame))?.firstOrNull()?.takeIf { it in frames }
         }
-        // Closed first, as on leaving: the paint is saved, and the worker keeps its undo.
-        session.finish()
+        // Left first: the paint is saved, the thumbnail drawn again if it
+        // changed, and the worker keeps its undo.
+        leaveSession()
         try {
             session.open(photo.result, photo.render, from)
         } catch (e: Exception) {
@@ -477,10 +441,10 @@ class PaintModel(private val app: AppModel) {
         session?.relink(moved)
     }
 
-    /** `photo`'s paint asked for, once a photo unless `again`; not while retouching. */
-    private fun askPaint(photo: Photo?, again: Boolean) {
+    /** `photo`'s paint asked for, once a photo; not while retouching. */
+    private fun askPaint(photo: Photo?) {
         if (photo == null || app.mode !is RenderMode.Viewing) return
-        if (!again && (photo === presentAsked || photo.painted)) return
+        if (photo === presentAsked || photo.painted) return
         val session = session() ?: return
         presentAsked = photo
         try {
@@ -491,17 +455,30 @@ class PaintModel(private val app: AppModel) {
     }
 
     /**
-     * The session's answer to a present: while leaving Retouch on that
-     * render, the leaving's; while viewing it, the photo's; else dropped.
-     * A later present of the same render answers for one it overtook.
+     * The session's answer to a present: while viewing, the photo's; else
+     * dropped. A later present of the same render answers for one it
+     * overtook.
      */
     private suspend fun presented(render: String, painted: PaintedDisplay?) {
         val pane = painted?.let { PanePicture.of(Pictured(it.picture, it.image)) }
+        if (app.mode is RenderMode.Viewing) presentedForPhoto(render, pane) else pane?.release()
+    }
+
+    /**
+     * The session's leave of `render` that waited ended: Retouch closes if
+     * it was waiting on it, and the photo shows the paint's display, or
+     * as stacked; late, a present's answer brings the display.
+     */
+    private suspend fun left(render: String, left: PaintLeft) {
         val open = open
-        when {
-            open != null && open.renderId == render && open.stage is RetouchStage.Leaving -> leave(open, answered = true, pane)
-            app.mode is RenderMode.Viewing -> presentedForPhoto(render, pane)
-            else -> pane?.release()
+        if (open != null && open.renderId == render && open.stage is RetouchStage.Leaving) close(open)
+        when (left) {
+            is PaintLeft.Painted -> {
+                val pane = PanePicture.of(Pictured(left.display.picture, left.display.image))
+                if (app.mode is RenderMode.Viewing) presentedForPhoto(render, pane) else pane?.release()
+            }
+            PaintLeft.AsStacked -> if (app.mode is RenderMode.Viewing) presentedForPhoto(render, null)
+            PaintLeft.Late -> paintLog.debug { "the paint's display is late: the photo shows it when it comes" }
         }
     }
 
@@ -556,14 +533,13 @@ class PaintModel(private val app: AppModel) {
         val new = session?.status() ?: return
         if (new.renderId != open.renderId || new == open.status) return
         val old = open.status
-        val edited = old != null && (old.undo != new.undo || old.redo != new.redo || old.painted != new.painted)
         val canvas = when (val said = new.canvas) {
             is PaintCanvas.Failed -> PaintCanvasState.Failed(said.message, open.canvas.standIn)
             PaintCanvas.Opening -> if (open.canvas is PaintCanvasState.Failed) PaintCanvasState.Opening(open.canvas.standIn) else open.canvas
             PaintCanvas.Ready -> open.canvas
         }
         if (canvas.logName != open.canvas.logName) stateLog.debug { "paint: canvas ${open.canvas.logName} → ${canvas.logName}" }
-        app.whileRetouching { it.copy(status = new, canvas = canvas, edits = it.edits + if (edited) 1 else 0) }
+        app.whileRetouching { it.copy(status = new, canvas = canvas) }
         if (canvas is PaintCanvasState.Failed && open.canvas !is PaintCanvasState.Failed) app.openTray()
         if (new.litFrame != old?.litFrame) lightMap()
     }
@@ -782,8 +758,6 @@ class PaintModel(private val app: AppModel) {
     private companion object {
         /** How long going to the background waits for the paint to be saved. */
         const val SAVE_TIMEOUT_MS = 5_000u
-        /** How long Done waits for the paint's display before leaving without it. */
-        const val LEAVE_WAIT_MS = 10_000L
         const val NOTICE_MS = 4_000L
     }
 }
@@ -797,6 +771,8 @@ private sealed interface Report {
     /** Only that it changed: the model reads the status then. */
     data object State : Report
     class Presented(val render: String, val painted: PaintedDisplay?) : Report
+    class Left(val render: String, val left: PaintLeft) : Report
+    class Rewritten(val render: String) : Report
     class Source(val render: String, val kind: SourceKind, val image: DisplayImage, val picture: Picture) : Report
     class Failed(val message: String) : Report
     class Notice(val render: String, val message: String) : Report
@@ -837,5 +813,13 @@ private class Observer(private val reports: SendChannel<Report>) : PaintObserver
 
     override fun notice(renderId: String, message: String) {
         reports.trySend(Report.Notice(renderId, message))
+    }
+
+    override fun left(renderId: String, left: PaintLeft) {
+        if (reports.trySend(Report.Left(renderId, left)).isFailure) (left as? PaintLeft.Painted)?.display?.picture?.destroy()
+    }
+
+    override fun thumbnailRewritten(renderId: String) {
+        reports.trySend(Report.Rewritten(renderId))
     }
 }

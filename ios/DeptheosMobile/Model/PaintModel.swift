@@ -38,6 +38,8 @@ final class PaintModel {
     ///                opening ──the session's status says it failed──▶ failed ──Retry──▶ opening (the session opens it again)
     ///     peek:      off ──the eye, \, touch and hold, a squeeze──▶ on (the depth map left) ──again, a layout, Depth Map──▶ off
     ///     touch:     paints ──Sharpest Frame──▶ picksFrame ──a tap on the photo, Sharpest Frame again──▶ paints
+    ///     stage:     painting ──Done or a tab, after changes since the open──▶ leaving ──the engine's `left`──▶ (viewing)
+    ///                painting ──Done or a tab with no changes, another render or screen──▶ (viewing)
     ///
     /// The layout and the depth map with its light are the engine's view
     /// (`AppModel.viewState`, ADR-149), as on the desktop: the result is
@@ -66,6 +68,31 @@ final class PaintModel {
         /// Where the last zoom or drag settled, as fractions of the render;
         /// nil at fit. A canvas made again shows the same place.
         var zoom: CGRect?
+        var stage = Stage.painting
+    }
+
+    /// Painting, or leaving: the engine has left the render and waits for
+    /// its paint's display (`PaintSession.leave`); `shown` is the canvas's
+    /// display as it was left, and `then` the tab to open once left (`nil`:
+    /// the Viewing Stage).
+    enum Stage {
+        case painting
+        case leaving(then: WorkspaceTab?, shown: CGImage?)
+
+        var logName: String {
+            switch self {
+            case .painting: "painting"
+            case .leaving(let next, _): "leaving, then \(next?.rawValue ?? "view")"
+            }
+        }
+    }
+
+    /// How `leave` went: Retouch stays until the paint's display comes, or
+    /// it is left, `shown` being the canvas's display as it was, and
+    /// `presenting` when the paint's display is on its way.
+    enum Leave {
+        case waiting
+        case left(shown: CGImage?, presenting: Bool)
     }
 
     let ranges = brushRanges()
@@ -229,6 +256,10 @@ final class PaintModel {
     /// The answer to `present`: the render, and its painted image with its
     /// picture, or `nil` when it shows as stacked.
     var onPresented: ((String, (image: CGImage, picture: Picture)?) -> Void)?
+    /// A `leave` that waited ended, with what it waited for.
+    var onLeft: ((String, PaintObserverBridge.Left) -> Void)?
+    /// The render's Library thumbnail was drawn again with its paint.
+    var onRewritten: ((String) -> Void)?
     /// Why, in the engine's or the app's words.
     var onFailed: ((UserText) -> Void)?
     var onNotice: ((UserText) -> Void)?
@@ -301,6 +332,10 @@ final class PaintModel {
             refresh()
         case .presented(let id, let painted):
             onPresented?(id, painted)
+        case .left(let id, let left):
+            onLeft?(id, left)
+        case .rewritten(let id):
+            onRewritten?(id)
         case .sourceShown(let id, let source, let image, let picture):
             sourceShown(id, source, image: image, picture: picture)
         case .failed(let message):
@@ -443,17 +478,53 @@ final class PaintModel {
         return session?.canvasImage()?.makeCGImage()
     }
 
-    /// Leave paint mode, the paint saved; the view keeps the layout on
-    /// screen for the next opening.
+    /// Leave paint mode, the paint saved, the thumbnail as it is: for a
+    /// render going away. The view keeps the layout on screen for the next
+    /// opening.
     func close() {
         guard active else { return }
-        // Tiles after this go nowhere: leaving shows `paintedImage`, then
-        // `present`'s answer, which has every stroke.
         session?.close()
+        finish()
+    }
+
+    /// Paint mode off, the engine having left the render.
+    func finish() {
+        guard active else { return }
         app?.setMode(.viewing)
         app?.view(.retouch(on: false))
         stateLog.debug("paint: closed")
     }
+
+    /// Retouch is leaving: the engine waits for the paint's display.
+    var leaving: Bool {
+        if case .leaving? = painting?.stage { true } else { false }
+    }
+
+    /// The engine leaves the render, its paint saved and shown
+    /// (`PaintSession.leave`). After changes since the open it draws the
+    /// thumbnail again and `onLeft` brings the display: if `wait`, Retouch
+    /// stays, leaving, with `then` to open after. Else, or with no changes,
+    /// it is left; a painted render's display follows through `onPresented`
+    /// or `onLeft`. Already leaving, `then` is replaced. `finish` ends paint
+    /// mode once left.
+    func leave(waiting wait: Bool, then next: WorkspaceTab? = nil) -> Leave {
+        guard let painting else { return .left(shown: nil, presenting: false) }
+        if case .leaving(_, let shown) = painting.stage {
+            guard wait else { return .left(shown: shown, presenting: true) }
+            setStage(.leaving(then: next, shown: shown))
+            return .waiting
+        }
+        // As the canvas shows it, before the session lets it go.
+        let shown = paintedImage()
+        let changed = session?.leave() ?? false
+        // The session asks for the display after changes or of paint.
+        guard changed, wait else { return .left(shown: shown, presenting: changed || painted) }
+        setStage(.leaving(then: next, shown: shown))
+        return .waiting
+    }
+
+    /// `nil` while closed.
+    var stage: Stage? { painting?.stage }
 
     private var painting: Open? {
         if case .retouching(let open)? = app?.mode { open } else { nil }
@@ -510,6 +581,13 @@ final class PaintModel {
         guard let painting, painting.peeking != on else { return }
         stateLog.debug("paint: peek \(painting.peeking ? "on" : "off", privacy: .public) → \(on ? "on" : "off", privacy: .public)")
         whileOpen { $0.peeking = on }
+    }
+
+    private func setStage(_ new: Stage) {
+        whileOpen { open in
+            stateLog.debug("paint: stage \(open.stage.logName, privacy: .public) → \(new.logName, privacy: .public)")
+            open.stage = new
+        }
     }
 
     private func setTouch(_ new: PaintTouch) {
@@ -654,7 +732,7 @@ final class PaintModel {
     /// unseen, once the open lands. The worker ignores samples of a stroke
     /// never begun.
     func beginStroke(_ sample: PaintSample) {
-        guard canvasReady else { return }
+        guard canvasReady, !leaving else { return }
         session?.beginStroke(brush: brush, sample: sample)
         refresh()
     }
@@ -856,9 +934,20 @@ nonisolated final class PaintObserverBridge: PaintObserver, @unchecked Sendable 
         case state
         /// `nil`: an image that can't be drawn shows as stacked.
         case presented(String, (image: CGImage, picture: Picture)?)
+        case left(String, Left)
+        case rewritten(String)
         case sourceShown(String, SourceKind, CGImage, Picture)
         case failed(String)
         case notice(String, String)
+    }
+
+    /// What a leave that waited ended with (`PaintLeft`).
+    enum Left: Sendable {
+        case painted(image: CGImage, picture: Picture)
+        /// Nothing painted, or an image that can't be drawn.
+        case asStacked
+        /// A present's answer may still bring it.
+        case late
     }
 
     let reports: AsyncStream<Report>
@@ -884,4 +973,15 @@ nonisolated final class PaintObserverBridge: PaintObserver, @unchecked Sendable 
 
     func failed(renderId: String?, message: String) { continuation.yield(.failed(message)) }
     func notice(renderId: String, message: String) { continuation.yield(.notice(renderId, message)) }
+
+    func left(renderId: String, left: PaintLeft) {
+        let said: Left = switch left {
+        case .painted(let display): display.image.makeCGImage().map { .painted(image: $0, picture: display.picture) } ?? .asStacked
+        case .asStacked: .asStacked
+        case .late: .late
+        }
+        continuation.yield(.left(renderId, said))
+    }
+
+    func thumbnailRewritten(renderId: String) { continuation.yield(.rewritten(renderId)) }
 }

@@ -216,6 +216,161 @@ fn a_render_left_still_gets_its_last_tiles_until_the_worker_closes_it() {
     assert!(m.on(Event::Close).is_empty());
 }
 
+// ---------------------------------------------------------------- leaving
+
+/// What the session is told to present and rewrite, by render.
+fn presents(actions: &[Action]) -> Vec<&RenderId> {
+    actions
+        .iter()
+        .filter_map(|a| if let Action::Present { key, .. } = a { Some(key) } else { None })
+        .collect()
+}
+
+fn rewrites(actions: &[Action]) -> Vec<&RenderId> {
+    actions
+        .iter()
+        .filter_map(|a| if let Action::Rewrite { key, .. } = a { Some(key) } else { None })
+        .collect()
+}
+
+/// A stroke on render 1 open and ready.
+fn painted() -> Machine {
+    let mut m = ready();
+    let dab = Dab { x: 1.0, y: 1.0, pressure: 1.0 };
+    m.on(Event::BeginStroke { brush: Brush::default(), at: Some(dab) });
+    m.on(Event::EndStroke);
+    m
+}
+
+fn presented(n: u64, display: Option<PresentedImage>) -> Event {
+    Event::Worker(Output::Presented { key: key(n), display })
+}
+
+#[test]
+fn leaving_with_nothing_painted_neither_waits_nor_draws_the_thumbnail() {
+    let mut m = ready();
+    let out = m.on(Event::Leave);
+    assert_eq!(orders(&out), [&Order::Close]);
+    assert!(presents(&out).is_empty() && rewrites(&out).is_empty());
+    assert!(delays(&out).is_empty());
+    assert!(matches!(reports(&out)[..], [Report::Closed { .. }]));
+    assert!(m.waiting_on().is_none());
+    // A present of it later is the photo's, not a leave's.
+    let out = m.on(presented(1, None));
+    assert!(matches!(reports(&out)[..], [Report::Presented { .. }]));
+}
+
+#[test]
+fn leaving_a_render_painted_before_shows_its_paint_without_waiting() {
+    let mut m = ready();
+    let mut s = PaintState::empty(key(1));
+    s.pick = 2;
+    s.source = Some(PickedSource { kind: kind(1), ready: true });
+    s.doc.painted = true;
+    m.on(Event::Worker(Output::State(Some(s))));
+    let out = m.on(Event::Leave);
+    assert_eq!(presents(&out), [&key(1)]);
+    assert!(rewrites(&out).is_empty() && delays(&out).is_empty());
+    assert!(m.waiting_on().is_none());
+}
+
+#[test]
+fn leaving_after_painting_presents_first_draws_the_thumbnail_once_and_waits() {
+    let mut m = painted();
+    let out = m.on(Event::Leave);
+    // Presented while open, so the worker flattens the canvas it holds.
+    assert!(matches!(&out[..], [
+        Action::Present { key: p, .. },
+        Action::Send(Order::Close),
+        Action::Report(Report::Closed { .. }),
+        Action::Rewrite { key: r, .. },
+        Action::Schedule { after: LEAVE_WAIT, .. },
+    ] if *p == key(1) && *r == key(1)));
+    assert_eq!(m.waiting_on(), Some(&key(1)));
+    assert!(m.status().is_none(), "no strokes while it waits");
+    // Another render's display is not this leave's.
+    assert!(matches!(reports(&m.on(presented(2, None)))[..], [Report::Presented { .. }]));
+    let out = m.on(presented(1, Some(display())));
+    assert!(
+        matches!(reports(&out)[..], [Report::Left { key: k, shown: Shown::Painted(_) }] if *k == key(1))
+    );
+    assert!(rewrites(&out).is_empty(), "drawn once");
+    assert!(m.waiting_on().is_none());
+    // A later present of it is the photo's.
+    assert!(matches!(reports(&m.on(presented(1, None)))[..], [Report::Presented { .. }]));
+}
+
+#[test]
+fn undo_redo_and_reset_are_changes_too() {
+    for change in [Event::Undo, Event::Redo, Event::Reset] {
+        let mut m = ready();
+        m.on(change);
+        let out = m.on(Event::Leave);
+        assert_eq!((presents(&out).len(), rewrites(&out).len()), (1, 1));
+        assert_eq!(m.waiting_on(), Some(&key(1)));
+    }
+}
+
+#[test]
+fn a_leave_whose_display_doesnt_come_ends_when_its_time_runs_out() {
+    let mut m = painted();
+    let token = scheduled(&m.on(Event::Leave)).unwrap();
+    let out = m.on(Event::Fired(token));
+    assert!(
+        matches!(reports(&out)[..], [Report::Left { key: k, shown: Shown::Late }] if *k == key(1))
+    );
+    assert!(m.waiting_on().is_none());
+    // Its time again does nothing; the display, late, is the photo's.
+    assert!(m.on(Event::Fired(token)).is_empty());
+    let out = m.on(presented(1, Some(display())));
+    assert!(matches!(reports(&out)[..], [Report::Presented { display: Some(_), .. }]));
+}
+
+#[test]
+fn leaving_twice_quickly_leaves_once() {
+    let mut m = painted();
+    let token = scheduled(&m.on(Event::Leave)).unwrap();
+    assert!(m.on(Event::Leave).is_empty(), "nothing left to leave");
+    assert!(m.on(Event::Close).is_empty());
+    let out = m.on(presented(1, None));
+    assert!(matches!(reports(&out)[..], [Report::Left { shown: Shown::AsStacked, .. }]));
+    assert!(m.on(Event::Fired(token)).is_empty(), "its time outdated");
+}
+
+#[test]
+fn an_open_ends_the_wait_before() {
+    // Opened again while waiting: the wait ends, its time outdated.
+    let mut m = painted();
+    let first = scheduled(&m.on(Event::Leave)).unwrap();
+    let out = m.on(Event::Open(render(1, Some(1))));
+    assert!(matches!(
+        reports(&out)[..],
+        [Report::Left { shown: Shown::Late, .. }, Report::Status(_)]
+    ));
+    assert!(m.on(Event::Fired(first)).is_empty());
+    // Painted and left again: its own wait, drawn again.
+    m.on(Event::Worker(canvas(1)));
+    m.on(Event::BeginStroke { brush: Brush::default(), at: None });
+    let out = m.on(Event::Leave);
+    assert_eq!(rewrites(&out), [&key(1)]);
+    let second = scheduled(&out).unwrap();
+    assert_ne!(first, second);
+    // Another render opened while this waits: this wait ends.
+    let out = m.on(Event::Open(render(2, None)));
+    assert!(matches!(reports(&out)[0], Report::Left { key: k, .. } if *k == key(1)));
+    m.on(Event::Worker(canvas(2)));
+    m.on(Event::Undo);
+    m.on(Event::Leave);
+    assert_eq!(m.waiting_on(), Some(&key(2)));
+}
+
+#[test]
+fn a_rewrite_written_is_reported() {
+    let mut m = machine();
+    let out = m.on(Event::Rewritten(key(3)));
+    assert!(matches!(reports(&out)[..], [Report::Rewritten { key: k }] if *k == key(3)));
+}
+
 /// A source is shown only for the render open.
 #[test]
 fn a_closed_renders_source_is_not_shown_in_the_next() {
@@ -458,6 +613,7 @@ fn nothing_but_an_open_does_anything_while_closed() {
     let mut m = machine();
     for event in [
         Event::Retry,
+        Event::Leave,
         Event::Close,
         Event::PickFrame(frame(1)),
         Event::ScrubTo(frame(1)),

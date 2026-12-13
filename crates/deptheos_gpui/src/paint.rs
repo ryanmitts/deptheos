@@ -686,6 +686,9 @@ impl Paint {
             }
             Report::Failed { message, .. } => cx.emit(PaintEvent::Failed(message.into())),
             Report::Notice { text, .. } => cx.emit(PaintEvent::Notice(text)),
+            // The desktop leaves through `close` and draws the thumbnail
+            // itself (`app/mode.rs`), so a leave's reports never come.
+            Report::Left { .. } | Report::Rewritten { .. } => {}
         }
         cx.notify();
     }

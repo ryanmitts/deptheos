@@ -126,6 +126,8 @@ impl PaintObserver for Held {
         *self.failed.lock().unwrap() = Some(message);
     }
     fn notice(&self, _: String, _: String) {}
+    fn left(&self, _: String, _: PaintLeft) {}
+    fn thumbnail_rewritten(&self, _: String) {}
 }
 
 /// Bytes allocated and not freed, in every malloc zone; Apple platforms.

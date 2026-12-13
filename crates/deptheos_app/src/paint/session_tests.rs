@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use std::sync::mpsc::Receiver;
 
 use super::*;
-use crate::paint::machine::{CanvasState, PREFETCH_AFTER, SCRUB_SETTLE};
+use crate::paint::machine::{CanvasState, LEAVE_WAIT, PREFETCH_AFTER, SCRUB_SETTLE};
 use crate::test_support::engine;
 use crate::{Gray16Image, Platform, Words};
 
@@ -116,7 +116,7 @@ fn a_render_opened_scrubbed_painted_and_left() {
     let clock = Arc::new(Manual::default());
     let session = Arc::new(PaintSession::with_clock(
         engine,
-        history,
+        history.clone(),
         recorder.clone(),
         told(),
         clock.clone(),
@@ -157,10 +157,16 @@ fn a_render_opened_scrubbed_painted_and_left() {
     session.end_stroke();
     wait_for(&session, "the stroke", |s| s.doc.undo == 1 && s.doc.painted);
 
-    // Left: its last tiles may still come, then nothing open.
-    session.close();
+    // Left: its last tiles may still come, then nothing open. The leave
+    // waits for the painted display, and the thumbnail is drawn again once.
+    assert!(session.leave());
     assert!(session.status().is_none());
+    assert_eq!(history.rewrites.sent(&key), 1);
     until(&heard, "the close", |h| h.starts_with("Closed"));
+    until(&heard, "the painted display", |h| h.starts_with("Left") && h.ends_with("painted)"));
+    assert!(!session.leave(), "nothing open to leave");
+    assert_eq!(history.rewrites.sent(&key), 1);
+    assert!(clock.fire(LEAVE_WAIT), "the wait's timer");
     assert!(session.save(Duration::from_secs(10)));
     assert!(super::super::store::has_paint(&render) == Ok(true));
 
@@ -245,18 +251,25 @@ fn undo_and_redo_take_a_stroke_back_and_forth() {
     let recorder = Arc::new(Recorder { heard: Mutex::new(tx), session: OnceLock::new() });
     let session = Arc::new(PaintSession::with_clock(
         engine,
-        history,
+        history.clone(),
         recorder,
         told(),
         Arc::new(Manual::default()),
     ));
-    session.open(OpenRender {
+    let open = || OpenRender {
         key: key.clone(),
         stack: stack.clone(),
         frames: frames.clone(),
         first: Some(frames[0].clone()),
-    });
+    };
+    session.open(open());
     wait_for(&session, "the white frame", |s| s.ready && s.canvas == CanvasState::Ready);
+    // Left with nothing changed: at once, the thumbnail as it is.
+    assert!(!session.leave());
+    assert!(session.status().is_none());
+    assert_eq!(history.rewrites.sent(&key), 0);
+    session.open(open());
+    wait_for(&session, "the white frame again", |s| s.ready && s.canvas == CanvasState::Ready);
     // The stroke's middle, and a pixel far from it.
     let (inside, outside) = ((30u32, 16u32), (60u32, 2u32));
     let flattened = |session: &PaintSession| -> Vec<u16> {

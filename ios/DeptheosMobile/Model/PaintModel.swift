@@ -434,42 +434,6 @@ final class PaintModel {
         stateLog.debug("paint: open, canvas \(open.canvas.logName, privacy: .public)")
     }
 
-    #if DEBUG
-    /// Automation only: paint mode's controls over a fake result
-    /// (`-FakeRetouch YES`), with no worker. The canvas shows `picture`, the
-    /// pane `source`; `canvas` is ready with `picture` in place of tiles, or
-    /// opening or failed with it as stand-in.
-    func openForLayout(
-        _ result: StackResult, renderID: String, frames: [String], picture: CGImage?, source: CGImage?,
-        canvas: PaintCanvasState = .ready(tiles: nil)
-    ) {
-        close()
-        let first = frames.first.map { SourceKind.frame(path: $0) } ?? .original
-        let said: DeptheosEngine.PaintCanvas = switch canvas {
-        case .opening: .opening
-        case .ready: .ready
-        case .failed(let reason, _): .failed(message: String(reason.string))
-        }
-        let status = PaintStatus(
-            renderId: renderID, canvas: said, selection: first, ready: true, lastFrame: frames.first,
-            litFrame: nil, undo: 0, redo: 0, painted: false, unsaveable: nil, paintedFrom: [])
-        var open = Open(
-            renderID: renderID, stack: result, frames: frames, lease: .none, canvas: canvas, status: status)
-        if let first = frames.first, let source { open.loadedSource = (.frame(path: first), source, nil) }
-        // Opening or failed, the stand-in is the canvas's own.
-        if case .ready = canvas { layoutPicture = picture }
-        begin(open)
-    }
-
-    /// Automation: what the canvas shows in place of the worker's tiles.
-    private(set) var layoutPicture: CGImage?
-
-    /// Automation: `frames` marked as painted from.
-    func markPaintedForLayout(_ frames: [String]) {
-        whileOpen { $0.status?.paintedFrom = frames.map { .frame(path: $0) } }
-    }
-    #endif
-
     /// The render as the canvas shows it now, at the viewer's size, from
     /// the session's display: shown on leaving until `present`'s answer.
     /// `nil` with nothing painted or nothing to make it from.

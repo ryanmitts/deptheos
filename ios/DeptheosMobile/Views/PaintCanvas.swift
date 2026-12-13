@@ -46,9 +46,6 @@ struct PaintCanvas: UIViewRepresentable {
         view.setTouch(paint.touch)
         view.updatePanTouches()
         view.join(sync)
-        #if DEBUG
-        if let picture = paint.layoutPicture { view.showForLayout(picture) }
-        #endif
         view.fit(request: fitRequest)
     }
 }
@@ -378,16 +375,6 @@ final class PaintScrollView: TiledZoomView, PaintCanvasSink, UIPencilInteraction
 
     /// The source's pane moved: the canvas's place is kept.
     override func peerSettled() { reportOwnZoom() }
-
-    #if DEBUG
-    /// Automation: `picture` in place of the tiles a fake result lacks.
-    func showForLayout(_ picture: CGImage) {
-        let size = CGSize(width: picture.width, height: picture.height)
-        guard size != imageSize else { return }
-        resize(to: size)
-        pictureView.show(base: picture, source: nil)
-    }
-    #endif
 
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         switch hover.state {

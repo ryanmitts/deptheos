@@ -41,15 +41,43 @@ impl FrameLayout {
 }
 
 /// A frame's colors.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum FrameColor {
     /// In the space this ICC profile describes.
     Icc { profile: Vec<u8> },
+    /// In the space the platform decoded into. The engine keeps the file's
+    /// own profile, `file_profile`, when it describes that space, and
+    /// otherwise makes one (`io::HostSpace`, ADR-132).
+    Decoded { space: DecodedSpace, file_profile: Option<Vec<u8>> },
     /// No profile: taken as sRGB.
     Untagged,
     /// A space with an ITU-R BT.2100 transfer: refused by name before
     /// anything is drawn.
     Hdr,
+}
+
+/// An RGB space as the platform reports it.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DecodedSpace {
+    /// For messages.
+    pub name: String,
+    /// RGB to XYZ, adapted to D50 by the app (Bradford): red's XYZ, then
+    /// green's, then blue's. The engine adapts nothing further.
+    pub to_xyz_d50: Vec<f32>,
+    /// From stored to linear, ICC's parametric curve `g, a, b, c, d, e, f`:
+    /// `(a·x + b)^g + e` from `d` up, `c·x + f` below.
+    pub transfer: Vec<f64>,
+}
+
+impl DecodedSpace {
+    fn host_space(&self) -> Option<io::HostSpace> {
+        let m: [f32; 9] = self.to_xyz_d50.as_slice().try_into().ok()?;
+        Some(io::HostSpace {
+            name: self.name.clone(),
+            colorants: [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]],
+            curve: self.transfer.as_slice().try_into().ok()?,
+        })
+    }
 }
 
 /// A frame as the app's decoder opened it.
@@ -137,6 +165,13 @@ impl HostDecoder for HostAdapter {
         let refused = |what| CoreError::Refused { path: path.to_path_buf(), what };
         let color = match &header.color {
             FrameColor::Icc { profile } => io::ColorTag::Icc(profile.clone()),
+            FrameColor::Decoded { space, file_profile } => space
+                .host_space()
+                .ok_or_else(|| {
+                    undecodable("its color space is not 9 colorants and 7 curve values".into())
+                })?
+                .tag(file_profile.clone(), header.depth == SampleDepth::Half)
+                .map_err(refused)?,
             FrameColor::Untagged => io::ColorTag::Untagged,
             FrameColor::Hdr => return Err(refused(io::Refused::Hdr)),
         };

@@ -5,12 +5,10 @@ import android.util.Half
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.deptheos.app.engine.AndroidFrameDecoder
-import com.deptheos.app.engine.IccProfile
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import java.io.File
 import kotlin.math.abs
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -71,11 +69,14 @@ class DecoderTest {
         assertTrue("expected ${expected.toList()}, got ${actual.toList()}", near)
     }
 
-    /** The frame's own space, from the profile it hands over. */
+    /** The frame's own space, from the D50 space it hands over. */
     private fun spaceOf(header: FrameHeader): ColorSpace.Rgb {
         val color = header.color
-        if (color !is FrameColor.Icc) return ColorSpace.get(ColorSpace.Named.SRGB) as ColorSpace.Rgb
-        return IccProfile.of(color.profile)!!.toColorSpace()!!
+        assertTrue("$color", color is FrameColor.Decoded)
+        val space = (color as FrameColor.Decoded).space
+        val t = space.transfer
+        val transfer = ColorSpace.Rgb.TransferParameters(t[1], t[2], t[3], t[4], t[5], t[6], t[0])
+        return ColorSpace.Rgb(space.name, space.toXyzD50.toFloatArray(), transfer)
     }
 
     /** The RGB at `x`, `y` in `into`. */
@@ -116,18 +117,5 @@ class DecoderTest {
         assertEquals(48u, frame.header.height)
         assertEquals(6.toUByte(), frame.header.orientation)
         assertNear(red, frame.inSpace(8, 8, ColorSpace.Named.DISPLAY_P3), 0.03f)
-    }
-
-    @Test
-    fun aWrittenProfileDescribesItsSpace() {
-        for (named in listOf(ColorSpace.Named.SRGB, ColorSpace.Named.DISPLAY_P3, ColorSpace.Named.ADOBE_RGB,
-            ColorSpace.Named.LINEAR_EXTENDED_SRGB, ColorSpace.Named.BT2020)) {
-            val space = ColorSpace.get(named) as ColorSpace.Rgb
-            val profile = IccProfile.of(IccProfile.write(space)!!)!!
-            assertTrue("$named", profile.describes(space))
-            val back = profile.toColorSpace()!!
-            val adapted = ColorSpace.adapt(space, ColorSpace.ILLUMINANT_D50) as ColorSpace.Rgb
-            assertArrayEquals("$named", adapted.transform, back.transform, 1e-4f)
-        }
     }
 }

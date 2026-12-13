@@ -85,6 +85,26 @@ fn an_hdr_frame_is_refused_at_open() {
     assert!(matches!(&e, CoreError::Refused { what: Refused::Hdr, .. }), "{e}");
 }
 
+/// A decoded space reaches the engine as a profile, and one that isn't 9
+/// colorants and 7 curve values fails to open.
+#[test]
+fn a_decoded_space_is_tagged_at_open() {
+    let open = |to_xyz_d50: Vec<f32>| {
+        let space = DecodedSpace {
+            name: "Linear".into(),
+            to_xyz_d50,
+            transfer: vec![1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        };
+        let color = FrameColor::Decoded { space, file_profile: None };
+        HostAdapter(Arc::new(Claims(header(4, 4, color)))).open(Path::new("/x.heic"))
+    };
+    let d50 = vec![0.436, 0.2225, 0.0139, 0.3851, 0.7169, 0.0971, 0.1431, 0.0606, 0.7142];
+    let opened = open(d50).unwrap();
+    assert!(matches!(opened.header().color, io::ColorTag::Icc(_)));
+    let e = open(vec![1.0; 3]).err().unwrap();
+    assert!(matches!(e, CoreError::Decode { .. }), "{e}");
+}
+
 /// A frame drawn as stored reaches the input stage with its layout,
 /// premultiplied alpha, profile and orientation: a half-transparent
 /// premultiplied pixel comes out over white, and a 2 × 1 frame turned a

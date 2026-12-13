@@ -47,7 +47,7 @@ pub use load::{
     supported_extensions,
 };
 pub use prefetch::{FramePrefetcher, Loader};
-pub use profile::{IccProfile, RgbConversion};
+pub use profile::{HostSpace, IccProfile, RgbConversion};
 pub use replace::{
     is_temporary, rename_retrying, sync_file, sync_folder, temporary_for, write_replacing,
 };

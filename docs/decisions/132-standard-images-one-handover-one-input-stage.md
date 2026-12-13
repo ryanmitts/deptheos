@@ -32,7 +32,8 @@ Two shared entry points turn a decoded image into a `Frame` (8- or 16-bit RGB, o
 - **The engine's own decoders, on every platform,** decode JPEG (`image` with segment parsing for ICC/EXIF and truncation), PNG (`png` respecting chunk precedence) and TIFF (`tiff`, including planar RGB, 32-bit float/int gray and YCbCr), capped at 4 GiB per decode. What one holds at its peak is counted from the file's header (`io::decode_bytes`): the decoder's working memory, the samples as stored and the frame made from them, which `crates/deptheos_core/tests/decode_memory.rs` checks against what a decode allocates. The same pixels reach the stackers on the desktop and both phones.
 - **The host's decoder takes only what the engine has none for**, by file extension: HEIC on iOS, HEIC and WebP on Android. It reads no other kind of image under those names. The desktop decodes neither. Its pixels reach the input stage as the host wrote them, a bitmap's unused fourth sample and half floats included, so the bridge holds no second frame-sized copy.
 - **iOS** opens each such frame once via `CGImageSource`, draws unrotated into its own color space (or Display P3) with premultiplied alpha, decodes iPhone HEICs to SDR without gain maps, and refuses HDR before drawing.
-- **Android** decodes them via `BitmapFactory`, reads container headers for ICC, `nclx` and orientation, outputs unrotated 8-bit or half-float premultiplied pixels with the authoritative profile, and refuses HDR.
+- **Android** decodes them via `BitmapFactory`, reads container headers for ICC, `nclx` and orientation, outputs unrotated 8-bit or half-float premultiplied pixels, and refuses HDR.
+- **The engine picks a host frame's profile**: Android hands over the space it decoded into as data (its colorants adapted to D50 by the platform's Bradford adaptation, and its parametric curve) with the file's own profile, and `HostSpace` (`crates/deptheos_core/src/io/profile.rs`) keeps that profile where it describes the space, leaves 8-bit sRGB untagged, makes one otherwise and refuses an HDR transfer in it. The engine adapts nothing further.
 - **RAW bypasses this stage.** Apple's RAW decoder outputs upright 16-bit Display P3 directly; LibRaw and the DNG SDK keep their linear camera RGB path (ADR-130, ADR-131).
 
 ### Metadata and thumbnails
@@ -73,7 +74,6 @@ Two shared entry points turn a decoded image into a `Frame` (8- or 16-bit RGB, o
 - `ios/DeptheosMobile/Engine/BitmapDecode.swift`
 - `android/app/src/main/kotlin/com/deptheos/app/engine/AndroidFrameDecoder.kt`
 - `android/app/src/main/kotlin/com/deptheos/app/engine/FileFacts.kt`
-- `android/app/src/main/kotlin/com/deptheos/app/engine/IccProfile.kt`
 - `android/app/src/androidTest/kotlin/com/deptheos/app/DecoderTest.kt`
 - `crates/deptheos_core/tests/integration/decode.rs`
 - `crates/deptheos_core/tests/decode_memory.rs`

@@ -99,6 +99,7 @@ enum FrameChoice::Before
 enum FrameChoice::EveryNth { n: u32 }
 enum FrameChoice::Only
 enum FrameColor
+enum FrameColor::Decoded { space: DecodedSpace, file_profile: Option<Vec<u8>> }
 enum FrameColor::Hdr
 enum FrameColor::Icc { profile: Vec<u8> }
 enum FrameColor::Untagged
@@ -845,6 +846,10 @@ record CropLine.y0: f64
 record CropLine.y1: f64
 record CropPreferences
 record CropPreferences.guide: Guide
+record DecodedSpace
+record DecodedSpace.name: String
+record DecodedSpace.to_xyz_d50: Vec<f32>
+record DecodedSpace.transfer: Vec<f64>
 record DeleteLibraryQuestion
 record DeleteLibraryQuestion.button: String
 record DeleteLibraryQuestion.message: String

@@ -8,6 +8,7 @@ import com.sun.jna.Pointer
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
+import uniffi.deptheos_ffi.DecodedSpace
 import uniffi.deptheos_ffi.EngineException
 import uniffi.deptheos_ffi.FrameColor
 import uniffi.deptheos_ffi.FrameDecoder
@@ -24,7 +25,8 @@ private val log = AppLog("decode")
  * what every decoder does (ADR-132): the size and pixels as stored, not
  * turned, with the orientation for the engine to apply; 8 bits, or half
  * floats where the platform decodes high precision (10-bit HEIC); alpha
- * premultiplied; and the space the pixels are in as an ICC profile.
+ * premultiplied; and the space the pixels are in, with the file's own
+ * profile, for the engine to pick the frame's profile from.
  * Another kind of image under one of those names is not read.
  *
  * `BitmapFactory` rather than `ImageDecoder`: it doesn't turn, so a turned
@@ -182,15 +184,14 @@ private class StandardFrame(
             if (platform.outConfig != config) platform = bounds(config, null) ?: platform
             var preferred: ColorSpace? = null
             var space = platform.outColorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB)
-            val icc = facts.icc?.let(IccProfile::of)
             val depth = if (config == Bitmap.Config.RGBA_F16) SampleDepth.HALF else SampleDepth.EIGHT
-            val refused = refusal(facts, icc, space)
+            val refused = refusal(facts, space)
             if (refused == null && (space as? ColorSpace.Rgb)?.transferParameters == null) {
-                // A space no profile can be written for: decoded into Display P3.
+                // A space with no parametric curve: decoded into Display P3.
                 preferred = ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
                 space = bounds(config, preferred)?.outColorSpace ?: preferred
             }
-            val color = refused ?: color(facts, icc, space as ColorSpace.Rgb, depth)
+            val color = refused ?: color(facts, space as ColorSpace.Rgb)
                 ?: throw EngineException.Failed("$name: is in a color space with no profile")
             val header = FrameHeader(
                 width = platform.outWidth.toUInt(),
@@ -202,7 +203,7 @@ private class StandardFrame(
             )
             log.debug {
                 "${private(name)}: ${header.width}×${header.height} ${header.depth} ${header.layout} " +
-                    "${said(color, icc)} in ${space.name}, orientation ${header.orientation}"
+                    "${color.javaClass.simpleName} in ${space.name}, orientation ${header.orientation}"
             }
             return StandardFrame(file, source, header, config, preferred, space)
         }
@@ -218,9 +219,9 @@ private class StandardFrame(
             return options.takeIf { it.outWidth > 0 && it.outHeight > 0 }
         }
 
-        /** What the engine refuses by name, from the header. */
-        private fun refusal(facts: FileFacts, icc: IccProfile?, space: ColorSpace): FrameColor? = when {
-            hdrTransfer(facts.cicp?.transfer) || hdrTransfer(icc?.cicpTransfer) || isHdr(space) -> FrameColor.Hdr
+        /** What the engine refuses by name, from the header; the file's profile it reads itself. */
+        private fun refusal(facts: FileFacts, space: ColorSpace): FrameColor? = when {
+            hdrTransfer(facts.cicp?.transfer) || isHdr(space) -> FrameColor.Hdr
             else -> null
         }
 
@@ -241,39 +242,25 @@ private class StandardFrame(
         /**
          * The pixels' space. The platform decodes without converting
          * wherever it can represent the file's own space, and tags what it
-         * decoded with that space, so:
-         *
-         * - the file's profile when it describes the decoded space: the
-         *   values as stored, in the file's own profile;
-         * - a space the file declares otherwise (a HEIF's `nclx` with no
-         *   profile) when the platform didn't read it: the values are as
-         *   stored, tagged sRGB or with the profile;
-         * - else the decoded space itself, written as a profile, which is
-         *   exactly what the values are in (the platform converted a
-         *   profile of tables).
-         *
-         * 8-bit sRGB is untagged, as the engine takes it; half floats are
-         * always tagged, since untagged floats are taken as linear.
-         * `null` when the space has no parametric curve.
+         * decoded with that space, so a space the file declares otherwise
+         * (a HEIF's `nclx` with no profile) that the platform didn't read
+         * is what the values are in. Else the decoded space, with the
+         * file's profile, which the engine keeps where it describes that
+         * space (`HostSpace` in `crates/deptheos_core/src/io/profile.rs`).
          */
-        private fun color(facts: FileFacts, icc: IccProfile?, space: ColorSpace.Rgb, depth: SampleDepth): FrameColor? {
-            val declared = if (icc == null) facts.cicp?.let(::cicpSpace) else null
-            val fileProfile = icc?.takeIf { it.describes(space) }
-            val asStored = space.isSrgb || fileProfile != null
-            if (declared != null && asStored) return described(declared, depth)
-            if (fileProfile != null) return FrameColor.Icc(fileProfile.bytes)
-            return described(space, depth)
+        private fun color(facts: FileFacts, space: ColorSpace.Rgb): FrameColor? {
+            val declared = if (facts.icc == null) facts.cicp?.let(::cicpSpace) else null
+            if (declared != null && space.isSrgb) return decoded(declared, null)
+            return decoded(space, facts.icc)
         }
 
-        private fun described(space: ColorSpace.Rgb, depth: SampleDepth): FrameColor? = when {
-            space.isSrgb && depth == SampleDepth.EIGHT -> FrameColor.Untagged
-            else -> IccProfile.write(space)?.let { FrameColor.Icc(it) }
-        }
-
-        /** For the log: which profile went. */
-        private fun said(color: FrameColor, icc: IccProfile?) = when (color) {
-            is FrameColor.Icc -> if (icc != null && color.profile.contentEquals(icc.bytes)) "the file's profile" else "a profile"
-            else -> color.toString()
+        /** `space` adapted to D50 here, and only here; `null` when its curve isn't parametric. */
+        private fun decoded(space: ColorSpace.Rgb, fileProfile: ByteArray?): FrameColor? {
+            val p = space.transferParameters ?: return null
+            val d50 = ColorSpace.adapt(space, ColorSpace.ILLUMINANT_D50, ColorSpace.Adaptation.BRADFORD)
+                as ColorSpace.Rgb
+            val curve = listOf(p.g, p.a, p.b, p.c, p.d, p.e, p.f)
+            return FrameColor.Decoded(DecodedSpace(space.name, d50.transform.toList(), curve), fileProfile)
         }
 
         /** An `nclx` space the platform names or can be made. */

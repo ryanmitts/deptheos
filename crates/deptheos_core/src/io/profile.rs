@@ -246,6 +246,80 @@ pub(super) fn source_space(
     Ok(SourceSpace { source, linear, encoded })
 }
 
+/// The RGB space a host decoder decoded a frame into, as the platform
+/// reports it. The host adapts the colorants to D50 (Bradford); the engine
+/// adapts nothing further.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostSpace {
+    /// For messages, as the platform names it.
+    pub name: String,
+    /// Red's, green's and blue's XYZ, adapted to D50.
+    pub colorants: [[f32; 3]; 3],
+    /// From stored to linear, ICC's parametric curve `g, a, b, c, d, e, f`:
+    /// `(a·x + b)^g + e` from `d` up, `c·x + f` below.
+    pub curve: [f64; 7],
+}
+
+impl HostSpace {
+    /// The tag of pixels in this space from a file whose own profile is
+    /// `file`: that profile when it describes this space, else none for
+    /// 8-bit sRGB (untagged floats are linear), else one made for this
+    /// space. An HDR transfer in the file's profile is refused.
+    pub fn tag(&self, file: Option<Vec<u8>>, float: bool) -> Result<ColorTag, Refused> {
+        let space = self.profile();
+        let colorimetry = Colorimetry::of(&space);
+        let parsed = file.map(|b| (moxcms::ColorProfile::new_from_slice(&b), b));
+        if let Some((Ok(parsed), bytes)) = parsed {
+            refuse_hdr(parsed.cicp.map(|c| c.transfer_characteristics as u8))?;
+            let describes = parsed.color_space == moxcms::DataColorSpace::Rgb
+                && matches!(
+                    (Colorimetry::of(&parsed), &colorimetry),
+                    (Some(a), Some(b)) if a.matches(b)
+                );
+            if describes {
+                tracing::debug!("the file's profile describes {}", self.name);
+                return Ok(ColorTag::Icc(bytes));
+            }
+        }
+        if !float && colorimetry.is_some_and(|c| c.matches(&Colorimetry::srgb())) {
+            return Ok(ColorTag::Untagged);
+        }
+        tracing::debug!("a profile made for {}", self.name);
+        Ok(ColorTag::Icc(space.encode().expect("a matrix and parametric curves encode")))
+    }
+
+    /// A version 4 profile of this space, white D50, its curve the shortest
+    /// parametric function that holds it.
+    fn profile(&self) -> moxcms::ColorProfile {
+        let [g, a, b, c, d, e, f] = self.curve;
+        let curve: Vec<f32> = if [a, b, c, d, e, f] == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0] {
+            vec![g]
+        } else if e == 0.0 && f == 0.0 {
+            vec![g, a, b, c, d]
+        } else {
+            vec![g, a, b, c, d, e, f]
+        }
+        .into_iter()
+        .map(|v| v as f32)
+        .collect();
+        let xyz = |[x, y, z]: [f32; 3]| moxcms::Xyzd::new(x.into(), y.into(), z.into());
+        let [red, green, blue] = self.colorants;
+        let mut profile = moxcms::ColorProfile::new_srgb();
+        profile.red_colorant = xyz(red);
+        profile.green_colorant = xyz(green);
+        profile.blue_colorant = xyz(blue);
+        profile.red_trc = Some(moxcms::ToneReprCurve::Parametric(curve.clone()));
+        profile.green_trc = Some(moxcms::ToneReprCurve::Parametric(curve.clone()));
+        profile.blue_trc = Some(moxcms::ToneReprCurve::Parametric(curve));
+        profile.media_white_point = Some(profile.white_point);
+        profile.chromatic_adaptation = None;
+        profile.cicp = None;
+        profile.description = Some(moxcms::ProfileText::PlainString(self.name.clone()));
+        profile.copyright = None;
+        profile
+    }
+}
+
 /// An HDR transfer (PQ, HLG) refused.
 fn refuse_hdr(transfer: Option<u8>) -> std::result::Result<(), Refused> {
     use moxcms::TransferCharacteristics::{Hlg, Smpte2084};
@@ -764,5 +838,149 @@ mod tests {
         }
         let linear = source_space(&chunks(false, Some(1.0), None), false, false).unwrap();
         assert!(linear.linear, "gamma 1.0");
+    }
+
+    /// sRGB's curve and a gamma, as Android's `TransferParameters`.
+    const SRGB_CURVE: [f64; 7] = [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045, 0.0, 0.0];
+    const fn gamma(g: f64) -> [f64; 7] {
+        [g, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    }
+
+    /// A space as Android reports it: `colorants` column by column, as
+    /// `ColorSpace.adapt(space, ILLUMINANT_D50, BRADFORD).transform`.
+    fn android(name: &str, colorants: [f32; 9], curve: [f64; 7]) -> HostSpace {
+        let c = colorants;
+        HostSpace {
+            name: name.into(),
+            colorants: [[c[0], c[1], c[2]], [c[3], c[4], c[5]], [c[6], c[7], c[8]]],
+            curve,
+        }
+    }
+
+    fn android_srgb() -> HostSpace {
+        let d50 = [
+            0.4360219, 0.2224752, 0.0139281, 0.3851088, 0.7169066, 0.0971016, 0.1430812, 0.0606182,
+            0.7141586,
+        ];
+        android("sRGB IEC61966-2.1", d50, SRGB_CURVE)
+    }
+
+    fn android_display_p3() -> HostSpace {
+        let d50 = [
+            0.5150973, 0.2411795, -0.0010491, 0.2919698, 0.692244, 0.0418831, 0.1571449, 0.0665765,
+            0.7843543,
+        ];
+        android("Display P3", d50, SRGB_CURVE)
+    }
+
+    fn android_adobe_rgb() -> HostSpace {
+        let d50 = [
+            0.609719, 0.3111021, 0.0194767, 0.2052683, 0.6256769, 0.0608892, 0.1492247, 0.063221,
+            0.7448225,
+        ];
+        android("Adobe RGB (1998)", d50, gamma(2.2))
+    }
+
+    /// The profile the engine takes a host's frame in.
+    fn tagged(space: &HostSpace, file: Option<Vec<u8>>, float: bool) -> Option<IccProfile> {
+        match space.tag(file, float).unwrap() {
+            ColorTag::Icc(bytes) => Some(IccProfile(bytes.into())),
+            ColorTag::Untagged => None,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Android's D50 colorants are moxcms's, so the engine adapts nothing
+    /// again; its colorants at their own white are not.
+    #[test]
+    fn a_host_space_is_adapted_once() {
+        let made = |space: &HostSpace| tagged(space, None, true).expect("floats are tagged");
+        let srgb = made(&android_srgb());
+        assert!(srgb.is_srgb());
+        let p3 = made(&android_display_p3());
+        assert!(p3.same_space(&IccProfile::display_p3()));
+        let adobe = made(&android_adobe_rgb());
+        assert!(adobe.same_space(&IccProfile::adobe_rgb_compatible()));
+        // sRGB's colorants at D65, as `ColorSpace.Rgb.transform` reports them.
+        let d65 = [
+            0.4123866, 0.2126368, 0.0193306, 0.3575915, 0.715183, 0.1191972, 0.1804505, 0.0721802,
+            0.9503726,
+        ];
+        assert!(!made(&android("sRGB at D65", d65, SRGB_CURVE)).is_srgb());
+        // DCI-P3, whose white is neither D50 nor D65, adapted by Android.
+        let d50 = [
+            0.4861433, 0.2266762, -0.0008005, 0.323835, 0.7103272, 0.0432384, 0.1542338, 0.0629966,
+            0.7827504,
+        ];
+        let dci = made(&android("DCI-P3", d50, gamma(2.6)));
+        let mut theirs = moxcms::ColorProfile::new_srgb();
+        let primaries = moxcms::ColorPrimaries {
+            red: moxcms::Chromaticity::new(0.680, 0.320),
+            green: moxcms::Chromaticity::new(0.265, 0.690),
+            blue: moxcms::Chromaticity::new(0.150, 0.060),
+        };
+        theirs.update_rgb_colorimetry(moxcms::Chromaticity::new(0.314, 0.351).to_xyyb(), primaries);
+        let curve = moxcms::ToneReprCurve::Parametric(vec![2.6]);
+        (theirs.red_trc, theirs.green_trc, theirs.blue_trc) =
+            (Some(curve.clone()), Some(curve.clone()), Some(curve));
+        assert!(dci.same_space(&IccProfile::from_bytes(encoded(theirs)).unwrap()));
+    }
+
+    /// A made profile holds the host's colorants and curve as given.
+    #[test]
+    fn a_made_profile_holds_the_host_space() {
+        let space = android_display_p3();
+        let made = tagged(&space, None, false).unwrap().parsed().unwrap();
+        let s15 = |v: f64| (v * 65536.0).round();
+        let ours = [made.red_colorant, made.green_colorant, made.blue_colorant];
+        for (ours, theirs) in ours.iter().zip(space.colorants) {
+            assert_eq!([ours.x, ours.y, ours.z].map(s15), theirs.map(|v| s15(v.into())));
+        }
+        let Some(moxcms::ToneReprCurve::Parametric(curve)) = &made.red_trc else { panic!() };
+        for (ours, theirs) in curve.iter().zip(SRGB_CURVE) {
+            assert!((f64::from(*ours) - theirs).abs() < 1e-4, "{curve:?}");
+        }
+        assert_eq!(made.green_trc, made.red_trc);
+        assert_eq!(made.blue_trc, made.red_trc);
+        let adobe = tagged(&android_adobe_rgb(), None, false).unwrap().parsed().unwrap();
+        let Some(moxcms::ToneReprCurve::Parametric(curve)) = adobe.red_trc else { panic!() };
+        assert!(matches!(curve[..], [g] if (g - 2.2).abs() < 1e-4), "a gamma alone: {curve:?}");
+        assert_eq!(IccProfile(made_bytes(&space).into()).name().as_deref(), Some("Display P3"));
+    }
+
+    fn made_bytes(space: &HostSpace) -> Vec<u8> {
+        let ColorTag::Icc(bytes) = space.tag(None, true).unwrap() else { panic!() };
+        bytes
+    }
+
+    /// The file's own profile goes when it describes the decoded space;
+    /// else one is made for the decoded space, and 8-bit sRGB is untagged.
+    #[test]
+    fn a_host_frame_keeps_its_files_profile_when_it_describes_its_pixels() {
+        let p3_file = encoded(moxcms::ColorProfile::new_display_p3());
+        let kept = tagged(&android_display_p3(), Some(p3_file.clone()), false).unwrap();
+        assert_eq!(kept.bytes(), p3_file.as_slice());
+        let adobe_file = IccProfile::adobe_rgb_compatible().bytes().to_vec();
+        let kept = tagged(&android_adobe_rgb(), Some(adobe_file.clone()), false).unwrap();
+        assert_eq!(kept.bytes(), adobe_file.as_slice());
+        let srgb_file = encoded(moxcms::ColorProfile::new_srgb());
+        let kept = tagged(&android_srgb(), Some(srgb_file.clone()), false).unwrap();
+        assert_eq!(kept.bytes(), srgb_file.as_slice(), "the file's sRGB, kept as it is");
+        assert_eq!(tagged(&android_srgb(), None, false), None, "8-bit sRGB is untagged");
+        assert!(tagged(&android_srgb(), None, true).is_some(), "floats are tagged");
+        // A custom profile the platform converted from: P3's primaries on a
+        // gamma of 1.8, decoded into Display P3.
+        let mut custom = moxcms::ColorProfile::new_display_p3();
+        let curve = moxcms::curve_from_gamma(1.8);
+        (custom.red_trc, custom.green_trc, custom.blue_trc) =
+            (Some(curve.clone()), Some(curve.clone()), Some(curve));
+        let made = tagged(&android_display_p3(), Some(encoded(custom)), false).unwrap();
+        assert!(made.same_space(&IccProfile::display_p3()), "made for the decoded space");
+        let not_a_profile = tagged(&android_display_p3(), Some(vec![1; 200]), false).unwrap();
+        assert!(not_a_profile.same_space(&IccProfile::display_p3()));
+        let mut pq = moxcms::ColorProfile::new_bt2020_pq();
+        pq.description = None;
+        let refused = android_display_p3().tag(Some(encoded(pq)), false);
+        assert!(matches!(refused, Err(Refused::Hdr)), "an HDR transfer, though not kept");
     }
 }

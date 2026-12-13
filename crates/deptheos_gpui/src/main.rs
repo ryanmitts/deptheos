@@ -27,6 +27,7 @@ mod instance;
 mod look;
 mod multi_select;
 mod notices;
+mod number;
 mod paint;
 mod params;
 mod prefs;

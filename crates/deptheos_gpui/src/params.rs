@@ -21,14 +21,8 @@ use deptheos_app::{
     SMOOTHING_RANGE, SMOOTHNESS_RANGE, SessionOptions, SettingHelp, StackerConfig, WaveletConfig,
 };
 use gpui::prelude::*;
-use gpui::{
-    App, Context, DispatchPhase, Entity, Focusable as _, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window, canvas, div, px,
-};
+use gpui::{App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{
-    Escape as InputEscape, IndentInline, Input, InputEvent, InputState, OutdentInline,
-};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::component::switch::Switch;
@@ -38,8 +32,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 use crate::choice::{Choice, ChoiceSelect, choice_select, choices_of, chosen, set_choices};
 use crate::files::FileList;
 use crate::form::{Segment, Segmented, disclosure, dot};
+use crate::number::{self, Numbered, Numbers};
 use crate::prefs::{Preferences, Prefs, prefs};
-use crate::r#type::TypeStyled as _;
 use crate::words::{Wording as _, say};
 
 pub use deptheos_app::StackerKind as Algorithm;
@@ -87,31 +81,8 @@ pub struct StackParams {
     advanced_open: bool,
     /// Alignment is open.
     alignment_open: bool,
-    /// Inline numeric input when editing a stacking slider's readout.
-    typing: Option<TypingKnob>,
-    /// Pointer drag state on a stacking slider's numeric readout.
-    scrub: ScrubKnob,
-}
-
-/// Inline input editing one stacking slider value.
-struct TypingKnob {
-    knob: Knob,
-    input: Entity<InputState>,
-    shown: String,
-    _events: Subscription,
-}
-
-/// Pointer press/scrub state on a stacking slider's numeric value.
-///
-/// Lifecycle: `Idle`, `Pressed`, or `Scrubbing`, held by [`StackParams`].
-/// `Idle` → `Pressed` on mouse-down over a slider value; `Pressed` → `Scrubbing`
-/// once the pointer moves past the scrub threshold; `Pressed` → `Idle` opens
-/// inline typing on release; `Scrubbing` → `Idle` finishes the scrub on release.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum ScrubKnob {
-    Idle,
-    Pressed { knob: Knob, x: f32 },
-    Scrubbing { knob: Knob, start_value: f32, start_x: f32 },
+    /// The sliders' numbers, typed or scrubbed.
+    numbers: Numbers<Knob>,
 }
 
 /// One of the methods' sliders: what a reset sets back to its default.
@@ -145,24 +116,53 @@ impl Knob {
         }
     }
 
-    fn range(self) -> (f32, f32) {
-        match self {
-            Knob::Smoothness => SMOOTHNESS_RANGE,
-            Knob::Smoothing => SMOOTHING_RANGE,
-            Knob::Radius => RADIUS_RANGE,
-            Knob::BlendRange => BLEND_RANGE,
-            Knob::Denoise => DENOISE_RANGE,
+    /// Its range and step; a step of 0.1 is 0.1, not the `f32` nearest.
+    fn spec(self) -> deptheos_app::slider::SliderSpec {
+        let ((min, max), step) = match self {
+            Knob::Smoothness => (SMOOTHNESS_RANGE, SMOOTHNESS_STEP),
+            Knob::Smoothing => (SMOOTHING_RANGE, SMOOTHING_STEP),
+            Knob::Radius => (RADIUS_RANGE, RADIUS_STEP),
+            Knob::BlendRange => (BLEND_RANGE, BLEND_RANGE_STEP),
+            Knob::Denoise => (DENOISE_RANGE, DENOISE_STEP),
+        };
+        let exact = |v: f32| (f64::from(v) * 1e6).round() / 1e6;
+        deptheos_app::slider::SliderSpec {
+            min: exact(min),
+            max: exact(max),
+            default: exact(self.default_value()),
+            step: exact(step),
+            track: deptheos_app::slider::Track::Linear,
         }
     }
+}
 
-    fn step(self) -> f32 {
-        match self {
-            Knob::Smoothness => SMOOTHNESS_STEP,
-            Knob::Smoothing => SMOOTHING_STEP,
-            Knob::Radius => RADIUS_STEP,
-            Knob::BlendRange => BLEND_RANGE_STEP,
-            Knob::Denoise => DENOISE_STEP,
-        }
+impl Numbered for StackParams {
+    type Knob = Knob;
+
+    fn numbers(&self) -> &Numbers<Knob> {
+        &self.numbers
+    }
+
+    fn numbers_mut(&mut self) -> &mut Numbers<Knob> {
+        &mut self.numbers
+    }
+
+    /// Nothing can be changed: a stack runs.
+    fn locked(&self) -> bool {
+        self.disabled
+    }
+
+    fn spec(&self, knob: Knob) -> deptheos_app::slider::SliderSpec {
+        knob.spec()
+    }
+
+    fn value(&self, knob: Knob, cx: &App) -> f64 {
+        f64::from(value(self.knob(knob), cx))
+    }
+
+    /// On a step, so a typed value is too.
+    fn set_value(&mut self, knob: Knob, value: f64, window: &mut Window, cx: &mut Context<Self>) {
+        set_slider(self.knob(knob), knob.spec().snap(value) as f32, window, cx);
     }
 }
 
@@ -234,8 +234,7 @@ impl StackParams {
             shown: None,
             advanced_open: false,
             alignment_open: false,
-            typing: None,
-            scrub: ScrubKnob::Idle,
+            numbers: Numbers::default(),
             seen: p,
             _prefs: cx.observe_global_in::<Prefs>(window, Self::on_prefs_changed),
         }
@@ -262,124 +261,9 @@ impl StackParams {
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         if disabled {
-            self.typing = None;
-            self.scrub = ScrubKnob::Idle;
+            self.numbers.stop();
         }
         cx.notify();
-    }
-
-    fn press_number(&mut self, knob: Knob, x: f32) {
-        if !self.locked() {
-            self.scrub = ScrubKnob::Pressed { knob, x };
-        }
-    }
-
-    fn move_number(
-        &mut self,
-        x: f32,
-        tenfold: bool,
-        held: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.locked() {
-            self.scrub = ScrubKnob::Idle;
-            return;
-        }
-        let (knob, start_value, start_x) = match self.scrub {
-            ScrubKnob::Idle => return,
-            _ if !held => {
-                self.scrub = ScrubKnob::Idle;
-                return;
-            }
-            ScrubKnob::Pressed { x: pressed, .. } if (x - pressed).abs() < 3.0 => return,
-            ScrubKnob::Pressed { knob, x: pressed } => {
-                self.finish_typing(true, window, cx);
-                let start_value = value(self.knob(knob), cx);
-                self.scrub = ScrubKnob::Scrubbing { knob, start_value, start_x: pressed };
-                (knob, start_value, pressed)
-            }
-            ScrubKnob::Scrubbing { knob, start_value, start_x } => (knob, start_value, start_x),
-        };
-        let (min, max) = knob.range();
-        let step = knob.step();
-        let scale = if tenfold { 5.0 } else { 1.0 };
-        let steps = ((x - start_x) / 6.0) * scale;
-        let next = ((start_value + steps * step) / step).round() * step;
-        let clamped = next.clamp(min, max);
-        if (value(self.knob(knob), cx) - clamped).abs() > f32::EPSILON {
-            set_slider(self.knob(knob), clamped, window, cx);
-            cx.notify();
-        }
-    }
-
-    fn release_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match std::mem::replace(&mut self.scrub, ScrubKnob::Idle) {
-            ScrubKnob::Idle | ScrubKnob::Scrubbing { .. } => {}
-            ScrubKnob::Pressed { knob, .. } => self.start_typing(knob, window, cx),
-        }
-    }
-
-    fn start_typing(&mut self, knob: Knob, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked() {
-            return;
-        }
-        self.finish_typing(true, window, cx);
-        let state = self.knob(knob);
-        let shown = slider_text(value(state, cx), knob.step());
-        let input = cx.new(|cx| InputState::new(window, cx));
-        input.update(cx, |i, cx| {
-            i.set_value(shown.clone(), window, cx);
-            i.select_all(window, cx);
-        });
-        let _events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                this.finish_typing(true, window, cx)
-            }
-            _ => {}
-        });
-        window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.typing = Some(TypingKnob { knob, input, shown, _events });
-        cx.notify();
-    }
-
-    fn finish_typing(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(TypingKnob { knob, input, shown, .. }) = self.typing.take() else { return };
-        cx.notify();
-        let text = input.read(cx).value().trim().to_string();
-        if keep
-            && text != shown
-            && let Ok(parsed) = text.parse::<f32>()
-        {
-            let (min, max) = knob.range();
-            let step = knob.step();
-            let snapped = ((parsed / step).round() * step).clamp(min, max);
-            set_slider(self.knob(knob), snapped, window, cx);
-        }
-    }
-
-    fn render_number_drag(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let params = cx.entity();
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let moved = params.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let (x, shift) = (f32::from(event.position.x), event.modifiers.shift);
-                        let held = event.pressed_button == Some(MouseButton::Left);
-                        moved.update(cx, |p, cx| p.move_number(x, shift, held, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        params.update(cx, |p, cx| p.release_number(window, cx));
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_0()
     }
 
     /// What the settings are compared with: the change line, the base's
@@ -429,11 +313,6 @@ impl StackParams {
     /// The Adobe converter is installed.
     pub fn has_backend_choice(&self) -> bool {
         self.backend_choice
-    }
-
-    /// Nothing can be changed: a stack runs.
-    fn locked(&self) -> bool {
-        self.disabled
     }
 
     fn knob(&self, knob: Knob) -> &Entity<SliderState> {
@@ -569,7 +448,7 @@ impl Render for StackParams {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sections =
             [self.method_section(cx).pt_0(), self.sliders_section(cx), self.alignment_section(cx)];
-        v_flex().children(sections).child(self.render_number_drag(cx))
+        v_flex().children(sections).child(number::capture(cx.entity()))
     }
 }
 
@@ -838,48 +717,9 @@ impl StackParams {
         let name = format!("slider-name-{knob:?}");
         let value_id = format!("slider-value-{knob:?}");
         let track = format!("slider-track-{knob:?}");
-        let hover_bg = cx.theme().list_hover;
-        let value_tip = say!(cx, "slider-value-tooltip");
-        let typing = self.typing.as_ref().filter(|t| t.knob == knob).map(|t| t.input.clone());
-        let value_el = match typing {
-            Some(input) => div()
-                .w(px(56.0))
-                .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
-                    this.finish_typing(false, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                    this.finish_typing(true, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &OutdentInline, window, cx| {
-                    this.finish_typing(true, window, cx)
-                }))
-                .child(Input::new(&input).xsmall())
-                .into_any_element(),
-            None => div()
-                .id(gpui::ElementId::Name(value_id.clone().into()))
-                .debug_selector(move || value_id.clone())
-                .tabular()
-                .px_1p5()
-                .py_0p5()
-                .mr(px(-6.0))
-                .rounded(px(4.0))
-                .when(!disabled, |el| {
-                    el.cursor_col_resize()
-                        .hover(move |s| s.bg(hover_bg))
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(value_tip.clone()).build(window, cx)
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.press_number(knob, f32::from(event.position.x));
-                            }),
-                        )
-                })
-                .child(shown)
-                .into_any_element(),
-        };
+        let typing = self.numbers.typing(knob).cloned();
+        let value_el =
+            number::readout(cx.entity(), knob, typing, value_id.into(), shown, !disabled, cx);
         v_flex()
             .gap_0p5()
             .child(

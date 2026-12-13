@@ -7,13 +7,9 @@ use deptheos_app::frames::names::file_label;
 use deptheos_app::library::history::RenderId;
 use deptheos_app::paint::SourceKind;
 use gpui::prelude::*;
-use gpui::{
-    App, Context, DispatchPhase, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, SharedString, Window, canvas, div, px,
-};
+use gpui::{App, Context, FontWeight, MouseButton, SharedString, Window, div, px};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Escape as InputEscape, IndentInline, Input, OutdentInline};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
@@ -25,9 +21,9 @@ use super::AppView;
 use super::actions::*;
 use crate::form::{Segment, Segmented, disclosure};
 use crate::look::{Fill, Pickable as _, overlay_surface};
+use crate::number::{self, Numbered as _};
 use crate::paint::{BrushKnob, SourcesTab};
 use crate::renders::{render_line, render_title, thumb_box};
-use crate::r#type::TypeStyled as _;
 use crate::viewer::ViewMode;
 use crate::words::{DesktopWords, Wording as _, say};
 
@@ -602,7 +598,7 @@ impl AppView {
                     .children(within_row),
             )
             .child(shortcuts)
-            .child(self.render_brush_number_drag())
+            .child(number::capture(self.paint.clone()))
     }
 
     fn brush_slider_row(
@@ -616,9 +612,7 @@ impl AppView {
         let id = knob.id();
         let paint = self.paint.read(cx);
         let state = paint.brush_slider(knob).clone();
-        let typing = paint.typing_brush(knob).cloned();
-        let hover_bg = cx.theme().list_hover;
-        let value_tip = say!(cx, "slider-value-tooltip");
+        let typing = paint.numbers().typing(knob).cloned();
         let default_text = match knob {
             BrushKnob::Size => {
                 say!(cx, "unit-px", value = format!("{:.0}", knob.default_display()))
@@ -626,43 +620,8 @@ impl AppView {
             _ => say!(cx, "unit-percent", value = format!("{:.0}", knob.default_display())),
         };
         let reset_tip = say!(cx, "settings-slider-reset-tooltip", value = default_text);
-        let value_el = match typing {
-            Some(input) => div()
-                .w(px(56.0))
-                .on_action(cx.listener(|this, _: &InputEscape, window, cx| {
-                    this.paint.update(cx, |p, cx| p.finish_typing_brush(false, window, cx))
-                }))
-                .on_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                    this.paint.update(cx, |p, cx| p.finish_typing_brush(true, window, cx))
-                }))
-                .on_action(cx.listener(|this, _: &OutdentInline, window, cx| {
-                    this.paint.update(cx, |p, cx| p.finish_typing_brush(true, window, cx))
-                }))
-                .child(Input::new(&input).xsmall())
-                .into_any_element(),
-            None => div()
-                .id(SharedString::from(format!("{id}-value")))
-                .debug_selector(move || format!("{id}-value"))
-                .tabular()
-                .px_1p5()
-                .py_0p5()
-                .mr(px(-6.0))
-                .rounded(px(4.0))
-                .cursor_col_resize()
-                .hover(move |s| s.bg(hover_bg))
-                .tooltip(move |window, cx| Tooltip::new(value_tip.clone()).build(window, cx))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.paint.update(cx, |p, _| {
-                            p.press_brush_number(knob, f32::from(event.position.x))
-                        })
-                    }),
-                )
-                .child(shown)
-                .into_any_element(),
-        };
+        let value_id = SharedString::from(format!("{id}-value"));
+        let value_el = number::readout(self.paint.clone(), knob, typing, value_id, shown, true, cx);
         let name = div()
             .id(SharedString::from(format!("{id}-label")))
             .debug_selector(move || format!("{id}-label"))
@@ -679,30 +638,6 @@ impl AppView {
             .gap_0p5()
             .child(h_flex().justify_between().items_center().text_xs().child(name).child(value_el))
             .child(Slider::new(&state))
-    }
-
-    fn render_brush_number_drag(&self) -> impl IntoElement + use<> {
-        let paint = self.paint.clone();
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let moved = paint.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let (x, shift) = (f32::from(event.position.x), event.modifiers.shift);
-                        let held = event.pressed_button == Some(MouseButton::Left);
-                        moved.update(cx, |p, cx| p.move_brush_number(x, shift, held, window, cx));
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        paint.update(cx, |p, cx| p.release_brush_number(window, cx));
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_0()
     }
 
     fn render_retouch_keys(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

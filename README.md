@@ -19,11 +19,11 @@ Free and open-source focus stacking for macro, product and landscape photography
 
 <img src="https://images.deptheos.com/hornet_2_small.jpg" alt="A hornet's face, sharp from the antennae to the jaw: 66 frames stacked" width="800" />
 
-| 2.0 s | 5.2 s | RAW in, DNG out | Free |
+| 1.9 s | 5.0 s | RAW in, DNG out | Free |
 |:-:|:-:|:-:|:-:|
 | 66 JPEG frames, 45 MP, handheld | 200 JPEG frames, 45 MP, on a tripod | 16-bit linear, floating-point throughout | GPL-3.0, no tiers or account |
 
-Times are whole stacks on an Apple M5 Max, read off disk, aligned and blended; the same 200 frames as CR3 take 34 s, with no separate conversion. An RTX 5090 does the 200 JPEG frames in 4.9 s. Frames stream through memory a few at a time, so a 300-frame stack needs no more memory than a 30-frame one. [Every timing](https://deptheos.com/#speed).
+Times are whole stacks on an Apple M5 Max, read off disk, aligned and blended; the same 200 frames as CR3 take 19 s, with no separate conversion. An RTX 5090 does the 200 JPEG frames in 4.3 s. Frames stream through memory a few at a time, so a 300-frame stack needs no more memory than a 30-frame one. [Every timing](https://deptheos.com/#speed).
 
 ## From a folder of frames to a finished stack
 

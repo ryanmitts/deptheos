@@ -233,7 +233,6 @@ struct RetouchPanel: View {
             marks: model.paintedMarks(in: frames))
             .kitGlassCapsule(interactive: true)
             .frame(maxWidth: .infinity)
-            .environment(\.automationLoupe, Automation.flag("RailLoupe"))
     }
 
     // MARK: The eye and Sharpest Frame

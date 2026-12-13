@@ -9,22 +9,10 @@ private nonisolated let log = AppLog(category: "files")
 nonisolated struct Picked: Sendable {
     /// As Files gave it, never remade.
     let url: URL
-    /// Only automation's paths have no scope.
-    let scoped: Bool
 
     init(fromFiles url: URL) {
         self.url = url
-        scoped = true
     }
-
-    #if DEBUG
-    /// A plain path standing in for a pick (`-PickPath`, on the simulator):
-    /// no scope, readable as is, no bookmark.
-    init(automation path: String) {
-        url = URL(fileURLWithPath: path)
-        scoped = false
-    }
-    #endif
 
     /// As the list and the engine name it.
     var path: String { url.standardizedFileURL.path }

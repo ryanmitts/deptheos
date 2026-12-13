@@ -14,10 +14,9 @@ struct SettingsSheet: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var path: [SettingsPage] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             Form {
                 Section {
                     row(.export)
@@ -38,15 +37,6 @@ struct SettingsSheet: View {
             }
             .navigationDestination(for: SettingsPage.self) { page in
                 destination(page)
-            }
-            // Automation: `-SettingsPage export`, `alignment`, `retouch`,
-            // `storage`, `diagnostics`, `about`, or `folders` (Storage's).
-            .automation(Automation.string("SettingsPage") != nil, after: .seconds(1)) {
-                switch Automation.string("SettingsPage").flatMap(SettingsPage.init(rawValue:)) {
-                case .folders: path = [.storage, .folders]
-                case let page?: path = [page]
-                case nil: break
-                }
             }
             .navigationTitle(Text(Self.title))
             .navigationBarTitleDisplayMode(.inline)
@@ -112,7 +102,7 @@ struct SettingsSheet: View {
 }
 
 /// Pushed from the first page; `folders` is pushed from Storage.
-enum SettingsPage: String, Hashable {
+enum SettingsPage: Hashable {
     case export, alignment, retouch, storage, benchmark, diagnostics, about, folders
 
     /// Its row's name, and its title.

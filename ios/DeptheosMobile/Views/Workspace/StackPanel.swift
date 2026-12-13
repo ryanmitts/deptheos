@@ -19,7 +19,7 @@ struct StackPanel: View {
     let onClose: () -> Void
     @State private var picker: FramePicker?
     /// In a compact landscape column, advanced settings expand on demand.
-    @State private var compactSettingsOpen = Automation.flag("StackSettings")
+    @State private var compactSettingsOpen = false
 
     private var isSheet: Bool {
         if case .sheet = host { true } else { false }
@@ -322,19 +322,9 @@ struct StackPill: View {
 /// (`SettingsSection`).
 struct StackSettingsList: View {
     var body: some View {
-        ScrollViewReader { proxy in
-            List {
-                StackStatusSection()
-                SettingsSection()
-                #if DEBUG
-                Color.clear.frame(height: 1).id("end").listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                #endif
-            }
-            // `-ScrollSettings YES` scrolls the settings to their end.
-            .automation(Automation.flag("ScrollSettings"), after: .seconds(4)) {
-                withAnimation { proxy.scrollTo("end", anchor: .bottom) }
-            }
+        List {
+            StackStatusSection()
+            SettingsSection()
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)

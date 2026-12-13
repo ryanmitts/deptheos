@@ -737,8 +737,7 @@ struct CompareImage: LoadMade {
     /// In the result's geometry; none for a frame that couldn't be lined
     /// up. Let go of in the background or off screen.
     var picture: Picture?
-    /// A frame that couldn't be (no alignment, or automation's
-    /// `-FakeResult`) is shown as it is, fitted.
+    /// A frame that couldn't be (no alignment) is shown as it is, fitted.
     let aligned: Bool
     let contribution: Bool
     let size: CGSize

@@ -277,14 +277,6 @@ struct ReadRequest {
 }
 
 extension AppModel {
-    /// Add the app's own images and folders (each adds the images directly
-    /// inside it) in place; they need no bookmark. What is picked in Files
-    /// goes through `addPicked`.
-    func add(_ urls: [URL]) async {
-        guard !held, !urls.isEmpty else { return }
-        await addPaths(urls.map(\.standardizedFileURL.path))
-    }
-
     /// Add the readable images and folders at `paths` as a read of its own
     /// (`Adding.reading`), neither dropped by nor dropping a render shown.
     /// One asked for during another takes over that one's paths, so nothing

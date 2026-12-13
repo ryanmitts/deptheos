@@ -679,14 +679,6 @@ struct CameraView: View {
             guard !Task.isCancelled else { return }
             lens = camera.lens
             setPhase(.ready)
-            // Automation: `-AutoBurst <seconds>` holds the shutter that long.
-            let seconds = Automation.number("AutoBurst")
-            if seconds > 0 {
-                try? await Task.sleep(for: .seconds(1))
-                press()
-                try? await Task.sleep(for: .seconds(seconds))
-                release()
-            }
         } catch {
             guard !Task.isCancelled else { return }
             setPhase(.failed(error.localizedDescription))

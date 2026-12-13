@@ -80,10 +80,6 @@ struct DeleteLibrarySection: View {
         } footer: {
             Text(footer)
         }
-        // Automation: `-AskDeleteLibrary YES` asks, as the button does.
-        .automation(Automation.flag("AskDeleteLibrary"), after: .seconds(2)) {
-            ask()
-        }
         .alert(
             Text(failure?.title ?? .verbatim("")), isPresented: failed, presenting: failure
         ) { _ in

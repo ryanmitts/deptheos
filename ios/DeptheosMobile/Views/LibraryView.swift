@@ -76,8 +76,6 @@ struct LibraryView: View {
             }
         }
         .modifier(LibraryDialogs(state: gridState))
-        // Automation: `-ShowSettings YES` opens Settings.
-        .automation(Automation.flag("ShowSettings"), after: .seconds(1)) { sheet = .settings }
         // Automation: `-TrySample YES` (or `hornet`) picks the hornet once
         // the engine has started, `-TrySample pcb` the circuit board.
         .automation(automatedSample != nil, after: .seconds(1)) {

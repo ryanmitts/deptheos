@@ -88,7 +88,6 @@ struct ViewerRailRow: View {
             homeBeforeFirst: hasResult && !model.comparing,
             reselectClears: model.litFrame != nil || showingFrameOverResult)
             .kitGlassCapsule(interactive: true)
-            .environment(\.automationLoupe, Automation.flag("RailLoupe"))
     }
 
     /// 1-tap Flicker flip pill beside the rail, tinted while showing the source.

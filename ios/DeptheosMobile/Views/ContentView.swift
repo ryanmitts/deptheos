@@ -53,11 +53,6 @@ struct ContentView: View {
             CameraView()
                 .errorAlert()
         }
-        // `-OpenCamera YES`: the camera at launch (after `-ShowPanel`, so
-        // over a sheet as Take Burst there).
-        .automation(Automation.flag("OpenCamera"), after: .seconds(3)) {
-            model.present(.camera)
-        }
         .errorAlert()
     }
 }

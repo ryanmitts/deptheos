@@ -93,7 +93,7 @@ extension AppModel {
     /// be kept; the caller leaves it out and says so (`accessNotKept`).
     func keep(_ picked: Picked) async -> Bool {
         guard let engine else { return false }
-        guard picked.scoped, !Bookmarks.isOwned(picked.url) else { return true }
+        guard !Bookmarks.isOwned(picked.url) else { return true }
         guard let bookmark = picked.bookmark else { return false }
         let path = picked.path
         // Open while the engine looks under it.
@@ -264,7 +264,7 @@ extension AppModel {
     func relocate(old: String, to picked: Picked) async -> Bool {
         guard let engine else { return false }
         var bookmark: Data?
-        if picked.scoped, !Bookmarks.isOwned(picked.url) {
+        if !Bookmarks.isOwned(picked.url) {
             guard let made = picked.bookmark else {
                 errorMessage = ErrorMessage(.app(Self.accessNotKept(picked.name)))
                 return false

@@ -37,7 +37,6 @@ struct FocusRail: View {
     var markTint = Color.edited
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.automationLoupe) private var automationLoupe
     @Environment(\.displayScale) private var displayScale
     /// The rail's own state, not the view's. Changed only by `setTouch`.
     @State private var touch = RailTouch.idle
@@ -139,7 +138,6 @@ struct FocusRail: View {
                 }
                 .task(id: touch.restKey) { await holdToZoom() }
                 .task(id: touch.panDirection(edge: Self.panEdge, slop: Self.holdSlop)) { await panWhileHeld() }
-                .automation(Automation.flag("RailZoom"), after: .seconds(1)) { automationZoom(width: width) }
         }
         .frame(height: Self.drawnHeight)
     }
@@ -159,13 +157,13 @@ struct FocusRail: View {
         }
     }
 
-    /// Under the finger or pointer, or for automation the selection.
+    /// Under the finger or pointer.
     private var loupeFrame: Int? {
         switch touch {
         case .hovering(let frame): frame
         case .scrubbing(let scrub): scrub.frame
         case .zoomed(let zoom): zoom.frame
-        case .idle: automationLoupe ? selection : nil
+        case .idle: nil
         }
     }
 
@@ -339,14 +337,6 @@ struct FocusRail: View {
     private func jump(to frame: Int) {
         guard frames.indices.contains(frame) else { return }
         selection = frame
-    }
-
-    /// Automation (`-RailZoom YES`): magnified about the selection, as a
-    /// held finger leaves it, for a screenshot.
-    private func automationZoom(width: CGFloat) {
-        guard let frame = selection ?? (frames.isEmpty ? nil : frames.count / 2), width > 0 else { return }
-        let x = (CGFloat(frame) + 0.5) * width / CGFloat(frames.count)
-        zoom(about: frame, at: x, width: width, trail: .init(frame, at: .now), lastHaptic: .distantPast)
     }
 
     // MARK: Words
@@ -839,12 +829,6 @@ private struct RailScroll: UIGestureRecognizerRepresentable {
 struct RailScrubbing: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-extension EnvironmentValues {
-    /// Automation: the loupe over the selection, as during a drag, for a
-    /// screenshot.
-    @Entry var automationLoupe = false
 }
 
 extension LegendColor {

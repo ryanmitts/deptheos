@@ -73,8 +73,7 @@ struct WorkspaceView: View {
     @State private var trayDepth: CGFloat = 0
     /// Detents for the resizable native portrait sheets.
     @State private var sourcesDetent: PresentationDetent = .medium
-    @State private var stackDetent: PresentationDetent = Automation.flag("StackSettings")
-        ? .large : StackPanel.compactDetent
+    @State private var stackDetent: PresentationDetent = StackPanel.compactDetent
     @State private var adjustDetent: PresentationDetent = Self.adjustCompactDetent
     /// The fold and inner camera where they cross the controls (iOS 27.1).
     @State private var reserved = ReservedAreas()
@@ -236,7 +235,6 @@ struct WorkspaceView: View {
                 below: depths.below, extraChromeInsets: depths.extra, previewingBrush: previewingBrush,
                 chrome: edges, labelInsets: safeArea, showsLabels: scrub == nil)
                 .scrollEdgeEffectHidden(true, for: .all)
-                .environment(\.automationLoupe, Automation.flag("RailLoupe"))
         case .adjusting:
             AdjustPhoto(chrome: depths)
                 .scrollEdgeEffectHidden(true, for: .all)

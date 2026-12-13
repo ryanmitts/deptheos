@@ -119,7 +119,8 @@ impl RenderInfo {
 /// read. The app asks `Engine::showing` as it draws, so neither is reread
 /// until the history is relisted, a render saved or frames relinked. An id
 /// is kept or missing, never both, and stops being missing only when
-/// listed, saved or read.
+/// listed, saved or read. A rename or star isn't kept here: nothing reads a
+/// record's name or star, which come from `Engine::list_renders`.
 #[derive(Default)]
 pub(crate) struct Records {
     kept: HashMap<RenderId, Render>,

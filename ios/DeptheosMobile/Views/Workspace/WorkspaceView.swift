@@ -216,21 +216,11 @@ struct WorkspaceView: View {
                 .background {
                     Color.clear
                         .measure("workspace safe area", for: EdgeInsets.self) { [space = Self.space, rtl] in
-                            Self.readSafeArea($0, space: space, rtl: rtl)
+                            $0.insets(of: space, rtl: rtl)
                         } action: { safeArea = $0 }
                         .ignoresSafeArea(.container, edges: .all)
                 }
         }
-    }
-
-    nonisolated private static func readSafeArea(_ proxy: GeometryProxy, space: String, rtl: Bool) -> EdgeInsets {
-        guard let inner = proxy.bounds(of: .named(space)) else { return EdgeInsets() }
-        let left = max(inner.minX, 0)
-        let right = max(proxy.size.width - inner.maxX, 0)
-        return EdgeInsets(
-            top: max(inner.minY, 0), leading: rtl ? right : left,
-            bottom: max(proxy.size.height - inner.maxY, 0), trailing: rtl ? left : right
-        ).rounded
     }
 
     // MARK: The photo

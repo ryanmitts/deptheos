@@ -114,3 +114,17 @@ nonisolated extension EdgeInsets {
         EdgeInsets(top: top.rounded(), leading: leading.rounded(), bottom: bottom.rounded(), trailing: trailing.rounded())
     }
 }
+
+nonisolated extension GeometryProxy {
+    /// How far in from this view's edges the view named `space` sits, in
+    /// whole points: the bars and screen edges this one runs under.
+    func insets(of space: String, rtl: Bool) -> EdgeInsets {
+        guard let inner = bounds(of: .named(space)) else { return EdgeInsets() }
+        let left = max(inner.minX, 0)
+        let right = max(size.width - inner.maxX, 0)
+        return EdgeInsets(
+            top: max(inner.minY, 0), leading: rtl ? right : left,
+            bottom: max(size.height - inner.maxY, 0), trailing: rtl ? left : right
+        ).rounded
+    }
+}

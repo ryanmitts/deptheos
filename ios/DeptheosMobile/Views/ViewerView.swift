@@ -72,9 +72,9 @@ struct ViewerView: View {
             // under, for the labels and Split's divider: one reading, in
             // whole points. The photo reads its own (`TiledZoomView`).
             Color.clear
-                .measure("viewer safe area", for: Bleed.self) { [space = Self.space, rtl = layoutDirection == .rightToLeft] in Bleed($0, viewer: space, rtl: rtl) } action: {
-                    setSafeArea($0.insets)
-                }
+                .measure("viewer safe area", for: EdgeInsets.self) { [space = Self.space, rtl = layoutDirection == .rightToLeft] in
+                    $0.insets(of: space, rtl: rtl)
+                } action: { setSafeArea($0) }
                 .ignoresSafeArea(.container, edges: .all)
         }
         .coordinateSpace(.named(Self.space))
@@ -99,25 +99,6 @@ struct ViewerView: View {
     }
 
     private static let space = "viewer"
-
-    /// The insets the photo runs under: the viewer's bounds read from the
-    /// photo's, in whole points.
-    nonisolated private struct Bleed: Equatable, Sendable {
-        var insets: EdgeInsets
-
-        init(_ proxy: GeometryProxy, viewer space: String, rtl: Bool) {
-            guard let inner = proxy.bounds(of: .named(space)) else {
-                insets = EdgeInsets()
-                return
-            }
-            let left = max(inner.minX, 0)
-            let right = max(proxy.size.width - inner.maxX, 0)
-            insets = EdgeInsets(
-                top: max(inner.minY, 0), leading: rtl ? right : left,
-                bottom: max(proxy.size.height - inner.maxY, 0), trailing: rtl ? left : right
-            ).rounded
-        }
-    }
 
     private func setSafeArea(_ insets: EdgeInsets) {
         guard insets != safeArea else { return }

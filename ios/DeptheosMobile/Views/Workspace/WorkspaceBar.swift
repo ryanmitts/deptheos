@@ -274,10 +274,9 @@ struct WorkspaceToolbar: ViewModifier {
         Section {
             Picker(
                 selection: Binding(
-                    get: { paint.showsDepthMap ? nil : paint.view.layout.kind },
+                    get: { paint.showsDepthMap ? nil : paint.layout.kind },
                     set: { kind in
                         guard let kind else { return }
-                        if paint.showsDepthMap { paint.toggleDepthMap() }
                         paint.setLayout(kind)
                     })
             ) {

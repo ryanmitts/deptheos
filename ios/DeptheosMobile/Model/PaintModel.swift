@@ -36,16 +36,15 @@ final class PaintModel {
     ///
     ///     canvas:    opening ──the session's tiles──▶ ready
     ///                opening ──the session's status says it failed──▶ failed ──Retry──▶ opening (the session opens it again)
-    ///     view:      layout ──another layout──▶ layout
-    ///                layout ──the eye, \, touch and hold, a squeeze──▶ peeking(back: it) ──again──▶ layout
-    ///                layout, peeking ──Depth Map──▶ depthMap(back: the layout, light: the frame painted from) ──again, the label's close──▶ layout
-    ///                depthMap ──another source painted from (a scrub, a tap in the list or on the map, Sharpest Frame, the eraser, a render)──▶ depthMap(light: it, its picture loading; whole for the original or a render)
-    ///                depthMap(light: f) ──f's lit picture lands, or one overtaken──▶ depthMap(light: f)
+    ///     peek:      off ──the eye, \, touch and hold, a squeeze──▶ on (the depth map left) ──again, a layout, Depth Map──▶ off
     ///     touch:     paints ──Sharpest Frame──▶ picksFrame ──a tap on the photo, Sharpest Frame again──▶ paints
     ///
-    /// What the brush paints from is the session's (`status`). The source's
-    /// pane, Split and the peek show the frame as it is: Contribution is the
-    /// viewer's alone.
+    /// The layout and the depth map with its light are the engine's view
+    /// (`AppModel.viewState`, ADR-149), as on the desktop: the result is
+    /// the canvas, alone, compared with the source, or under the map lit
+    /// for the frame painted from. What the brush paints from is the
+    /// session's (`status`). The source's pane, Split and the peek show the
+    /// frame as it is: Contribution is the viewer's alone.
     struct Open {
         let renderID: String
         /// Its size, where its detail came from, its depth map.
@@ -61,7 +60,8 @@ final class PaintModel {
         /// The last source the worker delivered, lined up with the render,
         /// held while the next loads.
         var loadedSource: (source: SourceKind, image: CGImage, picture: Picture?)?
-        var view: PaintView
+        /// The source shown in the canvas's place, never over the map.
+        var peeking = false
         var touch = PaintTouch.paints
         /// Where the last zoom or drag settled, as fractions of the render;
         /// nil at fit. A canvas made again shows the same place.
@@ -120,8 +120,29 @@ final class PaintModel {
     /// `nil` while closed.
     var selection: SourceKind? { status?.selection }
 
-    /// The canvas alone while closed.
-    var view: PaintView { painting?.view ?? .layout(.canvas) }
+    /// What is on screen: the view's layout, the peek, or the depth map;
+    /// the canvas alone while closed.
+    var view: PaintView {
+        guard let painting else { return .layout(.canvas) }
+        if showsDepthMap { return .depthMap }
+        return painting.peeking ? .peeking : .layout(layout)
+    }
+
+    /// The layout on screen, or under the peek or the depth map: the
+    /// view's comparison of the canvas with its source.
+    var layout: PaintLayout {
+        guard active, let app else { return .canvas }
+        let compare: ViewCompare? = switch app.viewState {
+        case .compare(let compare), .map(back: .compare(let compare), light: _): compare
+        case .result, .frame, .map: nil
+        }
+        return switch compare?.layout {
+        case .split?: .split(divider: divider)
+        case .sideBySide?: .sideBySide
+        case .topAndBottom?: .topBottom
+        case .flicker?, nil: .canvas
+        }
+    }
 
     var touch: PaintTouch { painting?.touch ?? .paints }
 
@@ -142,13 +163,8 @@ final class PaintModel {
     }
 
     var showsDepthMap: Bool {
-        if case .depthMap = view { true } else { false }
+        active && app?.viewState.light != nil
     }
-
-    /// The layout when Retouch was last left: the next opening starts in it.
-    private var lastLayout = PaintLayout.canvas
-    /// One at a time.
-    @ObservationIgnored private let mapLighter = MapLighter(name: "retouch lit map")
 
     /// As fractions of the render; nil at fit. Kept by the canvas.
     var zoom: CGRect? {
@@ -325,23 +341,6 @@ final class PaintModel {
         painting?.loadedSource.map { PanePicture($0.image, picture: $0.picture) }
     }
 
-    private var mapLighting: MapLighting? {
-        if case .depthMap(_, let light)? = painting?.view { light } else { nil }
-    }
-
-    var litFrame: String? {
-        mapLighting?.light?.file
-    }
-
-    /// The frame painted from's lit map, or while it loads the one before;
-    /// `nil` for the map whole.
-    var shownLitMap: LitMap? {
-        guard let painting, let image = mapLighting?.light?.picture.shown,
-            image.result == ObjectIdentifier(painting.stack)
-        else { return nil }
-        return image
-    }
-
     /// The render keeps where its detail came from, so the sharpest frame
     /// at a point can be found.
     var canPickAtPoint: Bool {
@@ -367,8 +366,8 @@ final class PaintModel {
     // MARK: Opening
 
     /// Paint `result`, saved as `renderID`, from `frame` (else the session
-    /// picks), in the last layout. `standIn` shows until the session's
-    /// tiles come; `lease` holds the frames' scopes.
+    /// picks), in the layout it was left in. `standIn` shows until the
+    /// session's tiles come; `lease` holds the frames' scopes.
     func open(_ result: StackResult, renderID: String, frame: String?, standIn: CGImage?, lease: Lease) {
         guard let session else { return }
         close()
@@ -380,7 +379,7 @@ final class PaintModel {
         }
         begin(Open(
             renderID: renderID, stack: result, frames: result.frames(), lease: lease,
-            canvas: .opening(standIn: standIn), status: session.status(), view: .layout(lastLayout)))
+            canvas: .opening(standIn: standIn), status: session.status()))
     }
 
     /// Retry on the canvas's card: the session opens it again.
@@ -391,10 +390,13 @@ final class PaintModel {
         refresh()
     }
 
+    /// The viewer's comparison and its loads go, and the view shows what
+    /// Retouch was left showing (ADR-149).
     private func begin(_ open: Open) {
         app?.setMode(.retouching(open))
-        let (canvas, view) = (open.canvas.logName, open.view.logName)
-        stateLog.debug("paint: open, canvas \(canvas, privacy: .public), \(view, privacy: .public)")
+        app?.showResultAlone()
+        app?.view(.retouch(on: true))
+        stateLog.debug("paint: open, canvas \(open.canvas.logName, privacy: .public)")
     }
 
     #if DEBUG
@@ -417,8 +419,7 @@ final class PaintModel {
             renderId: renderID, canvas: said, selection: first, ready: true, lastFrame: frames.first,
             litFrame: nil, undo: 0, redo: 0, painted: false, unsaveable: nil, paintedFrom: [])
         var open = Open(
-            renderID: renderID, stack: result, frames: frames, lease: .none, canvas: canvas, status: status,
-            view: .layout(lastLayout))
+            renderID: renderID, stack: result, frames: frames, lease: .none, canvas: canvas, status: status)
         if let first = frames.first, let source { open.loadedSource = (.frame(path: first), source, nil) }
         // Opening or failed, the stand-in is the canvas's own.
         if case .ready = canvas { layoutPicture = picture }
@@ -442,15 +443,15 @@ final class PaintModel {
         return session?.canvasImage()?.makeCGImage()
     }
 
-    /// Leave paint mode, the paint saved; the next opening starts in the
-    /// layout on screen.
+    /// Leave paint mode, the paint saved; the view keeps the layout on
+    /// screen for the next opening.
     func close() {
-        guard let painting else { return }
-        lastLayout = painting.view.layout
+        guard active else { return }
         // Tiles after this go nowhere: leaving shows `paintedImage`, then
         // `present`'s answer, which has every stroke.
         session?.close()
         app?.setMode(.viewing)
+        app?.view(.retouch(on: false))
         stateLog.debug("paint: closed")
     }
 
@@ -487,7 +488,7 @@ final class PaintModel {
         case (.opening, _), (.ready, _):
             break
         }
-        if new.litFrame != lit { refreshMapLight() }
+        if new.litFrame != lit { lightMap() }
     }
 
     /// Shown in the pane only while `id` is open.
@@ -505,13 +506,10 @@ final class PaintModel {
         }
     }
 
-    private func setView(_ new: PaintView) {
-        whileOpen { open in
-            if open.view.logName != new.logName {
-                stateLog.debug("paint: view \(open.view.logName, privacy: .public) → \(new.logName, privacy: .public)")
-            }
-            open.view = new
-        }
+    private func setPeek(_ on: Bool) {
+        guard let painting, painting.peeking != on else { return }
+        stateLog.debug("paint: peek \(painting.peeking ? "on" : "off", privacy: .public) → \(on ? "on" : "off", privacy: .public)")
+        whileOpen { $0.peeking = on }
     }
 
     private func setTouch(_ new: PaintTouch) {
@@ -606,67 +604,48 @@ final class PaintModel {
 
     // MARK: What is on screen
 
+    /// A layout, through the view; the peek and the map end.
     func setLayout(_ kind: PaintLayout.Kind) {
-        let layout: PaintLayout = switch kind {
-        case .canvas: .canvas
-        case .split: .split(divider: lastDivider)
-        case .sideBySide: .sideBySide
-        case .topBottom: .topBottom
-        }
-        setView(.layout(layout))
+        guard active else { return }
+        setPeek(false)
+        app?.view(.look(look: kind.look))
     }
 
-    /// As a fraction of the photo's width.
+    /// Split's divider, as a fraction of the photo's width, kept across
+    /// opens.
+    private(set) var divider: CGFloat = 0.5
+
     func setDivider(_ fraction: CGFloat) {
         guard case .layout(.split) = view else { return }
-        let fraction = min(max(fraction, 0.02), 0.98)
-        lastDivider = fraction
-        setView(.layout(.split(divider: fraction)))
+        divider = min(max(fraction, 0.02), 0.98)
     }
 
-    private var lastDivider: CGFloat = 0.5
-
+    /// The source in the canvas's place, the depth map left first.
     func setPeeking(_ on: Bool) {
-        switch view {
-        case .layout(let layout) where on: setView(.peeking(back: layout))
-        case .depthMap(let layout, _) where on: setView(.peeking(back: layout))
-        case .peeking(let layout) where !on: setView(.layout(layout))
-        case .layout, .peeking, .depthMap: break
-        }
+        guard active, on != peeking else { return }
+        if on, showsDepthMap { app?.view(.toggleMap(onScreen: nil)) }
+        setPeek(on)
     }
 
     func togglePeek() { setPeeking(!peeking) }
 
     /// Depth Map over the canvas, lit for the frame painted from: a drag
-    /// pans, a tap paints from the frame there, nothing paints.
+    /// pans, a tap paints from the frame there, nothing paints. The peek
+    /// ends.
     func toggleDepthMap() {
-        switch view {
-        case .depthMap(let back, _): setView(.layout(back))
-        case .layout(let layout), .peeking(let layout):
-            setView(.depthMap(back: layout, light: .whole))
-            refreshMapLight()
-        }
+        guard active else { return }
+        setPeek(false)
+        app?.view(.toggleMap(onScreen: nil))
+        lightMap()
     }
 
-    /// Light the map as the session says: for the frame painted from where
-    /// the render keeps its detail's sources, else whole. One picture at a
-    /// time through `mapLighter`, each applied only while still awaited.
-    private func refreshMapLight() {
-        guard let painting, case .depthMap(_, let light) = painting.view else { return }
-        guard let file = painting.status?.litFrame else {
-            if light.light != nil { setMapLighting(.whole) }
-            return
-        }
-        mapLighter.light(
-            file, stacked: painting.frames.contains(file), stack: painting.stack,
-            current: { [weak self] in self?.mapLighting },
-            set: { [weak self] light in self?.setMapLighting(light) },
-            failed: { [weak self] _ in self?.setMapLighting(.whole) })
-    }
-
-    private func setMapLighting(_ light: MapLighting) {
-        guard case .depthMap(let back, _) = view else { return }
-        setView(.depthMap(back: back, light: light))
+    /// Light the map shown as the session says: for the frame painted from
+    /// where the render keeps its detail's sources, else whole. The view
+    /// asks for the lit picture (`AppModel.view`).
+    private func lightMap() {
+        guard showsDepthMap, let app else { return }
+        let event: ViewEvent = if let lit = status?.litFrame { .light(frame: app.pick(lit)) } else { .unlight }
+        app.view(event)
     }
 
     // MARK: Strokes
@@ -743,11 +722,6 @@ final class PaintModel {
         if !saved { stateLog.error("leaving: the retouching isn't all saved") }
         return saved
     }
-
-    /// Back in front: a stopped lit map, if still wanted, loads.
-    func askStoppedAgain() {
-        mapLighter.askAgain()
-    }
 }
 
 /// How Retouch lays out the canvas: alone, split with the source left, the
@@ -797,29 +771,26 @@ enum PaintLayout: Equatable {
     }
 }
 
+extension PaintLayout.Kind {
+    /// The view's look that chooses it: the result, which is the canvas,
+    /// alone, or compared with the source.
+    var look: Look {
+        switch self {
+        case .canvas: .result
+        case .split: .split
+        case .sideBySide: .sideBySide
+        case .topBottom: .topAndBottom
+        }
+    }
+}
+
 /// What Retouch shows: a layout, the source in the canvas's place, or the
 /// depth map over the canvas lit for the frame painted from (whole for the
-/// original or a render), the last two with the layout to go back to.
+/// original or a render).
 enum PaintView {
     case layout(PaintLayout)
-    case peeking(back: PaintLayout)
-    case depthMap(back: PaintLayout, light: MapLighting)
-
-    /// The layout on screen, or under the peek or the map.
-    var layout: PaintLayout {
-        switch self {
-        case .layout(let layout), .peeking(let layout), .depthMap(let layout, _): layout
-        }
-    }
-
-    /// For the log.
-    var logName: String {
-        switch self {
-        case .layout(let layout): "\(layout.kind)"
-        case .peeking(let back): "peeking(back: \(back.kind))"
-        case .depthMap(let back, let light): "depthMap(back: \(back.kind), \(light.logName))"
-        }
-    }
+    case peeking
+    case depthMap
 }
 
 /// What a touch on Retouch's photo does: paint (a finger where only the

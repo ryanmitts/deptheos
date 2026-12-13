@@ -800,7 +800,7 @@ private struct RetouchTags: View {
                 PhotoLabel(text: .app(peekLabel)).allowsHitTesting(false)
             } else if paint.showsDepthMap {
                 DepthMapLabel(
-                    text: model.depthMapLabel(lit: paint.shownLitMap?.file),
+                    text: model.depthMapLabel(lit: model.shownLitFile),
                     help: LocalizedStringResource(
                         "Back to the painted result", comment: "Pointer tooltip of the Depth Map label at the top of the photo in Retouch."),
                     close: { paint.toggleDepthMap() })

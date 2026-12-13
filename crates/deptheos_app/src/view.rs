@@ -429,7 +429,7 @@ impl Adjusting {
     }
 }
 
-/// What Retouch was left showing and its last layout, kept by the desktop's
+/// What Retouch was left showing and its last layout, kept by each app's
 /// Retouch between opens ([`View::retouched`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Retouched<R> {
@@ -466,8 +466,8 @@ pub struct Answer<F, R> {
     pub now: Mode<F, R>,
 }
 
-/// The viewer, or the desktop's Retouch, which shows its canvas and source
-/// through the same view.
+/// The viewer, or Retouch, which shows its canvas and source through the
+/// same view.
 ///
 /// `Viewer` → `Retouch` or `Adjust`: opened; either → `Viewer`: closed,
 /// to the result. Adjust shows the result alone: no comparison, frame or

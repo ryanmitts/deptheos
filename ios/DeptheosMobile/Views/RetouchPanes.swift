@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 @preconcurrency import DeptheosEngine
 
-/// Retouch's photo, laid out as `PaintView` says: the canvas alone, Split,
-/// the source in a pane beside or above (divided at a fold where one
+/// Retouch's photo, laid out as `PaintModel.view` says: the canvas alone,
+/// Split, the source in a pane beside or above (divided at a fold where one
 /// crosses), peeking, or the depth map over the canvas. The source's pane
 /// is read-only; the two zoom together through a `ZoomSync`. The canvas
 /// keeps its place through every layout, and its zoom through a fold
@@ -127,7 +127,7 @@ struct RetouchPhoto: View {
         switch view {
         case .peeking: .source(paint.sourcePane, split: nil)
         case .layout(.split(let divider)): .source(paint.sourcePane, split: divider)
-        case .depthMap: .map(paint.shownLitMap?.pane ?? model.result?.mapPane)
+        case .depthMap: .map(model.shownLitMap?.pane ?? model.result?.mapPane)
         case .layout: .none
         }
     }
@@ -148,7 +148,7 @@ struct RetouchPhoto: View {
     private func canvasLabel(_ view: PaintView) -> UserText {
         switch view {
         case .peeking: .app(sourceLabel)
-        case .depthMap: model.depthMapLabel(lit: paint.shownLitMap?.file)
+        case .depthMap: model.depthMapLabel(lit: model.shownLitFile)
         case .layout(.split): .split(.app(sourceLabel), .app(Self.paintedLabel))
         case .layout(.sideBySide), .layout(.topBottom): .app(Self.paintedLabel)
         case .layout(.canvas): .app(model.retouchTitle)

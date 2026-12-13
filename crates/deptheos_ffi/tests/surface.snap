@@ -320,9 +320,11 @@ enum ViewEvent::Aspect { aspect: CropAspect }
 enum ViewEvent::CompareFrame { frame: FramePick }
 enum ViewEvent::CompareRender { id: String }
 enum ViewEvent::HoldBefore { held: bool }
+enum ViewEvent::Light { frame: FramePick }
 enum ViewEvent::LightFailed { token: u64 }
 enum ViewEvent::Look { look: Look }
 enum ViewEvent::Previewed
+enum ViewEvent::Retouch { on: bool }
 enum ViewEvent::Settled
 enum ViewEvent::ShowFrame { frame: FramePick, put_out: bool }
 enum ViewEvent::Shown { result: Option<Facts>, keep: bool, supplied: bool }

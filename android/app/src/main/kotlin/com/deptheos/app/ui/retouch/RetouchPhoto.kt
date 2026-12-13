@@ -63,6 +63,7 @@ import com.deptheos.app.model.PaintView
 import com.deptheos.app.model.RetouchOpen
 import com.deptheos.app.model.depthMapLabel
 import com.deptheos.app.model.paintSourceTitle
+import com.deptheos.app.model.shownLitFile
 import com.deptheos.app.ui.viewer.ClosingLabel
 import com.deptheos.app.ui.viewer.PhotoLabel
 import com.deptheos.app.ui.viewer.TiledPicture
@@ -79,7 +80,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun RetouchPhoto(model: AppModel, open: RetouchOpen, clear: PaddingValues, previewing: Boolean) {
     Box(Modifier.fillMaxSize()) {
-        if (open.view is PaintView.DepthMap) {
+        if (model.paint.view is PaintView.DepthMap) {
             val map = model.paint.depthMapPicture
             if (map != null) {
                 TiledPicture(
@@ -114,8 +115,8 @@ fun RetouchPhoto(model: AppModel, open: RetouchOpen, clear: PaddingValues, previ
 @Composable
 private fun RetouchPanes(model: AppModel, open: RetouchOpen, clear: PaddingValues, previewing: Boolean) {
     val paint = model.paint
-    val peeking = open.view is PaintView.Peeking
-    val layout = if (peeking) PaintLayout.CANVAS else open.view.layout
+    val peeking = paint.view is PaintView.Peeking
+    val layout = if (peeking) PaintLayout.CANVAS else paint.view.layout
     val source = open.source?.picture
     val cover = when {
         peeking -> CanvasCover.Source(source, null)
@@ -264,10 +265,10 @@ private fun TopLabel(model: AppModel, open: RetouchOpen, clear: PaddingValues) {
         start = clear.calculateStartPadding(direction) + 16.dp,
         top = clear.calculateTopPadding() + 8.dp,
     )
-    if (open.view is PaintView.DepthMap) {
+    if (model.paint.view is PaintView.DepthMap) {
         Box(pad) {
             ClosingLabel(
-                model.depthMapLabel(model.paint.depthMapLitFile),
+                model.depthMapLabel(model.shownLitFile),
                 stringResource(R.string.viewer_close_depth_map),
                 close = { model.paint.toggleDepthMap() },
             )
@@ -276,7 +277,7 @@ private fun TopLabel(model: AppModel, open: RetouchOpen, clear: PaddingValues) {
     }
     val text = when {
         open.touch == PaintTouch.PICKS_FRAME -> stringResource(R.string.retouch_pick_hint)
-        open.view is PaintView.Peeking -> model.paintSourceTitle
+        model.paint.view is PaintView.Peeking -> model.paintSourceTitle
         else -> return
     }
     Box(pad) { PhotoLabel(text) }
@@ -323,7 +324,7 @@ fun RetouchNotices(model: AppModel, open: RetouchOpen) {
                     textAlign = TextAlign.Center,
                 )
             }
-            hint && open.view is PaintView.Layout && open.touch == PaintTouch.PAINTS -> PhotoLabel(stringResource(R.string.retouch_hint))
+            hint && paint.view is PaintView.Layout && open.touch == PaintTouch.PAINTS -> PhotoLabel(stringResource(R.string.retouch_hint))
         }
     }
 }

@@ -1,10 +1,13 @@
-//! The viewer's view for iOS (ADR-149): `deptheos_app::view`'s reducer
-//! behind one call, frames named by path and renders by id.
+//! The viewer's view for the phones (ADR-149): `deptheos_app::view`'s
+//! reducer behind one call, frames named by path and renders by id. Retouch
+//! shows its canvas and source through it too, as on the desktop.
 
 use std::sync::Mutex;
 
 use deptheos_app::Overlay;
-use deptheos_app::view::{self, Back, Compare, Facts, Layout, Light, Look, Mode, Pick, Target};
+use deptheos_app::view::{
+    self, Back, Compare, Facts, Layout, Light, Look, Mode, Pick, Retouched, Target,
+};
 
 /// Over the frame on screen: nothing, or what the result took from it, the
 /// rest dimmed (`deptheos_app::Overlay`). A state names what is shown: none
@@ -146,6 +149,10 @@ pub enum ViewEvent {
     ToggleMap {
         on_screen: Option<FramePick>,
     },
+    /// Light a frame on the map shown: Retouch's frame painted from.
+    Light {
+        frame: FramePick,
+    },
     Unlight,
     LightFailed {
         token: u64,
@@ -156,6 +163,12 @@ pub enum ViewEvent {
         result: Option<Facts>,
         keep: bool,
         supplied: bool,
+    },
+    /// Retouch opened (`on`) on what it was left showing, or closed. In
+    /// it the result is the canvas: alone, or compared with the source in
+    /// a layout (no Flicker), or under the depth map.
+    Retouch {
+        on: bool,
     },
     /// Adjust opened on the result shown (`on`), or closed.
     Adjust {
@@ -221,12 +234,18 @@ pub struct ViewAnswer {
 /// step under its own lock.
 ///
 /// Lifecycle: the engine's `View` (ADR-149): the result, a frame alone, a
-/// comparison or the depth map, with its overlay and light. Changed only by
-/// `on`, whose answer's `now` the app keeps as `viewState`
-/// (`ios/DeptheosMobile/Model/AppModel+View.swift`).
+/// comparison or the depth map, with its overlay and light, in the viewer,
+/// Retouch or Adjust. Changed only by `on`, whose answer's `now` the app
+/// keeps as `viewState` (`ios/DeptheosMobile/Model/AppModel+View.swift`).
 #[derive(uniffi::Object)]
 pub struct ViewControl {
-    view: Mutex<view::View<String, String>>,
+    view: Mutex<Viewing>,
+}
+
+/// The view, and what Retouch was left showing, which it opens on next.
+struct Viewing {
+    view: view::View<String, String>,
+    retouched: Retouched<String>,
 }
 
 #[uniffi::export]
@@ -234,13 +253,27 @@ impl ViewControl {
     /// A frame alone, no result yet.
     #[uniffi::constructor]
     pub fn new() -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self { view: Mutex::new(view::View::new()) })
+        let viewing = Viewing { view: view::View::new(), retouched: Retouched::default() };
+        std::sync::Arc::new(Self { view: Mutex::new(viewing) })
     }
 
     /// Take `event`.
     pub fn on(&self, event: ViewEvent) -> ViewAnswer {
-        let mut view = crate::lock(&self.view);
-        let answer = view.on(event.into());
+        let mut viewing = crate::lock(&self.view);
+        let event = match event {
+            ViewEvent::Retouch { on: true } => {
+                view::Event::Retouch(Some(viewing.retouched.clone()))
+            }
+            ViewEvent::Retouch { on: false } => {
+                if let Some(left) = viewing.view.retouched() {
+                    viewing.retouched = left;
+                }
+                view::Event::Retouch(None)
+            }
+            event => event.into(),
+        };
+        let view = &mut viewing.view;
+        let answer = view.on(event);
         let contribution = answer.now.overlaid().map(|o| ContributionToggle {
             on: o.chosen == Overlay::Contribution,
             can_change: o.supplied,
@@ -313,9 +346,12 @@ impl From<ViewEvent> for view::Event<String, String> {
             ViewEvent::ToggleMap { on_screen } => {
                 Self::ToggleMap { on_screen: on_screen.map(Pick::from) }
             }
+            ViewEvent::Light { frame } => Self::Light(frame.into()),
             ViewEvent::Unlight => Self::Unlight,
             ViewEvent::LightFailed { token } => Self::LightFailed { token },
             ViewEvent::Shown { result, keep, supplied } => Self::Shown { result, keep, supplied },
+            // What Retouch opens on is the control's ([`ViewControl::on`]).
+            ViewEvent::Retouch { on } => Self::Retouch(on.then(Retouched::default)),
             ViewEvent::Adjust { on } => Self::Adjust(on),
             ViewEvent::Previewed => Self::Previewed,
             ViewEvent::Settled => Self::Settled,
@@ -334,5 +370,30 @@ impl From<view::Action<String>> for ViewAction {
             view::Action::Light { frame, token } => Self::Light { frame, token },
             view::Action::Unlight => Self::Unlight,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Retouch opens on the layout it was left in, its map lit for the
+    /// frame painted from, and closes to the result.
+    #[test]
+    fn retouch_opens_as_it_was_left() {
+        let view = ViewControl::new();
+        let facts = Facts { map: true, lights: true };
+        view.on(ViewEvent::Shown { result: Some(facts), keep: false, supplied: true });
+        assert_eq!(view.on(ViewEvent::Retouch { on: true }).now, ViewState::Result);
+        let split = view.on(ViewEvent::Look { look: Look::Split }).now;
+        assert!(
+            matches!(&split, ViewState::Compare { compare } if compare.layout == Layout::Split)
+        );
+        view.on(ViewEvent::ToggleMap { on_screen: None });
+        let frame = FramePick { path: "a".into(), supplied: true };
+        let lit = view.on(ViewEvent::Light { frame });
+        assert!(matches!(lit.actions[..], [ViewAction::Light { .. }]), "{:?}", lit.actions);
+        assert_eq!(view.on(ViewEvent::Retouch { on: false }).now, ViewState::Result);
+        assert_eq!(view.on(ViewEvent::Retouch { on: true }).now, split, "as left, the map off");
     }
 }

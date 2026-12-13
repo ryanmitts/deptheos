@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.deptheos.app.engine.ask
 import com.deptheos.app.ui.viewer.PanePicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -15,10 +14,13 @@ import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.delay
 import uniffi.deptheos_ffi.Brush
 import uniffi.deptheos_ffi.BrushRanges
+import uniffi.deptheos_ffi.CompareLayout
 import uniffi.deptheos_ffi.DisplayImage
 import uniffi.deptheos_ffi.ExportFormat
 import uniffi.deptheos_ffi.ExportPreferences
 import uniffi.deptheos_ffi.FolderMove
+import uniffi.deptheos_ffi.Look
+import uniffi.deptheos_ffi.MapBack
 import uniffi.deptheos_ffi.PaintCanvas
 import uniffi.deptheos_ffi.PaintLevel
 import uniffi.deptheos_ffi.PaintObserver
@@ -28,11 +30,13 @@ import uniffi.deptheos_ffi.PaintStatus
 import uniffi.deptheos_ffi.PaintTile
 import uniffi.deptheos_ffi.PaintedDisplay
 import uniffi.deptheos_ffi.Picture
-import uniffi.deptheos_ffi.PictureOf
 import uniffi.deptheos_ffi.Pictured
 import uniffi.deptheos_ffi.Request
 import uniffi.deptheos_ffi.SourceKind
 import uniffi.deptheos_ffi.StackResult
+import uniffi.deptheos_ffi.ViewEvent
+import uniffi.deptheos_ffi.ViewLight
+import uniffi.deptheos_ffi.ViewState
 import uniffi.deptheos_ffi.brushRanges
 
 // Retouch, as iOS's `Model/PaintModel.swift` (ADR-148, ADR-163): brushing
@@ -44,21 +48,23 @@ import uniffi.deptheos_ffi.brushRanges
 /** How Retouch lays out the canvas: alone, split with the source on the left, the source beside, or above. */
 enum class PaintLayout { CANVAS, SPLIT, SIDE_BY_SIDE, TOP_AND_BOTTOM }
 
-/** What Retouch shows: a layout, the source in the canvas's place, or the depth map over the canvas. */
+/** What Retouch shows: a layout, the source in the canvas's place, or the depth map over the canvas; each with the layout under it. */
 sealed interface PaintView {
     val layout: PaintLayout
 
     data class Layout(override val layout: PaintLayout) : PaintView
     data class Peeking(override val layout: PaintLayout) : PaintView
     data class DepthMap(override val layout: PaintLayout) : PaintView
-
-    val logName: String
-        get() = when (this) {
-            is Layout -> "$layout"
-            is Peeking -> "peeking(back: $layout)"
-            is DepthMap -> "depthMap(back: $layout)"
-        }
 }
+
+/** The viewer's look that picks it: the result, which is the canvas, alone or compared with the source. */
+val PaintLayout.look: Look
+    get() = when (this) {
+        PaintLayout.CANVAS -> Look.RESULT
+        PaintLayout.SPLIT -> Look.SPLIT
+        PaintLayout.SIDE_BY_SIDE -> Look.SIDE_BY_SIDE
+        PaintLayout.TOP_AND_BOTTOM -> Look.TOP_AND_BOTTOM
+    }
 
 /** What a touch on the canvas does: paint, or pick the frame sharpest there, once. */
 enum class PaintTouch { PAINTS, PICKS_FRAME }
@@ -112,12 +118,15 @@ sealed interface RetouchStage {
  *
  *     canvas: opening ──the session's tiles──▶ ready
  *             opening ──the status says it failed──▶ failed ──Retry──▶ opening
- *     view:   layout ──another layout──▶ layout
- *             layout, depthMap ──the eye, a hold on it──▶ peeking(back: it) ──again, let go──▶ layout
- *             layout, peeking ──Depth Map──▶ depthMap(back: it) ──again, close──▶ layout
+ *     peek:   off ──the eye, a hold on it──▶ on (the depth map left) ──again, let go, a layout, Depth Map──▶ off
  *     touch:  paints ──Sharpest Frame──▶ picksFrame ──a tap on the photo, Sharpest Frame again──▶ paints
  *     stage:  painting ──Done, Back, with changes──▶ leaving(ask) ──the paint's display, or a wait──▶ (viewing)
  *             painting ──Done, Back, no changes, or the photo replaced──▶ (viewing)
+ *
+ * The layout and the depth map with its light are the viewer's view
+ * (`ViewerModel.state`, ADR-149), as on the desktop: the result is the
+ * canvas, alone, compared with the source, or under the map lit for the
+ * frame painted from.
  */
 data class RetouchOpen(
     val renderId: String,
@@ -130,7 +139,8 @@ data class RetouchOpen(
     val canvas: PaintCanvasState,
     val status: PaintStatus?,
     val source: PaintSource?,
-    val view: PaintView,
+    /** The source shown in the canvas's place, never over the map. */
+    val peeking: Boolean,
     val touch: PaintTouch,
     /** How often the paint changed since it opened: with any, Done shows the paint and draws the thumbnail again. */
     val edits: Int,
@@ -186,11 +196,6 @@ class PaintModel(private val app: AppModel) {
     private var session: PaintSession? = null
     private val reports = Channel<Report>(Channel.UNLIMITED)
     private val canvases = mutableListOf<PaintCanvasSink>()
-    private val depthMap = PaneLoad<MapAsk, MapShown>("paint depth map", app.scope)
-    private val litMap = PaneLoad<LitAsk, LitShown>("paint lit map", app.scope)
-    private var litToken = 0UL
-    /** The layout when Retouch was last left: the next open starts in it. */
-    private var lastLayout = PaintLayout.CANVAS
     /** Numbers each leaving's ask. */
     private var leaves = 0
     /** The photo whose paint was last asked for, so a photo is asked once. */
@@ -208,14 +213,39 @@ class PaintModel(private val app: AppModel) {
     val painted: Boolean get() = status?.painted ?: false
     /** Why nothing painted can be saved, in the engine's words, for a notice that stays. */
     val unsaveable: String? get() = status?.unsaveable
-    val peeking: Boolean get() = open?.view is PaintView.Peeking
-    val showingDepthMap: Boolean get() = open?.view is PaintView.DepthMap
-    /** The depth map picture shown while `showingDepthMap`, lit for the source frame when loaded. */
+    val peeking: Boolean get() = view is PaintView.Peeking
+    val showingDepthMap: Boolean get() = open != null && app.viewer.state is ViewState.Map
+
+    /** What is on screen: the viewer's layout, the peek, or the depth map; the canvas alone while closed. */
+    val view: PaintView
+        get() {
+            val open = open ?: return PaintView.Layout(PaintLayout.CANVAS)
+            val state = app.viewer.state
+            val compare = when (state) {
+                is ViewState.Compare -> state.compare
+                is ViewState.Map -> (state.back as? MapBack.Compare)?.compare
+                ViewState.Result, is ViewState.Frame -> null
+            }
+            val layout = when (compare?.layout) {
+                is CompareLayout.Split -> PaintLayout.SPLIT
+                is CompareLayout.SideBySide -> PaintLayout.SIDE_BY_SIDE
+                is CompareLayout.TopAndBottom -> PaintLayout.TOP_AND_BOTTOM
+                is CompareLayout.Flicker, null -> PaintLayout.CANVAS
+            }
+            return when {
+                state is ViewState.Map -> PaintView.DepthMap(layout)
+                open.peeking -> PaintView.Peeking(layout)
+                else -> PaintView.Layout(layout)
+            }
+        }
+
+    /** The map's picture while it shows: the frame painted from's lit one once made, else whole. */
     val depthMapPicture: PanePicture?
-        get() = litMap.latest.shown?.takeIf { it.frame == sourceFrame }?.picture ?: depthMap.latest.shown?.picture
-    /** The frame currently lit on Retouch's depth map, or null when whole. */
-    val depthMapLitFile: String?
-        get() = litMap.latest.shown?.takeIf { it.frame == sourceFrame }?.frame
+        get() {
+            val viewer = app.viewer
+            val lit = viewer.lit.latest.shown?.takeIf { (viewer.state as? ViewState.Map)?.light is ViewLight.Lit }
+            return lit?.picture ?: viewer.map.latest.shown?.picture
+        }
 
     // ------------------------------------------------------------ the session
 
@@ -282,9 +312,9 @@ class PaintModel(private val app: AppModel) {
 
     /**
      * Retouch the photo shown, from the frame the viewer has selected if
-     * it is one of the render's, in the last layout, on the photo's
-     * picture until the tiles come. The view under it becomes the result
-     * alone, at the zoom it had.
+     * it is one of the render's, on the photo's picture until the tiles
+     * come, at the zoom it had. The viewer's comparison and its loads go,
+     * and the view shows what Retouch was left showing (ADR-149).
      */
     fun start() {
         if (!app.canRetouch) return
@@ -307,14 +337,15 @@ class PaintModel(private val app: AppModel) {
             canvas = PaintCanvasState.Opening(photo.picture),
             status = session.status()?.takeIf { it.renderId == photo.render },
             source = null,
-            view = PaintView.Layout(lastLayout),
+            peeking = false,
             touch = PaintTouch.PAINTS,
             edits = 0,
             stage = RetouchStage.Painting,
         )
-        app.setMode(RenderMode.Retouching(opened))
-        stateLog.debug { "paint: open, canvas opening, ${opened.view.logName}" }
         app.viewer.showResultAlone()
+        app.setMode(RenderMode.Retouching(opened))
+        stateLog.debug { "paint: open, canvas opening" }
+        app.viewer.on(ViewEvent.Retouch(true))
     }
 
     /** Retry on the canvas's card: the session opens it again. */
@@ -368,19 +399,16 @@ class PaintModel(private val app: AppModel) {
         if (open.edits > 0) rewriteThumbnail(open.renderId)
     }
 
-    /** The session lets the render go and the mode is viewing again, the result alone. */
+    /** The session lets the render go and the mode is viewing again, the result alone; the view keeps the layout for the next open. */
     private fun close(open: RetouchOpen) {
         (this.open?.stage as? RetouchStage.Leaving)?.wait?.cancel()
-        lastLayout = open.view.layout
-        depthMap.clear()
-        litMap.clear()
         session?.finish()
+        app.viewer.on(ViewEvent.Retouch(false))
         app.setMode(RenderMode.Viewing)
         // The render's stored pixels changed: Adjust's copies of it are stale.
         if (open.edits > 0) app.adjust.storedChanged()
         open.source?.picture?.release()
         stateLog.debug { "paint: closed" }
-        app.viewer.showResultAlone()
     }
 
     private fun rewriteThumbnail(id: String) {
@@ -537,7 +565,7 @@ class PaintModel(private val app: AppModel) {
         if (canvas.logName != open.canvas.logName) stateLog.debug { "paint: canvas ${open.canvas.logName} → ${canvas.logName}" }
         app.whileRetouching { it.copy(status = new, canvas = canvas, edits = it.edits + if (edited) 1 else 0) }
         if (canvas is PaintCanvasState.Failed && open.canvas !is PaintCanvasState.Failed) app.openTray()
-        refreshDepthMap()
+        if (new.litFrame != old?.litFrame) lightMap()
     }
 
     /** Shown in the panes only while `render` is open. */
@@ -572,10 +600,11 @@ class PaintModel(private val app: AppModel) {
         }
     }
 
-    private fun setView(to: PaintView) {
+    private fun setPeek(on: Boolean) {
+        if ((open?.peeking ?: on) == on) return
         app.whileRetouching { open ->
-            if (open.view.logName != to.logName) stateLog.debug { "paint: view ${open.view.logName} → ${to.logName}" }
-            open.copy(view = to)
+            stateLog.debug { "paint: peek ${if (on) "off → on" else "on → off"}" }
+            open.copy(peeking = on)
         }
     }
 
@@ -654,91 +683,38 @@ class PaintModel(private val app: AppModel) {
 
     // ------------------------------------------------------------ what is on screen
 
+    /** A layout, through the viewer's view; the peek and the map end. */
     fun setLayout(layout: PaintLayout) {
-        depthMap.clear()
-        litMap.clear()
-        setView(PaintView.Layout(layout))
+        if (open == null) return
+        setPeek(false)
+        app.viewer.on(ViewEvent.Look(layout.look))
     }
 
     fun moveDivider(to: Float) {
         divider = to.coerceIn(0.02f, 0.98f)
     }
 
+    /** The source in the canvas's place, the depth map left first. */
     fun setPeeking(on: Boolean) {
-        val view = open?.view ?: return
-        when {
-            on && (view is PaintView.Layout || view is PaintView.DepthMap) -> {
-                depthMap.clear()
-                litMap.clear()
-                setView(PaintView.Peeking(view.layout))
-            }
-            !on && view is PaintView.Peeking -> setView(PaintView.Layout(view.layout))
-        }
+        if (open == null || on == peeking) return
+        if (on && showingDepthMap) app.viewer.on(ViewEvent.ToggleMap(null))
+        setPeek(on)
     }
 
-    /** Depth Map over Retouch's canvas, lit for the frame painted from; again closes it back to the layout. */
+    /** Depth Map over Retouch's canvas, lit for the frame painted from; again closes it back to the layout. The peek ends. */
     fun toggleDepthMap() {
         val open = open ?: return
         if (!open.hasFrameMap) return
-        when (val view = open.view) {
-            is PaintView.DepthMap -> {
-                depthMap.clear()
-                litMap.clear()
-                setView(PaintView.Layout(view.layout))
-            }
-            is PaintView.Layout, is PaintView.Peeking -> {
-                setView(PaintView.DepthMap(view.layout))
-                refreshDepthMap()
-            }
-        }
+        setPeek(false)
+        app.viewer.on(ViewEvent.ToggleMap(null))
+        lightMap()
     }
 
-    private fun refreshDepthMap() {
-        val open = open
-        if (open == null || open.view !is PaintView.DepthMap || !open.hasFrameMap) {
-            depthMap.clear()
-            litMap.clear()
-            return
-        }
-        val result = open.result
-        val side = app.displaySide
-        val mapCurrent = depthMap.latest.let { now ->
-            (now is Latest.Loaded && now.value.result === result) ||
-                (now is Latest.Loading && now.asked.result === result) ||
-                (now is Latest.Failed && now.request.result === result)
-        }
-        if (!mapCurrent) {
-            val asked = MapAsk(depthMap.loads.ticket(), result)
-            depthMap.set(Latest.Loading(asked, null))
-            depthMap.loads.load(asked, latest = { depthMap.latest }, set = depthMap::set, release = { it.picture.release() }) {
-                val pictured = Request().ask { result.picture(it, PictureOf.Map, side) } ?: return@load null
-                PanePicture.of(pictured)?.let { MapShown(asked.ticket, result, it) }
-            }
-        }
-        val file = sourceFrame?.takeIf { it in open.frames }
-        if (file == null) {
-            litMap.clear()
-            return
-        }
-        val litCurrent = litMap.latest.let { now ->
-            (now is Latest.Loaded && now.value.result === result && now.value.frame == file) ||
-                (now is Latest.Loading && now.asked.result === result && now.asked.frame == file)
-        }
-        if (!litCurrent) {
-            val token = ++litToken
-            val asked = LitAsk(litMap.loads.ticket(), file, token, result)
-            litMap.set(litMap.latest.asking(asked) { it.result === result })
-            litMap.loads.load(
-                asked,
-                latest = { litMap.latest },
-                set = litMap::set,
-                holds = { made, _, ask -> made.result === ask.result },
-                release = { it.picture.release() },
-            ) {
-                val pictured = Request().ask { result.picture(it, PictureOf.LitMap(file), side) } ?: return@load null
-                PanePicture.of(pictured)?.let { LitShown(asked.ticket, file, token, result, it) }
-            }
-        }
+    /** Light the map shown as the session says: for the frame painted from, else whole; the viewer loads the lit picture. */
+    private fun lightMap() {
+        if (!showingDepthMap) return
+        val lit = status?.litFrame
+        app.viewer.on(if (lit != null) ViewEvent.Light(app.viewer.pick(lit)) else ViewEvent.Unlight)
     }
 
     // ------------------------------------------------------------ strokes

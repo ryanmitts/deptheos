@@ -450,7 +450,8 @@ private fun MoreMenu(model: AppModel, showExport: Boolean, askReset: () -> Unit)
 private fun RetouchItems(model: AppModel, close: () -> Unit, askReset: () -> Unit) {
     val open = model.paint.open ?: return
     val painting = open.stage == RetouchStage.Painting
-    val showingMap = open.view is PaintView.DepthMap
+    val view = model.paint.view
+    val showingMap = view is PaintView.DepthMap
     HorizontalDivider()
     val layouts = listOf(
         PaintLayout.CANVAS to R.string.retouch_painted,
@@ -461,7 +462,7 @@ private fun RetouchItems(model: AppModel, close: () -> Unit, askReset: () -> Uni
     for ((layout, label) in layouts) {
         DropdownMenuItem(
             text = { Text(stringResource(label)) },
-            leadingIcon = { Check(!showingMap && open.view.layout == layout) },
+            leadingIcon = { Check(!showingMap && view.layout == layout) },
             onClick = {
                 close()
                 model.paint.setLayout(layout)

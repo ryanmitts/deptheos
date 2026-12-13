@@ -100,11 +100,10 @@ extension AppModel {
     var canPaint: Bool { enabled.edit }
 
     /// Retouch the result, from the frame selected if it is one of its
-    /// frames, on its picture until the tiles come. The view underneath
-    /// becomes the result alone (`showResultAlone`), so queued compare and
-    /// Contribution loads drop and no preview is asked for
-    /// (`needsSourcePreview`). Leaving shows the result alone; Retouch's own
-    /// layout is `PaintModel`'s memory.
+    /// frames, on its picture until the tiles come. The view's comparison
+    /// and its loads go, and it shows what Retouch was left showing
+    /// (`PaintModel.open`); no preview is asked for (`needsSourcePreview`).
+    /// Leaving shows the result alone.
     func startPainting() {
         guard canPaint, let result else { return }
         stopAdjusting()
@@ -119,7 +118,6 @@ extension AppModel {
         if let display = result.display, let zoom = viewerZoom, zoom.image == ObjectIdentifier(display) {
             paint.zoom = visible(zoom.visible, of: result.canvas, on: levelCanvas(of: result))
         }
-        showResultAlone()
     }
 
     /// Back to the result, with its paint.

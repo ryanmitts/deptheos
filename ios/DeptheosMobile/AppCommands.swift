@@ -97,8 +97,9 @@ struct AppCommands: Commands {
 
     @ViewBuilder
     private var viewCommands: some View {
-        let compare = model.compareState
-        checked(CompareLayout.resultLabel, on: model.viewState.isResultAlone) {
+        // Retouch's layouts are its own menu's.
+        let compare = retouching ? nil : model.compareState
+        checked(CompareLayout.resultLabel, on: !retouching && model.viewState.isResultAlone) {
             model.showResultAlone()
         }
         .keyboardShortcut("1", modifiers: [])

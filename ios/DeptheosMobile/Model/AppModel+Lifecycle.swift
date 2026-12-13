@@ -127,7 +127,6 @@ extension AppModel {
         fitPictures(background: false)
         askStoppedAgain()
         mapLighter.askAgain()
-        paint.askStoppedAgain()
         adjust.back()
         requestFullFrame()
         if history.read == .unread, engine != nil { Task { await history.refresh() } }

@@ -649,7 +649,8 @@ extension AppModel {
     // MARK: The depth map lit
 
     /// The depth map in the viewer can be lit frame by frame: the render
-    /// kept a frame map. Retouch's map is lit in `PaintView.depthMap`.
+    /// kept a frame map. Retouch lights its map for the frame painted from
+    /// (`PaintModel.lightMap`).
     var canLightMap: Bool {
         guard showsDepthMap, stacking == nil, let result, result.map != nil else { return false }
         return result.stack.hasContribution()

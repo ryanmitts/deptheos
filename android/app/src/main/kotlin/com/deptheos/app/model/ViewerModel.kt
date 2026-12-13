@@ -270,11 +270,13 @@ class ViewerModel(private val app: AppModel) {
         }
         val result = app.photo.shown?.result
         val idle = app.running is Running.Idle
+        // Retouch shows its own source: only its map is loaded here.
+        val viewing = app.mode is RenderMode.Viewing
         val now = state
         // A render loading with nothing on screen yet: no frame in its place.
         val opening = app.photo is Latest.Loading && app.photo.shown == null
-        if (now is ViewState.Frame && !opening) requestFrame(selected) else frame.clear()
-        val source: CompareSource? = if (result == null || !idle) null else when (now) {
+        if (now is ViewState.Frame && !opening && viewing) requestFrame(selected) else frame.clear()
+        val source: CompareSource? = if (result == null || !idle || !viewing) null else when (now) {
             is ViewState.Compare -> when (val target = now.compare.target) {
                 is CompareWith.Frame -> compareFrame?.let { CompareSource.Frame(it, target.overlay == Overlay.CONTRIBUTION) }
                 is CompareWith.Render -> CompareSource.Render(target.id)
@@ -284,7 +286,11 @@ class ViewerModel(private val app: AppModel) {
         }
         if (source != null && result != null) requestAligned(source, result) else aligned.clear()
         val display = app.photo.shown?.picture?.takeIf { it.angle != 0.0 }
-        if (now is ViewState.Compare && display != null && result != null && idle) requestLevel(display, result) else level.clear()
+        if (now is ViewState.Compare && display != null && result != null && idle && viewing) {
+            requestLevel(display, result)
+        } else {
+            level.clear()
+        }
         if (now is ViewState.Map && result != null && idle) requestMap(result) else map.clear()
         // The light is asked by the view's actions; here, made again after a run or for a new result.
         val light = (now as? ViewState.Map)?.light as? ViewLight.Lit

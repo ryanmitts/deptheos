@@ -276,8 +276,8 @@ struct LevelResult: LoadMade {
 /// desktop: changed only by `AppModel.view(_:)`. Its transitions are the
 /// engine's (`deptheos_app::view::Mode`), which logs them. It holds no
 /// load (`AppModel.alignedLoad`, `AppModel.litMap`). While a stack runs,
-/// all but a frame alone shows the live map; in Retouch the canvas is over
-/// the result alone.
+/// all but a frame alone shows the live map; in Retouch the result is the
+/// canvas, alone, compared with its source, or under the map.
 extension ViewState {
     var isResultAlone: Bool {
         if case .result = self { true } else { false }
@@ -328,8 +328,8 @@ extension ViewLight {
 }
 
 /// How the depth map is lit, with the lit picture as it loads: the
-/// viewer's `AppModel.litMap` and Retouch's `PaintView.depthMap`, changed
-/// only by their owners through `MapLighter`.
+/// viewer's and Retouch's `AppModel.litMap`, changed only by `AppModel`
+/// through `MapLighter`.
 ///
 ///     whole ──a frame lit──▶ lit(f, its picture loading)
 ///     lit(f) ──another frame lit──▶ lit(g, f's picture held while g's loads)

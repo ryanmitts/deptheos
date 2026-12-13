@@ -30,7 +30,7 @@ Android differs from iOS where those rules meet the platform: activities are rec
 ### Storage and frames
 
 - **App-private Library and logs:** Library and `library.lock` live in `filesDir` (ADR-140); logs live in cache `Logs` (ADR-166).
-- **SAF mirrors.** Persisted document tree URIs act as root bookmarks (ADR-145). `Bookmarks.kt` mirrors open trees under `app_Folders` (outside `filesDir`) as symlinks to `/proc/self/fd` paths (up to 16 open), cleared on launch and rebuilt on demand. The engine lists and sizes paths while every read opens a document descriptor via `FrameFiles.kt` (ADR-174).
+- **SAF mirrors.** Persisted document tree URIs act as root bookmarks (ADR-145). `Bookmarks.kt` mirrors open trees under `app_Folders` (outside `filesDir`) as an empty stub file per frame (up to 16 open), cleared on launch and rebuilt on demand. The engine lists the stubs, and every read of a frame's bytes, size or dates opens a document descriptor via `FrameFiles.kt` (ADR-174).
 - **In-place vs copied frames.** External storage provider folders read in place; cloud providers, single files, Photo Picker selections and `SEND`/`VIEW` intents copy atomically into Imports. Settings ▸ Storage ▸ Folders lists and revokes grants.
 - **Exports stage in cache `Exports`**, then write to MediaStore (`Pictures/Deptheos`), a picked document or the share sheet via `FileProvider`, with state on `AppModel`.
 

@@ -1,6 +1,6 @@
-//! Frames the host opens (ADR-174): files that can be listed and sized but
-//! not opened by path, as Android's mirror links are, read by every
-//! decoder through the host's descriptors. Its own test binary, since the
+//! Frames the host opens (ADR-174): files that can be listed but not
+//! opened by path, as Android's mirror stubs are, read by every decoder
+//! through the host's descriptors. Its own test binary, since the
 //! opener is the process's.
 #![cfg(unix)]
 

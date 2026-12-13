@@ -4,6 +4,8 @@ import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.system.ErrnoException
+import android.system.Os
 import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -322,11 +324,16 @@ class FramesModel(private val model: AppModel) {
             null
         }
 
-        /** A file's size and modification time together, to tell it changed. */
-        private fun stamp(path: String): Long? {
-            val file = File(path)
-            if (!file.exists()) return null
-            return file.length() * 31 + file.lastModified()
+        /** A frame's size and modification time together, to tell it changed, read as the engine reads them. */
+        private fun stamp(path: String): Long? = try {
+            FrameFiles.open(path).use { opened ->
+                val stat = Os.fstat(opened.fileDescriptor)
+                stat.st_size * 31 + stat.st_mtim.tv_sec * 1000 + stat.st_mtim.tv_nsec / 1_000_000
+            }
+        } catch (e: IOException) {
+            null
+        } catch (e: ErrnoException) {
+            null
         }
     }
 }

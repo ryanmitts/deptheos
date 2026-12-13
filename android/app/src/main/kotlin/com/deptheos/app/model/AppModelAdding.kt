@@ -555,7 +555,7 @@ private suspend fun AppModel.fetch(plan: PickPlan) {
         // Their folder's grant is held already: its mirror, as it is now.
         for ((tree, items) in plan.covered.groupBy { it.coveredBy!! }) {
             when (val kept = keep(tree)) {
-                is Kept.There -> paths += items.flatMap { it.images }.map { File(kept.folder, Mirror.linkName(it.name)).path }
+                is Kept.There -> paths += items.flatMap { it.images }.map { File(kept.folder, Mirror.stubName(it.name)).path }
                 is Kept.Failed -> copyLoose(items.flatMap { it.images })
             }
         }

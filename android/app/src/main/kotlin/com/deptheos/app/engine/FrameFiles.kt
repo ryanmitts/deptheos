@@ -21,16 +21,17 @@ private val log = AppLog("files")
 
 /**
  * Opening a frame to read, for the engine and the app's own decoder alike
- * (ADR-174). A link in a folder's mirror (`model/Bookmarks.kt`) opens
- * through its document, a descriptor of its own each time: shared storage
- * refuses the link opened again by path. Any other frame opens by its path.
- * Thread-safe: the engine calls it from its threads.
+ * (ADR-174). A stub in a folder's mirror (`model/Bookmarks.kt`) opens
+ * through its document, a descriptor of its own each time, which the
+ * engine also reads its size and dates from; a stub no document is mapped
+ * to is missing. Any other frame opens by its path. Thread-safe: the
+ * engine calls it from its threads.
  */
 object FrameFiles {
-    /** A link's document, and the mirror build that made the link. */
+    /** A stub's document, and the mirror build that made the stub. */
     private class Document(val uri: Uri, val build: Long)
 
-    /** By link path, as the mirror made it and as the engine resolves it. */
+    /** By stub path, as the mirror made it and as the engine resolves it. */
     private val documents = ConcurrentHashMap<String, Document>()
 
     @Volatile
@@ -42,20 +43,24 @@ object FrameFiles {
         installFrameOpener(Opener)
     }
 
-    /** `link`, of mirror build `build`, reads `uri`. Blocking: resolves the link's folder. */
-    fun add(link: File, uri: Uri, build: Long) {
+    /** `stub`, of mirror build `build`, reads `uri`. Blocking: resolves the stub's folder. */
+    fun add(stub: File, uri: Uri, build: Long) {
         val document = Document(uri, build)
-        for (key in keys(link)) documents[key] = document
+        for (key in keys(stub)) documents[key] = document
     }
 
-    /** `link` no longer reads its document, unless a later build's took it. */
-    fun remove(link: File, build: Long) {
-        for (key in keys(link)) documents.computeIfPresent(key) { _, it -> it.takeUnless { it.build == build } }
-    }
+    /** `stub` no longer reads its document, unless a later build's took it. Whether it was this build's. */
+    fun remove(stub: File, build: Long): Boolean = keys(stub).map { key ->
+        documents[key]?.takeIf { it.build == build }?.let { documents.remove(key, it) } == true
+    }.any { it }
 
     /** The frame at `path` opened to read. Throws `FileNotFoundException` when it can't be. */
     fun open(path: String): ParcelFileDescriptor {
-        val uri = document(path) ?: return ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+        val uri = document(path)
+        if (uri == null) {
+            if (stub(path)) throw FileNotFoundException("no document")
+            return ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+        }
         val resolver = resolver ?: throw FileNotFoundException("no resolver")
         return resolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException("no descriptor")
     }
@@ -70,17 +75,20 @@ object FrameFiles {
         return documents[resolved(File(path))]?.uri
     }
 
-    private fun keys(link: File): Set<String> = setOf(link.path, resolved(link))
+    /** Whether `path` is a mirror's stub: a file, not a mirror's folder. */
+    private fun stub(path: String): Boolean = path.contains("/app_Folders/") && File(path).isFile
 
-    /** `link` in its folder's resolved path: the link itself is never followed. */
-    private fun resolved(link: File): String = File(link.parentFile?.canonicalPath ?: "", link.name).path
+    private fun keys(stub: File): Set<String> = setOf(stub.path, resolved(stub))
 
-    /** The engine's opener: a mirror's link through its document, every other path left to it. */
+    /** `stub` in its folder's resolved path. */
+    private fun resolved(stub: File): String = File(stub.parentFile?.canonicalPath ?: "", stub.name).path
+
+    /** The engine's opener: a mirror's stub through its document, every other path left to it. */
     private object Opener : FrameOpener {
         // Nothing may throw out of here: the bridge's method returns no error.
         override fun openToRead(path: String): FrameOpening {
             return try {
-                if (document(path) == null) return FrameOpening.NotMine
+                if (document(path) == null) return if (stub(path)) FrameOpening.Missing else FrameOpening.NotMine
                 FrameOpening.Opened(open(path).detachFd())
             } catch (e: FileNotFoundException) {
                 FrameOpening.Missing

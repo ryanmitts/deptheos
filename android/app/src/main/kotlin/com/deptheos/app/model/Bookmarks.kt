@@ -2,9 +2,7 @@ package com.deptheos.app.model
 
 import android.content.Context
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
-import android.system.Os
 import androidx.annotation.MainThread
 import androidx.core.net.toUri
 import com.deptheos.app.engine.AppLog
@@ -49,43 +47,24 @@ object TreeBookmark {
 }
 
 /**
- * A folder's frames as paths the engine reads: a link per frame, in the
- * app's own storage outside the Library (`app_Folders`), to a descriptor
- * the app holds open (`/proc/self/fd/…`), since a content URI never
- * reaches the engine (ADR-173). A link is listed and sized by its path but
- * read through its document (`engine/FrameFiles.kt`, ADR-174). The folder
- * is named after the picked one, under a key of its tree URI, so its path
- * is the same each launch and the engine's root stays where it was.
+ * A folder's frames as paths the engine reads: an empty stub per frame, in
+ * the app's own storage outside the Library (`app_Folders`), since a
+ * content URI never reaches the engine (ADR-173). A stub is listed by its
+ * path; its bytes, size and dates are read through its document
+ * (`engine/FrameFiles.kt`, ADR-174). The folder is named after the picked
+ * one, under a key of its tree URI, so its path is the same each launch
+ * and the engine's root stays where it was.
  */
 class Mirror private constructor(
     val folder: File,
-    private val held: List<ParcelFileDescriptor>,
-    private val links: List<File>,
-    /** The build's order: of two mirrors of one folder, the later one's links are the folder's. */
+    private val stubs: List<File>,
+    /** The build's order: of two mirrors of one folder, the later one's stubs are the folder's. */
     val made: Long,
 ) {
-    val frames: Int get() = held.size
-
-    /**
-     * Its own links go first, so none outlives its descriptor (whose
-     * number the process reuses); a later mirror's links in the folder
-     * stay.
-     */
+    /** Its own stubs go; a later mirror's in the folder stay. */
     fun close() {
-        for (link in links) FrameFiles.remove(link, made)
-        for ((link, descriptor) in links.zip(held)) {
-            try {
-                if (Os.readlink(link.path) == target(descriptor)) Files.deleteIfExists(link.toPath())
-            } catch (e: Exception) {
-                // Gone already, or replaced by a later mirror's build.
-            }
-        }
-        for (descriptor in held) {
-            try {
-                descriptor.close()
-            } catch (e: IOException) {
-                log.debug { "a frame's descriptor didn't close: ${e.message}" }
-            }
+        for (stub in stubs) {
+            if (FrameFiles.remove(stub, made)) runCatching { Files.deleteIfExists(stub.toPath()) }
         }
     }
 
@@ -117,9 +96,9 @@ class Mirror private constructor(
         fun folder(context: Context, tree: Uri, name: String): File = File(File(base(context), key(tree)), safe(name))
 
         /**
-         * Build `tree`'s mirror: list its folder, open each frame's
-         * descriptor and link to it, then check that the first frame reads
-         * as the engine will read it, through `FrameFiles`. Blocking.
+         * Build `tree`'s mirror: list its folder, make each frame's stub
+         * and map it to its document, then check that the first frame
+         * reads as the engine will read it, through `FrameFiles`. Blocking.
          */
         fun build(context: Context, tree: Uri): Outcome {
             if (!Documents.granted(context, tree)) return Outcome.Failed(Why.NO_PERMISSION)
@@ -127,8 +106,7 @@ class Mirror private constructor(
             if (volume != null && volume != "primary" && volume != "home" && !FileSource.mounted(context, volume)) {
                 return Outcome.Failed(Why.NOT_MOUNTED)
             }
-            val opened = mutableListOf<ParcelFileDescriptor>()
-            val links = mutableListOf<File>()
+            val stubs = mutableListOf<File>()
             val made = builds.incrementAndGet()
             try {
                 val name = Documents.describe(context, Documents.treeDocument(tree))?.first ?: return Outcome.Failed(Why.UNREADABLE)
@@ -140,37 +118,30 @@ class Mirror private constructor(
                 val frames = Documents.children(context, tree).filter { !it.isFolder && isFrame(it.name) }
                 var first: File? = null
                 for (frame in frames) {
-                    val descriptor = context.contentResolver.openFileDescriptor(frame.uri, "r") ?: continue
-                    opened += descriptor
-                    val link = File(folder, safe(frame.name))
-                    Os.symlink(target(descriptor), link.path)
-                    links += link
-                    FrameFiles.add(link, frame.uri, made)
-                    if (first == null) first = link
+                    val stub = File(folder, safe(frame.name))
+                    Files.createFile(stub.toPath())
+                    stubs += stub
+                    FrameFiles.add(stub, frame.uri, made)
+                    if (first == null) first = stub
                 }
-                first?.let { link ->
+                first?.let { stub ->
                     // As the engine will: a provider whose frames can't be read is copied from.
-                    FrameFiles.input(link.path).use { it.read(ByteArray(1)) }
+                    FrameFiles.input(stub.path).use { it.read(ByteArray(1)) }
                 }
                 log.info { "a folder is read where it is: ${frames.size} frames" }
-                return Outcome.Built(Mirror(folder, opened, links, made))
+                return Outcome.Built(Mirror(folder, stubs, made))
             } catch (e: Exception) {
                 log.info { "a folder can't be read where it is: ${e.javaClass.simpleName} ${e.message?.let { private(it) }}" }
-                // The links go before their descriptors, whose numbers the process reuses.
-                for (link in links) {
-                    FrameFiles.remove(link, made)
-                    runCatching { Files.deleteIfExists(link.toPath()) }
+                for (stub in stubs) {
+                    if (FrameFiles.remove(stub, made)) runCatching { Files.deleteIfExists(stub.toPath()) }
                 }
-                opened.forEach { runCatching { it.close() } }
                 return Outcome.Failed(if (e is SecurityException) Why.NO_PERMISSION else Why.UNREADABLE)
             }
         }
 
         private val builds = AtomicLong(0)
 
-        private fun target(descriptor: ParcelFileDescriptor) = "/proc/self/fd/${descriptor.fd}"
-
-        /** Every mirror left by another launch: its links point at descriptors no longer this process's. */
+        /** Every mirror left by another launch, whose stubs no document is mapped to. */
         fun clearAll(context: Context) {
             clear(base(context))
         }
@@ -196,7 +167,7 @@ class Mirror private constructor(
                     },
                 )
             } catch (e: IOException) {
-                log.error { "a folder's links couldn't be cleared: ${e.message}" }
+                log.error { "a folder's stubs couldn't be cleared: ${e.message}" }
             }
         }
 
@@ -204,8 +175,8 @@ class Mirror private constructor(
             MessageDigest.getInstance("SHA-256").digest(tree.toString().toByteArray()).take(8)
                 .joinToString("") { "%02x".format(it) }
 
-        /** A frame's link's name in its mirror. */
-        fun linkName(name: String): String = safe(name)
+        /** A frame's stub's name in its mirror. */
+        fun stubName(name: String): String = safe(name)
 
         private fun safe(name: String): String =
             name.replace('/', '_').takeUnless { it.isBlank() || it == "." || it == ".." } ?: "Folder"
@@ -220,7 +191,7 @@ class Mirror private constructor(
  * by tree URI, so a folder picked and a root resolved share one mirror.
  * On the main thread; mirrors are built on `Blocking`, one at a time per
  * folder, leases sharing a build under way. Of two mirrors of a folder
- * the later one's links are there, and a mirror closing removes only its
+ * the later one's stubs are there, and a mirror closing removes only its
  * own.
  *
  * A root's access:
@@ -371,7 +342,7 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
                     scope.launch { Blocking.run(urgent = false) { outcome.mirror.close() } }
                 } else {
                     setAccess(key, Access.Open(outcome.mirror, clock))
-                    // Built after the one open, so its links are the folder's now.
+                    // Built after the one open, so its stubs are the folder's now.
                     if (other != null) scope.launch { Blocking.run(urgent = false) { other.close() } }
                 }
             }
@@ -402,7 +373,7 @@ class FolderAccess(private val context: Context, private val scope: CoroutineSco
     }
 
     companion object {
-        /** A stack needs one; each holds a descriptor per frame. */
+        /** A stack needs one. */
         const val OPEN_LIMIT = 16
 
         /** After this, a folder not built is given up. */

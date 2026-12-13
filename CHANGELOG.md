@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.6
+
+- Faster camera RAW stacks with less memory: a Bayer RAW frame is demosaiced on
+  the GPU as it uploads and aligned from its half-size superpixels, and a CR3's
+  four planes decode in parallel on Apple devices and Android.
+- Faster Pyramid, Depth and Wavelet stacking and ECC alignment.
+- A decoder failure on a phone no longer hangs the stack, and a DNG that
+  couldn't be read no longer hangs it either.
+- Restoring from Recently Deleted stops when a stack's folder can't be read,
+  instead of removing the record while renders remain in it.
+- Switching stacks while the list is saving no longer overwrites the stack
+  switched to, and an Android import cut short is no longer swept at launch.
+
 ## 0.2.5
 
 - Retouch shows the render under its saved adjustments and adds **Match tone**

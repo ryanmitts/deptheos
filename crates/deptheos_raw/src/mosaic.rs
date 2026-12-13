@@ -125,9 +125,9 @@ impl Mosaic {
                 let dst_y = if flip & 2 != 0 { hh - 1 - y } else { y };
                 let dst = &mut out[dst_y * hw..(dst_y + 1) * hw];
                 if flip & 1 == 0 {
-                    for x in 0..hw {
+                    for (x, d) in dst.iter_mut().enumerate() {
                         let x2 = 2 * x;
-                        dst[x] = sample(row0[x2], 0)
+                        *d = sample(row0[x2], 0)
                             + sample(row0[x2 + 1], 1)
                             + sample(row1[x2], 2)
                             + sample(row1[x2 + 1], 3);

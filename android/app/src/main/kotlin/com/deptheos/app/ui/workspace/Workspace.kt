@@ -15,9 +15,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -297,7 +295,8 @@ private fun PhotoArea(
     val barBottom = with(density) { barPx.toDp() }.takeIf { it > 0.dp } ?: (topInset + 16.dp)
     val sheetFullHeight = (shape.height - barBottom).coerceAtLeast(320.dp)
     val sourcesHalfHeight = (shape.height * 0.48f).coerceIn(280.dp, 460.dp)
-    val stackCompactHeight = if (model.running.stack != null || model.running.batch != null) {
+    val running = model.running.stack != null || model.running.batch != null
+    val stackCompactHeight = if (running) {
         196.dp + foot
     } else {
         312.dp + foot
@@ -481,98 +480,81 @@ private fun PhotoArea(
         }
 
         // Portrait non-modal two-detent sheets (Sources, Stack, Adjust).
-        AnimatedVisibility(
+        NonModalSheet(
             visible = controls && portraitSources,
+            detent = sourcesDetent,
+            onDetentChange = { sourcesDetent = it },
+            halfHeight = sourcesHalfHeight,
+            fullHeight = sheetFullHeight,
+            dismissible = !model.adding.showsPage,
+            onDismiss = { model.closeSources() },
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = if (reduced) EnterTransition.None else slideInVertically { it } + fadeIn(),
-            exit = if (reduced) ExitTransition.None else slideOutVertically { it } + fadeOut(),
         ) {
             page?.let { p ->
-                NonModalSheet(
-                    detent = sourcesDetent,
-                    onDetentChange = { sourcesDetent = it },
-                    halfHeight = sourcesHalfHeight,
-                    fullHeight = sheetFullHeight,
-                    dismissible = !model.adding.showsPage,
-                    onDismiss = { model.closeSources() },
-                ) {
-                    SourcesSheetContent(
-                        model = model,
-                        page = p,
-                        pickers = pickers,
-                        onPick = { if (sourcesDetent == SheetDetent.FULL) sourcesDetent = SheetDetent.HALF },
-                        onClose = { model.closeSources() },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = controls && portraitStack,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = if (reduced) EnterTransition.None else slideInVertically { it } + fadeIn(),
-            exit = if (reduced) ExitTransition.None else slideOutVertically { it } + fadeOut(),
-        ) {
-            val running = model.running.stack != null || model.running.batch != null
-            NonModalSheet(
-                detent = stackDetent,
-                onDetentChange = { next ->
-                    stackDetent = next
-                    choices.stackMore = next == SheetDetent.FULL
-                },
-                halfHeight = stackCompactHeight,
-                fullHeight = sheetFullHeight,
-                dismissible = !running,
-                onDismiss = { model.selectTab(null) },
-                containerColor = HudBackground,
-            ) {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                ) {
-                    StackPanel(
-                        model = model,
-                        pickers = pickers,
-                        short = false,
-                        choices = choices,
-                        expanded = stackDetent == SheetDetent.FULL,
-                        onToggleMore = {
-                            val next = if (stackDetent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL
-                            stackDetent = next
-                            choices.stackMore = next == SheetDetent.FULL
-                        },
-                        onClose = { model.selectTab(null) },
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = controls && portraitAdjust,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = if (reduced) EnterTransition.None else slideInVertically { it } + fadeIn(),
-            exit = if (reduced) ExitTransition.None else slideOutVertically { it } + fadeOut(),
-        ) {
-            NonModalSheet(
-                detent = adjustDetent,
-                onDetentChange = { adjustDetent = it },
-                halfHeight = adjustHalfHeight,
-                fullHeight = sheetFullHeight,
-                dismissible = true,
-                onDismiss = { model.selectTab(null) },
-                containerColor = HudBackground,
-            ) {
-                AdjustPanel(
+                SourcesSheetContent(
                     model = model,
-                    choices = choices,
+                    page = p,
+                    pickers = pickers,
+                    onPick = { if (sourcesDetent == SheetDetent.FULL) sourcesDetent = SheetDetent.HALF },
+                    onClose = { model.closeSources() },
                     modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        val setStackDetent = { next: SheetDetent ->
+            stackDetent = next
+            choices.stackMore = next == SheetDetent.FULL
+        }
+        NonModalSheet(
+            visible = controls && portraitStack,
+            detent = stackDetent,
+            onDetentChange = setStackDetent,
+            halfHeight = stackCompactHeight,
+            fullHeight = sheetFullHeight,
+            dismissible = !running,
+            onDismiss = { model.selectTab(null) },
+            modifier = Modifier.align(Alignment.BottomCenter),
+            containerColor = HudBackground,
+        ) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            ) {
+                StackPanel(
+                    model = model,
+                    pickers = pickers,
+                    short = false,
+                    choices = choices,
+                    expanded = stackDetent == SheetDetent.FULL,
+                    onToggleMore = {
+                        setStackDetent(if (stackDetent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL)
+                    },
                     onClose = { model.selectTab(null) },
                 )
             }
+        }
+
+        NonModalSheet(
+            visible = controls && portraitAdjust,
+            detent = adjustDetent,
+            onDetentChange = { adjustDetent = it },
+            halfHeight = adjustHalfHeight,
+            fullHeight = sheetFullHeight,
+            dismissible = true,
+            onDismiss = { model.selectTab(null) },
+            modifier = Modifier.align(Alignment.BottomCenter),
+            containerColor = HudBackground,
+        ) {
+            AdjustPanel(
+                model = model,
+                choices = choices,
+                modifier = Modifier.weight(1f),
+                onClose = { model.selectTab(null) },
+            )
         }
 
         // Landscape & wide-tablet trailing non-modal inspector column for Stack and Adjust.

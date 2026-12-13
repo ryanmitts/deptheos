@@ -1,12 +1,26 @@
 package com.deptheos.app.ui.workspace
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -22,11 +36,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
 import com.deptheos.app.ui.HudBorder
 import com.deptheos.app.ui.kit.rememberReducedMotion
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
 
 /**
  * A non-modal bottom sheet's resting height over the live photo.
@@ -55,139 +67,118 @@ import kotlinx.coroutines.launch
  */
 internal enum class SheetDetent { HALF, FULL }
 
+/** Where the grabber leaves the sheet: dismissed, or at a detent. */
+private enum class Stop { GONE, HALF, FULL }
+
+private val SheetDetent.stop get() = if (this == SheetDetent.FULL) Stop.FULL else Stop.HALF
+
+private val sheetSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+
 /**
- * An honest non-modal two-detent bottom sheet anchored at the workspace's
- * bottom edge. Unlike `ModalBottomSheet`, it has no scrim and sits inside
- * the workspace `Box` so touches above it pan and zoom the live photo
- * unobstructed. Dragging the handle snaps cleanly between `halfHeight` and
- * `fullHeight`, or dismisses when `dismissible` and dragged below half.
+ * A non-modal two-detent bottom sheet at the workspace's bottom edge,
+ * sliding in and out with `visible`. It has no scrim, so touches above it
+ * pan and zoom the photo, and it resizes its content rather than sliding
+ * over it. The grabber drags and flings it between `halfHeight` and
+ * `fullHeight`, or, from half and when `dismissible`, down to dismiss.
  */
 @Composable
 internal fun NonModalSheet(
+    visible: Boolean,
     detent: SheetDetent,
     onDetentChange: (SheetDetent) -> Unit,
     halfHeight: Dp,
     fullHeight: Dp,
+    dismissible: Boolean,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    dismissible: Boolean = true,
-    onDismiss: () -> Unit = {},
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val density = LocalDensity.current
     val reduced = rememberReducedMotion()
-    val scope = rememberCoroutineScope()
-    val halfPx = with(density) { halfHeight.toPx() }.coerceAtLeast(1f)
-    val fullPx = with(density) { fullHeight.toPx() }.coerceAtLeast(halfPx)
-    val targetPx = if (detent == SheetDetent.FULL) fullPx else halfPx
-    val heightPx = remember { Animatable(targetPx) }
-    var dragging by remember { mutableStateOf(false) }
-
-    LaunchedEffect(targetPx, dragging) {
-        if (!dragging) {
-            if (reduced) {
-                heightPx.snapTo(targetPx)
-            } else {
-                heightPx.animateTo(
-                    targetPx,
-                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-                )
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = if (reduced) EnterTransition.None else slideInVertically { it } + fadeIn(),
+        exit = if (reduced) ExitTransition.None else slideOutVertically { it } + fadeOut(),
+    ) {
+        val density = LocalDensity.current
+        val halfPx = with(density) { halfHeight.toPx() }.coerceAtLeast(1f)
+        val fullPx = with(density) { fullHeight.toPx() }.coerceAtLeast(halfPx)
+        // Dismissing is offered from half only, so one drag from full stops at half.
+        fun anchors(settled: Stop) = DraggableAnchors {
+            if (dismissible && settled != Stop.FULL) Stop.GONE at 0f
+            Stop.HALF at halfPx
+            Stop.FULL at fullPx
+        }
+        val state = remember { AnchoredDraggableState(detent.stop, anchors(detent.stop)) }
+        // What a change of height leaves to animate, added to the offset.
+        val shift = remember { Animatable(0f) }
+        val goneOffered = dismissible && state.settledValue != Stop.FULL
+        LaunchedEffect(halfPx, fullPx, goneOffered) {
+            val shown = state.offset + shift.value
+            val target = if (state.targetValue == Stop.GONE && !goneOffered) Stop.HALF else state.targetValue
+            state.updateAnchors(anchors(state.settledValue), target)
+            shift.snapTo(if (reduced || shown.isNaN()) 0f else shown - state.offset)
+            shift.animateTo(0f, sheetSpring)
+        }
+        LaunchedEffect(detent) {
+            if (reduced) state.snapTo(detent.stop) else state.animateTo(detent.stop, sheetSpring)
+        }
+        val onDetentNow by rememberUpdatedState(onDetentChange)
+        val onDismissNow by rememberUpdatedState(onDismiss)
+        LaunchedEffect(state) {
+            // Not the first value: `detent` may have moved on since.
+            snapshotFlow { state.settledValue }.drop(1).collect {
+                when (it) {
+                    Stop.GONE -> onDismissNow()
+                    Stop.HALF -> onDetentNow(SheetDetent.HALF)
+                    Stop.FULL -> onDetentNow(SheetDetent.FULL)
+                }
             }
         }
-    }
+        val halfNow by rememberUpdatedState(halfPx)
+        val fling = AnchoredDraggableDefaults.flingBehavior(
+            state,
+            // From half down, dismissed past 38% of the way; between half and full, past the middle.
+            positionalThreshold = remember { { distance -> if (distance == halfNow) distance * 0.38f else distance / 2f } },
+            animationSpec = if (reduced) snap() else sheetSpring,
+        )
 
-    val halfNow by rememberUpdatedState(halfPx)
-    val fullNow by rememberUpdatedState(fullPx)
-    val detentNow by rememberUpdatedState(detent)
-    val dismissibleNow by rememberUpdatedState(dismissible)
-    val onDetentNow by rememberUpdatedState(onDetentChange)
-    val onDismissNow by rememberUpdatedState(onDismiss)
-
-    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    val currentDp = with(density) { heightPx.value.coerceAtLeast(0f).toDp() }
-    val handleLabel = stringResource(
-        if (detent == SheetDetent.FULL) R.string.workspace_collapse_sheet else R.string.workspace_expand_sheet,
-    )
-
-    Column(
-        modifier
-            .fillMaxWidth()
-            .height(currentDp)
-            .clip(shape)
-            // Full, it covers the photo, so it is opaque.
-            .background(if (detent == SheetDetent.FULL) containerColor.copy(alpha = 1f) else containerColor)
-            .border(1.dp, HudBorder, shape)
-            // Absorb touches inside the sheet so taps never leak to the photo behind it.
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
-    ) {
-        Box(
+        val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        val heightPx = state.offset.takeUnless { it.isNaN() } ?: halfPx
+        val handleLabel = stringResource(
+            if (detent == SheetDetent.FULL) R.string.workspace_collapse_sheet else R.string.workspace_expand_sheet,
+        )
+        Column(
             Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .pointerInput(Unit) {
-                    var totalDy = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            dragging = true
-                            totalDy = 0f
-                        },
-                        onDragCancel = {
-                            dragging = false
-                            val settle = if (detentNow == SheetDetent.FULL) fullNow else halfNow
-                            scope.launch {
-                                heightPx.animateTo(
-                                    settle,
-                                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-                                )
-                            }
-                        },
-                        onDragEnd = {
-                            dragging = false
-                            val now = heightPx.value
-                            val mid = (halfNow + fullNow) / 2f
-                            val dismissAt = halfNow * 0.62f
-                            val quickDown = totalDy > with(density) { 48.dp.toPx() }
-                            val quickUp = totalDy < -with(density) { 48.dp.toPx() }
-                            when {
-                                detentNow == SheetDetent.HALF && dismissibleNow && (now < dismissAt || (quickDown && now < halfNow * 0.85f)) -> {
-                                    onDismissNow()
-                                }
-                                now > mid || (detentNow == SheetDetent.HALF && quickUp) -> {
-                                    onDetentNow(SheetDetent.FULL)
-                                    scope.launch {
-                                        heightPx.animateTo(
-                                            fullNow,
-                                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    onDetentNow(SheetDetent.HALF)
-                                    scope.launch {
-                                        heightPx.animateTo(
-                                            halfNow,
-                                            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                    ) { change, dy ->
-                        change.consume()
-                        totalDy += dy
-                        val minPx = if (dismissibleNow) 0f else halfNow * 0.85f
-                        val next = (heightPx.value - dy).coerceIn(minPx, fullNow)
-                        scope.launch { heightPx.snapTo(next) }
-                    }
-                }
-                .clickable(onClickLabel = handleLabel, role = Role.Button) {
-                    onDetentNow(if (detentNow == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL)
-                },
-            contentAlignment = Alignment.Center,
+                .height(with(density) { (heightPx + shift.value).coerceAtLeast(0f).toDp() })
+                .clip(shape)
+                // Full, it covers the photo, so it is opaque.
+                .background(if (detent == SheetDetent.FULL) containerColor.copy(alpha = 1f) else containerColor)
+                .border(1.dp, HudBorder, shape)
+                // Absorb touches inside the sheet so taps never leak to the photo behind it.
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                .windowInsetsPadding(ChromeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
         ) {
-            Box(Modifier.size(36.dp, 4.dp).background(Color.White.copy(alpha = 0.30f), CircleShape))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .anchoredDraggable(
+                        state = state,
+                        orientation = Orientation.Vertical,
+                        reverseDirection = true,
+                        flingBehavior = fling,
+                    )
+                    .clickable(onClickLabel = handleLabel, role = Role.Button) {
+                        onDetentNow(if (detent == SheetDetent.FULL) SheetDetent.HALF else SheetDetent.FULL)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(36.dp, 4.dp).background(Color.White.copy(alpha = 0.30f), CircleShape))
+            }
+            content()
         }
-        content()
     }
 }

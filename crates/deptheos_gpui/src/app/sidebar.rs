@@ -588,104 +588,86 @@ impl AppView {
         panel(cx).border_r_1().child(header).child(list).child(footer)
     }
 
-    pub(super) fn resize_sidebar(
+    /// Drag `edge` to `x`, within its range and leaving the viewer room to
+    /// work in on a narrow window.
+    pub(super) fn resize(
         &mut self,
-        x: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // The viewer keeps room to work in on a narrow window.
-        let max = (window.viewport_size().width - px(480.0)).min(px(SIDEBAR_RANGE.1));
-        let width = x.min(max).max(px(SIDEBAR_RANGE.0));
-        if width != self.sidebar_width {
-            self.set_sidebar_width(width, cx);
-        }
-    }
-
-    fn set_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
-        self.sidebar_width = width;
-        update_ui_state(cx, |s| s.sidebar_width = Some(width.into()));
-        cx.notify();
-    }
-
-    /// The sidebar's resize handle; double-click for the default width.
-    pub(super) fn render_sidebar_handle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let hover = cx.theme().drag_border;
-        div()
-            .id("sidebar-resize")
-            .absolute()
-            .top_0()
-            .right_0()
-            .w(px(5.0))
-            .h_full()
-            .cursor_col_resize()
-            .hover(move |s| s.bg(hover))
-            .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize))
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    this.set_sidebar_width(px(SIDEBAR_WIDTH), cx);
-                }
-            }))
-    }
-
-    pub(super) fn resize_inspector(
-        &mut self,
+        edge: Edge,
         x: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let viewport = window.viewport_size().width;
-        let max = (viewport - px(480.0)).min(px(INSPECTOR_RANGE.1));
-        let width = (viewport - x).min(max).max(px(INSPECTOR_RANGE.0));
-        if width != self.inspector_width {
-            self.set_inspector_width(width, cx);
-        }
+        let ((min, max), _) = edge.widths();
+        let wanted = match edge {
+            Edge::Sidebar => x,
+            Edge::Inspector => viewport - x,
+        };
+        let width = wanted.min((viewport - px(480.0)).min(px(max))).max(px(min));
+        self.set_width(edge, width, cx);
     }
 
-    fn set_inspector_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
-        self.inspector_width = width;
-        update_ui_state(cx, |s| s.inspector_width = Some(width.into()));
+    fn set_width(&mut self, edge: Edge, width: Pixels, cx: &mut Context<Self>) {
+        let now = match edge {
+            Edge::Sidebar => &mut self.sidebar_width,
+            Edge::Inspector => &mut self.inspector_width,
+        };
+        if *now == width {
+            return;
+        }
+        *now = width;
+        update_ui_state(cx, |s| match edge {
+            Edge::Sidebar => s.sidebar_width = Some(width.into()),
+            Edge::Inspector => s.inspector_width = Some(width.into()),
+        });
         cx.notify();
     }
 
-    /// The inspector's left-edge resize handle; double-click for the default
-    /// width.
-    pub(super) fn render_inspector_handle(
+    /// `edge`'s resize handle; double-click for the default width.
+    pub(super) fn render_resize_handle(
         &self,
+        edge: Edge,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let hover = cx.theme().drag_border;
-        div()
-            .id("inspector-resize")
+        let (id, el) = match edge {
+            Edge::Sidebar => ("sidebar-resize", div().right_0()),
+            Edge::Inspector => ("inspector-resize", div().left_0()),
+        };
+        el.id(id)
             .absolute()
             .top_0()
-            .left_0()
             .w(px(5.0))
             .h_full()
             .cursor_col_resize()
             .hover(move |s| s.bg(hover))
-            .on_drag(InspectorResize, |_, _, _, cx| cx.new(|_| InspectorResize))
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+            .on_drag(edge, |edge, _, _, cx| cx.new(|_| *edge))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
-                    this.set_inspector_width(px(INSPECTOR_WIDTH), cx);
+                    this.set_width(edge, px(edge.widths().1), cx);
                 }
             }))
     }
 }
 
-/// The sidebar edge being dragged.
-pub(super) struct SidebarResize;
+/// A side panel's edge, the drag while it is dragged.
+#[derive(Clone, Copy)]
+pub(super) enum Edge {
+    Sidebar,
+    Inspector,
+}
 
-impl Render for SidebarResize {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
+impl Edge {
+    /// Its panel's width range and default width.
+    fn widths(self) -> ((f32, f32), f32) {
+        match self {
+            Edge::Sidebar => (SIDEBAR_RANGE, SIDEBAR_WIDTH),
+            Edge::Inspector => (INSPECTOR_RANGE, INSPECTOR_WIDTH),
+        }
     }
 }
 
-/// The right inspector edge being dragged.
-pub(super) struct InspectorResize;
-
-impl Render for InspectorResize {
+impl Render for Edge {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::Empty
     }

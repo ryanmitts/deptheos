@@ -48,7 +48,7 @@ mod sequence;
 mod sheet;
 mod sidebar;
 pub(crate) use sheet::{ModalDialog, Sheet};
-use sidebar::{InspectorResize, SidebarResize};
+use sidebar::Edge;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -891,14 +891,9 @@ impl Render for AppView {
                 }
             }));
         self.bind_actions(root, can_undo, can_redo, cx)
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<SidebarResize>, window, cx| {
-                this.resize_sidebar(event.event.position.x, window, cx)
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {
+                this.resize(*event.drag(cx), event.event.position.x, window, cx)
             }))
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<InspectorResize>, window, cx| {
-                    this.resize_inspector(event.event.position.x, window, cx)
-                },
-            ))
             // Every move of a drag from outside the window.
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
                 if this.file_drag.is_none() {
@@ -974,7 +969,7 @@ impl AppView {
                         .flex_shrink_0()
                         .w(self.sidebar_width)
                         .child(sidebar)
-                        .child(self.render_sidebar_handle(cx)),
+                        .child(self.render_resize_handle(Edge::Sidebar, cx)),
                 )
             })
             .child(
@@ -1038,7 +1033,11 @@ impl AppView {
                         panel.absolute().top_0().right_0().occlude().shadow_lg().child(inspector),
                     )
                 } else {
-                    el.child(panel.child(inspector).child(self.render_inspector_handle(cx)))
+                    el.child(
+                        panel
+                            .child(inspector)
+                            .child(self.render_resize_handle(Edge::Inspector, cx)),
+                    )
                 }
             })
             .into_any_element()

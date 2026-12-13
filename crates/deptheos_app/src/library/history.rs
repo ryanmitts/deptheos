@@ -80,7 +80,7 @@ mod strip;
 mod synced;
 mod words;
 
-pub use deleted::{DeletedId, DeletedItem, Deletion, KEPT_DAYS, Took};
+pub use deleted::{DeletedId, DeletedItem, Deletion, KEPT_DAYS, StacksDeleted, Took};
 pub use frames::{Frames, Kept, Located, Moves, Reach, TopFolder};
 pub use lock::Holder;
 use lock::LibraryLock;

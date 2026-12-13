@@ -161,21 +161,20 @@ final class HistoryModel {
     /// said, and what went before it is returned for its Undo.
     func deleteStacks(_ stacks: [String]) async -> Deletion? {
         guard let engine = app.engine else { return nil }
-        var went: [String] = []
-        var records: [DeletedInfo] = []
-        for stack in stacks {
-            let renders = self.renders.filter { $0.stack == stack }.map(\.id)
-            let failures = self.failures.filter { $0.stack == stack }.map(\.id)
-            do {
-                records += try await engine.deleteStack(stack: stack, renders: renders, failures: failures)
-                went.append(stack)
-            } catch {
-                app.report(error)
-                break
-            }
+        let asked = Set(stacks)
+        let went: StacksDeleted
+        do {
+            went = try await engine.deleteStacks(
+                stacks: stacks,
+                renders: renders.filter { asked.contains($0.stack) }.map(\.id),
+                failures: failures.filter { asked.contains($0.stack) }.map(\.id))
+        } catch {
+            app.report(error)
+            return nil
         }
-        guard !went.isEmpty else { return nil }
-        let going = Set(went)
+        if let stopped = went.stopped { app.errorMessage = ErrorMessage(.verbatim(stopped)) }
+        guard !went.stacks.isEmpty else { return nil }
+        let going = Set(went.stacks)
         let renderIDs = renders.filter { going.contains($0.stack) }.map(\.id)
         if let shown = shownFailure,
             failures.contains(where: { $0.id == shown && going.contains($0.stack) })
@@ -187,7 +186,7 @@ final class HistoryModel {
         failures.removeAll { going.contains($0.stack) }
         unstacked.removeAll { going.contains($0.stack) }
         await refreshDeleted()
-        return Deletion(stacks: went, renders: renderIDs, records: records)
+        return Deletion(stacks: went.stacks, renders: renderIDs, records: went.records)
     }
 
     /// After `AppModel.deleteLibrary`: nothing here until `refresh` lists

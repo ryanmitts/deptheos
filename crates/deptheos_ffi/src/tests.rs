@@ -619,10 +619,11 @@ fn recently_deleted_through_the_bindings() {
     assert_eq!(ids(&engine), [first.id.clone(), second.id.clone()], "back in the history");
     assert!(now(engine.clone().deleted(req())).unwrap().is_empty(), "no longer listed");
 
-    let stack_records =
-        now(engine.clone().delete_stack(stack.clone(), ids(&engine), Vec::new())).unwrap();
-    assert!(stack_records[0].whole, "the whole stack is one record");
-    assert_eq!(words.deleted_notice(stack_records), "Bee moved to Recently Deleted.");
+    let whole =
+        now(engine.clone().delete_stacks(vec![stack.clone()], ids(&engine), Vec::new())).unwrap();
+    assert_eq!((whole.stacks, whole.stopped), (vec![stack.clone()], None));
+    assert!(whole.records[0].whole, "the whole stack is one record");
+    assert_eq!(words.deleted_notice(whole.records), "Bee moved to Recently Deleted.");
     now(engine.clone().empty_deleted()).unwrap();
     assert!(now(engine.clone().deleted(req())).unwrap().is_empty(), "emptied");
     assert!(ids(&engine).is_empty());
@@ -649,8 +650,10 @@ fn a_failed_delete_keeps_the_record() {
 
     assert!(now(engine.clone().delete_renders(vec![render.id.clone()], None)).is_err());
     assert!(known(&engine), "still on disk, still known");
-    let whole = now(engine.clone().delete_stack(stack.clone(), vec![render.id.clone()], vec![]));
-    assert!(whole.is_err());
+    let whole =
+        now(engine.clone().delete_stacks(vec![stack.clone()], vec![render.id.clone()], vec![]))
+            .unwrap();
+    assert!(whole.stacks.is_empty() && whole.stopped.is_some(), "said");
     assert!(known(&engine), "still on disk, still known");
 
     std::fs::remove_file(&deleted).unwrap();

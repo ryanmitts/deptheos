@@ -97,7 +97,7 @@ fn a_delete_that_panics_reads_the_library_again(cx: &mut TestAppContext) {
             r.run_delete(
                 Doomed::Renders,
                 || (),
-                move |()| {
+                move |()| -> Result<(), deptheos_app::library::history::StoreError> {
                     std::fs::remove_dir_all(&folder).unwrap();
                     panic!("died part way");
                 },
@@ -149,7 +149,7 @@ fn a_delete_waits_for_the_writes_before_it(cx: &mut TestAppContext) {
                     closed
                 },
                 move |closed| store.delete_renders(&[render], closed),
-                |_, _, _, _| {},
+                |_, _, _, _| None,
                 window,
                 cx,
             )

@@ -192,24 +192,20 @@ class HistoryModel(private val app: AppModel) {
      * write: never canceled.
      */
     suspend fun deleteStacks(stacks: List<String>): Deletion? {
-        val went = mutableListOf<String>()
-        val records = mutableListOf<DeletedInfo>()
-        for (stack in stacks) {
-            val renderIds = renders.filter { it.stack == stack }.map { it.id }
-            val failureIds = failures.filter { it.stack == stack }.map { it.id }
-            val made = app.write { engine -> engine.deleteStack(stack, renderIds, failureIds) } ?: break
-            records += made
-            went += stack
-        }
-        if (went.isEmpty()) return null
-        val going = went.toSet()
-        val renderIds = renders.filter { it.stack in going }.map { it.id }
-        apply(thumbs.deleted(renderIds))
+        val asked = stacks.toSet()
+        val renderIds = renders.filter { it.stack in asked }.map { it.id }
+        val failureIds = failures.filter { it.stack in asked }.map { it.id }
+        val went = app.write { engine -> engine.deleteStacks(stacks, renderIds, failureIds) } ?: return null
+        went.stopped?.let { app.error = ErrorMessage(null, it) }
+        if (went.stacks.isEmpty()) return null
+        val going = went.stacks.toSet()
+        val wentIds = renders.filter { it.stack in going }.map { it.id }
+        apply(thumbs.deleted(wentIds))
         setRenders(renders.filter { it.stack !in going })
         setFailures(failures.filter { it.stack !in going })
         unstacked = unstacked.filter { it.stack !in going }
         refreshDeleted()
-        return Deletion(went, renderIds, records)
+        return Deletion(went.stacks, wentIds, went.records)
     }
 
     /**

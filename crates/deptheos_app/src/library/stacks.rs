@@ -33,7 +33,7 @@ use crate::fsutil::{
     read_versioned_if_present, remove_if_present, rename, set_aside, set_aside_as,
     write_json_atomic,
 };
-use crate::library::history::deleted::{DeletedItem, Doomed};
+use crate::library::history::deleted::{Doomed, StacksDeleted};
 use crate::library::history::{Failure, Frames, History, PaintClosed, Render, Result};
 use crate::library::ids::{RenderId, StackId, is_id};
 use crate::library::render_file::*;
@@ -672,29 +672,53 @@ impl History {
         })
     }
 
-    /// Delete a stack: its `renders`, `failures`, kept working version and
-    /// name, moved into Recently Deleted as one record
-    /// ([`crate::library::history::deleted`]). `None` when nothing was
-    /// there. The frames' files and the working version on screen are not
-    /// touched. `closed` is the paint closed first ([`History::close_paint`]).
-    pub fn delete_stack(
+    /// Delete `stacks` whole into Recently Deleted, one record each
+    /// ([`crate::library::history::deleted`]): those of `renders` and
+    /// `failures` that are its, its kept working version and name. Stops at
+    /// the first that fails and returns what went before it, for Undo. The
+    /// frames' files and the working version on screen are not touched.
+    /// `closed` is the paint of `renders` closed first ([`History::close_paint`]).
+    pub fn delete_stacks(
         &self,
-        stack: &StackId,
+        stacks: &[StackId],
         renders: &[RenderId],
         failures: &[RenderId],
         closed: PaintClosed,
-    ) -> Result<Option<DeletedItem>> {
+    ) -> StacksDeleted {
+        let mut deleted = StacksDeleted::default();
         let listed: Vec<Render> = renders.iter().filter_map(|id| self.render(id).ok()).collect();
-        let failed: Vec<Failure> =
-            self.failures()?.into_iter().filter(|f| failures.contains(&f.id)).collect();
-        let doomed = Doomed {
-            stack,
-            name: self.name_of(stack, &listed, &failed),
-            whole: true,
-            renders: listed.iter().map(|r| (r.id.clone(), r.number)).collect(),
-            failures: failed.iter().map(|f| f.id.clone()).collect(),
+        let failed: Vec<Failure> = match self.failures() {
+            Ok(all) => all.into_iter().filter(|f| failures.contains(&f.id)).collect(),
+            Err(e) => {
+                deleted.stopped = Some(e);
+                return deleted;
+            }
         };
-        self.put_away(doomed, &closed)
+        for stack in stacks {
+            let renders: Vec<Render> =
+                listed.iter().filter(|r| r.stack == *stack).cloned().collect();
+            let failures: Vec<Failure> =
+                failed.iter().filter(|f| f.stack == *stack).cloned().collect();
+            let doomed = Doomed {
+                stack,
+                name: self.name_of(stack, &renders, &failures),
+                whole: true,
+                renders: renders.iter().map(|r| (r.id.clone(), r.number)).collect(),
+                failures: failures.iter().map(|f| f.id.clone()).collect(),
+            };
+            match self.put_away(doomed, &closed) {
+                Ok(item) => {
+                    deleted.stacks.push(stack.clone());
+                    deleted.deletion.0.extend(item);
+                }
+                Err(e) => {
+                    tracing::debug!("delete: stopped at stack {}: {e}", stack.as_str());
+                    deleted.stopped = Some(e);
+                    break;
+                }
+            }
+        }
+        deleted
     }
 
     /// Put a stack's file back from Recently Deleted, `from`, merging into

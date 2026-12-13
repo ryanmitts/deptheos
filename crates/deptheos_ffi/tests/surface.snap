@@ -495,7 +495,7 @@ method Engine.bookmarked_roots(request: Arc<Request>) async -> Vec<RootInfo> thr
 method Engine.copy_sample(request: Arc<Request>, sample: BundledSample, from: PathBuf, into: PathBuf, free: Option<u64>) async -> SampleCopied throws EngineError
 method Engine.delete_library() async throws EngineError
 method Engine.delete_renders(ids: Vec<String>, base: Option<String>) async -> RendersDeleted throws EngineError
-method Engine.delete_stack(stack: String, renders: Vec<String>, failures: Vec<String>) async -> Vec<DeletedInfo> throws EngineError
+method Engine.delete_stacks(stacks: Vec<String>, renders: Vec<String>, failures: Vec<String>) async -> StacksDeleted throws EngineError
 method Engine.deleted(request: Arc<Request>) async -> Vec<DeletedInfo> throws EngineError
 method Engine.deleted_thumbnail(request: Arc<Request>, id: String) async -> DisplayImage throws EngineError
 method Engine.empty_deleted() async throws EngineError
@@ -1139,6 +1139,10 @@ record StackSettings.crop: bool
 record StackSettings.raw_decoder: RawBackend
 record StackingPreferences
 record StackingPreferences.faster_stacking: bool
+record StacksDeleted
+record StacksDeleted.records: Vec<DeletedInfo>
+record StacksDeleted.stacks: Vec<String>
+record StacksDeleted.stopped: Option<String>
 record TileAsk
 record TileAsk.level: u32
 record TileAsk.stand_in: bool

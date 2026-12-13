@@ -22,9 +22,9 @@ use crate::request::{Ask, on_pool, on_store, on_thread};
 use crate::{
     DeletedInfo, DisplayImage, EngineError, FailureInfo, FrameDecoder, HostAdapter, Records,
     RenderInfo, RendersDeleted, Request, Result, SetupSectionInfo, ShowingInfo, ShowingKind,
-    ShowingsInfo, StackObserver, StackProgress, StackResult, StackSettings, Told, UnreadableInfo,
-    UnstackedInfo, Words, WorkingInfo, deleted_ids, level_image, logging, render_id, render_ids,
-    rgb_to_display, stack_id, stack_options,
+    ShowingsInfo, StackObserver, StackProgress, StackResult, StackSettings, StacksDeleted, Told,
+    UnreadableInfo, UnstackedInfo, Words, WorkingInfo, deleted_ids, level_image, logging,
+    render_id, render_ids, rgb_to_display, stack_id, stack_options,
 };
 
 /// The engine: one headless GPU context (Metal through wgpu) and the
@@ -399,24 +399,29 @@ impl Engine {
         .await
     }
 
-    /// Move a stack into Recently Deleted as one record: its `renders` and
-    /// `failures`, kept working version and name (none when nothing was
-    /// there). The frames aren't touched; a working version on screen of
-    /// this stack is the app's to replace.
-    pub async fn delete_stack(
+    /// Move `stacks` into Recently Deleted, one record each: those of
+    /// `renders` and `failures` that are its, kept working version and
+    /// name. Stopped part way, it returns what went, for Undo, and why. The
+    /// frames aren't touched; a working version on screen of one that went
+    /// is the app's to replace.
+    pub async fn delete_stacks(
         self: Arc<Self>,
-        stack: String,
+        stacks: Vec<String>,
         renders: Vec<String>,
         failures: Vec<String>,
-    ) -> Result<Vec<DeletedInfo>> {
-        let (stack, renders, failures) =
-            (self.stack_id(&stack)?, self.render_ids(&renders)?, self.render_ids(&failures)?);
+    ) -> Result<StacksDeleted> {
+        let stacks = stacks.iter().map(|s| self.stack_id(s)).collect::<Result<Vec<_>>>()?;
+        let (renders, failures) = (self.render_ids(&renders)?, self.render_ids(&failures)?);
         let closed = self.close_paint(Some(renders.clone())).await?;
         self.store(move |e| {
-            let deleted = e.history.delete_stack(&stack, &renders, &failures, closed);
+            let deleted = e.history.delete_stacks(&stacks, &renders, &failures, closed);
             e.forget_gone(&renders);
-            let deleted = e.told(deleted)?;
-            Ok(deleted.iter().map(DeletedInfo::from).collect())
+            let words = e.engine.words();
+            Ok(StacksDeleted {
+                stacks: deleted.stacks.iter().map(|s| s.as_str().to_string()).collect(),
+                records: deleted.deletion.0.iter().map(DeletedInfo::from).collect(),
+                stopped: deleted.stopped.map(|e| crate::error::shown(&e.explain(words), words)),
+            })
         })
         .await
     }

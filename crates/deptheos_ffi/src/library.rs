@@ -611,6 +611,17 @@ pub struct RendersDeleted {
     pub base: Option<String>,
 }
 
+/// What [`crate::Engine::delete_stacks`] did.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StacksDeleted {
+    /// The stacks that went, in order.
+    pub stacks: Vec<String>,
+    /// One per stack that went, for Undo.
+    pub records: Vec<DeletedInfo>,
+    /// Why it stopped part way, to show; none when every stack went.
+    pub stopped: Option<String>,
+}
+
 /// Keep Only Starred: `stack`'s unstarred `renders`, to delete; none when
 /// none of the stack's is starred
 /// (`deptheos_app::library::stacks::unstarred_of`).

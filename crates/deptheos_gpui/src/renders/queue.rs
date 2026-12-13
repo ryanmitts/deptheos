@@ -9,7 +9,7 @@ use std::sync::Arc;
 use deptheos_app::frames::sources::Matched;
 use deptheos_app::library::history::{
     self, Batch, DeletedId, Deletion, Failure, History, Made, Render as Saved, RenderId, StackId,
-    StoreError, Unsaved,
+    StacksDeleted, StoreError, Unsaved,
 };
 use deptheos_app::library::stacks::Settings;
 use deptheos_app::runs::batch::Job;
@@ -404,47 +404,37 @@ impl Renders {
             self.fail(self.why_not_deleted(cx), cx);
             return;
         }
-        // Each stack with what the history lists for it.
-        let doomed: Vec<(StackId, Vec<RenderId>, Vec<RenderId>)> = stacks
-            .iter()
-            .map(|stack| {
-                let of = |s: &StackId| s == stack;
-                (
-                    stack.clone(),
-                    self.renders.iter().filter(|r| of(&r.stack)).map(|r| r.id.clone()).collect(),
-                    self.failures.iter().filter(|f| of(&f.stack)).map(|f| f.id.clone()).collect(),
-                )
-            })
-            .collect();
-        let ids: Vec<RenderId> =
-            doomed.iter().flat_map(|(_, r, f)| r.iter().chain(f)).cloned().collect();
-        let closing = (store.clone(), doomed.clone());
+        let (renders, failures) = self.of_stacks(&stacks);
+        let closing = (store.clone(), renders.clone());
         self.run_delete(
             Doomed::Stacks,
-            move || {
-                let (store, doomed) = closing;
-                doomed.iter().map(|(_, renders, _)| store.close_paint(renders)).collect::<Vec<_>>()
-            },
-            move |closed| {
-                let mut deletion = Deletion::default();
-                for ((stack, renders, failures), closed) in doomed.iter().zip(closed) {
-                    deletion.0.extend(store.delete_stack(stack, renders, failures, closed?)?);
-                }
-                Ok(deletion)
-            },
-            move |this, deletion, window, cx| {
-                this.forget(&ids, window, cx);
-                for stack in &stacks {
+            move || closing.0.close_paint(&closing.1),
+            move |closed| Ok(store.delete_stacks(&stacks, &renders, &failures, closed?)),
+            move |this, deleted: StacksDeleted, window, cx| {
+                let (renders, failures) = this.of_stacks(&deleted.stacks);
+                let went: Vec<RenderId> = renders.into_iter().chain(failures).collect();
+                this.forget(&went, window, cx);
+                for stack in &deleted.stacks {
                     this.stacks.remove(stack);
                 }
-                cx.emit(RendersEvent::StacksDeleted(stacks.clone()));
-                if !deletion.is_empty() {
-                    cx.emit(RendersEvent::MovedToDeleted(deletion));
+                cx.emit(RendersEvent::StacksDeleted(deleted.stacks));
+                if !deleted.deletion.is_empty() {
+                    cx.emit(RendersEvent::MovedToDeleted(deleted.deletion));
                 }
+                deleted.stopped
             },
             window,
             cx,
         );
+    }
+
+    /// The renders and failed runs listed of `stacks`.
+    fn of_stacks(&self, stacks: &[StackId]) -> (Vec<RenderId>, Vec<RenderId>) {
+        let of = |stack: &StackId| stacks.contains(stack);
+        (
+            self.renders.iter().filter(|r| of(&r.stack)).map(|r| r.id.clone()).collect(),
+            self.failures.iter().filter(|f| of(&f.stack)).map(|f| f.id.clone()).collect(),
+        )
     }
 
     /// Delete renders and failed stacks `ids` into Recently Deleted without
@@ -496,11 +486,13 @@ impl Renders {
                 let doomed: Vec<RenderId> = renders.iter().chain(&failures).cloned().collect();
                 store.delete_renders(&doomed, closed?)
             },
-            move |this, deletion, window, cx| {
+            move |this, deletion: Deletion, window, cx| {
+                tracing::debug!("delete: {} records in Recently Deleted", deletion.0.len());
                 this.forget(&ids, window, cx);
                 if said && !deletion.is_empty() {
                     cx.emit(RendersEvent::MovedToDeleted(deletion));
                 }
+                None
             },
             window,
             cx,
@@ -657,8 +649,8 @@ impl Renders {
         self.run_delete(
             Doomed::Library,
             move || closing.close_all_paint(),
-            move |closed| store.delete_library(closed?).map(|()| Deletion::default()),
-            move |this, _, window, cx| {
+            move |closed| store.delete_library(closed?),
+            move |this, (), window, cx| {
                 // A star toggled while it ran is of a render gone.
                 this.saves.retain(|s| !matches!(s, SaveRequest::Pick { .. }));
                 this.forget(&ids, window, cx);
@@ -666,6 +658,7 @@ impl Renders {
                 this.sizes.clear();
                 this.unreadable = Default::default();
                 cx.emit(RendersEvent::LibraryDeleted);
+                None
             },
             window,
             cx,
@@ -673,16 +666,17 @@ impl Renders {
     }
 
     /// Run a delete as the writer: `close` closes the paint and Adjust of
-    /// what goes on a worker (it waits for the store thread, so never on it), then `delete`
-    /// runs on the store thread in order with earlier writes. Done, `done`
-    /// drops what went; stopped part way (error or panic), it says so and
+    /// what goes on a worker (it waits for the store thread, so never on it),
+    /// then `delete` runs on the store thread in order with earlier writes.
+    /// Done, `done` drops what went and returns the error that stopped it
+    /// part way, if one did; stopped (error or panic), it says so and
     /// rereads the Library.
-    pub(super) fn run_delete<C: Send + 'static>(
+    pub(super) fn run_delete<C: Send + 'static, D: Send + 'static>(
         &mut self,
         doomed: Doomed,
         close: impl FnOnce() -> C + Send + 'static,
-        delete: impl FnOnce(C) -> Result<Deletion, StoreError> + Send + 'static,
-        done: impl FnOnce(&mut Self, Deletion, &mut Window, &mut Context<Self>) + 'static,
+        delete: impl FnOnce(C) -> Result<D, StoreError> + Send + 'static,
+        done: impl FnOnce(&mut Self, D, &mut Window, &mut Context<Self>) -> Option<StoreError> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -694,28 +688,26 @@ impl Renders {
             };
             this.update_in(cx, |this, window, cx| {
                 this.set_writer(Writer::Idle);
+                let failed = |e: StoreError, w: &DesktopWords| {
+                    crate::notices::notice(w, &doomed.failed(w), &e)
+                };
                 let stopped = match removed {
-                    Ok(Ok(deletion)) => Ok(deletion),
-                    Ok(Err(e)) => {
-                        let lead = doomed.failed(cx.wording());
-                        Err(crate::notices::notice(cx.wording(), &lead, &e))
+                    Ok(Ok(deleted)) => {
+                        done(this, deleted, window, cx).map(|e| failed(e, cx.wording()))
                     }
+                    Ok(Err(e)) => Some(failed(e, cx.wording())),
                     Err(e) => {
                         let lead = doomed.unsure(cx.wording());
-                        Err(crate::notices::fault(cx.wording(), &lead, &e))
+                        Some(crate::notices::fault(cx.wording(), &lead, &e))
                     }
                 };
                 match stopped {
-                    Ok(deletion) => {
-                        tracing::debug!(
-                            "delete: {doomed:?} deleted, {} records in Recently Deleted",
-                            deletion.0.len()
-                        );
-                        done(this, deletion, window, cx);
+                    None => {
+                        tracing::debug!("delete: {doomed:?} deleted");
                         this.trash_changed(cx);
                         this.pump(window, cx);
                     }
-                    Err(why) => {
+                    Some(why) => {
                         tracing::debug!("delete: {doomed:?} stopped, reading the Library again");
                         this.fail(why, cx);
                         this.trash_changed(cx);

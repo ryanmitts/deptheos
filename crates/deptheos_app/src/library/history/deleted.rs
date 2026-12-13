@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{FAILED_DIR, History, PaintClosed, RENDERS_DIR, Render, Result, tree_size};
 use crate::fsutil::{
-    PARTIAL_SUFFIX, Versioned, io_error, read_versioned, remove_if_present, rename,
+    PARTIAL_SUFFIX, StoreError, Versioned, io_error, read_versioned, remove_if_present, rename,
     write_json_atomic,
 };
 use crate::library::ids::{RenderId, StackId, is_id, new_id};
@@ -82,6 +82,15 @@ impl Deletion {
     pub fn ids(&self) -> Vec<DeletedId> {
         self.0.iter().map(|i| i.id.clone()).collect()
     }
+}
+
+/// What [`History::delete_stacks`] did: the stacks that went, in order,
+/// their records, and the error that stopped it, if one did.
+#[derive(Debug, Default)]
+pub struct StacksDeleted {
+    pub stacks: Vec<StackId>,
+    pub deletion: Deletion,
+    pub stopped: Option<StoreError>,
 }
 
 /// What a record took of its stack.
@@ -681,6 +690,20 @@ mod tests {
         assert!(history.deleted().unwrap().is_empty());
     }
 
+    /// `stack` deleted whole with `renders` and `failures`: its record.
+    fn delete_whole(
+        history: &History,
+        stack: &StackId,
+        renders: &[RenderId],
+        failures: &[RenderId],
+    ) -> DeletedItem {
+        let closed = history.close_paint(renders).unwrap();
+        let deleted = history.delete_stacks(std::slice::from_ref(stack), renders, failures, closed);
+        assert!(deleted.stopped.is_none());
+        assert_eq!(deleted.stacks, std::slice::from_ref(stack));
+        deleted.deletion.0.into_iter().next().unwrap()
+    }
+
     /// A stack deleted whole is one record and restores as it was.
     #[test]
     fn a_stack_deleted_whole_is_one_record_restored_whole() {
@@ -695,10 +718,7 @@ mod tests {
         let failure = history.failures().unwrap()[0].id.clone();
 
         let doomed = [render_id(1), render_id(2)];
-        let item = history
-            .delete_stack(&stack_id(10), &doomed, &[failure], history.close_paint(&doomed).unwrap())
-            .unwrap()
-            .unwrap();
+        let item = delete_whole(&history, &stack_id(10), &doomed, &[failure]);
         assert_eq!(item.took, Took::Stack { renders: 2 });
         assert_eq!(item.name.as_deref(), Some("Bee"));
         assert_eq!(item.renders, [render_id(2), render_id(1)], "newest first");
@@ -717,10 +737,7 @@ mod tests {
         let (_root, history) = library();
         let doomed = [render_id(1), render_id(2)];
         let failure = history.failures().unwrap()[0].id.clone();
-        let item = history
-            .delete_stack(&stack_id(10), &doomed, &[failure], history.close_paint(&doomed).unwrap())
-            .unwrap()
-            .unwrap();
+        let item = delete_whole(&history, &stack_id(10), &doomed, &[failure]);
         let name = format!("{}.json", stack_id(10).as_str());
         let deleted = history.root().join(DELETED_DIR);
         let (kept, _) = tree(&deleted).into_iter().find(|(p, _)| p.ends_with(&name)).unwrap();
@@ -736,6 +753,33 @@ mod tests {
             .collect();
         assert_eq!(aside, [b"not json".to_vec()]);
         assert_eq!(history.stack_files_set_aside().len(), 1);
+    }
+
+    /// Stacks deleted together stop at the first that fails, and what went
+    /// before it is returned for its Undo.
+    #[test]
+    fn a_delete_of_stacks_stopped_part_way_returns_what_went() {
+        let (_root, history) = library();
+        let failure = history.failures().unwrap()[0].id.clone();
+        let renders = [render_id(1), render_id(2), render_id(3)];
+        // Ant's render can't be moved: what should be its undo file is a
+        // folder with something in it.
+        let undo = history.render_path(&render_id(3)).join(crate::paint::store::UNDO_FILE);
+        std::fs::create_dir_all(undo.join("in the way")).unwrap();
+
+        let closed = history.close_paint(&renders).unwrap();
+        let deleted =
+            history.delete_stacks(&[stack_id(10), stack_id(20)], &renders, &[failure], closed);
+        assert!(deleted.stopped.is_some(), "Ant stopped it");
+        assert_eq!(deleted.stacks, [stack_id(10)], "Bee went");
+        let items = &deleted.deletion.0;
+        assert_eq!(items.len(), 1);
+        assert_eq!((&items[0].stack, &items[0].took), (&stack_id(10), &Took::Stack { renders: 2 }));
+        assert_eq!(history.list().unwrap().len(), 1, "Ant's render stays");
+
+        history.restore(&deleted.deletion.ids()).unwrap();
+        assert_eq!(history.list().unwrap().len(), 3, "Bee is back");
+        assert_eq!(history.stacks().unwrap()[&stack_id(10)].name.as_deref(), Some("Bee"));
     }
 
     /// A delete reaching several stacks makes one record for each, and
@@ -763,10 +807,7 @@ mod tests {
     fn numbers_count_what_is_deleted() {
         let (_root, history) = library();
         let doomed = [render_id(1), render_id(2)];
-        let item = history
-            .delete_stack(&stack_id(10), &doomed, &[], history.close_paint(&doomed).unwrap())
-            .unwrap()
-            .unwrap();
+        let item = delete_whole(&history, &stack_id(10), &doomed, &[]);
         assert_eq!(history.claim_number(&stack_id(10)).unwrap(), 3, "not #1 again");
         history.restore(&[item.id]).unwrap();
         let info = history.stacks().unwrap().remove(&stack_id(10)).unwrap();

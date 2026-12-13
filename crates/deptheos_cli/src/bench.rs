@@ -13,16 +13,18 @@
 //! shape the site reads from `web/measured/benchmarks/`. `--profile` prints
 //! GPU and CPU time per stage (`deptheos_gpu::profile`); `--save-raw` and
 //! `--compare-raw` check a kernel change bit for bit. Run under
-//! `/usr/bin/time -l` for peak memory.
+//! `/usr/bin/time -l` for peak memory. The machine, the timing and the
+//! summary are the apps' (`deptheos_app::runs::bench`).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clap::{Args, ValueEnum};
-use deptheos_app::library::export::ExportFormat;
+use deptheos_app::runs::bench::{
+    self, Geometry, MachineInfo, RunBenchResult, Timed, format_name, frame_size, summarize,
+};
 use deptheos_app::{
-    Adjustments, CoreError, Engine, GpuContext, GridConfig, LIVE_PREVIEW_SIDE, Look, SaveOptions,
-    SessionEvent, SessionOptions, StackerConfig, StackerKind,
+    Adjustments, CoreError, Engine, GridConfig, Look, SaveOptions, SessionOptions, StackerKind,
 };
 use deptheos_gpu::profile::{self, Stage};
 use serde::Serialize;
@@ -151,35 +153,12 @@ struct Record {
     /// The day, as YYYY-MM-DD.
     date: String,
     label: String,
-    machine: Machine,
+    machine: MachineInfo,
     stack: StackInfo,
     /// "session" (the CLI's path) or "live" (the app's, with its preview).
     path: &'static str,
     /// Keyed by stacker, then aligner.
     runs: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Serialize)]
-struct Machine {
-    os: String,
-    cpu: String,
-    threads: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    memory_gb: Option<f64>,
-    gpu: String,
-    gpu_backend: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    gpu_driver: String,
-    /// Apple silicon: the GPU core count, from `system_profiler`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    gpu_cores: Option<u32>,
-    /// Where the power came from, as the OS says it ("AC Power", "Battery
-    /// Power"); macOS only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    power: Option<String>,
-    /// macOS's energy mode: "automatic", "low power" or "high power".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    power_mode: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -211,41 +190,6 @@ struct StackInfo {
     bytes: u64,
 }
 
-#[derive(Clone, Serialize)]
-struct RunResult {
-    /// The median repeat (of an even count, the mean of the middle two).
-    seconds: f64,
-    fastest: f64,
-    slowest: f64,
-    /// From `seconds`.
-    mpx_per_s: f64,
-    ms_per_frame: f64,
-    /// Where the median repeat's time went (of an even count, the faster
-    /// middle one's).
-    phases: Phases,
-    /// Every repeat's wall time, in order.
-    repeats: Vec<f64>,
-    reversed: bool,
-    left_out: usize,
-    /// The result's size after the crop.
-    result: [u32; 2],
-}
-
-/// Wall time per phase of one run, from the session's events.
-#[derive(Clone, Default, Serialize)]
-struct Phases {
-    /// Decoding, aligning and accumulating every frame (pass 1; both
-    /// attempts when the reverse check restarts it).
-    pass1: f64,
-    /// Between the passes (the pyramid's collapse, the depth map's
-    /// smoothing, the wavelet merge).
-    finalize: f64,
-    /// The blend pass's second read of the frames; 0 for the pyramid.
-    blend: f64,
-    /// The blend stackers' last step, then download, crop and the maps.
-    complete: f64,
-}
-
 pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
     let given = prepare::frames(&args.inputs)?;
     if given.len() < 2 {
@@ -270,9 +214,9 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
     // What the stacks decode: the conversions, where there are any.
     let read: Vec<&Path> = given.iter().map(|p| converted.file(p)).collect();
     let stack = stack_info(&args, &given, &read, conversion_seconds)?;
-    let machine = machine(ctx);
+    let machine = MachineInfo::detect(ctx);
     if machine.power.as_deref().is_some_and(|p| p != "AC Power")
-        || machine.power_mode == Some("low power")
+        || machine.power_mode.as_deref() == Some("low power")
     {
         progress!(
             "warning: on battery or in Low Power Mode, so the times are not the machine's best"
@@ -304,10 +248,15 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
         ..base_options
     };
 
+    let cancel = crate::interrupt::token();
+    let time = |paths: &[PathBuf], stacker: StackerKind, align: Aligner| {
+        let config = stacker.default_config();
+        bench::time_one(&engine, paths, config, options(align), args.live, cancel, &mut |_, _| {})
+    };
+
     // Warm up each stacker's shaders and the aligner's pool on two frames.
     for &stacker in &args.stacker {
-        let config = StackerKind::from(stacker).default_config();
-        time_one(&engine, &given[..2], config, options(args.align[0]), args.live)?;
+        time(&given[..2], stacker.into(), args.align[0])?;
     }
 
     let configs: Vec<(StackerKind, Aligner)> = args
@@ -317,7 +266,7 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
         .collect();
     // Per configuration: every round's wall time and phases, and the
     // first round's geometry (the same every round).
-    let mut times: Vec<(Vec<(f64, Phases)>, Geometry)> = Vec::new();
+    let mut times: Vec<(Vec<(f64, bench::BenchPhases)>, Geometry)> = Vec::new();
     for round in 1..=args.repeat {
         for (i, &(stacker, align)) in configs.iter().enumerate() {
             if args.cool > 0 {
@@ -327,8 +276,7 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
                 // Each run's profile from zero.
                 let _ = profile::take_report(ctx);
             }
-            let (wall, phases, result) =
-                time_one(&engine, &given, stacker.default_config(), options(align), args.live)?;
+            let Timed { seconds: wall, phases, stack: result } = time(&given, stacker, align)?;
             let (method, aligner) = (stacker.label(words), align_title(align));
             progress!("{method} + {aligner}, round {round} of {}: {wall:.2} s", args.repeat);
             if args.profile {
@@ -336,16 +284,16 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
             }
             if round == 1 {
                 write_result(&args, &engine, stacker, align, &result)?;
-                times.push((Vec::new(), result.geometry));
+                times.push((Vec::new(), Geometry::of(&result)));
             }
             times[i].0.push((wall, phases));
         }
     }
 
     let mut runs = serde_json::Map::new();
-    let mut rows: Vec<(StackerKind, Aligner, RunResult)> = Vec::new();
+    let mut rows: Vec<(StackerKind, Aligner, RunBenchResult)> = Vec::new();
     for (&(stacker, align), (repeats, geometry)) in configs.iter().zip(times) {
-        let run = summarize(&stack, repeats, geometry);
+        let run = summarize(stack.megapixels, stack.frames, repeats, geometry);
         let by_align = runs
             .entry(stacker.key())
             .or_insert_with(|| serde_json::Map::new().into())
@@ -358,7 +306,7 @@ pub fn run(args: BenchArgs, words: &deptheos_app::Words) -> Result<()> {
     let record = Record {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: option_env!("DEPTHEOS_GIT_COMMIT").map(str::to_string),
-        date: today(),
+        date: bench::today(),
         label,
         machine,
         stack,
@@ -408,29 +356,6 @@ fn stack_info(
     })
 }
 
-/// One configuration's record from its runs' times, in order.
-fn summarize(stack: &StackInfo, runs: Vec<(f64, Phases)>, geometry: Geometry) -> RunResult {
-    let mut order: Vec<usize> = (0..runs.len()).collect();
-    order.sort_by(|&a, &b| runs[a].0.total_cmp(&runs[b].0));
-    let n = order.len();
-    let lower = order[(n - 1) / 2];
-    let seconds =
-        if n % 2 == 1 { runs[lower].0 } else { (runs[lower].0 + runs[order[n / 2]].0) / 2.0 };
-    let mpx = stack.megapixels * stack.frames as f64;
-    RunResult {
-        seconds,
-        fastest: runs[order[0]].0,
-        slowest: runs[order[n - 1]].0,
-        mpx_per_s: mpx / seconds,
-        ms_per_frame: 1e3 * seconds / stack.frames as f64,
-        phases: runs[lower].1.clone(),
-        repeats: runs.iter().map(|r| r.0).collect(),
-        reversed: geometry.reversed,
-        left_out: geometry.left_out,
-        result: geometry.size,
-    }
-}
-
 /// A configuration's result written as `--output`, `--save-raw` and
 /// `--compare-raw` ask, untimed.
 fn write_result(
@@ -438,13 +363,13 @@ fn write_result(
     engine: &Engine,
     stacker: StackerKind,
     align: Aligner,
-    result: &Timed,
+    result: &deptheos_app::CompletedStack,
 ) -> Result<()> {
     if let Some(dir) = &args.output {
         std::fs::create_dir_all(dir).map_err(CoreError::from)?;
         let path = dir.join(format!("{}-{}.jpg", stacker.key(), align.key()));
         engine.save(
-            Look::exported(&result.stack, Some(&Adjustments::NEUTRAL)),
+            Look::exported(result, Some(&Adjustments::NEUTRAL)),
             &path,
             SaveOptions::default(),
         )?;
@@ -454,14 +379,14 @@ fn write_result(
     if let Some(dir) = &args.save_raw {
         std::fs::create_dir_all(dir).map_err(CoreError::from)?;
         let path = dir.join(&raw_name);
-        let bytes: Vec<u8> = result.stack.pixels.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = result.pixels.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(&path, bytes).map_err(CoreError::from)?;
         progress!("wrote {}", path.display());
     }
     if let Some(dir) = &args.compare_raw {
         let path = dir.join(&raw_name);
         let reference = std::fs::read(&path).map_err(CoreError::from)?;
-        progress!("{}: {}", path.display(), compare_samples(&result.stack.pixels, &reference));
+        progress!("{}: {}", path.display(), compare_samples(&result.pixels, &reference));
     }
     Ok(())
 }
@@ -477,75 +402,7 @@ fn write_json(path: &Path, record: &Record) -> Result<()> {
     Ok(())
 }
 
-/// What one timed run yields besides its times.
-struct Timed {
-    stack: deptheos_app::CompletedStack,
-    geometry: Geometry,
-}
-
-/// How the frames lined up, and the result's size after the crop.
-#[derive(Clone, Copy)]
-struct Geometry {
-    reversed: bool,
-    left_out: usize,
-    size: [u32; 2],
-}
-
-/// Run one stack and time it: wall seconds, the phases, and the result.
-fn time_one(
-    engine: &Engine,
-    paths: &[PathBuf],
-    config: StackerConfig,
-    options: SessionOptions,
-    live: bool,
-) -> Result<(f64, Phases, Timed)> {
-    let start = Instant::now();
-    let mut phases = Phases::default();
-    let mut last = start;
-    let mut mark = |event: SessionEvent| {
-        let now = Instant::now();
-        let step = (now - last).as_secs_f64();
-        match event {
-            SessionEvent::Started { .. } => {}
-            SessionEvent::Accumulated { .. } | SessionEvent::Reversed => phases.pass1 += step,
-            SessionEvent::Finalized => phases.finalize += step,
-            SessionEvent::Blended { .. } => phases.blend += step,
-            SessionEvent::Completed => phases.complete += step,
-        }
-        last = now;
-    };
-    let cancel = crate::interrupt::token();
-    let stack = if live {
-        let options = SessionOptions { live_map: true, ..options };
-        engine
-            .stack(
-                paths.to_vec(),
-                config,
-                options,
-                &Adjustments::NEUTRAL,
-                LIVE_PREVIEW_SIDE,
-                cancel,
-                &mut mark,
-                |_| {},
-            )?
-            .stack
-    } else {
-        let session = engine.session(paths.to_vec(), config, options)?;
-        session.run(&mut |event, _| mark(event), cancel)?.stack
-    };
-    let wall = start.elapsed().as_secs_f64();
-    let timed = Timed {
-        geometry: Geometry {
-            reversed: stack.geometry.reversed,
-            left_out: stack.geometry.left_out.len(),
-            size: [stack.width, stack.height],
-        },
-        stack,
-    };
-    Ok((wall, phases, timed))
-}
-
-fn print_markdown(record: &Record, rows: &[(StackerKind, Aligner, RunResult)]) {
+fn print_markdown(record: &Record, rows: &[(StackerKind, Aligner, RunBenchResult)]) {
     let s = &record.stack;
     let m = &record.machine;
     println!(
@@ -667,177 +524,6 @@ fn stack_name(inputs: &[PathBuf], frames: &[PathBuf]) -> String {
     };
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
     dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "stack".into())
-}
-
-/// A frame's size: from its header for a standard image, else one decode.
-fn frame_size(path: &Path) -> Result<(u32, u32)> {
-    if let Some(header) = deptheos_app::header_info(path, deptheos_app::CameraRaw::LibRaw) {
-        return Ok((header.width, header.height));
-    }
-    let image = deptheos_app::load_image(path, deptheos_app::CameraRaw::LibRaw)?;
-    Ok((image.width(), image.height()))
-}
-
-fn format_name(path: &Path) -> String {
-    match (ExportFormat::of(path), path.extension().and_then(|e| e.to_str())) {
-        (Some(format), _) => format.label().into(),
-        (None, Some(e)) => e.to_ascii_uppercase(),
-        (None, None) => "?".into(),
-    }
-}
-
-impl Machine {
-    fn default_label(&self) -> String {
-        match self.gpu_cores {
-            Some(cores) => format!("{} ({cores}-core GPU)", self.cpu),
-            None if self.cpu == self.gpu => self.cpu.clone(),
-            None => format!("{} + {}", self.cpu, self.gpu),
-        }
-    }
-}
-
-fn machine(ctx: &GpuContext) -> Machine {
-    let info = &ctx.adapter_info;
-    let (os, cpu, memory, gpu_cores) = platform();
-    let (power, power_mode) = power();
-    Machine {
-        os,
-        cpu,
-        threads: std::thread::available_parallelism().map_or(0, |n| n.get()),
-        memory_gb: memory.map(|b| (b as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0),
-        gpu: info.name.clone(),
-        gpu_backend: format!("{:?}", info.backend),
-        gpu_driver: [info.driver.as_str(), info.driver_info.as_str()]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" "),
-        gpu_cores,
-        power,
-        power_mode,
-    }
-}
-
-/// Output of a command, trimmed; `None` when it cannot run or fails.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn sh(program: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(program).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// OS name and version, CPU name, memory in bytes, and the GPU core count
-/// where the platform reports one.
-#[cfg(target_os = "macos")]
-fn platform() -> (String, String, Option<u64>, Option<u32>) {
-    let os = format!("macOS {}", sh("sw_vers", &["-productVersion"]).unwrap_or_default());
-    let cpu = sh("sysctl", &["-n", "machdep.cpu.brand_string"]).unwrap_or_else(|| "?".into());
-    let memory = sh("sysctl", &["-n", "hw.memsize"]).and_then(|s| s.parse().ok());
-    let cores = sh("system_profiler", &["SPDisplaysDataType"]).and_then(|s| {
-        s.lines()
-            .find_map(|l| l.trim().strip_prefix("Total Number of Cores:"))
-            .and_then(|n| n.trim().parse().ok())
-    });
-    (os, cpu, memory, cores)
-}
-
-#[cfg(target_os = "windows")]
-fn platform() -> (String, String, Option<u64>, Option<u32>) {
-    let reg = |key: &str, value: &str| {
-        sh("reg", &["query", key, "/v", value])
-            .and_then(|s| s.split("REG_").nth(1).map(str::to_string))
-            .and_then(|s| s.split_once(char::is_whitespace).map(|(_, v)| v.trim().to_string()))
-    };
-    // ProductName still says "Windows 10" on Windows 11; the build tells them apart.
-    let version = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
-    let build: u32 = reg(version, "CurrentBuild").and_then(|b| b.parse().ok()).unwrap_or(0);
-    let edition = reg(version, "ProductName").map(|p| {
-        let p = p.strip_prefix("Windows 10").or_else(|| p.strip_prefix("Windows 11")).unwrap_or("");
-        p.trim().to_string()
-    });
-    let os = [
-        Some(if build >= 22000 { "Windows 11" } else { "Windows 10" }.to_string()),
-        edition.filter(|e| !e.is_empty()),
-        reg(version, "DisplayVersion"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    let cpu = reg(r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
-        .unwrap_or_else(|| "?".into());
-    // Installed memory, as a Mac's hw.memsize reports it (the OS sees a little less).
-    let memory = sh(
-        "powershell",
-        &[
-            "-NoProfile",
-            "-Command",
-            "(Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum",
-        ],
-    )
-    .and_then(|s| s.parse().ok());
-    (os, cpu, memory, None)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn platform() -> (String, String, Option<u64>, Option<u32>) {
-    let os = std::fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find_map(|l| l.strip_prefix("PRETTY_NAME="))
-                .map(|v| v.trim_matches('"').to_string())
-        })
-        .unwrap_or_else(|| "Linux".into());
-    let cpu = std::fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("model name"))
-                .and_then(|l| l.split(':').nth(1))
-                .map(|v| v.trim().to_string())
-        })
-        .unwrap_or_else(|| "?".into());
-    let memory = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
-        s.lines()
-            .find(|l| l.starts_with("MemTotal:"))
-            .and_then(|l| l.split_whitespace().nth(1))
-            .and_then(|kb| kb.parse::<u64>().ok())
-            .map(|kb| kb * 1024)
-    });
-    (os, cpu, memory, None)
-}
-
-/// The power source and the energy mode, from `pmset`.
-#[cfg(target_os = "macos")]
-fn power() -> (Option<String>, Option<&'static str>) {
-    let source = sh("pmset", &["-g", "batt"]).and_then(|s| {
-        let line = s.lines().next()?;
-        Some(line.split('\'').nth(1)?.to_string())
-    });
-    let mode = sh("pmset", &["-g"]).and_then(|s| {
-        let value = s.lines().find_map(|l| {
-            let l = l.trim();
-            l.strip_prefix("powermode").or_else(|| l.strip_prefix("lowpowermode"))
-        })?;
-        match value.trim() {
-            "0" => Some("automatic"),
-            "1" => Some("low power"),
-            "2" => Some("high power"),
-            _ => None,
-        }
-    });
-    (source, mode)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn power() -> (Option<String>, Option<&'static str>) {
-    (None, None)
-}
-
-/// Today's local date as YYYY-MM-DD.
-fn today() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]

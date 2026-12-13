@@ -1750,7 +1750,6 @@ name = "deptheos_cli"
 version = "0.2.6"
 dependencies = [
  "bytemuck",
- "chrono",
  "clap",
  "deptheos_app",
  "deptheos_gpu",

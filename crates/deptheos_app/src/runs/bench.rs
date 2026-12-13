@@ -1,11 +1,12 @@
-//! Shared in-app and CLI benchmark runner.
+//! The benchmark runner the apps and `deptheos bench` share.
 //!
 //! Times whole stacks on the live app path (reading frames from disk,
 //! decoding, aligning, stacking, and generating the viewer image), with a
 //! two-frame warm-up pass and configurable repeats and cooldowns. Produces
-//! the exact JSON record shape read by `web/measured/benchmarks/`.
+//! the exact JSON record shape read by `web/measured/benchmarks/`. The CLI
+//! uses the machine, [`time_one`] and [`summarize`] for its own matrix.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use deptheos_aligner::{AlignMode, GridConfig};
@@ -15,7 +16,9 @@ use serde::Serialize;
 
 use crate::engine::{Engine, LIVE_PREVIEW_SIDE};
 use crate::library::export::ExportFormat;
-use crate::runs::session::{AlignSettings, Alignment, SessionEvent, SessionOptions};
+use crate::runs::session::{
+    AlignSettings, Alignment, CompletedStack, SessionEvent, SessionOptions,
+};
 use crate::runs::stacker::StackerKind;
 use crate::{Error, Result};
 
@@ -79,10 +82,13 @@ pub struct MachineInfo {
     pub gpu_backend: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub gpu_driver: String,
+    /// Apple silicon: the GPU core count, from `system_profiler`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_cores: Option<u32>,
+    /// The power source as the OS names it ("AC Power", "Battery Power").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub power: Option<String>,
+    /// The energy mode: "automatic", "low power" or "high power".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub power_mode: Option<String>,
 }
@@ -134,27 +140,37 @@ pub struct StackBenchInfo {
     pub bytes: u64,
 }
 
-/// Wall time per phase of one run.
+/// Wall time per phase of one run, from the session's events.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct BenchPhases {
+    /// Decoding, aligning and accumulating every frame (both attempts when
+    /// the reverse check restarts it).
     pub pass1: f64,
+    /// Between the passes (the pyramid's collapse, the depth map's
+    /// smoothing, the wavelet merge).
     pub finalize: f64,
+    /// The blend pass's second read of the frames; 0 for the pyramid.
     pub blend: f64,
+    /// The blend stackers' last step, then download, crop and the maps.
     pub complete: f64,
 }
 
-/// Summarized timing result across all repeats.
+/// One configuration's times across all repeats.
 #[derive(Clone, Debug, Serialize)]
 pub struct RunBenchResult {
+    /// The median repeat (of an even count, the mean of the middle two).
     pub seconds: f64,
     pub fastest: f64,
     pub slowest: f64,
     pub mpx_per_s: f64,
     pub ms_per_frame: f64,
+    /// The median repeat's phases (of an even count, the faster middle one's).
     pub phases: BenchPhases,
+    /// Every repeat's wall time, in order.
     pub repeats: Vec<f64>,
     pub reversed: bool,
     pub left_out: usize,
+    /// The result's size after the crop.
     pub result: [u32; 2],
 }
 
@@ -269,11 +285,7 @@ pub fn run_bench(
     }
     let repeats = config.repeats.max(1);
     let stack = inspect_stack(name, paths)?;
-    let options = SessionOptions {
-        alignment: align_settings(config.align),
-        live_map: config.live,
-        ..Default::default()
-    };
+    let options = SessionOptions { alignment: align_settings(config.align), ..Default::default() };
     let stacker_config = config.stacker.default_config();
 
     // Warm up shaders and aligner pools on 2 frames (untimed).
@@ -294,7 +306,7 @@ pub fn run_bench(
             frame: 0,
             frames: total_frames,
         });
-        let (wall, phases, geom) = time_one(
+        let timed = time_one(
             engine,
             paths,
             stacker_config,
@@ -306,17 +318,17 @@ pub fn run_bench(
             },
         )?;
         if round == 1 {
-            geometry = geom;
+            geometry = Geometry::of(&timed.stack);
         }
-        runs.push((wall, phases));
+        runs.push((timed.seconds, timed.phases));
     }
 
-    let run = summarize(&stack, runs, geometry);
+    let run = summarize(stack.megapixels, stack.frames, runs, geometry);
     let label = label.unwrap_or_else(|| machine.default_label());
     Ok(BenchReport {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: option_env!("DEPTHEOS_GIT_COMMIT").map(str::to_string),
-        date: chrono::Local::now().format("%Y-%m-%d").to_string(),
+        date: today(),
         label,
         machine,
         stack,
@@ -354,14 +366,40 @@ fn sleep_cooldown(
     }
 }
 
-#[derive(Clone, Copy)]
-struct Geometry {
-    reversed: bool,
-    left_out: usize,
-    size: [u32; 2],
+/// Today's local date as YYYY-MM-DD.
+pub fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
-fn time_one(
+/// How the frames lined up, and the result's size after the crop.
+#[derive(Clone, Copy)]
+pub struct Geometry {
+    pub reversed: bool,
+    pub left_out: usize,
+    pub size: [u32; 2],
+}
+
+impl Geometry {
+    pub fn of(stack: &CompletedStack) -> Self {
+        Self {
+            reversed: stack.geometry.reversed,
+            left_out: stack.geometry.left_out.len(),
+            size: [stack.width, stack.height],
+        }
+    }
+}
+
+/// One timed run: its wall seconds, its phases and the stack it made.
+pub struct Timed {
+    pub seconds: f64,
+    pub phases: BenchPhases,
+    pub stack: CompletedStack,
+}
+
+/// Run one stack and time it from the session's creation to its result in
+/// CPU memory. `live` runs it as the app does, with the live preview read
+/// back and the viewer's picture made. `on_frame` hears frames done of all.
+pub fn time_one(
     engine: &Engine,
     paths: &[PathBuf],
     config: crate::StackerConfig,
@@ -369,7 +407,7 @@ fn time_one(
     live: bool,
     cancel: &Cancel,
     on_frame: &mut dyn FnMut(u32, u32),
-) -> Result<(f64, BenchPhases, Geometry)> {
+) -> Result<Timed> {
     let start = Instant::now();
     let mut phases = BenchPhases::default();
     let mut last = start;
@@ -402,6 +440,7 @@ fn time_one(
         last = now;
     };
     let stack = if live {
+        let options = SessionOptions { live_map: true, ..options };
         engine
             .stack(
                 paths.to_vec(),
@@ -418,29 +457,30 @@ fn time_one(
         let session = engine.session(paths.to_vec(), config, options)?;
         session.run(&mut |event, _| mark(event), cancel)?.stack
     };
-    let wall = start.elapsed().as_secs_f64();
-    let geom = Geometry {
-        reversed: stack.geometry.reversed,
-        left_out: stack.geometry.left_out.len(),
-        size: [stack.width, stack.height],
-    };
-    Ok((wall, phases, geom))
+    Ok(Timed { seconds: start.elapsed().as_secs_f64(), phases, stack })
+}
+
+/// A frame's size: from its header for a standard image, else one decode.
+pub fn frame_size(path: &Path) -> Result<(u32, u32)> {
+    if let Some(header) = crate::header_info(path, crate::CameraRaw::LibRaw) {
+        return Ok((header.width, header.height));
+    }
+    let image = crate::load_image(path, crate::CameraRaw::LibRaw)?;
+    Ok((image.width(), image.height()))
+}
+
+/// A frame's format as the record names it: JPEG, DNG, …
+pub fn format_name(path: &Path) -> String {
+    match (ExportFormat::of(path), path.extension().and_then(|e| e.to_str())) {
+        (Some(format), _) => format.label().into(),
+        (None, Some(e)) => e.to_ascii_uppercase(),
+        (None, None) => "?".into(),
+    }
 }
 
 fn inspect_stack(name: String, paths: &[PathBuf]) -> Result<StackBenchInfo> {
     let first = &paths[0];
-    let (width, height) = if let Some(header) = crate::header_info(first, crate::CameraRaw::LibRaw)
-    {
-        (header.width, header.height)
-    } else {
-        let image = crate::load_image(first, crate::CameraRaw::LibRaw)?;
-        (image.width(), image.height())
-    };
-    let format = match (ExportFormat::of(first), first.extension().and_then(|e| e.to_str())) {
-        (Some(f), _) => f.label().into(),
-        (None, Some(e)) => e.to_ascii_uppercase(),
-        (None, None) => "?".into(),
-    };
+    let (width, height) = frame_size(first)?;
     let bytes = paths.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
     Ok(StackBenchInfo {
         name,
@@ -448,13 +488,16 @@ fn inspect_stack(name: String, paths: &[PathBuf]) -> Result<StackBenchInfo> {
         width,
         height,
         megapixels: f64::from(width) * f64::from(height) / 1e6,
-        format,
+        format: format_name(first),
         bytes,
     })
 }
 
-fn summarize(
-    stack: &StackBenchInfo,
+/// One configuration's result from its runs' times and phases, in order,
+/// over `frames` frames of `megapixels` each.
+pub fn summarize(
+    megapixels: f64,
+    frames: usize,
     runs: Vec<(f64, BenchPhases)>,
     geometry: Geometry,
 ) -> RunBenchResult {
@@ -464,13 +507,13 @@ fn summarize(
     let lower = order[(n - 1) / 2];
     let seconds =
         if n % 2 == 1 { runs[lower].0 } else { (runs[lower].0 + runs[order[n / 2]].0) / 2.0 };
-    let mpx = stack.megapixels * stack.frames as f64;
+    let mpx = megapixels * frames as f64;
     RunBenchResult {
         seconds,
         fastest: runs[order[0]].0,
         slowest: runs[order[n - 1]].0,
         mpx_per_s: mpx / seconds,
-        ms_per_frame: 1e3 * seconds / stack.frames as f64,
+        ms_per_frame: 1e3 * seconds / frames as f64,
         phases: runs[lower].1.clone(),
         repeats: runs.iter().map(|r| r.0).collect(),
         reversed: geometry.reversed,
@@ -497,12 +540,15 @@ fn align_title(mode: AlignMode) -> &'static str {
     }
 }
 
+/// Output of a command, trimmed; `None` when it cannot run or fails.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn sh(program: &str, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new(program).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// OS name and version, CPU name, memory in bytes, and the GPU core count
+/// where the platform reports one.
 #[cfg(target_os = "macos")]
 fn detect_platform() -> (String, String, Option<u64>, Option<u32>) {
     let os = format!("macOS {}", sh("sw_vers", &["-productVersion"]).unwrap_or_default());
@@ -523,6 +569,7 @@ fn detect_platform() -> (String, String, Option<u64>, Option<u32>) {
             .and_then(|s| s.split("REG_").nth(1).map(str::to_string))
             .and_then(|s| s.split_once(char::is_whitespace).map(|(_, v)| v.trim().to_string()))
     };
+    // ProductName still says "Windows 10" on Windows 11; the build tells them apart.
     let version = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let build: u32 = reg(version, "CurrentBuild").and_then(|b| b.parse().ok()).unwrap_or(0);
     let edition = reg(version, "ProductName").map(|p| {
@@ -540,6 +587,7 @@ fn detect_platform() -> (String, String, Option<u64>, Option<u32>) {
     .join(" ");
     let cpu = reg(r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
         .unwrap_or_else(|| "?".into());
+    // Installed memory, as a Mac's hw.memsize reports it.
     let memory = sh(
         "powershell",
         &[
@@ -561,7 +609,7 @@ fn detect_platform() -> (String, String, Option<u64>, Option<u32>) {
                 .find_map(|l| l.strip_prefix("PRETTY_NAME="))
                 .map(|v| v.trim_matches('"').to_string())
         })
-        .unwrap_or_else(|| std::env::consts::OS.into());
+        .unwrap_or_else(|| "Linux".into());
     let cpu = std::fs::read_to_string("/proc/cpuinfo")
         .ok()
         .and_then(|s| {
@@ -570,7 +618,7 @@ fn detect_platform() -> (String, String, Option<u64>, Option<u32>) {
                 .and_then(|l| l.split(':').nth(1))
                 .map(|v| v.trim().to_string())
         })
-        .unwrap_or_else(|| std::env::consts::ARCH.into());
+        .unwrap_or_else(|| "?".into());
     let memory = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
         s.lines()
             .find(|l| l.starts_with("MemTotal:"))
@@ -581,6 +629,7 @@ fn detect_platform() -> (String, String, Option<u64>, Option<u32>) {
     (os, cpu, memory, None)
 }
 
+/// The power source and the energy mode, from `pmset`.
 #[cfg(target_os = "macos")]
 fn detect_power() -> (Option<String>, Option<String>) {
     let source = sh("pmset", &["-g", "batt"]).and_then(|s| {
@@ -628,7 +677,7 @@ mod tests {
             (4.0, BenchPhases::default()),
         ];
         let geom = Geometry { reversed: false, left_out: 0, size: [4096, 2732] };
-        let res = summarize(&stack, runs, geom);
+        let res = summarize(stack.megapixels, stack.frames, runs, geom);
         assert!((res.seconds - 3.0).abs() < 1e-9);
         assert!((res.fastest - 2.0).abs() < 1e-9);
         assert!((res.slowest - 4.0).abs() < 1e-9);

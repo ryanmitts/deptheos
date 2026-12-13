@@ -112,6 +112,16 @@ Converter. The table's machine name (`label`) is the CPU and, on a Mac, its GPU 
 same family keeps its file names; `--machine` overrides it. To add a machine, run the script there with a new
 prefix, cite its files in `src/pages/index.astro` and commit them.
 
+The iPhone and iPad records come from the app's own benchmark, run on a
+connected device with `just ios-bench` (`script/ios-bench.sh`): hornet,
+pcb1 and pcb1-cr3 from folders in the app's Documents, each the median of
+three runs after 30 seconds idle.
+
+```sh
+just ios-bench                                              # RyPhone Pro, as iphone-18-pro-*
+just ios-bench "iPad (8)" 'iPad Pro 13" (M5)' ipad-pro-m5   # the iPad's records
+```
+
 ## The docs figures' images
 
 The figures show results the app rendered at camera resolution, cut where

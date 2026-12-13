@@ -188,7 +188,7 @@ struct BenchmarkView: View {
         let selectedSource = source
         let currentName = model.stackName ?? "stack"
         let currentPaths = currentStackFrames
-        let machine = currentMachineInfo()
+        let machine = BenchMachine.current()
         let repeats = mode.repeats
         let coolSecs = mode.coolSecs
 
@@ -284,49 +284,9 @@ struct BenchmarkView: View {
     }
 
     private func writeTempJSON(_ summary: BenchSummary) -> URL? {
-        let slug: (String) -> String = { s in
-            s.lowercased()
-                .map { $0.isLetter || $0.isNumber ? String($0) : "-" }
-                .joined()
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        }
-        let filename = "\(slug(summary.label))-\(slug(summary.stackName))-\(summary.format.lowercased()).json"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(summary.fileName)
         try? summary.json.write(to: url, atomically: true, encoding: .utf8)
         return url
-    }
-
-    private func currentMachineInfo() -> BenchMachine {
-        let device = UIDevice.current
-        let process = ProcessInfo.processInfo
-        device.isBatteryMonitoringEnabled = true
-        let power: String? = switch device.batteryState {
-        case .charging, .full: "AC Power"
-        case .unplugged: "Battery Power"
-        default: nil
-        }
-        let powerMode = process.isLowPowerModeEnabled ? "low power" : "automatic"
-        let memGB = (Double(process.physicalMemory) / Double(1 << 30) * 10.0).rounded() / 10.0
-        let hwModel = hardwareIdentifier()
-        let label = device.model
-        let os = "\(device.systemName) \(device.systemVersion)"
-        return BenchMachine(
-            label: label,
-            os: os,
-            cpu: hwModel,
-            threads: UInt32(process.activeProcessorCount),
-            memoryGb: memGB,
-            power: power,
-            powerMode: powerMode
-        )
-    }
-
-    private func hardwareIdentifier() -> String {
-        var sysinfo = utsname()
-        uname(&sysinfo)
-        return withUnsafePointer(to: &sysinfo.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
-        }
     }
 }
 
@@ -403,17 +363,5 @@ private enum BenchMode: CaseIterable, Hashable {
         case .standard: "Standard (3 runs · 30 s cooldown)"
         case .thorough: "Thorough (5 runs · 30 s cooldown)"
         }
-    }
-}
-
-private final class BenchProgressBridge: BenchObserver, @unchecked Sendable {
-    private let onUpdate: @Sendable (BenchUpdate) -> Void
-
-    init(_ onUpdate: @escaping @Sendable (BenchUpdate) -> Void) {
-        self.onUpdate = onUpdate
-    }
-
-    func progress(update: BenchUpdate) {
-        onUpdate(update)
     }
 }

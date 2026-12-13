@@ -197,6 +197,11 @@ ios-build:
     xcodebuild -project ios/DeptheosMobile.xcodeproj -scheme DeptheosMobile \
         -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build -quiet
 
+# The website's iPhone stacking times, on a connected device (script/ios-bench.sh says what it needs)
+[group('ios')]
+ios-bench device="RyPhone Pro" label="iPhone 18 Pro" prefix="":
+    script/ios-bench.sh "{{device}}" '{{label}}' "{{prefix}}"
+
 # The viewer's controls hide, zoom and come back with a camera faked at the top and either side (LayoutTests)
 [group('ios')]
 ios-layout device="iPad Pro 13-inch (M5)":

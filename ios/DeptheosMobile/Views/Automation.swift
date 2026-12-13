@@ -276,6 +276,12 @@ enum Automation {
             if Automation.flag("RetouchPicker") { model.paint.toggleFramePicker() }
             if Automation.flag("RetouchPickAt") { model.paint.pickFrame(at: CGPoint(x: 10, y: 10)) }
         }
+        // `-Benchmark hornet,pcb1,pcb1-cr3`: each folder of Documents timed
+        // as Settings ▸ Benchmark times a stack, named for the folder up to
+        // its first "-" (`script/ios-bench.sh`).
+        if let folders = Automation.string("Benchmark") {
+            await benchmark(model, folders: folders.split(separator: ",").map(String.init))
+        }
         // `-StackAfter n`: Stack n seconds after the rest; `-CancelAfter n`:
         // then Cancel n seconds in.
         if let wait = Automation.integer("StackAfter") {
@@ -291,6 +297,60 @@ enum Automation {
         #endif
     }
 }
+
+#if DEBUG
+extension Automation {
+    /// `-Benchmark`'s runs, `-BenchRepeats` (3) each with `-BenchCool`
+    /// seconds (30) before it, the device named `-BenchLabel`. Each record
+    /// is written to Documents/bench-out as it ends, then DONE: `-BenchRun`
+    /// and "ok" or what failed.
+    private static func benchmark(_ model: AppModel, folders: [String]) async {
+        let documents = URL.documentsDirectory
+        let out = documents.appendingPathComponent("bench-out")
+        let machine = BenchMachine.current(label: Automation.string("BenchLabel"))
+        let repeats = UInt32(Automation.integer("BenchRepeats") ?? 3)
+        let cool = UInt64(Automation.integer("BenchCool") ?? 30)
+        let observer = BenchProgressBridge { _ in }
+        model.keepAwake(.benchmark, true)
+        defer { model.keepAwake(.benchmark, false) }
+        var outcome = "ok"
+        do {
+            try await Blocking.run {
+                try? FileManager.default.removeItem(at: out)
+                try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            }
+            guard let engine = model.engine else { throw AutomationError("the engine did not start") }
+            for folder in folders {
+                let dir = documents.appendingPathComponent(folder)
+                let paths = try await Blocking.run {
+                    try FileManager.default.contentsOfDirectory(
+                        at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+                        .map(\.path)
+                        .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                }
+                let name = String(folder.split(separator: "-").first ?? Substring(folder))
+                automationLog.debug("automation: benchmark \(folder, privacy: .public), \(paths.count) frames")
+                let summary = try await engine.runBenchmark(
+                    name: name, paths: paths, repeats: repeats, coolSecs: cool,
+                    machine: machine, request: Request(), observer: observer)
+                let file = out.appendingPathComponent(summary.fileName)
+                try await Blocking.run { try summary.json.write(to: file, atomically: true, encoding: .utf8) }
+            }
+        } catch {
+            outcome = "\(error)"
+        }
+        automationLog.debug("automation: benchmark done: \(outcome, privacy: .public)")
+        let done = out.appendingPathComponent("DONE")
+        let line = "\(Automation.string("BenchRun") ?? "-") \(outcome)"
+        try? await Blocking.run { try line.write(to: done, atomically: true, encoding: .utf8) }
+    }
+}
+
+private struct AutomationError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+#endif
 
 extension View {
     /// `action`, `delay` after the view appears, if `when` holds then.

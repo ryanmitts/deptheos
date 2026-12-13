@@ -175,14 +175,6 @@ final class AdjustModel {
     @ObservationIgnored weak var app: AppModel?
     @ObservationIgnored private var session: AdjustSession?
     @ObservationIgnored private let beforeLoad = LatestLoad(name: "adjust before")
-    /// The last view told, so a scroll that moves nothing tells nothing.
-    @ObservationIgnored private var toldView: (zoom: Float, visible: PictureRegion, angle: Double)?
-    /// Renders whose thumbnail rewrite hasn't landed: asked again once
-    /// back in front (a rewrite in the background is refused).
-    @ObservationIgnored private var unrewritten: Set<String> = []
-    /// Rewrites asked by `back` that haven't answered, so another `back`
-    /// doesn't ask them twice.
-    @ObservationIgnored private var rewriting: Set<String> = []
     /// The reframe Adjust last showed, kept past its close, for the viewer
     /// to tell whether its pictures still match.
     @ObservationIgnored private(set) var lastReframe: Reframe?
@@ -268,7 +260,6 @@ final class AdjustModel {
         case .closed(let id, let redraw):
             onClosed?(id, redraw)
         case .rewritten(let id):
-            unrewritten.remove(id)
             onRewritten?(id)
         case .notice(let message):
             onNotice?(.verbatim(message))
@@ -308,7 +299,6 @@ final class AdjustModel {
             app.report(error)
             return
         }
-        toldView = nil
         lastReframe = nil
         app.setMode(.adjusting(Open(renderID: renderID, result: result, opened: result.reframe())))
         refresh()
@@ -317,9 +307,7 @@ final class AdjustModel {
     /// Leave Adjust, a change in progress committed: the mode goes at once,
     /// `onClosed` once its write is in.
     func close() {
-        guard let open = adjusting else { return }
-        // Changed: its thumbnail is drawn again, asked again if refused.
-        if (open.status?.undo ?? 0) > 0 { unrewritten.insert(open.renderID) }
+        guard adjusting != nil else { return }
         session?.leave()
         app?.setMode(.viewing)
     }
@@ -377,12 +365,8 @@ final class AdjustModel {
                 angle: angle, from: PicturePoint(x: Double(visible.minX), y: Double(visible.minY)),
                 to: PicturePoint(x: Double(visible.maxX), y: Double(visible.maxY)))
         else { return }
-        let told = (zoom: Float(zoom), visible: region, angle: angle)
-        if let last = toldView, last.visible == region, last.angle == angle, abs(last.zoom - told.zoom) < 0.001 {
-            return
-        }
-        toldView = told
-        session.view(zoom: told.zoom, visible: region, angle: angle)
+        // The same view told again is ignored by the session.
+        session.view(zoom: Float(zoom), visible: region, angle: angle)
     }
 
     /// Before is held up (`AppModel.setView`): drawn if it isn't.
@@ -435,20 +419,10 @@ final class AdjustModel {
         dropBefore()
     }
 
-    /// In front again: the copies are made again, and thumbnails the
-    /// background refused are drawn again.
-    func back(_ engine: Engine?) {
+    /// In front again: the copies are made again, and the session draws
+    /// again thumbnails the background refused.
+    func back() {
         session?.back()
-        guard let engine else { return }
-        for id in unrewritten where rewriting.insert(id).inserted {
-            Task { [weak self] in
-                let rewritten = (try? await engine.rewriteThumbnail(renderId: id)) == true
-                self?.rewriting.remove(id)
-                guard rewritten else { return }
-                self?.unrewritten.remove(id)
-                self?.onRewritten?(id)
-            }
-        }
     }
 
     /// A critical shed drops what is over the photo and Before too.

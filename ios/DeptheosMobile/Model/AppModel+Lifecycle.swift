@@ -78,7 +78,7 @@ extension AppModel {
     /// critical shed took them.
     func memoryNormal() {
         stateLog.info("memory normal: \(memoryReading(), privacy: .public)")
-        if UIApplication.shared.applicationState != .background { adjust.back(engine) }
+        if UIApplication.shared.applicationState != .background { adjust.back() }
     }
 
     /// iOS took back the background time: in the background, GPU work
@@ -128,7 +128,7 @@ extension AppModel {
         askStoppedAgain()
         mapLighter.askAgain()
         paint.askStoppedAgain()
-        adjust.back(engine)
+        adjust.back()
         requestFullFrame()
         if history.read == .unread, engine != nil { Task { await history.refresh() } }
         if let run = batchRun {

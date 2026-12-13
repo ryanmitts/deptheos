@@ -46,6 +46,12 @@ impl Rewrites {
         let sent = crate::lock(&self.0).entry(id.clone()).or_default().clone();
         Sent { id: id.clone(), number: sent.fetch_add(1, Ordering::AcqRel) + 1, sent }
     }
+
+    /// How many rewrites of `id` were sent.
+    #[cfg(test)]
+    pub(crate) fn sent(&self, id: &RenderId) -> u64 {
+        crate::lock(&self.0).get(id).map_or(0, |sent| sent.load(Ordering::Acquire))
+    }
 }
 
 /// A rewrite of render `id`'s thumbnail, numbered as sent: one sent later

@@ -8,7 +8,7 @@ use deptheos_core::cancel::Cancel;
 use deptheos_render::Adjustments;
 use deptheos_render::reframe::Tilt;
 
-use super::{Core, Drawing, Drawn, Inner, Kept, Laid, Laps, Opened, Update, size_of};
+use super::{Core, Drawing, Drawn, Inner, Kept, Laid, Laps, Opened, Rewrite, Update, size_of};
 use crate::adjust::copies::GpuCopies;
 use crate::adjust::eyedropper;
 use crate::adjust::histogram::{self, Histogram};
@@ -605,29 +605,77 @@ impl Inner {
         }
     }
 
-    /// Draw `key`'s thumbnail again under what it was left with.
-    pub(super) fn rewrite(&self, key: RenderId, stack: Arc<CompletedStack>) {
+    /// Draw `key`'s thumbnail again under what it was left with, as rewrite
+    /// `ask`.
+    pub(super) fn rewrite(&self, key: RenderId, stack: Arc<CompletedStack>, ask: u64) {
         let painted = self.painted(&key, &stack);
-        let done = self.rewritten(key.clone());
+        let done = self.rewritten(key.clone(), ask);
         self.history.rewrite_thumbnail_then(self.engine.clone(), key, stack, painted, done);
     }
 
-    /// What a rewrite of `key`'s thumbnail does when done: the app hears
-    /// it was written.
+    /// Ask again each rewrite refused, its render read from the Library on
+    /// the pool.
+    pub(super) fn rewrite_refused(&self) {
+        let asked: Vec<(RenderId, u64)> = {
+            let mut core = crate::lock(&self.core);
+            let refused: Vec<RenderId> = core
+                .rewrites
+                .iter()
+                .filter(|(_, r)| **r == Rewrite::Refused)
+                .map(|(key, _)| key.clone())
+                .collect();
+            refused.into_iter().map(|key| (key.clone(), core.ask_rewrite(&key))).collect()
+        };
+        for (key, ask) in asked {
+            let me = self.me.clone();
+            let read = move || {
+                let Some(inner) = me.upgrade() else { return };
+                match inner.history.load_render(&key) {
+                    Ok(stack) => inner.rewrite(key, Arc::new(stack), ask),
+                    Err(e) => inner.rewritten(key, ask)(Err(e.into())),
+                }
+            };
+            work::pool()
+                .run(Lane::Background, Key::kind("thumbnail-rewrite"), &work::must_finish(), read)
+                .detach();
+        }
+    }
+
+    /// What rewrite `ask` of `key`'s thumbnail does when done: the app
+    /// hears it was written; one not written, while still the last asked,
+    /// is asked again by [`AdjustSession::back`].
     pub(super) fn rewritten(
         &self,
         key: RenderId,
+        ask: u64,
     ) -> impl FnOnce(crate::Result<Rewrote>) + Send + 'static {
         let me = self.me.clone();
-        move |rewrote| match rewrote {
-            Ok(Rewrote::Written) => {
-                if let Some(inner) = me.upgrade() {
+        move |rewrote| {
+            let Some(inner) = me.upgrade() else { return };
+            let written = match rewrote {
+                Ok(Rewrote::Written) => true,
+                Ok(Rewrote::Overtaken) => false,
+                Err(e) => {
+                    tracing::warn!("adjust: render {}'s thumbnail: {e}", key.as_str());
+                    false
+                }
+            };
+            {
+                let mut core = crate::lock(&inner.core);
+                if core.rewrites.get(&key) == Some(&Rewrite::Asked(ask)) {
+                    let to = if written { "written" } else { "refused" };
+                    tracing::debug!("adjust: render {} rewrite {ask} {to}", key.as_str());
+                    if written {
+                        core.rewrites.remove(&key);
+                    } else {
+                        core.rewrites.insert(key.clone(), Rewrite::Refused);
+                    }
+                }
+                if written {
                     crate::lock(&inner.outbox).queue.push_back(Update::Rewritten(key));
-                    inner.deliver();
                 }
             }
-            Ok(Rewrote::Overtaken) => {}
-            Err(e) => tracing::warn!("adjust: render {}'s thumbnail: {e}", key.as_str()),
+            inner.deliver();
         }
     }
 }

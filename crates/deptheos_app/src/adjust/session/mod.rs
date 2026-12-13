@@ -168,13 +168,27 @@ struct Held {
     copies: GpuCopies,
 }
 
-/// A render left at `value`, off neutral: its thumbnail, rewrite `sent`,
-/// drawn from the copies before they are freed.
+/// A render left at `value`, off neutral: its thumbnail, rewrite `sent`
+/// (the session's `ask`), drawn from the copies before they are freed.
 struct Thumbnail {
     key: RenderId,
     stack: Arc<CompletedStack>,
     value: RenderAdjustments,
     sent: Sent,
+    ask: u64,
+}
+
+/// A thumbnail rewrite the session asked for, until it is written.
+///
+/// Lifecycle: `Asked` as a render left changed is drawn again, or as
+/// [`AdjustSession::back`] asks again; `Asked` → `Refused` when that ask
+/// isn't written (refused in the background, or its copies didn't fit);
+/// `Refused` → `Asked` by `back`; gone once written. `back` asks only the
+/// refused, so one in flight is never asked twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rewrite {
+    Asked(u64),
+    Refused,
 }
 
 /// An open whose adjustments are being read, before the machine hears it.
@@ -200,6 +214,14 @@ struct Viewed {
 }
 
 impl Viewed {
+    /// `shown` at `angle` is this view: the same part, at a zoom no more
+    /// than a thousandth apart.
+    fn same(&self, shown: Shown, angle: f64) -> bool {
+        self.angle == angle
+            && self.shown.visible == shown.visible
+            && (self.shown.zoom - shown.zoom).abs() < 0.001
+    }
+
     /// The same part of the screen on `framing`'s canvas.
     fn on(&self, framing: &Framing) -> Shown {
         let Self { shown, angle } = *self;
@@ -217,6 +239,10 @@ struct Core {
     /// Renders written since they opened: their thumbnails are drawn again
     /// on close.
     changed: HashSet<RenderId>,
+    /// Thumbnail rewrites asked for and not yet written.
+    rewrites: HashMap<RenderId, Rewrite>,
+    /// Numbers each rewrite asked for.
+    asks: u64,
     shown: Option<Viewed>,
     /// Let go before any draw of a picture.
     kept: Option<Kept>,
@@ -278,6 +304,15 @@ impl Core {
         open
     }
 
+    /// A rewrite of `key`'s thumbnail asked for now: its number.
+    fn ask_rewrite(&mut self, key: &RenderId) -> u64 {
+        self.asks += 1;
+        let ask = self.asks;
+        let before = self.rewrites.insert(key.clone(), Rewrite::Asked(ask));
+        tracing::debug!("adjust: render {} rewrite {before:?} -> asked {ask}", key.as_str());
+        ask
+    }
+
     /// Let go of the marks kept; a layer of them being made is stale.
     fn let_go_of_marks(&mut self) {
         self.kept = None;
@@ -328,6 +363,8 @@ impl AdjustSession {
                 reads: 0,
                 opened: HashMap::new(),
                 changed: HashSet::new(),
+                rewrites: HashMap::new(),
+                asks: 0,
                 shown: None,
                 kept: None,
                 layers: 0,
@@ -396,8 +433,12 @@ impl AdjustSession {
     /// marks, on the canvas of `angle`, which the picture it holds was
     /// drawn at (0 until one settles at another). Each draw moves it to
     /// its own value's canvas.
+    /// The same view told again is ignored.
     pub fn view(&self, shown: Shown, angle: f64) {
         let mut core = crate::lock(&self.inner.core);
+        if core.shown.is_some_and(|told| told.same(shown, angle)) {
+            return;
+        }
         core.shown = Some(Viewed { shown, angle });
         self.inner.lay(&mut core);
     }
@@ -497,9 +538,11 @@ impl AdjustSession {
     }
 
     /// The app came back, or memory is no longer short: the GPU copies
-    /// are made again.
+    /// are made again, and thumbnails whose rewrite was refused are asked
+    /// again.
     pub fn back(&self) {
         self.inner.on(Event::Back);
+        self.inner.rewrite_refused();
     }
 
     /// Before: `key` as stored, with its paint and none of its
@@ -722,7 +765,8 @@ impl Inner {
                     let stack = core.opened.get(&key)?.stack.clone();
                     let drawn = !value.adjustments.is_neutral() && core.changed.remove(&key);
                     let sent = drawn.then(|| self.history.send_rewrite(&key))?;
-                    Some(Thumbnail { key, stack, value, sent })
+                    let ask = core.ask_rewrite(&key);
+                    Some(Thumbnail { key, stack, value, sent, ask })
                 });
                 self.free(thumbnail);
             }
@@ -808,7 +852,8 @@ impl Inner {
                 core.writes.remove(&key);
                 let stack = core.opened.get(&key).map(|o| o.stack.clone());
                 if let (true, Some(stack)) = (core.changed.remove(&key), stack) {
-                    self.rewrite(key.clone(), stack);
+                    let ask = core.ask_rewrite(&key);
+                    self.rewrite(key.clone(), stack, ask);
                 }
                 updates.push(Update::Closed { key, redraw });
             }

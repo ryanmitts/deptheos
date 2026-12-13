@@ -403,6 +403,47 @@ fn closing_for_a_delete_leaves_and_waits_for_the_write() {
     library.history.delete_renders(ids, _closed).unwrap();
 }
 
+/// A thumbnail rewrite refused (as in the background) is asked again by
+/// `back`; a second `back` before it is written doesn't ask it again.
+#[test]
+fn back_twice_quickly_rewrites_the_render_once() {
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([30000, 24000, 18000]);
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    let at = heard.wait_for(0, "histogram");
+    session.set_slider(Slider::Exposure, 0.6);
+    session.commit();
+    let at = heard.wait_for(at, "settled");
+    session.leave();
+    let at = heard.wait_for(at, "rewritten");
+    assert!(crate::lock(&session.inner.core).rewrites.is_empty(), "written");
+
+    crate::lock(&session.inner.core).rewrites.insert(library.key.clone(), Rewrite::Refused);
+    let sent = library.history.rewrites.sent(&library.key);
+    session.back();
+    session.back();
+    heard.wait_for(at, "rewritten");
+    assert_eq!(library.history.rewrites.sent(&library.key), sent + 1, "asked once");
+    assert!(crate::lock(&session.inner.core).rewrites.is_empty());
+}
+
+/// The same view told again tells nothing new.
+#[test]
+fn the_same_view_is_told_once() {
+    let viewed = Viewed {
+        shown: Shown { zoom: 0.5, visible: Region { x: 0, y: 0, width: 10, height: 10 } },
+        angle: 2.0,
+    };
+    let moved = |zoom, x, angle| {
+        viewed.same(Shown { zoom, visible: Region { x, ..viewed.shown.visible } }, angle)
+    };
+    assert!(moved(0.5005, 0, 2.0));
+    assert!(!moved(0.502, 0, 2.0));
+    assert!(!moved(0.5, 1, 2.0));
+    assert!(!moved(0.5, 0, 2.5));
+}
+
 fn wait_until(done: impl Fn() -> bool) {
     let until = std::time::Instant::now() + WAIT;
     while !done() {

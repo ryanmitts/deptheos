@@ -20,7 +20,6 @@ import com.deptheos.app.ui.viewer.PanePicture
 import com.deptheos.app.ui.viewer.Placement
 import com.deptheos.app.ui.viewer.RenderFraming
 import java.util.ArrayDeque
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -45,7 +44,6 @@ import uniffi.deptheos_ffi.Pane
 import uniffi.deptheos_ffi.PaneFraming
 import uniffi.deptheos_ffi.Picture
 import uniffi.deptheos_ffi.PicturePoint
-import uniffi.deptheos_ffi.PictureRegion
 import uniffi.deptheos_ffi.Pictured
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.Request
@@ -182,12 +180,8 @@ class AdjustModel(private val app: AppModel) {
     private val beforeLoad = LatestLoad("adjust before", app.scope)
     /** The viewer's last view, told again as the value turns. */
     private var viewArgs: (() -> Unit)? = null
-    /** The last view told, so a pan that moves nothing tells nothing. */
-    private var toldView: Triple<Float, PictureRegion, Double>? = null
     /** Numbers each open. */
     private var opens = 0
-    /** Renders whose thumbnail rewrite hasn't landed: asked again once back in front. */
-    private val unrewritten = mutableSetOf<String>()
 
     /** The reframe Adjust last showed, kept past its close, for the viewer to tell whether its pictures still match. */
     var lastReframe: Reframe? = null
@@ -321,10 +315,7 @@ class AdjustModel(private val app: AppModel) {
             }
             is AdjustReport.Counted -> if (open?.render == report.render) whileOpen { it.copy(histogram = report.histogram) }
             is AdjustReport.Closed -> app.adjustClosed(report.render, report.redraw)
-            is AdjustReport.Rewritten -> {
-                unrewritten.remove(report.render)
-                app.history.thumbnailRewritten(report.render)
-            }
+            is AdjustReport.Rewritten -> app.history.thumbnailRewritten(report.render)
             is AdjustReport.Notice -> notice = report.message
         }
     }
@@ -389,7 +380,6 @@ class AdjustModel(private val app: AppModel) {
             app.report(e)
             return
         }
-        toldView = null
         viewArgs = null
         lastReframe = null
         previews.reopen()
@@ -400,8 +390,6 @@ class AdjustModel(private val app: AppModel) {
     /** Leave Adjust, a change in progress committed: the mode goes at once, `adjustClosed` once its write is in. */
     fun close() {
         val open = open ?: return
-        // Changed: its thumbnail is drawn again, asked again if refused.
-        if ((open.status?.undo ?: 0u) > 0u) unrewritten += open.render
         session?.leave()
         app.setMode(RenderMode.Viewing)
         letGo(open, null)
@@ -529,11 +517,8 @@ class AdjustModel(private val app: AppModel) {
         val region = PaneFraming(open.result.width(), open.result.height(), reframe, Pane.CROP).use {
             it.visibleOn(angle, PicturePoint(x0.toDouble(), y0.toDouble()), PicturePoint(x1.toDouble(), y1.toDouble()))
         } ?: return
-        val zoom = placement.scale
-        val last = toldView
-        if (last != null && last.second == region && last.third == angle && abs(last.first - zoom) < 0.001f) return
-        toldView = Triple(zoom, region, angle)
-        session.view(zoom, region, angle)
+        // The same view told again is ignored by the session.
+        session.view(placement.scale, region, angle)
     }
 
     /** Before is held up (`ViewerModel.on`): drawn if it isn't. */
@@ -588,18 +573,9 @@ class AdjustModel(private val app: AppModel) {
         app.viewer.on(ViewEvent.Settled)
     }
 
-    /** In front again: the copies are made again, and thumbnails the background refused are drawn again. */
+    /** In front again: the copies are made again, and the session draws again thumbnails the background refused. */
     fun back() {
         session?.back()
-        for (id in unrewritten.toList()) {
-            app.launch {
-                // A Library write, never canceled (ADR-143).
-                val written = app.write { it.rewriteThumbnail(id) } ?: false
-                if (!written) return@launch
-                unrewritten.remove(id)
-                app.history.thumbnailRewritten(id)
-            }
-        }
     }
 
     /** Memory is short (ADR-153): moderate frees the preview's copies, critical goes away until `back` and drops Before. */

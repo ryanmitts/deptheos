@@ -108,11 +108,11 @@ impl Inner {
     /// from the stored pixels where they are another render's or of
     /// another generation, or the draw fails.
     fn thumbnail(&self, thumbnail: Thumbnail, held: Option<&mut Held>) {
-        let Thumbnail { key, stack, value, sent } = thumbnail;
+        let Thumbnail { key, stack, value, sent, ask } = thumbnail;
         let generation = self.engine.generations().of(&key);
         let copies = held.filter(|h| h.key == key && h.copies.generation() == generation);
         let drawn = copies.map(|held| draw_from(&self.engine, &stack, &mut held.copies, &value));
-        let done = self.rewritten(key.clone());
+        let done = self.rewritten(key.clone(), ask);
         match drawn {
             Some(Ok(image)) => {
                 let engine = self.engine.clone();

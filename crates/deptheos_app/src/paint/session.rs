@@ -10,7 +10,6 @@
 //! Dropping the session saves every render's paint, waiting for the
 //! worker.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
@@ -22,6 +21,7 @@ use super::machine::{Action, Event, Machine, OpenRender, Order, Report, Status};
 use super::source::SourceKind;
 use super::worker::{Command, Commands, Failure, Flattened, PaintWorker, SourceLoader};
 use crate::library::history::History;
+use crate::outbox::Outbox;
 use crate::words::say;
 use crate::{CompletedStack, Engine, Moves, RenderId};
 
@@ -80,13 +80,6 @@ impl Clock for Timers {
     }
 }
 
-/// The queued reports, and whether a thread is delivering.
-#[derive(Default)]
-struct Outbox {
-    queue: VecDeque<Report>,
-    delivering: bool,
-}
-
 /// The machine, and the open render's siblings for its frame loaders.
 struct Core {
     machine: Machine,
@@ -99,7 +92,7 @@ struct Inner {
     told: Told,
     commands: Commands,
     core: Mutex<Core>,
-    outbox: Mutex<Outbox>,
+    outbox: Outbox<Report>,
     observer: Arc<dyn Observer>,
     clock: Arc<dyn Clock>,
     me: Weak<Inner>,
@@ -150,7 +143,7 @@ impl PaintSession {
                 told,
                 commands,
                 core: Mutex::new(Core { machine, siblings: None }),
-                outbox: Mutex::default(),
+                outbox: Outbox::default(),
                 observer,
                 clock,
                 me: me.clone(),
@@ -317,7 +310,7 @@ impl Inner {
                 }
             }
             // Under the machine's lock, so in its order.
-            crate::lock(&self.outbox).queue.extend(reports);
+            self.outbox.extend(reports);
         }
         self.deliver();
     }
@@ -325,28 +318,7 @@ impl Inner {
     /// Deliver queued reports outside every lock, unless another thread
     /// already is.
     fn deliver(&self) {
-        {
-            let mut outbox = crate::lock(&self.outbox);
-            if outbox.delivering {
-                return;
-            }
-            outbox.delivering = true;
-        }
-        // A panicking observer leaves the rest to the next call.
-        let _unwinding = Unwinding(&self.outbox);
-        loop {
-            let next = {
-                let mut outbox = crate::lock(&self.outbox);
-                match outbox.queue.pop_front() {
-                    Some(report) => report,
-                    None => {
-                        outbox.delivering = false;
-                        return;
-                    }
-                }
-            };
-            self.observer.report(next);
-        }
+        self.outbox.deliver(|report| self.observer.report(report));
     }
 
     fn send(&self, core: &mut Core, order: Order) {
@@ -411,17 +383,6 @@ impl Inner {
                 render_loader(engine, stack, other, told)
             }
         })
-    }
-}
-
-/// Frees the outbox if its deliverer unwinds.
-struct Unwinding<'a>(&'a Mutex<Outbox>);
-
-impl Drop for Unwinding<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            crate::lock(self.0).delivering = false;
-        }
     }
 }
 

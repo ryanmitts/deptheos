@@ -15,6 +15,7 @@ mod error;
 pub mod frames;
 mod fsutil;
 pub mod library;
+mod outbox;
 pub mod paint;
 pub mod preferences;
 pub mod runs;

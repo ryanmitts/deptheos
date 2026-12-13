@@ -84,7 +84,7 @@ impl Inner {
     fn show_layer(&self, layer: FlatPicture, current: impl FnOnce(&Core) -> bool) {
         let core = crate::lock(&self.core);
         if current(&core) {
-            crate::lock(&self.outbox).queue.push_back(Update::Marks(Some(layer)));
+            self.outbox.push(Update::Marks(Some(layer)));
             drop(core);
             self.deliver();
         } else {
@@ -142,7 +142,7 @@ impl Inner {
                     };
                     inner.feed(&mut core, event, &mut updates);
                     inner.discard(&mut core, id);
-                    crate::lock(&inner.outbox).queue.extend(updates);
+                    inner.outbox.extend(updates);
                 }
                 inner.changed.notify_all();
                 inner.deliver();
@@ -230,7 +230,7 @@ impl Inner {
                     let shown = ok && !core.drawn.contains_key(&id);
                     inner.observer.timed(Timing::Tick { value: &value, queued, drew, shown });
                     inner.discard(&mut core, id);
-                    crate::lock(&inner.outbox).queue.extend(updates);
+                    inner.outbox.extend(updates);
                 }
                 inner.changed.notify_all();
                 inner.deliver();
@@ -291,7 +291,7 @@ impl Inner {
                     };
                     inner.feed(&mut core, event, &mut updates);
                     inner.discard(&mut core, id);
-                    crate::lock(&inner.outbox).queue.extend(updates);
+                    inner.outbox.extend(updates);
                 }
                 inner.changed.notify_all();
                 inner.deliver();
@@ -338,7 +338,7 @@ impl Inner {
                     };
                     inner.feed(&mut core, event, &mut updates);
                     core.drawn.remove(&id);
-                    crate::lock(&inner.outbox).queue.extend(updates);
+                    inner.outbox.extend(updates);
                 }
                 inner.changed.notify_all();
                 inner.deliver();
@@ -382,7 +382,7 @@ impl Inner {
             };
             self.feed(&mut core, event, &mut updates);
             self.discard(&mut core, id);
-            crate::lock(&self.outbox).queue.extend(updates);
+            self.outbox.extend(updates);
         }
         self.changed.notify_all();
         self.deliver();
@@ -598,7 +598,7 @@ impl Inner {
                     return;
                 }
                 let text = refused.say(self.engine.words());
-                crate::lock(&self.outbox).queue.push_back(Update::Notice(text));
+                self.outbox.push(Update::Notice(text));
                 drop(core);
                 self.deliver();
             }
@@ -672,7 +672,7 @@ impl Inner {
                     }
                 }
                 if written {
-                    crate::lock(&inner.outbox).queue.push_back(Update::Rewritten(key));
+                    inner.outbox.push(Update::Rewritten(key));
                 }
             }
             inner.deliver();

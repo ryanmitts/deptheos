@@ -17,7 +17,7 @@
 mod copies;
 mod draw;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -45,6 +45,7 @@ use crate::library::adjustments::rules::{pasted, reset_all};
 use crate::library::adjustments::{RenderAdjustments, Unread, Writes};
 use crate::library::history::History;
 use crate::library::thumbnails::rewrite::Sent;
+use crate::outbox::Outbox;
 
 use crate::paint::Flattened;
 use crate::view::{Framing, Pane};
@@ -320,12 +321,6 @@ impl Core {
     }
 }
 
-#[derive(Default)]
-struct Outbox {
-    queue: VecDeque<Update>,
-    delivering: bool,
-}
-
 struct Inner {
     engine: Arc<Engine>,
     history: Arc<History>,
@@ -334,7 +329,7 @@ struct Inner {
     /// Woken after every event, for [`close`].
     changed: Condvar,
     copies: Mutex<Option<Held>>,
-    outbox: Mutex<Outbox>,
+    outbox: Outbox<Update>,
     slot: FlatSlot,
     /// The device runs hot: ticks at fit are drawn smaller (ADR-138).
     hot: AtomicBool,
@@ -376,7 +371,7 @@ impl AdjustSession {
             }),
             changed: Condvar::new(),
             copies: Mutex::default(),
-            outbox: Mutex::default(),
+            outbox: Outbox::default(),
             slot: FlatSlot::default(),
             hot: AtomicBool::new(false),
             me: me.clone(),
@@ -636,7 +631,7 @@ impl Inner {
             }
             if ids.iter().any(|id| core.machine.is_on(id)) {
                 self.feed(&mut core, Event::Leave, &mut updates);
-                crate::lock(&self.outbox).queue.extend(updates);
+                self.outbox.extend(updates);
             }
         }
         self.changed.notify_all();
@@ -675,7 +670,7 @@ impl Inner {
             let mut core = crate::lock(&self.core);
             before(&mut core);
             self.feed(&mut core, event, &mut updates);
-            crate::lock(&self.outbox).queue.extend(updates);
+            self.outbox.extend(updates);
         }
         self.changed.notify_all();
         self.deliver();
@@ -739,7 +734,7 @@ impl Inner {
             if commit {
                 self.feed(&mut core, Event::Commit, &mut updates);
             }
-            crate::lock(&self.outbox).queue.extend(updates);
+            self.outbox.extend(updates);
         }
         self.changed.notify_all();
         self.deliver();
@@ -879,7 +874,7 @@ impl Inner {
                 }
                 Err(Unread::Unreachable) => {
                     updates.push(Update::Notice(say!(words, "adjust-unread-unreachable")));
-                    crate::lock(&self.outbox).queue.extend(updates);
+                    self.outbox.extend(updates);
                     drop(core);
                     self.deliver();
                     return;
@@ -889,7 +884,7 @@ impl Inner {
             core.opened.insert(key.clone(), Opened { key: key.clone(), stack, panel });
             core.shown = None;
             self.feed(&mut core, Event::Open { key, value }, &mut updates);
-            crate::lock(&self.outbox).queue.extend(updates);
+            self.outbox.extend(updates);
         }
         self.changed.notify_all();
         self.deliver();
@@ -898,29 +893,11 @@ impl Inner {
     /// Deliver queued updates outside every lock, unless another thread
     /// already is.
     fn deliver(&self) {
-        {
-            let mut outbox = crate::lock(&self.outbox);
-            if outbox.delivering {
-                return;
-            }
-            outbox.delivering = true;
-        }
-        let _unwinding = Unwinding(&self.outbox);
-        loop {
-            let next = {
-                let mut outbox = crate::lock(&self.outbox);
-                match outbox.queue.pop_front() {
-                    Some(update) => update,
-                    None => {
-                        outbox.delivering = false;
-                        return;
-                    }
-                }
-            };
-            let (what, mut laps) = (next.name(), Laps::start());
-            self.observer.update(next);
+        self.outbox.deliver(|update| {
+            let (what, mut laps) = (update.name(), Laps::start());
+            self.observer.update(update);
             tracing::debug!(what, ms = laps.lap(), "adjust: an update delivered");
-        }
+        });
     }
 }
 
@@ -953,17 +930,6 @@ impl Laps {
         let ms = (now.duration_since(self.0).as_secs_f64() * 1e4).round() / 10.0;
         self.0 = now;
         ms
-    }
-}
-
-/// Frees the outbox if its deliverer unwinds.
-struct Unwinding<'a>(&'a Mutex<Outbox>);
-
-impl Drop for Unwinding<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            crate::lock(self.0).delivering = false;
-        }
     }
 }
 

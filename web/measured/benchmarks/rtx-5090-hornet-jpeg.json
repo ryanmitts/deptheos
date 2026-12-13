@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "commit": "b450421a",
+  "commit": "db6fa9c0",
   "date": "2026-12-12",
   "label": "Ryzen 9 9950X3D + RTX 5090",
   "machine": {
@@ -25,28 +25,28 @@
   "runs": {
     "pyramid": {
       "ecc": {
-        "fastest": 1.9736021,
+        "fastest": 1.9631286000000001,
         "left_out": 0,
-        "mpx_per_s": 1477.1854055733322,
-        "ms_per_frame": 30.301604545454545,
+        "mpx_per_s": 1445.1566971886816,
+        "ms_per_frame": 30.973172727272726,
         "phases": {
           "blend": 0.0,
-          "complete": 0.0791139,
-          "finalize": 0.0208345,
-          "pass1": 1.8480666999999995
+          "complete": 0.0804219,
+          "finalize": 0.0198173,
+          "pass1": 1.8940250000000003
         },
         "repeats": [
-          1.9736021,
-          1.9999059,
-          2.1305963
+          1.9631286000000001,
+          2.178874,
+          2.0442294
         ],
         "result": [
           8138,
           5449
         ],
         "reversed": false,
-        "seconds": 1.9999059,
-        "slowest": 2.1305963
+        "seconds": 2.0442294,
+        "slowest": 2.178874
       }
     }
   }

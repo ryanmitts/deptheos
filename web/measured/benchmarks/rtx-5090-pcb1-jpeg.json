@@ -1,6 +1,6 @@
 {
   "version": "0.2.5",
-  "commit": "b450421a",
+  "commit": "db6fa9c0",
   "date": "2026-12-12",
   "label": "Ryzen 9 9950X3D + RTX 5090",
   "machine": {
@@ -25,140 +25,140 @@
   "runs": {
     "depth": {
       "ecc": {
-        "fastest": 7.0684014,
+        "fastest": 6.5840411,
         "left_out": 0,
-        "mpx_per_s": 1266.51234039991,
-        "ms_per_frame": 35.342006999999995,
+        "mpx_per_s": 1359.6843434042353,
+        "ms_per_frame": 32.9202055,
         "phases": {
-          "blend": 2.3521390000000024,
-          "complete": 0.1274437,
-          "finalize": 0.0274484,
-          "pass1": 4.506708799999999
+          "blend": 2.114071199999999,
+          "complete": 0.166649,
+          "finalize": 0.0224925,
+          "pass1": 4.223726999999999
         },
         "repeats": [
-          7.0684014
+          6.5840411
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 7.0684014,
-        "slowest": 7.0684014
+        "seconds": 6.5840411,
+        "slowest": 6.5840411
       },
       "grid": {
-        "fastest": 7.5862441,
+        "fastest": 6.1487042,
         "left_out": 0,
-        "mpx_per_s": 1180.0592601548374,
-        "ms_per_frame": 37.9312205,
+        "mpx_per_s": 1455.9519060942955,
+        "ms_per_frame": 30.743521,
         "phases": {
-          "blend": 2.2628301000000004,
-          "complete": 0.1310107,
-          "finalize": 0.0202743,
-          "pass1": 5.118989299999999
+          "blend": 2.0688124000000006,
+          "complete": 0.1185838,
+          "finalize": 0.0215727,
+          "pass1": 3.8791029
         },
         "repeats": [
-          7.5862441
+          6.1487042
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 7.5862441,
-        "slowest": 7.5862441
+        "seconds": 6.1487042,
+        "slowest": 6.1487042
       }
     },
     "pyramid": {
       "ecc": {
-        "fastest": 4.595106,
+        "fastest": 4.3186208,
         "left_out": 0,
-        "mpx_per_s": 1948.2069836909093,
-        "ms_per_frame": 22.975530000000003,
+        "mpx_per_s": 2072.934396092382,
+        "ms_per_frame": 21.593103999999997,
         "phases": {
           "blend": 0.0,
-          "complete": 0.0808246,
-          "finalize": 0.0277086,
-          "pass1": 4.4316259
+          "complete": 0.0803123,
+          "finalize": 0.0225809,
+          "pass1": 4.109503499999998
         },
         "repeats": [
-          4.595106
+          4.3186208
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 4.595106,
-        "slowest": 4.595106
+        "seconds": 4.3186208,
+        "slowest": 4.3186208
       },
       "grid": {
-        "fastest": 5.3919307,
+        "fastest": 4.2864832,
         "left_out": 0,
-        "mpx_per_s": 1660.2990835917087,
-        "ms_per_frame": 26.959653499999998,
+        "mpx_per_s": 2088.476072879511,
+        "ms_per_frame": 21.432416000000003,
         "phases": {
           "blend": 0.0,
-          "complete": 0.0851937,
-          "finalize": 0.0264256,
-          "pass1": 5.223035599999998
+          "complete": 0.0754561,
+          "finalize": 0.0212626,
+          "pass1": 4.135218799999998
         },
         "repeats": [
-          5.3919307
+          4.2864832
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 5.3919307,
-        "slowest": 5.3919307
+        "seconds": 4.2864832,
+        "slowest": 4.2864832
       }
     },
     "wavelet": {
       "ecc": {
-        "fastest": 7.2404678,
+        "fastest": 6.565063,
         "left_out": 0,
-        "mpx_per_s": 1236.4142548910997,
-        "ms_per_frame": 36.202339,
+        "mpx_per_s": 1363.6148807711365,
+        "ms_per_frame": 32.825315,
         "phases": {
-          "blend": 2.4716483,
-          "complete": 0.134839,
-          "finalize": 0.0383728,
-          "pass1": 4.541552599999999
+          "blend": 2.1134929999999996,
+          "complete": 0.1361085,
+          "finalize": 0.0321006,
+          "pass1": 4.227790099999999
         },
         "repeats": [
-          7.2404678
+          6.565063
         ],
         "result": [
           8192,
           5464
         ],
         "reversed": false,
-        "seconds": 7.2404678,
-        "slowest": 7.2404678
+        "seconds": 6.565063,
+        "slowest": 6.565063
       },
       "grid": {
-        "fastest": 7.1500455,
+        "fastest": 6.1976062,
         "left_out": 0,
-        "mpx_per_s": 1252.0504380007092,
-        "ms_per_frame": 35.7502275,
+        "mpx_per_s": 1444.4637673171296,
+        "ms_per_frame": 30.988031,
         "phases": {
-          "blend": 2.3254496999999983,
-          "complete": 0.1424537,
-          "finalize": 0.0385275,
-          "pass1": 4.591364499999998
+          "blend": 1.9321290000000007,
+          "complete": 0.1409151,
+          "finalize": 0.0333515,
+          "pass1": 4.035181100000002
         },
         "repeats": [
-          7.1500455
+          6.1976062
         ],
         "result": [
           8191,
           5463
         ],
         "reversed": false,
-        "seconds": 7.1500455,
-        "slowest": 7.1500455
+        "seconds": 6.1976062,
+        "slowest": 6.1976062
       }
     }
   }

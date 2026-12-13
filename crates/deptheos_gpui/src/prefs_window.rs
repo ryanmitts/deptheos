@@ -19,7 +19,7 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{
-    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 
@@ -268,15 +268,14 @@ impl Render for PreferencesView {
             .pb_0()
             .pl_0()
             .border_0();
-        let pages = PANES.iter().map(|pane| {
-            SettingPage::new("").header_style(&header).resettable(true).groups((pane.groups)(cx))
-        });
-        // Each pane its own layout, sidebar folded: the bar picks the page.
+        let groups = (PANES[self.pane].groups)(cx);
+        let page = SettingPage::new("").header_style(&header).resettable(true).groups(groups);
+        // Only the pane shown is built, its layout under its own id, sidebar
+        // folded: the bar picks the pane.
         let settings = Settings::new(("settings", self.pane))
-            .default_selected_index(SelectIndex { page_ix: self.pane, group_ix: None })
             .sidebar_width(px(0.0))
             .sidebar_size_range(px(0.0)..px(0.0))
-            .pages(pages);
+            .page(page);
         // The main window's sizes: group headings as the inspector's.
         v_flex()
             .track_focus(&self.focus_handle)

@@ -152,10 +152,12 @@ enum Automation {
             try? await Task.sleep(for: .seconds(3))
             if let set = Automation.string("AdjustSet"), let panel = model.adjust.panel {
                 let parts = set.split(separator: "=")
-                let all = panel.groups.flatMap(\.sliders)
+                let all = panel.groups.flatMap(\.sliders).compactMap { info -> Slider? in
+                    if case .slider(let slider) = info.control { slider } else { nil }
+                }
                 if parts.count == 2, let value = Double(parts[1]),
-                   let info = all.first(where: { String(describing: $0.slider).lowercased() == parts[0].lowercased() }) {
-                    model.adjust.set(info.slider, to: value)
+                   let slider = all.first(where: { String(describing: $0).lowercased() == parts[0].lowercased() }) {
+                    model.adjust.set(.slider(slider: slider), to: value)
                     model.adjust.commit()
                 }
                 try? await Task.sleep(for: .seconds(2))

@@ -13,15 +13,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use deptheos_app::Engine as AppEngine;
-use deptheos_app::adjust::angle;
 use deptheos_app::adjust::preview::{FlatPicture, Shown};
-use deptheos_app::adjust::{Clipping, Counted, Group, Histogram, Panel, Resting, Slider, Update};
+use deptheos_app::adjust::{
+    Clipping, Control, Counted, Group, Histogram, Panel, Resting, Slider, Update,
+};
 use deptheos_app::engine::work::Lane;
 use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::adjustments::rules::StackKind;
 use deptheos_app::library::history::RenderId;
 use deptheos_app::library::thumbnails::rewrite::Rewrote;
 use deptheos_app::view::{self, Framing, Pane, Placement};
+use deptheos_app::words::Words;
 use deptheos_render::dng_render::Region;
 use deptheos_render::reframe::{Flip, Rect, Size, Turn};
 use deptheos_render::{Reframe, slider::Track};
@@ -138,12 +140,35 @@ impl From<view::Tool> for Tool {
     }
 }
 
-/// One slider as the panel draws it: its words and numbers. `kelvin`: the
+/// What one row of sliders moves: a slider, or the crop tool's angle,
+/// which no Copy, Paste or Reset All takes (`deptheos_app::adjust::Control`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum AdjustControl {
+    Slider { slider: Slider },
+    Angle,
+}
+
+impl From<Slider> for AdjustControl {
+    fn from(slider: Slider) -> Self {
+        Self::Slider { slider }
+    }
+}
+
+impl From<AdjustControl> for Control {
+    fn from(control: AdjustControl) -> Self {
+        match control {
+            AdjustControl::Slider { slider } => Self::Slider(slider),
+            AdjustControl::Angle => Self::Angle,
+        }
+    }
+}
+
+/// One row as the panel draws it: its words and numbers. `kelvin`: the
 /// track is even to 7000 K and logarithmic above
 /// ([`AdjustValue::position`]).
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct AdjustSliderInfo {
-    pub slider: Slider,
+pub struct AdjustControlInfo {
+    pub control: AdjustControl,
     pub label: String,
     pub help: String,
     pub min: f64,
@@ -153,33 +178,19 @@ pub struct AdjustSliderInfo {
     pub kelvin: bool,
 }
 
-/// The crop tool's angle slider (`deptheos_app::adjust::angle`), its track
-/// even from end to end.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct AdjustAngleInfo {
-    pub label: String,
-    pub help: String,
-    pub min: f64,
-    pub max: f64,
-    pub step: f64,
-}
-
-/// A typed angle, in its range; `None` if it isn't a number.
-#[uniffi::export]
-pub fn adjust_angle_parse(text: String) -> Option<f64> {
-    angle::parse(&text).map(|v| angle::SPEC.clamp(v))
-}
-
-/// The track position (0 to 1) of angle `value`.
-#[uniffi::export]
-pub fn adjust_angle_position(value: f64) -> f64 {
-    angle::SPEC.position(value)
-}
-
-/// The angle at track position `p` (0 to 1), on a step.
-#[uniffi::export]
-pub fn adjust_angle_at(p: f64) -> f64 {
-    angle::SPEC.snap(angle::SPEC.value_at(p))
+fn control_info(control: AdjustControl, panel: &Panel, words: &Words) -> AdjustControlInfo {
+    let inner = Control::from(control);
+    let spec = inner.spec(panel);
+    AdjustControlInfo {
+        control,
+        label: inner.label(words),
+        help: inner.help(words),
+        min: spec.min,
+        max: spec.max,
+        step: spec.step,
+        default_value: inner.neutral(panel),
+        kelvin: spec.track == Track::Kelvin,
+    }
 }
 
 /// A heading and its sliders, in order.
@@ -187,7 +198,7 @@ pub fn adjust_angle_at(p: f64) -> f64 {
 pub struct AdjustGroupInfo {
     pub group: Group,
     pub label: String,
-    pub sliders: Vec<AdjustSliderInfo>,
+    pub sliders: Vec<AdjustControlInfo>,
 }
 
 /// The panel of a render: its headings in order, those its stack shows (no
@@ -197,7 +208,7 @@ pub struct AdjustGroupInfo {
 pub struct AdjustPanel {
     pub groups: Vec<AdjustGroupInfo>,
     /// Shown in the crop tool.
-    pub angle: AdjustAngleInfo,
+    pub angle: AdjustControlInfo,
     pub camera_raw: bool,
 }
 
@@ -209,31 +220,10 @@ fn panel_info(panel: &Panel, engine: &AppEngine) -> AdjustPanel {
         .map(|(group, sliders)| AdjustGroupInfo {
             group,
             label: group.label(words),
-            sliders: sliders
-                .into_iter()
-                .map(|slider| {
-                    let spec = slider.spec(panel);
-                    AdjustSliderInfo {
-                        slider,
-                        label: slider.label(words),
-                        help: slider.help(words),
-                        min: spec.min,
-                        max: spec.max,
-                        step: spec.step,
-                        default_value: slider.neutral(panel),
-                        kelvin: spec.track == Track::Kelvin,
-                    }
-                })
-                .collect(),
+            sliders: sliders.into_iter().map(|s| control_info(s.into(), panel, words)).collect(),
         })
         .collect();
-    let angle = AdjustAngleInfo {
-        label: angle::label(words),
-        help: angle::help(words),
-        min: angle::SPEC.min,
-        max: angle::SPEC.max,
-        step: angle::SPEC.step,
-    };
+    let angle = control_info(AdjustControl::Angle, panel, words);
     AdjustPanel { groups, angle, camera_raw: panel.kind == StackKind::CameraRaw }
 }
 
@@ -254,43 +244,44 @@ impl AdjustValue {
 
 #[uniffi::export]
 impl AdjustValue {
-    /// `slider`'s value; a camera RAW stack's as-shot white reads as its
-    /// kelvins and tint.
-    pub fn get(&self, slider: Slider) -> f64 {
-        slider.get(&self.value.adjustments, &self.panel)
+    /// `control`'s value; a camera RAW stack's as-shot white reads as its
+    /// kelvins and tint, the angle as the person sees it, clockwise.
+    pub fn get(&self, control: AdjustControl) -> f64 {
+        Control::from(control).get(&self.value, &self.panel)
     }
 
-    /// `slider`'s value as the panel writes it: "+0.35 EV", "5200 K".
-    pub fn text(&self, slider: Slider) -> String {
-        slider.value_text(self.get(slider), &self.panel, self.engine.words())
+    /// `control`'s value as the panel writes it: "+0.35 EV", "5200 K",
+    /// "+1.25°".
+    pub fn text(&self, control: AdjustControl) -> String {
+        Control::from(control).value_text(self.get(control), &self.panel, self.engine.words())
     }
 
-    /// A typed value of `slider`, on its range and step; `None` if it
-    /// isn't a number.
-    pub fn parse(&self, slider: Slider, text: String) -> Option<f64> {
-        Some(slider.spec(&self.panel).snap(slider.parse(&text)?))
+    /// A typed value of `control`, on its step (an angle keeps its
+    /// hundredths); `None` if it isn't a number.
+    pub fn parse(&self, control: AdjustControl, text: String) -> Option<f64> {
+        Control::from(control).parse(&text, &self.panel)
     }
 
-    /// Where `value` sits on `slider`'s track, 0 to 1.
-    pub fn position(&self, slider: Slider, value: f64) -> f64 {
-        slider.spec(&self.panel).position(value)
+    /// Where `value` sits on `control`'s track, 0 to 1.
+    pub fn position(&self, control: AdjustControl, value: f64) -> f64 {
+        Control::from(control).spec(&self.panel).position(value)
     }
 
     /// The value at track position `p` (0 to 1), on a step.
-    pub fn value_at(&self, slider: Slider, p: f64) -> f64 {
-        let spec = slider.spec(&self.panel);
+    pub fn value_at(&self, control: AdjustControl, p: f64) -> f64 {
+        let spec = Control::from(control).spec(&self.panel);
         spec.snap(spec.value_at(p))
     }
 
-    /// Whether `slider` is at its default: its reset does nothing.
-    pub fn is_default(&self, slider: Slider) -> bool {
-        slider.is_neutral(&self.value.adjustments, &self.panel)
+    /// Whether `control` is at its default: its reset does nothing.
+    pub fn is_default(&self, control: AdjustControl) -> bool {
+        Control::from(control).is_default(&self.value, &self.panel)
     }
 
-    /// Whether moving `slider` changes nothing now (its Amount is 0): the
+    /// Whether moving `control` changes nothing now (its Amount is 0): the
     /// app dims it.
-    pub fn is_inert(&self, slider: Slider) -> bool {
-        slider.is_inert(&self.value.adjustments, &self.panel)
+    pub fn is_inert(&self, control: AdjustControl) -> bool {
+        Control::from(control).is_inert(&self.value, &self.panel)
     }
 
     /// Whether every slider is at its default.
@@ -300,17 +291,6 @@ impl AdjustValue {
 
     pub fn reframe(&self) -> Reframe {
         self.value.reframe
-    }
-
-    /// The reframe's angle as the person sees it, clockwise
-    /// ([`AdjustSession::straighten`]).
-    pub fn angle(&self) -> f64 {
-        self.value.reframe.shown_angle()
-    }
-
-    /// `value` as the crop tool writes an angle: "+1.25°".
-    pub fn angle_text(&self, value: f64) -> String {
-        angle::value_text(value, self.engine.words())
     }
 }
 
@@ -671,22 +651,17 @@ impl AdjustSession {
         self.session.view(Shown { zoom, visible: Region { x, y, width, height } }, angle);
     }
 
-    /// `slider` moves to `value`; a change goes on until [`Self::commit`].
-    pub fn set_slider(&self, slider: Slider, value: f64) {
-        self.session.set_slider(slider, value);
+    /// `control` moves to `value`; a change goes on until
+    /// [`Self::commit`]. The angle turns the reframe as the person sees it,
+    /// its crop kept on the picture from how it was when the change began.
+    pub fn set(&self, control: AdjustControl, value: f64) {
+        self.session.set_control(control, value);
     }
 
     /// The reframe moves: a crop handle dragged, a turn or flip, until
     /// [`Self::commit`].
     pub fn set_reframe(&self, reframe: Reframe) {
         self.session.set_reframe(reframe);
-    }
-
-    /// The reframe turns to `angle` as the person sees it, its crop kept on
-    /// the picture from how it was when the change began, until
-    /// [`Self::commit`].
-    pub fn straighten(&self, angle: f64) {
-        self.session.straighten(angle);
     }
 
     /// The change ends: written and undoable if the value moved. After a
@@ -714,9 +689,9 @@ impl AdjustSession {
         self.session.reset_all();
     }
 
-    /// `slider` to its default: one change.
-    pub fn reset(&self, slider: Slider) {
-        self.session.reset(slider);
+    /// `control` to its default, the angle to 0: one change.
+    pub fn reset(&self, control: AdjustControl) {
+        self.session.reset(control);
     }
 
     /// `copied`'s sliders onto the render adjusted, its reframe and process

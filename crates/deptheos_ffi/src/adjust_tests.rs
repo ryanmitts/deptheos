@@ -167,41 +167,49 @@ fn a_render_adjusted_through_the_bindings() {
     let panel = session.panel().unwrap();
     assert!(!panel.camera_raw);
     let tone = panel.groups.iter().find(|g| g.group == Group::Tone).unwrap();
-    let exposure = tone.sliders.iter().find(|s| s.slider == Slider::Exposure).unwrap();
+    let exposure = tone.sliders.iter().find(|s| s.control == Slider::Exposure.into()).unwrap();
     assert_eq!((exposure.label.as_str(), exposure.min, exposure.max), ("Exposure", -5.0, 5.0));
 
     // A drag previews, its commit settles with the clipping counted whole.
     for v in [0.3, 0.6, 1.0] {
-        session.set_slider(Slider::Exposure, v);
+        session.set(Slider::Exposure.into(), v);
     }
     let at = heard.wait_for(at, "preview");
     session.commit();
     let at = heard.wait_for(at, "settled 64x");
     let value = session.status().unwrap().value;
     assert_eq!(
-        (value.get(Slider::Exposure), value.text(Slider::Exposure)),
+        (value.get(Slider::Exposure.into()), value.text(Slider::Exposure.into())),
         (1.0, "+1.00 EV".into())
     );
-    let typed = value.parse(Slider::Exposure, "0.333".into()).unwrap();
+    let typed = value.parse(Slider::Exposure.into(), "0.333".into()).unwrap();
     assert!((typed - 0.33).abs() < 1e-9, "{typed}");
-    assert_eq!(value.parse(Slider::Exposure, "\u{2212}0,5".into()), Some(-0.5));
-    assert_eq!(value.parse(Slider::Exposure, "9".into()), Some(5.0), "within the range");
+    assert_eq!(value.parse(Slider::Exposure.into(), "\u{2212}0,5".into()), Some(-0.5));
+    assert_eq!(value.parse(Slider::Exposure.into(), "9".into()), Some(5.0), "within the range");
     for text in ["", "EV", "1,234.5"] {
-        assert_eq!(value.parse(Slider::Exposure, text.into()), None, "{text:?}");
+        assert_eq!(value.parse(Slider::Exposure.into(), text.into()), None, "{text:?}");
     }
-    assert!(!value.is_default(Slider::Exposure) && value.is_default(Slider::Contrast));
+    assert!(
+        !value.is_default(Slider::Exposure.into()) && value.is_default(Slider::Contrast.into())
+    );
+    // The angle, as the crop tool writes and reads it.
+    let angle = AdjustControl::Angle;
+    assert_eq!((panel.angle.control, panel.angle.default_value), (angle, 0.0));
+    assert_eq!((value.get(angle), value.text(angle)), (0.0, "0.00°".into()));
+    assert!(value.is_default(angle) && !value.is_inert(angle));
+    assert_eq!(value.parse(angle, "1,25°".into()), Some(1.25));
 
     // Undo, then redo, each a whole value.
     session.undo();
     let at = heard.wait_for(at, "settled");
-    assert_eq!(session.status().unwrap().value.get(Slider::Exposure), 0.0);
+    assert_eq!(session.status().unwrap().value.get(Slider::Exposure.into()), 0.0);
     session.redo();
     let at = heard.wait_for(at, "settled");
 
     // The eyedropper sets the warm spot neutral: cooler.
     session.eyedrop(70.5, 20.5);
     let at = heard.wait_for(at, "settled");
-    assert!(session.status().unwrap().value.get(Slider::Temperature) < 0.0);
+    assert!(session.status().unwrap().value.get(Slider::Temperature.into()) < 0.0);
 
     // A crop, committed.
     let crop = Rect { x: 8, y: 4, width: 64, height: 40 };
@@ -210,12 +218,12 @@ fn a_render_adjusted_through_the_bindings() {
     let at = heard.wait_for(at, "settled");
 
     // The eyedropper takes a stored point under the crop and turn.
-    session.reset(Slider::Temperature);
+    session.reset(Slider::Temperature.into());
     let at = heard.wait_for(at, "settled");
-    assert_eq!(session.status().unwrap().value.get(Slider::Temperature), 0.0);
+    assert_eq!(session.status().unwrap().value.get(Slider::Temperature.into()), 0.0);
     session.eyedrop(70.5, 20.5);
     let at = heard.wait_for(at, "settled");
-    assert!(session.status().unwrap().value.get(Slider::Temperature) < 0.0);
+    assert!(session.status().unwrap().value.get(Slider::Temperature.into()) < 0.0);
 
     session.leave();
     let at = heard.wait_for(at, "closed");
@@ -223,7 +231,7 @@ fn a_render_adjusted_through_the_bindings() {
 
     // Copied, it reads back what was written; its export is drawn under it.
     let copied = now(engine.clone().render_adjustments(render.id.clone())).unwrap();
-    assert_eq!(copied.get(Slider::Exposure), 1.0);
+    assert_eq!(copied.get(Slider::Exposure.into()), 1.0);
     assert_eq!(copied.reframe().crop, Some(crop));
     let loaded = now(engine.clone().load_render(crate::tests::req(), render.id.clone())).unwrap();
     let export = |result: Arc<StackResult>, name: &str| {
@@ -251,7 +259,7 @@ fn a_render_adjusted_through_the_bindings() {
     let plain = export(other_result.clone(), "plain");
     now(engine.clone().paste_adjustments(other.id.clone(), copied)).unwrap();
     let pasted = now(engine.clone().render_adjustments(other.id.clone())).unwrap();
-    assert_eq!((pasted.get(Slider::Exposure), pasted.reframe().crop), (1.0, None));
+    assert_eq!((pasted.get(Slider::Exposure.into()), pasted.reframe().crop), (1.0, None));
     let brighter = export(other_result, "pasted");
     let (b, p) = (mean_of(&brighter), mean_of(&plain));
     assert!(b > p + 10.0, "{b} {p}");
@@ -262,7 +270,7 @@ fn a_render_adjusted_through_the_bindings() {
     while session.adjusting().is_none() {
         std::thread::sleep(Duration::from_millis(5));
     }
-    session.set_slider(Slider::Contrast, 30.0);
+    session.set(Slider::Contrast.into(), 30.0);
     now(engine.clone().delete_renders(vec![render.id.clone()], None)).unwrap();
     assert_eq!(session.adjusting(), None);
 }
@@ -282,15 +290,15 @@ fn a_typed_value_is_one_undo_step() {
     }
     for _ in 0..2 {
         let value = session.status().unwrap().value;
-        let typed = value.parse(Slider::Exposure, "0,5".into()).unwrap();
-        session.set_slider(Slider::Exposure, typed);
+        let typed = value.parse(Slider::Exposure.into(), "0,5".into()).unwrap();
+        session.set(Slider::Exposure.into(), typed);
         session.commit();
         let status = session.status().unwrap();
-        assert_eq!((status.value.get(Slider::Exposure), status.undo), (0.5, 1));
+        assert_eq!((status.value.get(Slider::Exposure.into()), status.undo), (0.5, 1));
     }
     session.undo();
     let status = session.status().unwrap();
-    assert_eq!((status.value.get(Slider::Exposure), status.undo), (0.0, 0));
+    assert_eq!((status.value.get(Slider::Exposure.into()), status.undo), (0.0, 0));
     session.leave();
 }
 
@@ -318,7 +326,7 @@ fn the_clipping_overlay_is_in_no_export() {
             assert_eq!(session.status().unwrap().undo, 0);
         }
         let at = crate::lock(&heard.log).len();
-        session.set_slider(Slider::Whites, 100.0);
+        session.set(Slider::Whites.into(), 100.0);
         session.commit();
         let want = format!("settled 64x43 full true marks {overlay}");
         let at = heard.wait_for(at, &want);
@@ -413,7 +421,7 @@ fn a_shed_frees_the_preview_or_every_copy_and_back_makes_them_again() {
     session.shed(crate::MemoryShed::Moderate);
     session.set_hot(true);
     let at = heard.log.lock().unwrap().len();
-    session.set_slider(Slider::Exposure, 0.5);
+    session.set(Slider::Exposure.into(), 0.5);
     let at = heard.wait_for(at, "preview");
     session.commit();
     let at = heard.wait_for(at, "settled");
@@ -421,12 +429,12 @@ fn a_shed_frees_the_preview_or_every_copy_and_back_makes_them_again() {
     // A critical one goes away, the value kept; back draws it again.
     session.shed(crate::MemoryShed::Critical);
     ready(AdjustPhase::Away);
-    session.set_slider(Slider::Exposure, 0.8);
+    session.set(Slider::Exposure.into(), 0.8);
     session.commit();
     session.back();
     ready(AdjustPhase::Ready);
     heard.wait_for(at, "settled");
-    assert_eq!(session.status().unwrap().value.get(Slider::Exposure), 0.8);
+    assert_eq!(session.status().unwrap().value.get(Slider::Exposure.into()), 0.8);
     session.leave();
 }
 
@@ -442,7 +450,7 @@ fn a_display_made_again_after_the_background_keeps_the_adjustments() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let plain = result.picture_of(&crate::PictureOf::Display).unwrap().unwrap();
-    session.set_slider(Slider::Exposure, 1.0);
+    session.set(Slider::Exposure.into(), 1.0);
     session.set_reframe(Reframe { turn: Turn::Quarter, ..Reframe::NONE });
     session.commit();
     session.leave();

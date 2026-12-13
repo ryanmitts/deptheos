@@ -14,6 +14,9 @@ enum AddPlan
 enum AddPlan::Add { list: ListInfo, offer: bool }
 enum AddPlan::Nothing { message: String }
 enum AddPlan::Refused { message: String }
+enum AdjustControl
+enum AdjustControl::Angle
+enum AdjustControl::Slider { slider: Slider }
 enum AdjustPhase
 enum AdjustPhase::Away
 enum AdjustPhase::Failed { message: String }
@@ -350,9 +353,6 @@ enum WorkMode::Retouching
 enum WorkMode::Viewing
 fn add_plan(files: Vec<PathBuf>, into: String, on_screen: String, running: bool, list: ListInfo, words: Arc<Words>) -> AddPlan
 fn adding_asks(pick: AddingPick) -> bool
-fn adjust_angle_at(p: f64) -> f64
-fn adjust_angle_parse(text: String) -> Option<f64>
-fn adjust_angle_position(value: f64) -> f64
 fn algorithm_ranges() -> AlgorithmRanges
 fn brush_ranges() -> BrushRanges
 fn bundled_samples() -> Vec<BundledSample>
@@ -436,16 +436,15 @@ method AdjustSession.open(result: Arc<StackResult>, render_id: String) throws En
 method AdjustSession.panel() -> Option<AdjustPanel>
 method AdjustSession.paste(copied: Arc<AdjustValue>)
 method AdjustSession.redo()
-method AdjustSession.reset(slider: Slider)
+method AdjustSession.reset(control: AdjustControl)
 method AdjustSession.reset_all()
 method AdjustSession.retry()
+method AdjustSession.set(control: AdjustControl, value: f64)
 method AdjustSession.set_hot(hot: bool)
 method AdjustSession.set_reframe(reframe: Reframe)
-method AdjustSession.set_slider(slider: Slider, value: f64)
 method AdjustSession.shed(level: MemoryShed)
 method AdjustSession.status() -> Option<AdjustStatus>
 method AdjustSession.stored_changed()
-method AdjustSession.straighten(angle: f64)
 method AdjustSession.toggle_clipping()
 method AdjustSession.undo()
 method AdjustSession.view(zoom: f32, visible: PictureRegion, angle: f64)
@@ -453,17 +452,15 @@ method AdjustTickProbe.pixels() -> Vec<u8>
 method AdjustTickProbe.pixels_address() -> u64
 method AdjustTickProbe.settle(step: u32) -> String throws EngineError
 method AdjustTickProbe.tick(step: u32, screen_width: u32, screen_height: u32, region: bool) -> AdjustProbeTick throws EngineError
-method AdjustValue.angle() -> f64
-method AdjustValue.angle_text(value: f64) -> String
-method AdjustValue.get(slider: Slider) -> f64
-method AdjustValue.is_default(slider: Slider) -> bool
-method AdjustValue.is_inert(slider: Slider) -> bool
+method AdjustValue.get(control: AdjustControl) -> f64
+method AdjustValue.is_default(control: AdjustControl) -> bool
+method AdjustValue.is_inert(control: AdjustControl) -> bool
 method AdjustValue.is_neutral() -> bool
-method AdjustValue.parse(slider: Slider, text: String) -> Option<f64>
-method AdjustValue.position(slider: Slider, value: f64) -> f64
+method AdjustValue.parse(control: AdjustControl, text: String) -> Option<f64>
+method AdjustValue.position(control: AdjustControl, value: f64) -> f64
 method AdjustValue.reframe() -> Reframe
-method AdjustValue.text(slider: Slider) -> String
-method AdjustValue.value_at(slider: Slider, p: f64) -> f64
+method AdjustValue.text(control: AdjustControl) -> String
+method AdjustValue.value_at(control: AdjustControl, p: f64) -> f64
 method BatchQueue.cancel() -> Vec<BatchAction>
 method BatchQueue.failed(error: String) -> Vec<BatchAction>
 method BatchQueue.fraction(current: f64) -> f64
@@ -678,16 +675,19 @@ record AddingPick.folders_off_device: u32
 record AddingPick.loose: u32
 record AddingPick.loose_in_one_folder: bool
 record AddingPick.loose_off_device_bytes: u64
-record AdjustAngleInfo
-record AdjustAngleInfo.help: String
-record AdjustAngleInfo.label: String
-record AdjustAngleInfo.max: f64
-record AdjustAngleInfo.min: f64
-record AdjustAngleInfo.step: f64
+record AdjustControlInfo
+record AdjustControlInfo.control: AdjustControl
+record AdjustControlInfo.default_value: f64
+record AdjustControlInfo.help: String
+record AdjustControlInfo.kelvin: bool
+record AdjustControlInfo.label: String
+record AdjustControlInfo.max: f64
+record AdjustControlInfo.min: f64
+record AdjustControlInfo.step: f64
 record AdjustGroupInfo
 record AdjustGroupInfo.group: Group
 record AdjustGroupInfo.label: String
-record AdjustGroupInfo.sliders: Vec<AdjustSliderInfo>
+record AdjustGroupInfo.sliders: Vec<AdjustControlInfo>
 record AdjustHistogram
 record AdjustHistogram.blue: Vec<f32>
 record AdjustHistogram.counted_full: bool
@@ -700,22 +700,13 @@ record AdjustHistogram.red: Vec<f32>
 record AdjustHistogram.shadows: Vec<u64>
 record AdjustHistogram.shadows_clipped: bool
 record AdjustPanel
-record AdjustPanel.angle: AdjustAngleInfo
+record AdjustPanel.angle: AdjustControlInfo
 record AdjustPanel.camera_raw: bool
 record AdjustPanel.groups: Vec<AdjustGroupInfo>
 record AdjustProbeTick
 record AdjustProbeTick.draw_ms: f64
 record AdjustProbeTick.height: u32
 record AdjustProbeTick.width: u32
-record AdjustSliderInfo
-record AdjustSliderInfo.default_value: f64
-record AdjustSliderInfo.help: String
-record AdjustSliderInfo.kelvin: bool
-record AdjustSliderInfo.label: String
-record AdjustSliderInfo.max: f64
-record AdjustSliderInfo.min: f64
-record AdjustSliderInfo.slider: Slider
-record AdjustSliderInfo.step: f64
 record AdjustStatus
 record AdjustStatus.clipping_shown: bool
 record AdjustStatus.phase: AdjustPhase

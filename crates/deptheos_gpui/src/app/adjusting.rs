@@ -402,7 +402,7 @@ impl AppView {
         let (accent, muted, fg, hover_bg) =
             (theme.primary, theme.muted_foreground, theme.foreground, theme.list_hover);
         let value_tip = say!(cx, "slider-value-tooltip");
-        let id = control.id();
+        let id = row_id(control);
         let track_id = id.clone();
         let value_el = match typing {
             Some(input) => div()
@@ -844,5 +844,13 @@ fn paint_histogram(b: Bounds<Pixels>, heights: &[[f32; BINS]; 4], window: &mut W
             };
             window.paint_quad(fill(bar, color));
         }
+    }
+}
+
+/// `control`'s row's id.
+fn row_id(control: Control) -> String {
+    match control {
+        Control::Slider(slider) => format!("adjust-{slider:?}").to_lowercase(),
+        Control::Angle => "adjust-angle".to_string(),
     }
 }

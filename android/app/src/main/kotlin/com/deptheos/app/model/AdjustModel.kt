@@ -23,14 +23,13 @@ import java.util.ArrayDeque
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import uniffi.deptheos_ffi.AdjustAngleInfo
+import uniffi.deptheos_ffi.AdjustControl
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustObserver
 import uniffi.deptheos_ffi.AdjustPanel
 import uniffi.deptheos_ffi.AdjustPhase
 import uniffi.deptheos_ffi.AdjustPreview
 import uniffi.deptheos_ffi.AdjustSession
-import uniffi.deptheos_ffi.AdjustSliderInfo
 import uniffi.deptheos_ffi.AdjustStatus
 import uniffi.deptheos_ffi.AdjustValue
 import uniffi.deptheos_ffi.CropAspect
@@ -47,14 +46,10 @@ import uniffi.deptheos_ffi.PicturePoint
 import uniffi.deptheos_ffi.Pictured
 import uniffi.deptheos_ffi.Reframe
 import uniffi.deptheos_ffi.Request
-import uniffi.deptheos_ffi.Slider
 import uniffi.deptheos_ffi.StackResult
 import uniffi.deptheos_ffi.Tool
 import uniffi.deptheos_ffi.Turn
 import uniffi.deptheos_ffi.ViewEvent
-import uniffi.deptheos_ffi.adjustAngleAt
-import uniffi.deptheos_ffi.adjustAngleParse
-import uniffi.deptheos_ffi.adjustAnglePosition
 import uniffi.deptheos_ffi.cropAspectOpening
 
 /**
@@ -69,57 +64,6 @@ data class AdjustOverlay(val shows: Shows, val bitmap: Bitmap, val covers: IntRe
 
         /** The clipping overlay's marks, clear but where the picture clips. */
         MARKS,
-    }
-}
-
-/**
- * What one row of sliders changes: a slider, or the crop tool's angle,
- * which no Copy, Paste or Reset All takes.
- */
-sealed interface AdjustControl {
-    val label: String
-    val min: Double
-    val max: Double
-    val step: Double
-
-    fun get(value: AdjustValue): Double
-    fun text(value: AdjustValue): String
-    /** `number`'s place on the track, 0 to 1. */
-    fun position(value: AdjustValue, number: Double): Double
-    fun valueAt(value: AdjustValue, position: Double): Double
-    fun parse(value: AdjustValue, text: String): Double?
-    val neutral: Double
-    fun isDefault(value: AdjustValue): Boolean
-    fun isInert(value: AdjustValue): Boolean
-
-    data class OfSlider(val info: AdjustSliderInfo) : AdjustControl {
-        override val label get() = info.label
-        override val min get() = info.min
-        override val max get() = info.max
-        override val step get() = info.step
-        override val neutral get() = info.defaultValue
-        override fun get(value: AdjustValue) = value.get(info.slider)
-        override fun text(value: AdjustValue) = value.text(info.slider)
-        override fun position(value: AdjustValue, number: Double) = value.position(info.slider, number)
-        override fun valueAt(value: AdjustValue, position: Double) = value.valueAt(info.slider, position)
-        override fun parse(value: AdjustValue, text: String) = value.parse(info.slider, text)
-        override fun isDefault(value: AdjustValue) = value.isDefault(info.slider)
-        override fun isInert(value: AdjustValue) = value.isInert(info.slider)
-    }
-
-    data class OfAngle(val info: AdjustAngleInfo) : AdjustControl {
-        override val label get() = info.label
-        override val min get() = info.min
-        override val max get() = info.max
-        override val step get() = info.step
-        override val neutral get() = 0.0
-        override fun get(value: AdjustValue) = value.angle()
-        override fun text(value: AdjustValue) = value.angleText(value.angle())
-        override fun position(value: AdjustValue, number: Double) = adjustAnglePosition(number)
-        override fun valueAt(value: AdjustValue, position: Double) = adjustAngleAt(position)
-        override fun parse(value: AdjustValue, text: String) = adjustAngleParse(text)
-        override fun isDefault(value: AdjustValue) = value.angle() == 0.0
-        override fun isInert(value: AdjustValue) = false
     }
 }
 
@@ -398,15 +342,7 @@ class AdjustModel(private val app: AppModel) {
 
     // ------------------------------------------------------------ changes
 
-    fun set(slider: Slider, value: Double) = session?.setSlider(slider, value)
-
-    fun set(control: AdjustControl, number: Double) {
-        when (control) {
-            is AdjustControl.OfSlider -> set(control.info.slider, number)
-            // From the crop as the change began, the engine's.
-            is AdjustControl.OfAngle -> session?.straighten(number)
-        }
-    }
+    fun set(control: AdjustControl, number: Double) = session?.set(control, number)
 
     /**
      * `text` typed as `control`'s value on `render`, as one change. Nothing
@@ -414,7 +350,7 @@ class AdjustModel(private val app: AppModel) {
      */
     fun type(text: String, control: AdjustControl, render: String) {
         if (this.render != render) return
-        val typed = value?.let { control.parse(it, text) } ?: return
+        val typed = value?.parse(control, text) ?: return
         set(control, typed)
         commit()
     }
@@ -456,15 +392,7 @@ class AdjustModel(private val app: AppModel) {
         val now = session?.status()?.value?.reframe() ?: return
         if (tool is Tool.Crop && now != was) aspect = cropAspectOpening(now)
     }
-    fun reset(control: AdjustControl) {
-        when (control) {
-            is AdjustControl.OfSlider -> session?.reset(control.info.slider)
-            is AdjustControl.OfAngle -> {
-                set(control, control.neutral)
-                commit()
-            }
-        }
-    }
+    fun reset(control: AdjustControl) = session?.reset(control)
     fun resetAll() = session?.resetAll()
     fun paste(copied: AdjustValue) = session?.paste(copied)
     fun retry() = session?.retry()

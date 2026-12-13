@@ -2,6 +2,7 @@
 //! stored picture and drawn under them, never written into it (ADR-152).
 
 pub mod angle;
+pub mod control;
 pub mod copies;
 pub mod crop;
 pub mod eyedropper;
@@ -16,6 +17,7 @@ pub mod session;
 pub mod sliders;
 pub mod timing;
 
+pub use control::Control;
 pub use copies::{GpuCopies, RenderMemory};
 pub use histogram::{Clipping, Counted, Histogram};
 pub use machine::{AdjustClosed, Machine};

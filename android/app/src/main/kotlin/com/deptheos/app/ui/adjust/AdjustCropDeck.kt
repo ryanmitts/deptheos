@@ -41,7 +41,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
-import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.ui.kit.Kit
 import com.deptheos.app.ui.kit.KitChip
@@ -124,7 +123,7 @@ internal fun AdjustCropDeck(model: AppModel, enabled: Boolean) {
         }
         val angle = adjust.open?.panel?.angle
         val value = adjust.value
-        if (angle != null && value != null) ControlSlider(model, AdjustControl.OfAngle(angle), value, enabled)
+        if (angle != null && value != null) ControlSlider(model, angle, value, enabled)
         Row(horizontalArrangement = Arrangement.spacedBy(Kit.gap), verticalAlignment = Alignment.CenterVertically) {
             // The tools scroll on a narrow screen rather than squeeze Reset Crop.
             val tools = rememberScrollState()

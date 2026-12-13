@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.deptheos.app.R
-import com.deptheos.app.model.AdjustControl
 import com.deptheos.app.model.AppModel
 import com.deptheos.app.model.selectTab
 import com.deptheos.app.ui.HudText
@@ -66,10 +65,11 @@ import com.deptheos.app.ui.workspace.PanelChoices
 import com.deptheos.app.ui.workspace.Toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uniffi.deptheos_ffi.AdjustControl
+import uniffi.deptheos_ffi.AdjustControlInfo
 import uniffi.deptheos_ffi.AdjustGroupInfo
 import uniffi.deptheos_ffi.AdjustHistogram
 import uniffi.deptheos_ffi.AdjustPhase
-import uniffi.deptheos_ffi.AdjustSliderInfo
 import uniffi.deptheos_ffi.AdjustValue
 import uniffi.deptheos_ffi.Flip
 import uniffi.deptheos_ffi.Group
@@ -137,7 +137,7 @@ internal fun AdjustPanel(
                     KitChip(
                         title = info.label,
                         on = tool != Tool.Crop && visibleGroup == info.group,
-                        edited = info.sliders.any { !value.isDefault(it.slider) },
+                        edited = info.sliders.any { !value.isDefault(it.control) },
                         enabled = ready,
                     ) {
                         if (tool is Tool.Crop) model.viewer.on(ViewEvent.Tool(Tool.Sliders))
@@ -236,25 +236,25 @@ private fun SliderGroupSection(
 @Composable
 private fun AdjustTrackSlider(
     model: AppModel,
-    info: AdjustSliderInfo,
+    info: AdjustControlInfo,
     value: AdjustValue,
     enabled: Boolean,
 ) {
     val adjust = model.adjust
     val render = adjust.render
-    val control = AdjustControl.OfSlider(info)
-    val gradient = remember(info.slider) { sliderTrackGradient(info.slider) }
+    val control = info.control
+    val gradient = remember(control) { (control as? AdjustControl.Slider)?.let { sliderTrackGradient(it.slider) } }
     ParamSlider(
-        label = control.label,
-        value = control.get(value),
-        text = control.text(value),
-        scale = ControlScale(control, value),
+        label = info.label,
+        value = value.get(control),
+        text = value.text(control),
+        scale = ControlScale(info, value),
         onChange = { adjust.set(control, it) },
         style = ParamStyle.Track,
-        neutral = control.neutral,
-        isDefault = control.isDefault(value),
-        edited = !control.isDefault(value),
-        inert = control.isInert(value),
+        neutral = info.defaultValue,
+        isDefault = value.isDefault(control),
+        edited = !value.isDefault(control),
+        inert = value.isInert(control),
         enabled = enabled,
         trackGradient = gradient,
         onEditing = { editing -> if (!editing) adjust.commit() },
@@ -342,13 +342,13 @@ internal fun AdjustNotices(model: AppModel, modifier: Modifier) {
 
 private const val NOTICE_MS = 4000L
 
-/** `control`'s track in the engine's positions (the kelvin track's bend is its). */
-private class ControlScale(private val control: AdjustControl, private val value: AdjustValue) : ParamScale {
-    override val min get() = control.min
-    override val max get() = control.max
-    override val step get() = control.step
-    override fun position(number: Double) = control.position(value, number)
-    override fun number(position: Double) = control.valueAt(value, position)
+/** `info`'s track in the engine's positions (the kelvin track's bend is its). */
+private class ControlScale(private val info: AdjustControlInfo, private val value: AdjustValue) : ParamScale {
+    override val min get() = info.min
+    override val max get() = info.max
+    override val step get() = info.step
+    override fun position(number: Double) = value.position(info.control, number)
+    override fun number(position: Double) = value.valueAt(info.control, position)
 }
 
 /**
@@ -359,23 +359,24 @@ private class ControlScale(private val control: AdjustControl, private val value
 @Composable
 internal fun ControlSlider(
     model: AppModel,
-    control: AdjustControl,
+    info: AdjustControlInfo,
     value: AdjustValue,
     enabled: Boolean,
     onDragging: (Boolean) -> Unit = {},
 ) {
     val adjust = model.adjust
     val render = adjust.render
+    val control = info.control
     ParamSlider(
-        label = control.label,
-        value = control.get(value),
-        text = control.text(value),
-        scale = ControlScale(control, value),
+        label = info.label,
+        value = value.get(control),
+        text = value.text(control),
+        scale = ControlScale(info, value),
         onChange = { adjust.set(control, it) },
         style = ParamStyle.Ruler,
-        neutral = control.neutral,
-        isDefault = control.isDefault(value),
-        inert = control.isInert(value),
+        neutral = info.defaultValue,
+        isDefault = value.isDefault(control),
+        inert = value.isInert(control),
         enabled = enabled,
         onEditing = { editing ->
             onDragging(editing)

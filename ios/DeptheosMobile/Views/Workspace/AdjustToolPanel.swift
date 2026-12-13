@@ -229,7 +229,7 @@ struct AdjustToolPanel: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(panel.groups, id: \.group) { info in
-                        let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
+                        let edited = info.sliders.contains { !value.isDefault(control: $0.control) }
                         KitChip(
                             title: Self.shortGroupLabel(info),
                             value: nil,
@@ -304,7 +304,7 @@ struct AdjustToolPanel: View {
     }
 
     private func sectionCard(_ info: AdjustGroupInfo, value: AdjustValue) -> some View {
-        let edited = info.sliders.contains { !value.isDefault(slider: $0.slider) }
+        let edited = info.sliders.contains { !value.isDefault(control: $0.control) }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(verbatim: info.label)
@@ -319,8 +319,8 @@ struct AdjustToolPanel: View {
                     AdjustEyedropperButton(eyedropping: eyedropping)
                 }
             }
-            ForEach(info.sliders, id: \.slider) { slider in
-                AdjustSliderRow(control: .slider(slider), value: value, style: .track)
+            ForEach(info.sliders, id: \.control) { slider in
+                AdjustSliderRow(info: slider, value: value, style: .track)
             }
         }
         .padding(.horizontal, 12)
@@ -428,22 +428,22 @@ struct AdjustEyedropperButton: View {
 /// track's bend is its) with a semantic colored horizontal gradient.
 struct AdjustSliderRow: View {
     @Environment(AppModel.self) private var model
-    let control: AdjustControl
+    let info: AdjustControlInfo
     let value: AdjustValue
     var style = ParamSlider.Style.track
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         let adjust = model.adjust
-        let (control, value) = (control, value)
+        let (control, value) = (info.control, value)
         ParamSlider(
-            verbatim: control.label,
+            verbatim: info.label,
             value: ParamValue(
-                current: control.current(in: value), range: control.range, step: control.step,
-                neutral: control.neutral, text: control.text(in: value),
-                isDefault: control.isDefault(in: value), isInert: control.isInert(in: value),
-                position: { control.position(of: $0, in: value) },
-                number: { control.number(at: $0, in: value) },
+                current: value.get(control: control), range: info.min...info.max, step: info.step,
+                neutral: info.defaultValue, text: value.text(control: control),
+                isDefault: value.isDefault(control: control), isInert: value.isInert(control: control),
+                position: { value.position(control: control, value: $0) },
+                number: { value.valueAt(control: control, p: $0) },
                 set: { adjust.set(control, to: $0) },
                 commit: { adjust.commit() },
                 reset: { adjust.reset(control) },
@@ -452,12 +452,17 @@ struct AdjustSliderRow: View {
                     return { adjust.type($0, for: control, on: id) }
                 }),
             style: style,
-            help: control.help,
+            help: info.help,
             trackGradient: style == .track ? Self.gradient(for: control) : nil,
             typingScope: adjust.renderID,
             onEditing: onEditingChanged)
             .font(.subheadline)
-            .accessibilityIdentifier(control.identifier)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private var identifier: String {
+        guard case .slider(let slider) = info.control else { return "adjust-slider-angle" }
+        return "adjust-slider-\(String(describing: slider))"
     }
 
     /// Muted opponent-color gradient for White Balance (`Temperature` and
@@ -465,9 +470,9 @@ struct AdjustSliderRow: View {
     /// detent tick marks the as-shot neutral. All other sliders stay plain
     /// native neutral tracks with directional active fills.
     private static func gradient(for control: AdjustControl) -> ParamTrackGradient? {
-        guard case .slider(let info) = control else { return nil }
+        guard case .slider(let slider) = control else { return nil }
         let neutral = UIColor(white: 0.525, alpha: 0.68) // #868686 achromatic
-        switch info.slider {
+        switch slider {
         case .temperature:
             return ParamTrackGradient(stops: [
                 .init(color: UIColor(red: 0.345, green: 0.553, blue: 0.780, alpha: 0.68), location: 0), // #588DC7

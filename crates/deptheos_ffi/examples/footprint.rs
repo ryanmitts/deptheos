@@ -308,7 +308,7 @@ fn main() {
                 {
                     step(&format!("adjust {slider:?}"), || {
                         let settled = held.settled.load(Ordering::SeqCst);
-                        adjust.set_slider(slider, value);
+                        adjust.set(slider.into(), value);
                         adjust.commit();
                         wait("a settle", 60, || held.settled.load(Ordering::SeqCst) > settled);
                     });

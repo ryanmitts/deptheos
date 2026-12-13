@@ -784,6 +784,25 @@ fn an_angle_moves_from_the_crop_as_its_change_began() {
     assert_eq!(now(), began);
 }
 
+/// The angle set as a control and reset: the reset is one change.
+#[test]
+fn the_angle_resets_as_one_change() {
+    use crate::adjust::Control;
+    let Some(engine) = crate::test_support::engine() else { return };
+    let library = made([65535; 3]);
+    let (session, heard) = start(engine, &library);
+    session.open(library.key.clone(), library.stack.clone());
+    heard.wait_for(0, "histogram");
+    let angle = || session.status().unwrap().value.reframe.shown_angle();
+    session.set_control(Control::Angle, 3.0);
+    session.commit();
+    session.reset(Control::Angle);
+    assert_eq!(angle(), 0.0);
+    assert_eq!(session.status().map(|s| (s.undo, s.redo)), Some((2, 0)));
+    session.undo();
+    assert_eq!(angle(), 3.0);
+}
+
 /// Committed at once on a clip-only preview, the view on screen fails: the
 /// preview goes without waiting for the full picture, which still comes.
 #[test]

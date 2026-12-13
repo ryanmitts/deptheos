@@ -6,20 +6,18 @@
 
 use std::sync::Arc;
 
+pub use deptheos_app::adjust::Control;
 use deptheos_app::adjust::crop::Aspect;
 use deptheos_app::adjust::histogram::Histogram;
 use deptheos_app::adjust::machine::{Phase, Status};
 use deptheos_app::adjust::preview::{FlatPicture, Region, Shown};
 use deptheos_app::adjust::scrub::{self, Scrub};
-use deptheos_app::adjust::{AdjustSession, Group, Observer, Panel, Resting, Slider, Update, angle};
+use deptheos_app::adjust::{AdjustSession, Group, Observer, Panel, Resting, Slider, Update};
 use deptheos_app::engine::orient::Orient;
 use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::history::History;
 use deptheos_app::paint::{Flattened, wait_painted};
-use deptheos_app::slider::SliderSpec;
-use deptheos_app::{
-    Adjustments, CompletedStack, Engine, Look, PresentedImage, RenderId, Words, reframe,
-};
+use deptheos_app::{Adjustments, CompletedStack, Engine, Look, PresentedImage, RenderId, reframe};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
@@ -139,88 +137,6 @@ fn marks_flat(marks: FlatPicture) -> (Flat, FlatPicture) {
 struct Copied(Option<Adjustments>);
 
 impl Global for Copied {}
-
-/// What a slider row moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Control {
-    Slider(Slider),
-    /// The crop tool's angle, part of the reframe: no adjustment.
-    Angle,
-}
-
-impl From<Slider> for Control {
-    fn from(slider: Slider) -> Self {
-        Self::Slider(slider)
-    }
-}
-
-impl Control {
-    pub fn slider(self) -> Option<Slider> {
-        match self {
-            Self::Slider(slider) => Some(slider),
-            Self::Angle => None,
-        }
-    }
-
-    /// Its row's id.
-    pub fn id(self) -> String {
-        match self {
-            Self::Slider(slider) => format!("adjust-{slider:?}").to_lowercase(),
-            Self::Angle => "adjust-angle".to_string(),
-        }
-    }
-
-    pub fn spec(self, panel: &Panel) -> SliderSpec {
-        match self {
-            Self::Slider(slider) => slider.spec(panel),
-            Self::Angle => angle::SPEC,
-        }
-    }
-
-    pub fn neutral(self, panel: &Panel) -> f64 {
-        match self {
-            Self::Slider(slider) => slider.neutral(panel),
-            Self::Angle => 0.0,
-        }
-    }
-
-    /// Its value in `value`.
-    pub fn get(self, value: &RenderAdjustments, panel: &Panel) -> f64 {
-        match self {
-            Self::Slider(slider) => slider.get(&value.adjustments, panel),
-            Self::Angle => value.reframe.shown_angle(),
-        }
-    }
-
-    pub fn value_text(self, v: f64, panel: &Panel, words: &Words) -> String {
-        match self {
-            Self::Slider(slider) => slider.value_text(v, panel, words),
-            Self::Angle => angle::value_text(v, words),
-        }
-    }
-
-    /// A value typed, on its step; an angle keeps its hundredths.
-    fn parse(self, text: &str, panel: &Panel) -> Option<f64> {
-        match self {
-            Self::Slider(slider) => Some(slider.spec(panel).snap(slider.parse(text)?)),
-            Self::Angle => angle::parse(text),
-        }
-    }
-
-    pub fn label(self, words: &Words) -> String {
-        match self {
-            Self::Slider(slider) => slider.label(words),
-            Self::Angle => angle::label(words),
-        }
-    }
-
-    pub fn help(self, words: &Words) -> String {
-        match self {
-            Self::Slider(slider) => slider.help(words),
-            Self::Angle => angle::help(words),
-        }
-    }
-}
 
 /// The sliders of the render open, each a track from 0 to 1.
 struct Controls {
@@ -663,12 +579,12 @@ impl Adjust {
         Some(status.value.reframe)
     }
 
-    /// Whether moving `control` changes nothing now (`Slider::is_inert`).
+    /// Whether moving `control` changes nothing now (`Control::is_inert`).
     pub fn is_inert(&self, control: Control) -> bool {
         let (Some(status), Some(panel)) = (self.status(), self.panel()) else {
             return false;
         };
-        control.slider().is_some_and(|s| s.is_inert(&status.value.adjustments, &panel))
+        control.is_inert(&status.value, &panel)
     }
 
     /// Open Adjust on render `key`, `flattened` its paint for Before.
@@ -784,11 +700,10 @@ impl Adjust {
     /// the angle only in the crop tool.
     pub fn set(&mut self, control: impl Into<Control>, value: f64, cx: &mut Context<Self>) {
         let control = control.into();
-        match control {
-            Control::Slider(slider) => self.session.set_slider(slider, value),
-            Control::Angle if !self.cropping(cx) => return,
-            Control::Angle => self.session.straighten(value),
+        if control == Control::Angle && !self.cropping(cx) {
+            return;
         }
+        self.session.set_control(control, value);
         self.set_selected(Some(control));
         cx.notify();
     }

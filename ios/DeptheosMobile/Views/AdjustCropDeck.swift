@@ -42,7 +42,7 @@ struct AdjustCropDeck: View {
             .scrollIndicators(.hidden)
             .kitScrollFade()
             if let angle = adjust.panel?.angle, let value = adjust.value {
-                AdjustSliderRow(control: .angle(angle), value: value, style: .ruler)
+                AdjustSliderRow(info: angle, value: value, style: .ruler)
             }
             HStack(spacing: 4) {
                 button(

@@ -136,7 +136,7 @@ sequenceDiagram
   `Observer`.
 - Adjust: a slider (desktop `Adjust::set` and `commit` in
   `crates/deptheos_gpui/src/adjust.rs`, the phones through the bridge's
-  `AdjustSession`) → `AdjustSession::set_slider`, `commit` →
+  `AdjustSession`) → `AdjustSession::set_control`, `commit` →
   `adjust::Machine::on` → a preview on the pool, a settle, and the write
   on the store thread (`adjustments.json`, ADR-152, ADR-153); each flat
   preview and the settled picture go back through the session's

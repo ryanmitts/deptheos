@@ -24,105 +24,6 @@ struct AdjustOverlay {
     let angle: Double
 }
 
-/// What one row of sliders changes: a slider, or the crop tool's angle,
-/// which no Copy, Paste or Reset All takes.
-enum AdjustControl {
-    case slider(AdjustSliderInfo)
-    case angle(AdjustAngleInfo)
-
-    var label: String {
-        switch self {
-        case .slider(let info): info.label
-        case .angle(let info): info.label
-        }
-    }
-
-    var help: String {
-        switch self {
-        case .slider(let info): info.help
-        case .angle(let info): info.help
-        }
-    }
-
-    var range: ClosedRange<Double> {
-        switch self {
-        case .slider(let info): info.min...info.max
-        case .angle(let info): info.min...info.max
-        }
-    }
-
-    var step: Double {
-        switch self {
-        case .slider(let info): info.step
-        case .angle(let info): info.step
-        }
-    }
-
-    var neutral: Double {
-        switch self {
-        case .slider(let info): info.defaultValue
-        case .angle: 0
-        }
-    }
-
-    var identifier: String {
-        switch self {
-        case .slider(let info): "adjust-slider-\(String(describing: info.slider))"
-        case .angle: "adjust-slider-angle"
-        }
-    }
-
-    func current(in value: AdjustValue) -> Double {
-        switch self {
-        case .slider(let info): value.get(slider: info.slider)
-        case .angle: value.angle()
-        }
-    }
-
-    func text(in value: AdjustValue) -> String {
-        switch self {
-        case .slider(let info): value.text(slider: info.slider)
-        case .angle: value.angleText(value: value.angle())
-        }
-    }
-
-    /// `number`'s place on the track, 0 to 1.
-    func position(of number: Double, in value: AdjustValue) -> Double {
-        switch self {
-        case .slider(let info): value.position(slider: info.slider, value: number)
-        case .angle: adjustAnglePosition(value: number)
-        }
-    }
-
-    func number(at position: Double, in value: AdjustValue) -> Double {
-        switch self {
-        case .slider(let info): value.valueAt(slider: info.slider, p: position)
-        case .angle: adjustAngleAt(p: position)
-        }
-    }
-
-    func parse(_ text: String, in value: AdjustValue) -> Double? {
-        switch self {
-        case .slider(let info): value.parse(slider: info.slider, text: text)
-        case .angle: adjustAngleParse(text: text)
-        }
-    }
-
-    func isDefault(in value: AdjustValue) -> Bool {
-        switch self {
-        case .slider(let info): value.isDefault(slider: info.slider)
-        case .angle: value.angle() == 0
-        }
-    }
-
-    func isInert(in value: AdjustValue) -> Bool {
-        switch self {
-        case .slider(let info): value.isInert(slider: info.slider)
-        case .angle: false
-        }
-    }
-}
-
 /// Before, asked under a turn and flip.
 struct BeforeAsked: LoadRequest {
     let ticket: Ticket
@@ -314,19 +215,12 @@ final class AdjustModel {
 
     // MARK: Changes
 
-    func set(_ slider: Slider, to value: Double) { session?.setSlider(slider: slider, value: value) }
+    func set(_ control: AdjustControl, to number: Double) { session?.set(control: control, value: number) }
     func setReframe(_ reframe: Reframe) { session?.setReframe(reframe: reframe) }
-    func set(_ control: AdjustControl, to number: Double) {
-        switch control {
-        case .slider(let info): set(info.slider, to: number)
-        // From the crop as the change began, the engine's.
-        case .angle: session?.straighten(angle: number)
-        }
-    }
     /// `text` typed as `control`'s value on render `id`, as one change.
     /// Nothing changes if it isn't a number or another render is open.
     func type(_ text: String, for control: AdjustControl, on id: String) {
-        guard renderID == id, let value, let typed = control.parse(text, in: value) else { return }
+        guard renderID == id, let value, let typed = value.parse(control: control, text: text) else { return }
         set(control, to: typed)
         commit()
     }
@@ -334,14 +228,7 @@ final class AdjustModel {
     func commit() { session?.commit() }
     func undo() { session?.undo() }
     func redo() { session?.redo() }
-    func reset(_ control: AdjustControl) {
-        switch control {
-        case .slider(let info): session?.reset(slider: info.slider)
-        case .angle:
-            set(control, to: control.neutral)
-            commit()
-        }
-    }
+    func reset(_ control: AdjustControl) { session?.reset(control: control) }
     func resetAll() { session?.resetAll() }
     func paste(_ copied: AdjustValue) { session?.paste(copied: copied) }
     func retry() { session?.retry() }

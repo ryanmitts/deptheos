@@ -28,6 +28,7 @@ use deptheos_core::cancel::Cancel;
 use deptheos_render::reframe::Size;
 use deptheos_render::{Adjustments, Reframe};
 
+use super::control::Control;
 use super::copies::GpuCopies;
 use super::crop::CropFrame;
 use super::eyedropper;
@@ -473,7 +474,16 @@ impl AdjustSession {
     /// ([`CropFrame::straightened`]), so going back restores it; unmoved by
     /// an angle no crop fits at. A change goes on until [`Self::commit`].
     pub fn straighten(&self, angle: f64) {
-        self.inner.straighten(angle);
+        self.inner.straighten(angle, false);
+    }
+
+    /// `control` moves to `value`: [`Self::set_slider`] or
+    /// [`Self::straighten`]. A change goes on until [`Self::commit`].
+    pub fn set_control(&self, control: impl Into<Control>, value: f64) {
+        match control.into() {
+            Control::Slider(slider) => self.set_slider(slider, value),
+            Control::Angle => self.inner.straighten(value, false),
+        }
     }
 
     /// The change ends: written and undoable if the value moved.
@@ -495,12 +505,17 @@ impl AdjustSession {
         self.inner.change(true, |current, _| reset_all(current));
     }
 
-    /// `slider` to its default: one change.
-    pub fn reset(&self, slider: Slider) {
-        self.inner.change(true, |current, panel| RenderAdjustments {
-            adjustments: slider.reset(&current.adjustments, panel),
-            ..current.clone()
-        });
+    /// `control` to its default, the angle to 0: one change.
+    pub fn reset(&self, control: impl Into<Control>) {
+        match control.into() {
+            Control::Slider(slider) => {
+                self.inner.change(true, |current, panel| RenderAdjustments {
+                    adjustments: slider.reset(&current.adjustments, panel),
+                    ..current.clone()
+                });
+            }
+            Control::Angle => self.inner.straighten(0.0, true),
+        }
     }
 
     /// `copied`'s sliders onto the render adjusted (ADR-144): one change.
@@ -708,9 +723,9 @@ impl Inner {
         self.change_from(commit, |core, value, open| current(core).then(|| to(value, &open.panel)));
     }
 
-    /// [`AdjustSession::straighten`].
-    fn straighten(&self, angle: f64) {
-        self.change_from(false, |core, value, open| {
+    /// [`AdjustSession::straighten`], committed if `commit`.
+    fn straighten(&self, angle: f64, commit: bool) {
+        self.change_from(commit, |core, value, open| {
             let began = core.machine.committed()?.reframe;
             let reframe = CropFrame::of(size_of(&open.stack), began).straightened(angle)?;
             Some(RenderAdjustments { reframe, ..value.clone() })

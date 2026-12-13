@@ -724,14 +724,17 @@ impl Frames {
 
     /// Once a session, drop the roots no file and no frame this session
     /// names. `named` gives the files' roots; `None` drops nothing. A root
-    /// added, moved or given a bookmark while `named` reads stays: its file
-    /// may not be written yet. Tried once, whatever comes of it: `named`
-    /// reads the whole Library.
-    pub(crate) fn prune(&self, named: impl FnOnce() -> Option<HashSet<RootId>>) -> Result<()> {
+    /// added, moved or given a bookmark since `before` stays: its file may
+    /// not be written yet. Tried once, whatever comes of it: `named` reads
+    /// the whole Library.
+    pub(crate) fn prune(
+        &self,
+        before: &Sources,
+        named: impl FnOnce() -> Option<HashSet<RootId>>,
+    ) -> Result<()> {
         if self.pruned.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
-        let before = self.sources();
         let Some(mut in_use) = named() else {
             tracing::debug!("frames: not pruned, a file of the Library couldn't be read");
             return Ok(());
@@ -1123,18 +1126,18 @@ mod tests {
 
         // Unread files prune nothing, and aren't read again this session.
         let frames = Frames::open(places.clone()).unwrap();
-        frames.prune(|| None).unwrap();
-        frames.prune(|| unreachable!("tried once a session")).unwrap();
+        frames.prune(&frames.sources(), || None).unwrap();
+        frames.prune(&frames.sources(), || unreachable!("tried once a session")).unwrap();
         assert_eq!(frames.sources().roots().count(), 2);
 
         let frames = Frames::open(places.clone()).unwrap();
         frames.paths(&session).unwrap();
-        frames.prune(|| Some(HashSet::from([kept[0].root.clone()]))).unwrap();
+        frames.prune(&frames.sources(), || Some(HashSet::from([kept[0].root.clone()]))).unwrap();
         assert_eq!(frames.sources().roots().count(), 2, "this session read the other");
 
         let frames = Frames::open(places).unwrap();
-        frames.prune(|| Some(HashSet::from([kept[0].root.clone()]))).unwrap();
-        frames.prune(|| unreachable!("once a session")).unwrap();
+        frames.prune(&frames.sources(), || Some(HashSet::from([kept[0].root.clone()]))).unwrap();
+        frames.prune(&frames.sources(), || unreachable!("once a session")).unwrap();
         let roots: Vec<RootId> = frames.sources().roots().map(|(id, _)| id.clone()).collect();
         assert_eq!(roots, [kept[0].root.clone()]);
     }
@@ -1151,11 +1154,29 @@ mod tests {
 
         let frames = Frames::open(places).unwrap();
         frames
-            .prune(|| {
+            .prune(&frames.sources(), || {
                 assert_eq!(frames.keep(&folder, Bookmark(vec![4, 5])).unwrap().root, root);
                 Some(HashSet::new())
             })
             .unwrap();
+        let roots: Vec<RootId> = frames.sources().roots().map(|(id, _)| id.clone()).collect();
+        assert_eq!(roots, [root]);
+    }
+
+    /// A root nothing names that is given a bookmark after the Library
+    /// opened, before the prune ran, stays too.
+    #[test]
+    fn pruning_keeps_a_root_given_a_bookmark_before_it_ran() {
+        let (dir, frames) = library();
+        let folder = dir.path().join("Picked");
+        let root = frames.refs(&photos(dir.path(), "Picked", &["1.tif"])).unwrap()[0].root.clone();
+        let places = frames.places.clone();
+        drop(frames);
+
+        let frames = Frames::open(places).unwrap();
+        let opened = frames.sources();
+        assert_eq!(frames.keep(&folder, Bookmark(vec![4, 5])).unwrap().root, root);
+        frames.prune(&opened, || Some(HashSet::new())).unwrap();
         let roots: Vec<RootId> = frames.sources().roots().map(|(id, _)| id.clone()).collect();
         assert_eq!(roots, [root]);
     }
@@ -1173,7 +1194,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let mut picked = None;
         frames
-            .prune(|| {
+            .prune(&frames.sources(), || {
                 picked = Some(frames.keep(&folder, Bookmark(vec![1, 2, 3])).unwrap().root);
                 Some(HashSet::new())
             })

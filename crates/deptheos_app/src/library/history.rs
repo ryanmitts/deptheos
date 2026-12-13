@@ -497,9 +497,11 @@ impl History {
     pub fn prune_roots_later(&self) {
         let lock = Arc::downgrade(&self._lock);
         let (root, frames) = (self.root.clone(), self.frames.clone());
+        // A root kept before the pool gets to this is kept too.
+        let before = frames.sources();
         let prune = move || {
             let mut held = None;
-            let pruned = frames.prune(|| {
+            let pruned = frames.prune(&before, || {
                 let named = roots_named(&root)?;
                 held = Some(lock.upgrade()?);
                 Some(named)
@@ -516,7 +518,7 @@ impl History {
 
     /// [`Self::prune_roots_later`], here: once a session, tried or not.
     pub fn prune_roots(&self) {
-        if let Err(e) = self.frames.prune(|| roots_named(&self.root)) {
+        if let Err(e) = self.frames.prune(&self.frames.sources(), || roots_named(&self.root)) {
             tracing::warn!("the unused folders couldn't be forgotten: {e}");
         }
     }

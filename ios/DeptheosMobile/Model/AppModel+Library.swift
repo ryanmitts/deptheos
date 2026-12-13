@@ -137,7 +137,7 @@ extension AppModel {
         }
         // The deleted picture goes at once; no result is shown until the
         // base's lands.
-        if let shown = result?.renderID, ids.contains(shown) {
+        if let shown = result?.renderID, renderIDs.contains(shown) {
             setResult(nil)
             await showOwnResult()
         }

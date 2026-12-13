@@ -668,7 +668,8 @@ fn a_failed_delete_keeps_the_record() {
     let _ = std::fs::remove_dir_all(&deleted);
     std::fs::write(&deleted, b"in the way").unwrap();
 
-    assert!(now(engine.clone().delete_renders(vec![render.id.clone()], None)).is_err());
+    let renders = now(engine.clone().delete_renders(vec![render.id.clone()], None)).unwrap();
+    assert!(renders.renders.is_empty() && renders.stopped.is_some(), "said");
     assert!(known(&engine), "still on disk, still known");
     let whole =
         now(engine.clone().delete_stacks(vec![stack.clone()], vec![render.id.clone()], vec![]))

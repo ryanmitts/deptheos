@@ -400,7 +400,7 @@ fn closing_for_a_delete_leaves_and_waits_for_the_write() {
     assert_eq!(session.adjusting(), None);
     assert!(crate::lock(&session.inner.core).machine.closed(ids).is_some());
     assert_eq!(saved(&library).adjustments.contrast, 40.0);
-    library.history.delete_renders(ids, _closed).unwrap();
+    library.history.delete_renders(ids, _closed).all().unwrap();
 }
 
 /// A thumbnail rewrite refused (as in the background) is asked again by

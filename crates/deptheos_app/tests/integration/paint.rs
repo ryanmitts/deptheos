@@ -695,6 +695,7 @@ fn deleting_a_render_being_painted_closes_its_paint_first() {
     renders
         .history
         .delete_renders(&[key(1)], renders.history.close_paint(&[key(1)]).unwrap())
+        .all()
         .unwrap();
     assert!(!render.exists(), "deleted");
     // The doc went with it: nothing left to save.
@@ -722,7 +723,10 @@ fn closing_paint_reaches_only_its_own_library() {
     let h = Harness::new(&engine, &mine);
     open(&h, 1, &a);
     h.canvas();
-    mine.history.delete_renders(&[key(1)], mine.history.close_paint(&[key(1)]).unwrap()).unwrap();
+    mine.history
+        .delete_renders(&[key(1)], mine.history.close_paint(&[key(1)]).unwrap())
+        .all()
+        .unwrap();
     other.stroke(&[[10.0, 190.0], [290.0, 10.0]], 30.0);
     other.settle(&mut shown, |s| s.doc.undo == 2);
     assert!(other.worker.save(Duration::from_secs(30)), "its paint saved");
@@ -754,7 +758,7 @@ fn a_delete_on_the_store_thread_ends_with_a_render_being_painted() {
     let closed = history.close_paint(&[key(1)]).unwrap();
     let (tx, deleted) = std::sync::mpsc::channel();
     let _sent = deptheos_app::engine::store::store().write(move || {
-        let _ = tx.send(history.delete_renders(&[key(1)], closed));
+        let _ = tx.send(history.delete_renders(&[key(1)], closed).all());
     });
     let deleted = deleted.recv_timeout(Duration::from_secs(30));
     deleted.expect("the delete ended").unwrap();

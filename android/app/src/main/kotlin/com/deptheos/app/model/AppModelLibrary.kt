@@ -53,7 +53,7 @@ fun AppModel.deleteRenders(ids: List<String>) {
             keepWorking()
         }
         // The deleted picture goes at once; the base's lands in its place.
-        if (shownRender in ids) {
+        if (shownRender in deletion.renders) {
             generation += 1
             setPhoto(Latest.None)
             baseRender?.let { showPhoto(it) } ?: showFirstFrame()

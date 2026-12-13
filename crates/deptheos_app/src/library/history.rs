@@ -80,7 +80,7 @@ mod strip;
 mod synced;
 mod words;
 
-pub use deleted::{DeletedId, DeletedItem, Deletion, KEPT_DAYS, StacksDeleted, Took};
+pub use deleted::{Deleted, DeletedId, DeletedItem, Deletion, KEPT_DAYS, Took};
 pub use frames::{Frames, Kept, Located, Moves, Reach, TopFolder};
 pub use lock::Holder;
 use lock::LibraryLock;
@@ -1002,33 +1002,34 @@ impl History {
     }
 
     /// Move renders and failed batch stacks into Recently Deleted
-    /// ([`deleted`]), one record per stack, returned for Undo. One already
-    /// gone counts as deleted; stops at the first stack that fails. Their
-    /// stacks stay. `closed` is their paint closed first
-    /// ([`Self::close_paint`]).
-    pub fn delete_renders(&self, ids: &[RenderId], closed: PaintClosed) -> Result<Deletion> {
+    /// ([`deleted`]), one record per stack, returned for Undo with the ids
+    /// that went. One already gone counts as deleted; stops at the first
+    /// stack that fails. Their stacks stay. `closed` is their paint closed
+    /// first ([`Self::close_paint`]).
+    pub fn delete_renders(&self, ids: &[RenderId], closed: PaintClosed) -> Deleted<RenderId> {
         let mut ids = ids.to_vec();
         ids.sort();
         ids.dedup();
         let renders: Vec<Render> = ids.iter().filter_map(|id| self.render(id).ok()).collect();
-        let failures: Vec<Failure> =
-            self.failures()?.into_iter().filter(|f| ids.contains(&f.id)).collect();
-        let mut deletion = Deletion::default();
-        let mut stopped = None;
-        for doomed in self.doomed_by_stack(&renders, &failures) {
-            match self.put_away(doomed, &closed) {
-                Ok(made) => deletion.0.extend(made),
-                Err(e) => {
-                    stopped = Some(e);
-                    break;
-                }
-            }
-        }
-        // Only those that went.
+        let failures: Vec<Failure> = match self.failures() {
+            Ok(all) => all.into_iter().filter(|f| ids.contains(&f.id)).collect(),
+            Err(e) => return Deleted::nothing_went(e),
+        };
+        let gone = ids
+            .iter()
+            .filter(|id| !self.render_path(id).exists() && !self.failure_path(id).exists());
+        let mut went: Vec<RenderId> = gone.cloned().collect();
+        let doomed = self.doomed_by_stack(&renders, &failures).into_iter().map(|doomed| {
+            let goes = doomed.renders.iter().map(|(id, _)| id).chain(&doomed.failures);
+            (goes.cloned().collect(), doomed)
+        });
+        let mut deleted = self.put_away_each(doomed, &closed);
+        went.append(&mut deleted.went);
+        deleted.went = went;
         let gone: Vec<Render> =
-            renders.into_iter().filter(|r| !self.render_path(&r.id).exists()).collect();
+            renders.into_iter().filter(|r| deleted.went.contains(&r.id)).collect();
         self.renders_deleted(&gone);
-        stopped.map_or(Ok(deletion), Err)
+        deleted
     }
 
     /// Each render's size on disk in bytes, its whole folder; what can't be
@@ -1622,7 +1623,7 @@ pub(crate) mod tests {
         let listed = history.render(&render).unwrap();
         assert_eq!((listed.name.as_deref(), listed.picked), (Some("Beetle"), true));
         let one = [render];
-        history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
+        history.delete_renders(&one, history.close_paint(&one).unwrap()).all().unwrap();
         assert!(history.list().unwrap().is_empty());
     }
 
@@ -1824,7 +1825,7 @@ pub(crate) mod tests {
         put_render(&history, &id(1), &["/kept/1.jpg"], None);
         put_render(&history, &id(2), &["/deleted/2.jpg"], None);
         let two = [RenderId::parse(&id(2)).unwrap()];
-        history.delete_renders(&two, history.close_paint(&two).unwrap()).unwrap();
+        history.delete_renders(&two, history.close_paint(&two).unwrap()).all().unwrap();
         // A folder that was a root and no file names any more.
         put_render(&history, &id(3), &["/gone/3.jpg"], None);
         std::fs::remove_dir_all(history.render_path(&RenderId::parse(&id(3)).unwrap())).unwrap();
@@ -1999,7 +2000,7 @@ pub(crate) mod tests {
         put_render(&history, &id(1), &["/a/1.jpg"], None);
         let render = RenderId::parse(&id(1)).unwrap();
         let twice = [render.clone(), render];
-        history.delete_renders(&twice, history.close_paint(&twice).unwrap()).unwrap();
+        history.delete_renders(&twice, history.close_paint(&twice).unwrap()).all().unwrap();
         assert!(std::fs::read_dir(history.renders_dir()).unwrap().next().is_none());
     }
 

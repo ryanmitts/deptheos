@@ -84,13 +84,32 @@ impl Deletion {
     }
 }
 
-/// What [`History::delete_stacks`] did: the stacks that went, in order,
-/// their records, and the error that stopped it, if one did.
-#[derive(Debug, Default)]
-pub struct StacksDeleted {
-    pub stacks: Vec<StackId>,
+/// What a delete did ([`History::delete_stacks`], [`History::delete_renders`]):
+/// what went, in order, its records, and the error that stopped it, if one
+/// did.
+#[derive(Debug)]
+pub struct Deleted<T> {
+    pub went: Vec<T>,
     pub deletion: Deletion,
     pub stopped: Option<StoreError>,
+}
+
+impl<T> Default for Deleted<T> {
+    fn default() -> Self {
+        Self { went: Vec::new(), deletion: Deletion::default(), stopped: None }
+    }
+}
+
+impl<T> Deleted<T> {
+    /// Nothing went: `error` stopped it first.
+    pub(crate) fn nothing_went(error: StoreError) -> Self {
+        Self { stopped: Some(error), ..Self::default() }
+    }
+
+    /// The records when everything went, else the error that stopped it.
+    pub fn all(self) -> Result<Deletion> {
+        self.stopped.map_or(Ok(self.deletion), Err)
+    }
 }
 
 /// What a record took of its stack.
@@ -400,6 +419,31 @@ impl History {
         Ok(Some(item))
     }
 
+    /// Put each of `doomed` away in turn, one record each, with what goes
+    /// with it; stops at the first that fails.
+    pub(crate) fn put_away_each<'a, T>(
+        &self,
+        doomed: impl IntoIterator<Item = (Vec<T>, Doomed<'a>)>,
+        closed: &PaintClosed,
+    ) -> Deleted<T> {
+        let mut deleted = Deleted::default();
+        for (goes, doomed) in doomed {
+            let stack = doomed.stack;
+            match self.put_away(doomed, closed) {
+                Ok(item) => {
+                    deleted.went.extend(goes);
+                    deleted.deletion.0.extend(item);
+                }
+                Err(e) => {
+                    tracing::debug!("delete: stopped at stack {}: {e}", stack.as_str());
+                    deleted.stopped = Some(e);
+                    break;
+                }
+            }
+        }
+        deleted
+    }
+
     /// The highest number Recently Deleted holds of `stack`, which a save's
     /// number must pass.
     pub(crate) fn deleted_numbers_of(&self, stack: &StackId) -> u32 {
@@ -646,7 +690,8 @@ mod tests {
         let (_root, history) = library();
         let before = listed_files(&history);
         let one = [render_id(2)];
-        let deletion = history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
+        let deletion =
+            history.delete_renders(&one, history.close_paint(&one).unwrap()).all().unwrap();
         assert_eq!(deletion.0.len(), 1);
         let item = &deletion.0[0];
         assert_eq!(item.name.as_deref(), Some("Bee"));
@@ -677,7 +722,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (_root, history) = library();
         let one = [render_id(2)];
-        let deletion = history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
+        let deletion =
+            history.delete_renders(&one, history.close_paint(&one).unwrap()).all().unwrap();
         let renders = history.deleted_path(&deletion.0[0].id).join(RENDERS_DIR);
         let mode = |m| std::fs::set_permissions(&renders, std::fs::Permissions::from_mode(m));
 
@@ -700,7 +746,7 @@ mod tests {
         let closed = history.close_paint(renders).unwrap();
         let deleted = history.delete_stacks(std::slice::from_ref(stack), renders, failures, closed);
         assert!(deleted.stopped.is_none());
-        assert_eq!(deleted.stacks, std::slice::from_ref(stack));
+        assert_eq!(deleted.went, std::slice::from_ref(stack));
         deleted.deletion.0.into_iter().next().unwrap()
     }
 
@@ -771,7 +817,7 @@ mod tests {
         let deleted =
             history.delete_stacks(&[stack_id(10), stack_id(20)], &renders, &[failure], closed);
         assert!(deleted.stopped.is_some(), "Ant stopped it");
-        assert_eq!(deleted.stacks, [stack_id(10)], "Bee went");
+        assert_eq!(deleted.went, [stack_id(10)], "Bee went");
         let items = &deleted.deletion.0;
         assert_eq!(items.len(), 1);
         assert_eq!((&items[0].stack, &items[0].took), (&stack_id(10), &Took::Stack { renders: 2 }));
@@ -782,6 +828,40 @@ mod tests {
         assert_eq!(history.stacks().unwrap()[&stack_id(10)].name.as_deref(), Some("Bee"));
     }
 
+    /// Renders of several stacks deleted together stop at the first stack
+    /// that fails, and what went before it is returned for its Undo.
+    #[test]
+    fn a_delete_of_renders_stopped_part_way_returns_what_went() {
+        let (_root, history) = library();
+        let failure = history.failures().unwrap()[0].id.clone();
+        let gone = render_id(9);
+        let doomed = [render_id(1), render_id(3), failure.clone(), gone.clone()];
+        // Ant's render can't be moved: what should be its undo file is a
+        // folder with something in it.
+        let undo = history.render_path(&render_id(3)).join(crate::paint::store::UNDO_FILE);
+        std::fs::create_dir_all(undo.join("in the way")).unwrap();
+
+        let closed = history.close_paint(&doomed).unwrap();
+        let deleted = history.delete_renders(&doomed, closed);
+        assert!(deleted.stopped.is_some(), "Ant stopped it");
+        let mut went = deleted.went.clone();
+        went.sort();
+        let mut expected = vec![render_id(1), failure, gone];
+        expected.sort();
+        assert_eq!(went, expected, "Bee's went, and one already gone counts");
+        let items = &deleted.deletion.0;
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (&items[0].stack, &items[0].took),
+            (&stack_id(10), &Took::Renders { numbers: vec![1], failed: 1 })
+        );
+        assert_eq!(history.list().unwrap().len(), 2, "#2 and Ant's render stay");
+
+        history.restore(&deleted.deletion.ids()).unwrap();
+        assert_eq!(history.list().unwrap().len(), 3, "Bee's is back");
+        assert_eq!(history.failures().unwrap().len(), 1);
+    }
+
     /// A delete reaching several stacks makes one record for each, and
     /// its Undo restores them all.
     #[test]
@@ -789,7 +869,7 @@ mod tests {
         let (_root, history) = library();
         let doomed = [render_id(1), render_id(3), render_id(1)];
         let deletion =
-            history.delete_renders(&doomed, history.close_paint(&doomed).unwrap()).unwrap();
+            history.delete_renders(&doomed, history.close_paint(&doomed).unwrap()).all().unwrap();
         let stacks: Vec<&StackId> = deletion.0.iter().map(|i| &i.stack).collect();
         assert_eq!(stacks, [&stack_id(10), &stack_id(20)]);
         let words = crate::words::Words::english(crate::Platform::Desktop);
@@ -822,9 +902,9 @@ mod tests {
         let failure = history.failures().unwrap()[0].id.clone();
         let mut ids = bee.to_vec();
         ids.push(failure);
-        let old = history.delete_renders(&ids, history.close_paint(&bee).unwrap()).unwrap();
+        let old = history.delete_renders(&ids, history.close_paint(&bee).unwrap()).all().unwrap();
         let ant = [render_id(3)];
-        history.delete_renders(&ant, history.close_paint(&ant).unwrap()).unwrap();
+        history.delete_renders(&ant, history.close_paint(&ant).unwrap()).all().unwrap();
         assert!(history.stacks().unwrap().contains_key(&stack_id(10)), "kept while deleted");
 
         // Bee's record as if made 30 days ago.
@@ -851,7 +931,8 @@ mod tests {
         let (root, history) = store();
         put_render_in(&history, &id(1), &["/kept/1.jpg"], None, None);
         let one = [render_id(1)];
-        let deletion = history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
+        let deletion =
+            history.delete_renders(&one, history.close_paint(&one).unwrap()).all().unwrap();
         drop(history);
         let again = History::open(root.path()).unwrap();
         again.list().unwrap();
@@ -866,13 +947,13 @@ mod tests {
     fn emptying_and_delete_library_remove_every_record() {
         let (root, history) = library();
         let one = [render_id(1)];
-        history.delete_renders(&one, history.close_paint(&one).unwrap()).unwrap();
+        history.delete_renders(&one, history.close_paint(&one).unwrap()).all().unwrap();
         history.empty_deleted().unwrap();
         assert!(history.deleted().unwrap().is_empty());
         assert_eq!(history.list().unwrap().len(), 2);
 
         let two = [render_id(2)];
-        history.delete_renders(&two, history.close_paint(&two).unwrap()).unwrap();
+        history.delete_renders(&two, history.close_paint(&two).unwrap()).all().unwrap();
         history.delete_library(history.close_all_paint().unwrap()).unwrap();
         assert!(history.deleted().unwrap().is_empty());
         assert!(history.list().unwrap().is_empty());

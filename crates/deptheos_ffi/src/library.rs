@@ -605,8 +605,12 @@ pub struct DeletedInfo {
 /// What [`crate::Engine::delete_renders`] did.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RendersDeleted {
-    /// One per stack the renders were of.
+    /// The renders and failed runs that went; one already gone counts.
+    pub renders: Vec<String>,
+    /// One per stack of those that went, for Undo.
     pub records: Vec<DeletedInfo>,
+    /// Why it stopped part way, to show; none when every one went.
+    pub stopped: Option<String>,
     /// The base now: the one given, or the stack's newest render left once
     /// it was deleted.
     pub base: Option<String>,

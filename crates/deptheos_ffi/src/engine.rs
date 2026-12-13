@@ -365,11 +365,12 @@ impl Engine {
     }
 
     /// Move renders and failed batch stacks into Recently Deleted
-    /// (`History::delete_renders`), one record per stack. Returns the
-    /// records, for the notice's Undo ([`Self::restore_deleted`]), and the
-    /// working version's `base` now: if deleted, the stack's newest render
-    /// left (`stacks::newest_of`), so Edited and Revert still have one. The
-    /// stacks stay, with their names.
+    /// (`History::delete_renders`), one record per stack. Returns the ids
+    /// that went and their records, for the notice's Undo
+    /// ([`Self::restore_deleted`]), why it stopped part way, if it did, and
+    /// the working version's `base` now: if deleted, the stack's newest
+    /// render left (`stacks::newest_of`), so Edited and Revert still have
+    /// one. The stacks stay, with their names.
     pub async fn delete_renders(
         self: Arc<Self>,
         ids: Vec<String>,
@@ -379,20 +380,22 @@ impl Engine {
         let base = base.map(|b| self.render_id(&b)).transpose()?;
         let closed = self.close_paint(Some(ids.clone())).await?;
         self.store(move |e| {
-            let gone = base.as_ref().filter(|b| ids.contains(b));
-            let base_stack = gone.and_then(|b| e.history.render(b).ok()).map(|r| r.stack);
-            let deletion = e.history.delete_renders(&ids, closed);
+            let asked = base.as_ref().filter(|b| ids.contains(b));
+            let base_stack = asked.and_then(|b| e.history.render(b).ok()).map(|r| r.stack);
+            let deleted = e.history.delete_renders(&ids, closed);
             e.forget_gone(&ids);
-            let deletion = e.told(deletion)?;
             let base = match base_stack {
-                Some(stack) => {
+                Some(stack) if base.as_ref().is_some_and(|b| deleted.went.contains(b)) => {
                     let left = e.told(e.history.list())?;
                     stacks::newest_of(&stack, &left).map(|r| r.id.clone())
                 }
-                None => base,
+                _ => base,
             };
+            let words = e.engine.words();
             Ok(RendersDeleted {
-                records: deletion.0.iter().map(DeletedInfo::from).collect(),
+                renders: deleted.went.iter().map(|r| r.as_str().to_string()).collect(),
+                records: deleted.deletion.0.iter().map(DeletedInfo::from).collect(),
+                stopped: deleted.stopped.map(|e| crate::error::shown(&e.explain(words), words)),
                 base: base.map(|b| b.as_str().to_string()),
             })
         })
@@ -418,7 +421,7 @@ impl Engine {
             e.forget_gone(&renders);
             let words = e.engine.words();
             Ok(StacksDeleted {
-                stacks: deleted.stacks.iter().map(|s| s.as_str().to_string()).collect(),
+                stacks: deleted.went.iter().map(|s| s.as_str().to_string()).collect(),
                 records: deleted.deletion.0.iter().map(DeletedInfo::from).collect(),
                 stopped: deleted.stopped.map(|e| crate::error::shown(&e.explain(words), words)),
             })

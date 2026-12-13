@@ -148,7 +148,7 @@ fn a_delete_waits_for_the_writes_before_it(cx: &mut TestAppContext) {
                     running.recv().unwrap();
                     closed
                 },
-                move |closed| store.delete_renders(&[render], closed),
+                move |closed| Ok(store.delete_renders(&[render], closed)),
                 |_, _, _, _| None,
                 window,
                 cx,

@@ -33,7 +33,7 @@ use crate::fsutil::{
     read_versioned_if_present, remove_if_present, rename, set_aside, set_aside_as,
     write_json_atomic,
 };
-use crate::library::history::deleted::{Doomed, StacksDeleted};
+use crate::library::history::deleted::{Deleted, Doomed};
 use crate::library::history::{Failure, Frames, History, PaintClosed, Render, Result};
 use crate::library::ids::{RenderId, StackId, is_id};
 use crate::library::render_file::*;
@@ -684,17 +684,13 @@ impl History {
         renders: &[RenderId],
         failures: &[RenderId],
         closed: PaintClosed,
-    ) -> StacksDeleted {
-        let mut deleted = StacksDeleted::default();
+    ) -> Deleted<StackId> {
         let listed: Vec<Render> = renders.iter().filter_map(|id| self.render(id).ok()).collect();
         let failed: Vec<Failure> = match self.failures() {
             Ok(all) => all.into_iter().filter(|f| failures.contains(&f.id)).collect(),
-            Err(e) => {
-                deleted.stopped = Some(e);
-                return deleted;
-            }
+            Err(e) => return Deleted::nothing_went(e),
         };
-        for stack in stacks {
+        let doomed = stacks.iter().map(|stack| {
             let renders: Vec<Render> =
                 listed.iter().filter(|r| r.stack == *stack).cloned().collect();
             let failures: Vec<Failure> =
@@ -706,19 +702,9 @@ impl History {
                 renders: renders.iter().map(|r| (r.id.clone(), r.number)).collect(),
                 failures: failures.iter().map(|f| f.id.clone()).collect(),
             };
-            match self.put_away(doomed, &closed) {
-                Ok(item) => {
-                    deleted.stacks.push(stack.clone());
-                    deleted.deletion.0.extend(item);
-                }
-                Err(e) => {
-                    tracing::debug!("delete: stopped at stack {}: {e}", stack.as_str());
-                    deleted.stopped = Some(e);
-                    break;
-                }
-            }
-        }
-        deleted
+            (vec![stack.clone()], doomed)
+        });
+        self.put_away_each(doomed, &closed)
     }
 
     /// Put a stack's file back from Recently Deleted, `from`, merging into
@@ -1671,6 +1657,7 @@ mod tests {
                 &[RenderId::parse(&id(1)).unwrap()],
                 history.close_paint(&[RenderId::parse(&id(1)).unwrap()]).unwrap(),
             )
+            .all()
             .unwrap();
         assert_eq!(history.stacks().unwrap().len(), 2, "stack 1 still has #2");
 
@@ -1680,7 +1667,7 @@ mod tests {
         // Neither is on screen: the list was cleared.
         history.write_working(&Working::new(None)).unwrap();
         let two = [RenderId::parse(&id(2)).unwrap(), RenderId::parse(&id(3)).unwrap()];
-        history.delete_renders(&two, history.close_paint(&two).unwrap()).unwrap();
+        history.delete_renders(&two, history.close_paint(&two).unwrap()).all().unwrap();
         // In Recently Deleted, to be restored to them: both kept, named.
         let stacks = history.stacks().unwrap();
         assert_eq!(stacks[&stack(2)].name.as_deref(), Some("Ant"));
@@ -1771,6 +1758,7 @@ mod tests {
                 &[RenderId::parse(&id(3)).unwrap()],
                 history.close_paint(&[RenderId::parse(&id(3)).unwrap()]).unwrap(),
             )
+            .all()
             .unwrap();
         assert_eq!(history.stacks().unwrap()[&stack(2)].name.as_deref(), Some("Ant"));
         history.empty_deleted().unwrap();
@@ -1840,6 +1828,7 @@ mod tests {
                 &[RenderId::parse(&id(2)).unwrap()],
                 history.close_paint(&[RenderId::parse(&id(2)).unwrap()]).unwrap(),
             )
+            .all()
             .unwrap();
         assert_eq!(next_of(&history, 1), 3, "#2 is not given again");
         let now = history.stacks().unwrap().remove(&stack(1)).unwrap().working.unwrap();
@@ -1853,6 +1842,7 @@ mod tests {
                 &[RenderId::parse(&id(1)).unwrap()],
                 history.close_paint(&[RenderId::parse(&id(1)).unwrap()]).unwrap(),
             )
+            .all()
             .unwrap();
         assert_eq!(next_of(&history, 1), 3);
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 3);
@@ -1905,6 +1895,7 @@ mod tests {
                 &[RenderId::parse(&id(5)).unwrap()],
                 history.close_paint(&[RenderId::parse(&id(5)).unwrap()]).unwrap(),
             )
+            .all()
             .unwrap();
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 5);
         assert_eq!(history.claim_number(&stack(1)).unwrap(), 6, "a claim is never given twice");
@@ -1914,7 +1905,7 @@ mod tests {
         // from Recently Deleted: forgotten, and its file with it.
         let of_two: Vec<RenderId> =
             renders.iter().filter(|r| r.stack == stack(2)).map(|r| r.id.clone()).collect();
-        history.delete_renders(&of_two, history.close_paint(&of_two).unwrap()).unwrap();
+        history.delete_renders(&of_two, history.close_paint(&of_two).unwrap()).all().unwrap();
         assert!(history.read_stack_file(&stack(2)).unwrap().is_some(), "kept while deleted");
         history.empty_deleted().unwrap();
         assert!(history.read_stack_file(&stack(2)).unwrap().is_none());

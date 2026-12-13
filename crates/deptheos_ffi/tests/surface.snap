@@ -1061,6 +1061,8 @@ record RenderInfo.width: u32
 record RendersDeleted
 record RendersDeleted.base: Option<String>
 record RendersDeleted.records: Vec<DeletedInfo>
+record RendersDeleted.renders: Vec<String>
+record RendersDeleted.stopped: Option<String>
 record ResultPictures
 record ResultPictures.display: Option<Pictured>
 record ResultPictures.map: Option<Pictured>

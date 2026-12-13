@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use deptheos_app::frames::sources::Matched;
 use deptheos_app::library::history::{
-    self, Batch, DeletedId, Deletion, Failure, History, Made, Render as Saved, RenderId, StackId,
-    StacksDeleted, StoreError, Unsaved,
+    self, Batch, Deleted, DeletedId, Failure, History, Made, Render as Saved, RenderId, StackId,
+    StoreError, Unsaved,
 };
 use deptheos_app::library::stacks::Settings;
 use deptheos_app::runs::batch::Job;
@@ -410,14 +410,14 @@ impl Renders {
             Doomed::Stacks,
             move || closing.0.close_paint(&closing.1),
             move |closed| Ok(store.delete_stacks(&stacks, &renders, &failures, closed?)),
-            move |this, deleted: StacksDeleted, window, cx| {
-                let (renders, failures) = this.of_stacks(&deleted.stacks);
+            move |this, deleted: Deleted<StackId>, window, cx| {
+                let (renders, failures) = this.of_stacks(&deleted.went);
                 let went: Vec<RenderId> = renders.into_iter().chain(failures).collect();
                 this.forget(&went, window, cx);
-                for stack in &deleted.stacks {
+                for stack in &deleted.went {
                     this.stacks.remove(stack);
                 }
-                cx.emit(RendersEvent::StacksDeleted(deleted.stacks));
+                cx.emit(RendersEvent::StacksDeleted(deleted.went));
                 if !deleted.deletion.is_empty() {
                     cx.emit(RendersEvent::MovedToDeleted(deleted.deletion));
                 }
@@ -484,15 +484,15 @@ impl Renders {
             move || closing.0.close_paint(&closing.1),
             move |closed| {
                 let doomed: Vec<RenderId> = renders.iter().chain(&failures).cloned().collect();
-                store.delete_renders(&doomed, closed?)
+                Ok(store.delete_renders(&doomed, closed?))
             },
-            move |this, deletion: Deletion, window, cx| {
-                tracing::debug!("delete: {} records in Recently Deleted", deletion.0.len());
-                this.forget(&ids, window, cx);
-                if said && !deletion.is_empty() {
-                    cx.emit(RendersEvent::MovedToDeleted(deletion));
+            move |this, deleted: Deleted<RenderId>, window, cx| {
+                tracing::debug!("delete: {} records in Recently Deleted", deleted.deletion.0.len());
+                this.forget(&deleted.went, window, cx);
+                if said && !deleted.deletion.is_empty() {
+                    cx.emit(RendersEvent::MovedToDeleted(deleted.deletion));
                 }
-                None
+                deleted.stopped
             },
             window,
             cx,

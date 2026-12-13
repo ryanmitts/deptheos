@@ -390,6 +390,7 @@ fn renders_are_numbered_in_their_stack_and_numbers_never_shift() {
             std::slice::from_ref(&second.id),
             history.close_paint(std::slice::from_ref(&second.id)).unwrap(),
         )
+        .all()
         .unwrap();
     let fourth = save(&bee);
     assert_eq!((third.number, fourth.number), (3, 4));
@@ -603,7 +604,7 @@ fn a_restored_render_keeps_its_adjustments() {
     let write = history.adjustment_writes(&render.id).send(value.clone());
     assert_eq!(write.save().unwrap(), Saved::Written);
     let ids = std::slice::from_ref(&render.id);
-    let deletion = history.delete_renders(ids, history.close_paint(ids).unwrap()).unwrap();
+    let deletion = history.delete_renders(ids, history.close_paint(ids).unwrap()).all().unwrap();
     history.restore(&deletion.ids()).unwrap();
     let back = history.render(&render.id).unwrap();
     assert_eq!(history.adjustments(&back), Ok(value));

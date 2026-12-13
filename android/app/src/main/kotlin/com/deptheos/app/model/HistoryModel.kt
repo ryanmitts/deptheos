@@ -211,14 +211,19 @@ class HistoryModel(private val app: AppModel) {
     /**
      * Delete renders and failures into Recently Deleted (one engine call).
      * What went, with the working version's base now (its stack's newest
-     * left if `base` went), or `null` when the engine could not.
+     * left if `base` went), or `null` when nothing did; a part failure is
+     * said, and what went before it is returned for its Undo. A Library
+     * write: never canceled.
      */
     suspend fun delete(ids: List<String>, base: String?): Pair<Deletion, String?>? {
         val deleted = app.write { engine -> engine.deleteRenders(ids, base) } ?: return null
+        deleted.stopped?.let { app.error = ErrorMessage(null, it) }
+        if (deleted.renders.isEmpty()) return null
+        val went = deleted.renders.toSet()
         val failed = failures.map { it.id }.toSet()
-        val renderIds = ids.filter { it !in failed }
-        setFailures(failures.filter { it.id !in ids })
-        setRenders(renders.filter { it.id !in ids })
+        val renderIds = deleted.renders.filter { it !in failed }
+        setFailures(failures.filter { it.id !in went })
+        setRenders(renders.filter { it.id !in went })
         apply(thumbs.deleted(renderIds))
         refreshDeleted()
         return Deletion(emptyList(), renderIds, deleted.records) to deleted.base

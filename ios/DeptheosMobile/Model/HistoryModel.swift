@@ -249,15 +249,25 @@ final class HistoryModel {
 
     /// Delete renders and failures into Recently Deleted (one engine call).
     /// What went, with the working version's `base` now (its stack's newest
-    /// left if `base` went), or `nil` when the engine could not.
+    /// left if `base` went), or `nil` when nothing did; a part failure is
+    /// said, and what went before it is returned for its Undo.
     func delete(_ ids: [String], base: String?) async -> (Deletion, base: String?)? {
-        guard let deleted = await app.ask({ engine, _ in try await engine.deleteRenders(ids: ids, base: base) })
-        else { return nil }
+        guard let engine = app.engine else { return nil }
+        let deleted: RendersDeleted
+        do {
+            deleted = try await engine.deleteRenders(ids: ids, base: base)
+        } catch {
+            app.report(error)
+            return nil
+        }
+        if let stopped = deleted.stopped { app.errorMessage = ErrorMessage(.verbatim(stopped)) }
+        guard !deleted.renders.isEmpty else { return nil }
+        let went = Set(deleted.renders)
         let failed = Set(failures.map(\.id))
-        let renderIDs = ids.filter { !failed.contains($0) }
-        failures.removeAll { ids.contains($0.id) }
-        if let shown = shownFailure, ids.contains(shown) { shownFailure = nil }
-        renders.removeAll { ids.contains($0.id) }
+        let renderIDs = deleted.renders.filter { !failed.contains($0) }
+        failures.removeAll { went.contains($0.id) }
+        if let shown = shownFailure, went.contains(shown) { shownFailure = nil }
+        renders.removeAll { went.contains($0.id) }
         apply(thumbs.deleted(ids: renderIDs))
         await refreshDeleted()
         return (Deletion(stacks: [], renders: renderIDs, records: deleted.records), deleted.base)

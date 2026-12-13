@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use deptheos_app::adjust::crop::{self, Area, Guide};
+use deptheos_app::adjust::crop::{self, Area, Guide, Handle};
 use deptheos_render::Reframe;
 use deptheos_render::reframe::Size;
 
@@ -78,8 +78,9 @@ impl From<crop::Aspect> for CropAspect {
 }
 
 /// What a press on the crop holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum CropHandle {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "CropHandle")]
+pub enum Handle {
     TopLeft,
     Top,
     TopRight,
@@ -92,57 +93,14 @@ pub enum CropHandle {
     Inside,
 }
 
-impl From<crop::Handle> for CropHandle {
-    fn from(h: crop::Handle) -> Self {
-        match h {
-            crop::Handle::TopLeft => Self::TopLeft,
-            crop::Handle::Top => Self::Top,
-            crop::Handle::TopRight => Self::TopRight,
-            crop::Handle::Right => Self::Right,
-            crop::Handle::BottomRight => Self::BottomRight,
-            crop::Handle::Bottom => Self::Bottom,
-            crop::Handle::BottomLeft => Self::BottomLeft,
-            crop::Handle::Left => Self::Left,
-            crop::Handle::Inside => Self::Inside,
-        }
-    }
-}
-
-impl From<CropHandle> for crop::Handle {
-    fn from(h: CropHandle) -> Self {
-        match h {
-            CropHandle::TopLeft => Self::TopLeft,
-            CropHandle::Top => Self::Top,
-            CropHandle::TopRight => Self::TopRight,
-            CropHandle::Right => Self::Right,
-            CropHandle::BottomRight => Self::BottomRight,
-            CropHandle::Bottom => Self::Bottom,
-            CropHandle::BottomLeft => Self::BottomLeft,
-            CropHandle::Left => Self::Left,
-            CropHandle::Inside => Self::Inside,
-        }
-    }
-}
-
 /// A rectangle on the canvas as shown, in its pixels.
-#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
-pub struct CropArea {
+#[uniffi::remote(Record)]
+#[uniffi(name = "CropArea")]
+pub struct Area {
     pub left: f64,
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
-}
-
-impl From<Area> for CropArea {
-    fn from(a: Area) -> Self {
-        Self { left: a.left, top: a.top, right: a.right, bottom: a.bottom }
-    }
-}
-
-impl From<CropArea> for Area {
-    fn from(a: CropArea) -> Self {
-        Self { left: a.left, top: a.top, right: a.right, bottom: a.bottom }
-    }
 }
 
 /// The crop tool's picture: the canvas of a stored picture under a
@@ -161,8 +119,8 @@ impl CropFrame {
     }
 
     /// The crop as drawn: the whole picture when there is none.
-    pub fn area(&self) -> CropArea {
-        self.frame.area().into()
+    pub fn area(&self) -> Area {
+        self.frame.area()
     }
 
     /// The picture's four corners as shown, in order around it: past
@@ -172,25 +130,18 @@ impl CropFrame {
     }
 
     /// The handle under `x`, `y` within `reach` shown pixels, if any.
-    pub fn handle_at(&self, area: CropArea, x: f64, y: f64, reach: f64) -> Option<CropHandle> {
-        self.frame.handle_at(area.into(), (x, y), reach).map(Into::into)
+    pub fn handle_at(&self, area: Area, x: f64, y: f64, reach: f64) -> Option<Handle> {
+        self.frame.handle_at(area, (x, y), reach)
     }
 
     /// `from` with `handle` moved by `dx`, `dy` shown pixels under `aspect`.
-    pub fn drag(
-        &self,
-        from: CropArea,
-        handle: CropHandle,
-        dx: f64,
-        dy: f64,
-        aspect: CropAspect,
-    ) -> CropArea {
-        self.frame.drag(from.into(), handle.into(), (dx, dy), aspect.into()).into()
+    pub fn drag(&self, from: Area, handle: Handle, dx: f64, dy: f64, aspect: CropAspect) -> Area {
+        self.frame.drag(from, handle, (dx, dy), aspect.into())
     }
 
     /// The largest of `aspect`'s shape inside `area`, centered.
-    pub fn shaped(&self, area: CropArea, aspect: CropAspect) -> CropArea {
-        self.frame.shaped(area.into(), aspect.into()).into()
+    pub fn shaped(&self, area: Area, aspect: CropAspect) -> Area {
+        self.frame.shaped(area, aspect.into())
     }
 
     /// The frame's reframe, as a change of angle began, at `angle` degrees
@@ -209,8 +160,8 @@ impl CropFrame {
     }
 
     /// The reframe that keeps `area`.
-    pub fn reframed(&self, area: CropArea) -> Reframe {
-        self.frame.reframed(area.into())
+    pub fn reframed(&self, area: Area) -> Reframe {
+        self.frame.reframed(area)
     }
 }
 
@@ -272,9 +223,9 @@ pub fn crop_guide_from_key(key: String) -> Option<Guide> {
 
 /// `guide`'s lines over `area`.
 #[uniffi::export]
-pub fn crop_guide_lines(guide: Guide, area: CropArea) -> Vec<CropLine> {
+pub fn crop_guide_lines(guide: Guide, area: Area) -> Vec<CropLine> {
     let line = |l: crop::Line| CropLine { x0: l.from.0, y0: l.from.1, x1: l.to.0, y1: l.to.1 };
-    guide.lines(area.into()).into_iter().map(line).collect()
+    guide.lines(area).into_iter().map(line).collect()
 }
 
 /// `reframe` turned a quarter as shown, right (clockwise) or left.

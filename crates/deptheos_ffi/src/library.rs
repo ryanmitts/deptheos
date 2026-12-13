@@ -8,10 +8,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use deptheos_app::FrameOrder;
 use deptheos_app::frames::list::List;
-use deptheos_app::library;
 use deptheos_app::library::copies::UnusedCopies;
 use deptheos_app::library::history::{self, Batch, BatchLabel, Failure, Render, RenderId, StackId};
 use deptheos_app::library::stacks;
+use deptheos_app::library::{self, Filter, Span};
 use deptheos_app::runs::batch::Split;
 
 use crate::{BatchPlan, ListInfo, StackSettings, UnstackedInfo, Words, WorkingInfo};
@@ -220,41 +220,22 @@ pub fn failure_working(failure: FailureInfo) -> WorkingInfo {
 }
 
 /// Which stacks the Library shows (`deptheos_app::library::Filter`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
-pub enum LibraryFilter {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "LibraryFilter")]
+pub enum Filter {
     All,
     Starred,
     Failed,
 }
 
-impl From<LibraryFilter> for library::Filter {
-    fn from(filter: LibraryFilter) -> Self {
-        match filter {
-            LibraryFilter::All => Self::All,
-            LibraryFilter::Starred => Self::Starred,
-            LibraryFilter::Failed => Self::Failed,
-        }
-    }
-}
-
 /// Where Jump To goes (`deptheos_app::library::Span`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
-pub enum LibrarySpan {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "LibrarySpan")]
+pub enum Span {
     Today,
     Yesterday,
     LastWeek,
     Earlier,
-}
-
-impl From<library::Span> for LibrarySpan {
-    fn from(span: library::Span) -> Self {
-        match span {
-            library::Span::Today => Self::Today,
-            library::Span::Yesterday => Self::Yesterday,
-            library::Span::LastWeek => Self::LastWeek,
-            library::Span::Earlier => Self::Earlier,
-        }
-    }
 }
 
 /// A render as the Library sorts it: what the tiles need of
@@ -327,7 +308,7 @@ pub struct LibraryDay {
 /// and the first of those days (an index).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct LibrarySpanCount {
-    pub span: LibrarySpan,
+    pub span: Span,
     pub label: String,
     pub stacks: u32,
     pub first: Option<u32>,
@@ -367,7 +348,7 @@ pub struct LibraryHistory {
 #[uniffi::export]
 pub fn library_tiles(
     history: LibraryHistory,
-    filter: LibraryFilter,
+    filter: Filter,
     query: String,
     size: Option<String>,
     words: Arc<Words>,
@@ -416,7 +397,6 @@ pub fn library_tiles(
             })
             .collect(),
     };
-    let filter = library::Filter::from(filter);
     let tiles = library::tiles(&history, filter, &query, library::today(), words);
     let tile = |t: &library::Tile| LibraryTile {
         stack: t.stack.as_str().to_string(),
@@ -464,7 +444,7 @@ pub fn library_tiles(
             .spans
             .iter()
             .map(|s| LibrarySpanCount {
-                span: s.span.into(),
+                span: s.span,
                 label: s.span.label(words),
                 stacks: s.stacks as u32,
                 first: s.first.map(|i| i as u32),

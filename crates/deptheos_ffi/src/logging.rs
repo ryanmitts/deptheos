@@ -42,8 +42,9 @@ pub async fn install_logging(directory: PathBuf, version: String, build: String)
 }
 
 /// A kind of crash on purpose ([`on_purpose::Kind`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum CrashKind {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "CrashKind")]
+pub enum Kind {
     /// A Rust panic in this call: the bridge makes it a Swift error this
     /// non-throwing call can't return, which ends the app.
     Panic,
@@ -58,13 +59,8 @@ pub enum CrashKind {
 /// Crash as `kind` says, to test the log and the system's crash report.
 /// Offered only in Debug and TestFlight builds.
 #[uniffi::export]
-pub fn crash_on_purpose(kind: CrashKind) {
-    on_purpose::crash(match kind {
-        CrashKind::Panic => Kind::Panic,
-        CrashKind::ThreadPanic => Kind::ThreadPanic,
-        CrashKind::Abort => Kind::Abort,
-        CrashKind::Fault => Kind::Fault,
-    });
+pub fn crash_on_purpose(kind: Kind) {
+    on_purpose::crash(kind);
 }
 
 /// The fallback when the app never installed the log: stderr only, so the

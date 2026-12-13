@@ -1,45 +1,28 @@
 //! The phones' shooting and adding rules (`deptheos_app::capture`).
 
-use deptheos_app::capture;
+use deptheos_app::capture::{self, Format, Pick, Resolution};
 
 /// What a burst's photos are saved as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum CaptureFormat {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "CaptureFormat")]
+pub enum Format {
     Raw,
     Heic,
     Jpeg,
 }
 
 /// A burst's photo size: about 12 MP, or the camera's largest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum CaptureResolution {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "CaptureResolution")]
+pub enum Resolution {
     Twelve,
     Largest,
 }
 
-impl From<CaptureFormat> for capture::Format {
-    fn from(f: CaptureFormat) -> Self {
-        match f {
-            CaptureFormat::Raw => Self::Raw,
-            CaptureFormat::Heic => Self::Heic,
-            CaptureFormat::Jpeg => Self::Jpeg,
-        }
-    }
-}
-
-impl From<CaptureResolution> for capture::Resolution {
-    fn from(r: CaptureResolution) -> Self {
-        match r {
-            CaptureResolution::Twelve => Self::Twelve,
-            CaptureResolution::Largest => Self::Largest,
-        }
-    }
-}
-
 /// The most frames a second a sweep takes while stacked as it is shot.
 #[uniffi::export]
-pub fn capture_live_rate(format: CaptureFormat, resolution: CaptureResolution) -> u32 {
-    capture::live_rate(format.into(), resolution.into())
+pub fn capture_live_rate(format: Format, resolution: Resolution) -> u32 {
+    capture::live_rate(format, resolution)
 }
 
 /// The rate a sweep takes: `chosen` (0 for as fast as it can) held to
@@ -57,12 +40,8 @@ pub fn capture_offered_rates(live: Option<u32>) -> Vec<u32> {
 
 /// The room a bracket of `frames` needs, with the reserve it leaves.
 #[uniffi::export]
-pub fn capture_bracket_bytes(
-    frames: u32,
-    format: CaptureFormat,
-    resolution: CaptureResolution,
-) -> u64 {
-    capture::bracket_bytes(frames, format.into(), resolution.into())
+pub fn capture_bracket_bytes(frames: u32, format: Format, resolution: Resolution) -> u64 {
+    capture::bracket_bytes(frames, format, resolution)
 }
 
 /// Free space a burst leaves: a sweep stops below it.
@@ -72,8 +51,9 @@ pub fn capture_space_reserve() -> u64 {
 }
 
 /// What was picked to add, as far as asking first goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct AddingPick {
+#[uniffi::remote(Record)]
+#[uniffi(name = "AddingPick")]
+pub struct Pick {
     /// Folders picked that are off the device.
     pub folders_off_device: u32,
     /// Single images to be copied.
@@ -86,11 +66,6 @@ pub struct AddingPick {
 
 /// Adding `pick` has something to choose or say first.
 #[uniffi::export]
-pub fn adding_asks(pick: AddingPick) -> bool {
-    capture::asks(capture::Pick {
-        folders_off_device: pick.folders_off_device,
-        loose: pick.loose,
-        loose_in_one_folder: pick.loose_in_one_folder,
-        loose_off_device_bytes: pick.loose_off_device_bytes,
-    })
+pub fn adding_asks(pick: Pick) -> bool {
+    capture::asks(pick)
 }

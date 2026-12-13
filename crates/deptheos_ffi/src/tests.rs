@@ -220,7 +220,7 @@ fn library_tiles_are_stacks() {
         };
         library_tiles(history, filter, query.into(), Some("1 GB".into()), words.clone())
     };
-    let all = tiles(LibraryFilter::All, "");
+    let all = tiles(deptheos_app::library::Filter::All, "");
     let tile = |stack: u64, ids: &[u64]| LibraryTile {
         stack: id(stack),
         kind: LibraryTileKind::Renders {
@@ -248,8 +248,8 @@ fn library_tiles_are_stacks() {
     assert_eq!((all.all, all.starred, all.failed_stacks), (3, 0, 0));
     assert_eq!(all.count_line, "3 stacks · 4 renders · 1 GB");
     // A stack with no name is searched by what it is called.
-    assert_eq!(tiles(LibraryFilter::All, "untitled").days.len(), 2);
-    assert_eq!(tiles(LibraryFilter::Starred, "").count_line, "No starred renders");
+    assert_eq!(tiles(deptheos_app::library::Filter::All, "untitled").days.len(), 2);
+    assert_eq!(tiles(deptheos_app::library::Filter::Starred, "").count_line, "No starred renders");
 }
 
 /// The thumbnail policy across the bridge: a read for what is wanted, a
@@ -322,8 +322,8 @@ fn a_render_is_named_by_the_engine() {
     assert_eq!(words.render_spoken(3, None, None, false), "Render 3");
 }
 
-fn job(label: &str) -> BatchJob {
-    BatchJob {
+fn job(label: &str) -> deptheos_app::runs::batch::Job {
+    deptheos_app::runs::batch::Job {
         label: label.into(),
         frames: vec![format!("/{label}/1.png").into(), format!("/{label}/2.png").into()],
     }

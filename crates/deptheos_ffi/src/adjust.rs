@@ -13,10 +13,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use deptheos_app::Engine as AppEngine;
+use deptheos_app::adjust::crop::Area;
 use deptheos_app::adjust::preview::{FlatPicture, Shown};
 use deptheos_app::adjust::{
     Clipping, Control, Counted, Group, Histogram, Panel, Resting, Slider, Update,
 };
+use deptheos_app::engine::memory::Shed;
 use deptheos_app::engine::work::Lane;
 use deptheos_app::library::adjustments::RenderAdjustments;
 use deptheos_app::library::adjustments::rules::StackKind;
@@ -365,18 +367,13 @@ impl From<&Histogram> for AdjustHistogram {
 }
 
 /// A rectangle of the stored picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct PictureRegion {
+#[uniffi::remote(Record)]
+#[uniffi(name = "PictureRegion")]
+pub struct Region {
     pub x: u32,
     pub y: u32,
     pub width: u32,
     pub height: u32,
-}
-
-impl From<Region> for PictureRegion {
-    fn from(r: Region) -> Self {
-        Self { x: r.x, y: r.y, width: r.width, height: r.height }
-    }
 }
 
 /// One flat picture of the drag preview, or of the view on screen as it
@@ -438,8 +435,8 @@ impl AdjustPreview {
 
     /// The pixels it shows of its canvas, turned and flipped: all of them
     /// at fit.
-    pub fn covers(&self) -> PictureRegion {
-        self.covers.into()
+    pub fn covers(&self) -> Region {
+        self.covers
     }
 
     /// The angle of its canvas, which lies on the picture held at
@@ -646,9 +643,8 @@ impl AdjustSession {
     /// `visible` of the canvas of `angle`, which the picture it holds was
     /// drawn at ([`PaneFraming::visible_on`]). Said as it changes, for the
     /// next preview and the overlay's marks.
-    pub fn view(&self, zoom: f32, visible: PictureRegion, angle: f64) {
-        let PictureRegion { x, y, width, height } = visible;
-        self.session.view(Shown { zoom, visible: Region { x, y, width, height } }, angle);
+    pub fn view(&self, zoom: f32, visible: Region, angle: f64) {
+        self.session.view(Shown { zoom, visible }, angle);
     }
 
     /// `control` moves to `value`; a change goes on until
@@ -754,8 +750,8 @@ impl AdjustSession {
 
     /// Memory is short: a moderate shed frees the preview's copies, a
     /// critical one all of them, as [`Self::away`] (ADR-114).
-    pub fn shed(&self, level: crate::MemoryShed) {
-        self.session.shed(level.into());
+    pub fn shed(&self, level: Shed) {
+        self.session.shed(level);
     }
 
     /// The device's thermal state is serious or critical (`hot`), or no
@@ -936,8 +932,8 @@ impl PaneFraming {
     /// past its edges where the two angles' canvases differ: the result's
     /// crop, the crop tool's whole canvas at angle `canvas`, else the
     /// whole picture.
-    pub fn part_of(&self, angle: f64, canvas: f64) -> crate::crop::CropArea {
-        self.framing.part_of(angle, canvas).into()
+    pub fn part_of(&self, angle: f64, canvas: f64) -> Area {
+        self.framing.part_of(angle, canvas)
     }
 
     /// The point of a picture held at angle `to` that shows what point `p`
@@ -951,13 +947,8 @@ impl PaneFraming {
     /// What [`crate::AdjustSession::view`] is told of the part from `from`
     /// to `to` of a picture held from when the angle was `angle`; `None`
     /// when it shows none of the canvas.
-    pub fn visible_on(
-        &self,
-        angle: f64,
-        from: PicturePoint,
-        to: PicturePoint,
-    ) -> Option<PictureRegion> {
-        self.framing.visible_on(angle, (from.x, from.y), (to.x, to.y)).map(Into::into)
+    pub fn visible_on(&self, angle: f64, from: PicturePoint, to: PicturePoint) -> Option<Region> {
+        self.framing.visible_on(angle, (from.x, from.y), (to.x, to.y))
     }
 
     /// The size shown.

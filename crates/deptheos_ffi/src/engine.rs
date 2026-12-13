@@ -268,7 +268,7 @@ impl Engine {
     /// first.
     pub async fn record_unstacked(
         self: Arc<Self>,
-        jobs: Vec<crate::BatchJob>,
+        jobs: Vec<deptheos_app::runs::batch::Job>,
         stacks: Vec<String>,
         order: FrameOrder,
         settings: StackSettings,

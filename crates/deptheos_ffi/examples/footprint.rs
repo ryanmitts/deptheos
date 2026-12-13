@@ -213,7 +213,7 @@ fn release<S>(held: &Held, session: S) {
         settle();
     });
     step("  shed", || {
-        shed_memory(MemoryShed::Critical);
+        shed_memory(memory::Shed::Critical);
         settle();
     });
 }
@@ -275,7 +275,7 @@ fn main() {
     println!("  {}x{}", result.width(), result.height());
     if env("FOOTPRINT_SETTLE").is_some() {
         step("  wait 2 s", || std::thread::sleep(Duration::from_secs(2)));
-        step("  shed", || shed_memory(MemoryShed::Critical));
+        step("  shed", || shed_memory(memory::Shed::Critical));
         step("  wait 2 s", || std::thread::sleep(Duration::from_secs(2)));
     }
     // Held as the viewer holds it; the save lets go of the result's own.
@@ -368,7 +368,7 @@ fn main() {
         step("let go of the result", || {
             drop(_display);
             drop(result);
-            shed_memory(MemoryShed::Critical);
+            shed_memory(memory::Shed::Critical);
             std::thread::sleep(Duration::from_millis(300));
         });
         let again = step("stack again", || {

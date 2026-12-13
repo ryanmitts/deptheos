@@ -21,8 +21,9 @@ pub struct BenchMachine {
 }
 
 /// Progress update emitted during a benchmark run.
-#[derive(Clone, Debug, uniffi::Enum)]
-pub enum BenchUpdate {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "BenchUpdate")]
+pub enum BenchProgress {
     Warmup,
     Cooldown { round: u32, total_rounds: u32, seconds_left: u64 },
     Running { round: u32, total_rounds: u32, frame: u32, frames: u32 },
@@ -31,7 +32,7 @@ pub enum BenchUpdate {
 /// Receives live progress updates while [`Engine::run_benchmark`] runs.
 #[uniffi::export(foreign)]
 pub trait BenchObserver: Send + Sync {
-    fn progress(&self, update: BenchUpdate);
+    fn progress(&self, update: BenchProgress);
 }
 
 /// Completed benchmark result for display, copy, and JSON export.
@@ -87,18 +88,7 @@ impl Engine {
                 power_mode: machine.power_mode,
             };
             let label = (!machine.label.is_empty()).then_some(machine.label);
-            let mut notify = |p: BenchProgress| {
-                let update = match p {
-                    BenchProgress::Warmup => BenchUpdate::Warmup,
-                    BenchProgress::Cooldown { round, total_rounds, seconds_left } => {
-                        BenchUpdate::Cooldown { round, total_rounds, seconds_left }
-                    }
-                    BenchProgress::Running { round, total_rounds, frame, frames } => {
-                        BenchUpdate::Running { round, total_rounds, frame, frames }
-                    }
-                };
-                observer.progress(update);
-            };
+            let mut notify = |p: BenchProgress| observer.progress(p);
             let report =
                 bench::run_bench(&engine, name, &paths, config, host, label, cancel, &mut notify)
                     .map_err(|e| EngineError::explained(&e, engine.words()))?;

@@ -13,46 +13,29 @@ use crate::request::Ask;
 use crate::{Engine, EngineError, Request, Result};
 
 /// One of the sample stacks the app may carry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
-pub enum BundledSample {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "BundledSample")]
+pub enum SampleStack {
     Hornet,
     CircuitBoard,
 }
 
-impl From<BundledSample> for SampleStack {
-    fn from(s: BundledSample) -> Self {
-        match s {
-            BundledSample::Hornet => Self::Hornet,
-            BundledSample::CircuitBoard => Self::CircuitBoard,
-        }
-    }
-}
-
-impl From<SampleStack> for BundledSample {
-    fn from(s: SampleStack) -> Self {
-        match s {
-            SampleStack::Hornet => Self::Hornet,
-            SampleStack::CircuitBoard => Self::CircuitBoard,
-        }
-    }
-}
-
 /// The samples in the order they are offered: [`SampleStack::ALL`].
 #[uniffi::export]
-pub fn bundled_samples() -> Vec<BundledSample> {
-    SampleStack::ALL.into_iter().map(BundledSample::from).collect()
+pub fn bundled_samples() -> Vec<SampleStack> {
+    SampleStack::ALL.to_vec()
 }
 
 /// `sample`'s folder in the app's bundle, under its `samples`.
 #[uniffi::export]
-pub fn sample_folder(sample: BundledSample) -> String {
-    SampleStack::from(sample).bundled_folder().to_string()
+pub fn sample_folder(sample: SampleStack) -> String {
+    sample.bundled_folder().to_string()
 }
 
 /// `sample`'s name: its copy's folder, and so its stack's. Not translated.
 #[uniffi::export]
-pub fn sample_name(sample: BundledSample) -> String {
-    SampleStack::from(sample).name().to_string()
+pub fn sample_name(sample: SampleStack) -> String {
+    sample.name().to_string()
 }
 
 /// A sample's copy: its folder, and whether a whole one was there.
@@ -71,7 +54,7 @@ impl Engine {
     pub async fn copy_sample(
         self: Arc<Self>,
         request: Arc<Request>,
-        sample: BundledSample,
+        sample: SampleStack,
         from: PathBuf,
         into: PathBuf,
         free: Option<u64>,
@@ -80,7 +63,7 @@ impl Engine {
             let words = e.engine.words();
             let not_copied =
                 |err: &deptheos_app::Error| EngineError::led(Line::SampleNotCopied, err, words);
-            let Some(found) = Sample::read(sample.into(), &from) else {
+            let Some(found) = Sample::read(sample, &from) else {
                 let missing = deptheos_app::Error::InvalidState(format!(
                     "the sample {} isn't in {}",
                     sample_name(sample),

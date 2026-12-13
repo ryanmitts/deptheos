@@ -1,5 +1,6 @@
 //! A stack's settings: its method, alignment and their ranges and words.
 
+use deptheos_app::engine::memory::Shed;
 use deptheos_app::preferences::{AlignmentPreferences, StackingPreferences};
 use deptheos_app::{
     AlignMode, AlignSettings, Alignment, DepthConfig, GridConfig, PyramidConfig, RawBackend,
@@ -152,8 +153,9 @@ pub struct AlgorithmRanges {
 
 /// How much to let go of when memory runs short
 /// ([`deptheos_app::engine::memory::Shed`]).
-#[derive(Clone, Copy, Debug, uniffi::Enum)]
-pub enum MemoryShed {
+#[uniffi::remote(Enum)]
+#[uniffi(name = "MemoryShed")]
+pub enum Shed {
     /// Short, or backgrounded: paint's previous and prefetched sources go
     /// (the app drops its off-screen thumbnails).
     Moderate,
@@ -166,17 +168,8 @@ pub enum MemoryShed {
 /// only asks what holds the memory, without waiting. The footprint is
 /// logged first.
 #[uniffi::export]
-pub fn shed_memory(level: MemoryShed) {
-    deptheos_app::engine::memory::shed(level.into());
-}
-
-impl From<MemoryShed> for deptheos_app::engine::memory::Shed {
-    fn from(level: MemoryShed) -> Self {
-        match level {
-            MemoryShed::Moderate => Self::Moderate,
-            MemoryShed::Critical => Self::Critical,
-        }
-    }
+pub fn shed_memory(level: Shed) {
+    deptheos_app::engine::memory::shed(level);
 }
 
 /// "footprint 812 MB, 2304 MB left", for the app's logs at each transition

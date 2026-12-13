@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use deptheos_app::engine::work::{self, Lane};
 use deptheos_app::frames::folder::{self, Source};
-use deptheos_app::runs::batch::sources::Sources;
-use deptheos_app::runs::batch::{self, Input, Split, offer};
+use deptheos_app::runs::batch::sources::{Entry, Sources};
+use deptheos_app::runs::batch::{self, Input, Job, Split, offer};
 use deptheos_app::{FrameOrder, RawBackend, Words as AppWords};
 
 use crate::request::{Ask, on_pool};
@@ -39,8 +39,9 @@ pub enum Split {
 }
 
 /// One render a run makes.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct BatchJob {
+#[uniffi::remote(Record)]
+#[uniffi(name = "BatchJob")]
+pub struct Job {
     pub label: String,
     /// In order.
     pub frames: Vec<PathBuf>,
@@ -49,7 +50,7 @@ pub struct BatchJob {
 /// What a run will do.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct BatchPlan {
-    pub jobs: Vec<BatchJob>,
+    pub jobs: Vec<Job>,
     /// Images left out: strays auto sort can't place, folders too small.
     pub skipped: u32,
     /// "1 folder, 312 images → 14 stacks, 9 skipped", then any note about
@@ -104,9 +105,9 @@ pub async fn plan_batch(
             order: plan.order,
             summary: plan.with_order_note(plan.summary(&told), &told),
             skipped: plan.skipped as u32,
-            jobs: plan.jobs.iter().map(BatchJob::from).collect(),
             label: plan.label(&told),
             split: plan.split,
+            jobs: plan.jobs,
         })
     })
     .await
@@ -180,18 +181,6 @@ pub fn split_offer_applies(offer: SplitOfferInfo, list: ListInfo, raw_decoder: R
     offer.applies(&list.into(), raw_decoder)
 }
 
-impl From<BatchJob> for batch::Job {
-    fn from(job: BatchJob) -> Self {
-        Self { label: job.label, frames: job.frames }
-    }
-}
-
-impl From<&batch::Job> for BatchJob {
-    fn from(job: &batch::Job) -> Self {
-        Self { label: job.label.clone(), frames: job.frames.clone() }
-    }
-}
-
 /// A run under way, as [`batch::Machine`] keeps it on every platform. The
 /// app reports what happened and does what it answers, in order; it starts
 /// a stack only when none runs, so one task drives the run and a UI call
@@ -234,10 +223,10 @@ pub enum BatchAction {
     /// First, at `start`: keep every job (`jobs[n]` as job `n`) as a failed
     /// stack saying `why`, in the stack its render saves into
     /// (`Engine::record_unstacked`), hidden until it fails or the run ends.
-    RecordUnstacked { jobs: Vec<BatchJob>, why: String },
+    RecordUnstacked { jobs: Vec<Job>, why: String },
     /// Keep failed job `no` in the history to retry, rewording its record
     /// (`Engine::save_failure`).
-    RecordFailure { no: u32, job: BatchJob, error: String },
+    RecordFailure { no: u32, job: Job, error: String },
     /// The run is over: `summary` says how it went.
     Finish { summary: String },
 }
@@ -279,11 +268,9 @@ impl BatchAction {
         Some(match action {
             batch::Action::Stack { stack, frames, .. } => Self::Stack { stack: stack.0, frames },
             batch::Action::CancelStack => Self::CancelStack,
-            batch::Action::RecordUnstacked { jobs, why } => {
-                Self::RecordUnstacked { jobs: jobs.iter().map(BatchJob::from).collect(), why }
-            }
+            batch::Action::RecordUnstacked { jobs, why } => Self::RecordUnstacked { jobs, why },
             batch::Action::RecordFailure { no, job, error } => {
-                Self::RecordFailure { no: no.0 as u32, job: BatchJob::from(&job), error }
+                Self::RecordFailure { no: no.0 as u32, job, error }
             }
             // Without exports there is no folder to name.
             batch::Action::Finish(summary) => Self::Finish { summary: summary.text(words, None) },
@@ -299,8 +286,7 @@ impl BatchAction {
 impl BatchQueue {
     /// A run of `jobs`, its progress and summary worded in `words`.
     #[uniffi::constructor]
-    pub fn new(jobs: Vec<BatchJob>, words: Arc<Words>) -> Arc<Self> {
-        let jobs = jobs.into_iter().map(batch::Job::from).collect();
+    pub fn new(jobs: Vec<Job>, words: Arc<Words>) -> Arc<Self> {
         let options = batch::machine::Options { save: true, ..Default::default() };
         let run = batch::Machine::new(jobs, options, words.words.clone());
         Arc::new(Self { run: Mutex::new(run) })
@@ -383,8 +369,9 @@ pub async fn folders_inside(
 }
 
 /// A folder the batch stacks, and the parent it was found in, if any.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct BatchSource {
+#[uniffi::remote(Record)]
+#[uniffi(name = "BatchSource")]
+pub struct Entry {
     pub folder: PathBuf,
     pub parent: Option<PathBuf>,
 }
@@ -393,7 +380,7 @@ pub struct BatchSource {
 /// and whether deeper folders count.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BatchSourcesNow {
-    pub entries: Vec<BatchSource>,
+    pub entries: Vec<Entry>,
     pub parents: Vec<PathBuf>,
     pub deep: bool,
 }
@@ -454,9 +441,5 @@ impl BatchSources {
 }
 
 fn now(s: &Sources) -> BatchSourcesNow {
-    let entries = s
-        .entries()
-        .iter()
-        .map(|e| BatchSource { folder: e.folder.clone(), parent: e.parent.clone() });
-    BatchSourcesNow { entries: entries.collect(), parents: s.parents().to_vec(), deep: s.deep() }
+    BatchSourcesNow { entries: s.entries().to_vec(), parents: s.parents().to_vec(), deep: s.deep() }
 }

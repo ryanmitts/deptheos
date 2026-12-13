@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use deptheos_app::adjust::crop::Handle;
 use deptheos_app::{CompletedStack, SessionOptions, StackColor};
 
 use super::*;
@@ -418,7 +419,7 @@ fn a_shed_frees_the_preview_or_every_copy_and_back_makes_them_again() {
     ready(AdjustPhase::Ready);
 
     // A moderate shed keeps Adjust drawing; a hot device too.
-    session.shed(crate::MemoryShed::Moderate);
+    session.shed(deptheos_app::engine::memory::Shed::Moderate);
     session.set_hot(true);
     let at = heard.log.lock().unwrap().len();
     session.set(Slider::Exposure.into(), 0.5);
@@ -427,7 +428,7 @@ fn a_shed_frees_the_preview_or_every_copy_and_back_makes_them_again() {
     let at = heard.wait_for(at, "settled");
 
     // A critical one goes away, the value kept; back draws it again.
-    session.shed(crate::MemoryShed::Critical);
+    session.shed(deptheos_app::engine::memory::Shed::Critical);
     ready(AdjustPhase::Away);
     session.set(Slider::Exposure.into(), 0.8);
     session.commit();
@@ -472,8 +473,8 @@ fn a_display_made_again_after_the_background_keeps_the_adjustments() {
 #[test]
 fn the_crop_tools_turns_flips_and_drags_are_the_engines() {
     use crate::crop::{
-        CropAspect, CropFrame, CropHandle, crop_aspect_opening, crop_aspect_swaps,
-        crop_aspect_turned, reframe_flipped, reframe_turned,
+        CropAspect, CropFrame, crop_aspect_opening, crop_aspect_swaps, crop_aspect_turned,
+        reframe_flipped, reframe_turned,
     };
     let none = Reframe::NONE;
     assert_eq!(reframe_turned(none, true).turn, Turn::Quarter);
@@ -492,8 +493,8 @@ fn the_crop_tools_turns_flips_and_drags_are_the_engines() {
     let frame = CropFrame::new(400, 300, reframe_turned(none, true));
     let whole = frame.area();
     assert_eq!((whole.right, whole.bottom), (300.0, 400.0), "turned: shown 300 wide");
-    assert_eq!(frame.handle_at(whole, 0.0, 0.0, 10.0), Some(CropHandle::TopLeft));
-    let dragged = frame.drag(whole, CropHandle::TopLeft, 50.0, 50.0, CropAspect::Free);
+    assert_eq!(frame.handle_at(whole, 0.0, 0.0, 10.0), Some(Handle::TopLeft));
+    let dragged = frame.drag(whole, Handle::TopLeft, 50.0, 50.0, CropAspect::Free);
     assert_eq!((dragged.left, dragged.top), (50.0, 50.0));
     assert!(frame.reframed(dragged).crop.is_some());
 }
@@ -501,8 +502,8 @@ fn the_crop_tools_turns_flips_and_drags_are_the_engines() {
 #[test]
 fn the_crop_tools_typed_ratios_and_guides_are_the_engines() {
     use crate::crop::{
-        CropArea, CropAspect, crop_aspect_parse, crop_aspect_sides, crop_aspect_swaps,
-        crop_aspect_turned, crop_guide_from_key, crop_guide_key, crop_guide_lines, crop_guides,
+        CropAspect, crop_aspect_parse, crop_aspect_sides, crop_aspect_swaps, crop_aspect_turned,
+        crop_guide_from_key, crop_guide_key, crop_guide_lines, crop_guides,
     };
     let wide = crop_aspect_parse("2.39:1".into()).unwrap();
     assert_eq!(wide, CropAspect::Custom { width: 2390, height: 1000 });
@@ -511,7 +512,7 @@ fn the_crop_tools_typed_ratios_and_guides_are_the_engines() {
     assert_eq!((sides.width.as_str(), sides.height.as_str()), ("1", "2.39"));
     assert_eq!(crop_aspect_parse("0:1".into()), None);
     assert_eq!(crop_aspect_sides(CropAspect::Free), None);
-    let area = CropArea { left: 0.0, top: 0.0, right: 30.0, bottom: 60.0 };
+    let area = Area { left: 0.0, top: 0.0, right: 30.0, bottom: 60.0 };
     for guide in crop_guides() {
         assert_eq!(crop_guide_from_key(crop_guide_key(guide)), Some(guide));
         assert!(!crop_guide_lines(guide, area).is_empty());

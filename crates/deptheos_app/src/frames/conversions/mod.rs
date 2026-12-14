@@ -218,7 +218,7 @@ impl DngCache {
     /// The linear DNG for `path`, unheld (tests only; see [`Self::open`]).
     /// A source edited in place gets a new key; a source being converted
     /// elsewhere is waited for.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn convert(self: &Arc<Self>, path: &Path) -> Result<PathBuf, CoreError> {
         Ok(self.acquire(path, false, &Cancel::root())?.1)
     }

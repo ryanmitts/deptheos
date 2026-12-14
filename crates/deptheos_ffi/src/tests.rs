@@ -5,7 +5,7 @@ use deptheos_app::engine::work::{self, Lane};
 use deptheos_app::frames::folder::Source;
 use deptheos_app::frames::list::List;
 use deptheos_app::library::export::ExportFormat;
-use deptheos_app::library::history::{Batch, StackId};
+use deptheos_app::library::history::Batch;
 use deptheos_app::library::stacks::SetupPart;
 use deptheos_app::preferences::{AlignmentPreferences, Preference, StackingPreferences};
 use deptheos_app::runs::batch::Split;
@@ -995,6 +995,7 @@ fn the_list_through_the_bindings() {
 #[cfg(unix)] // locks a folder with Unix permissions
 #[test]
 fn the_add_plan_through_the_bindings() {
+    use deptheos_app::library::history::StackId;
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("shoot");
     std::fs::create_dir_all(&folder).unwrap();

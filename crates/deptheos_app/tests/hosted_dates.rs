@@ -16,7 +16,8 @@ use deptheos_app::frames::sources::{Disk, Probe};
 use deptheos_app::runs::batch::{self, Input, Plan, Split};
 use deptheos_app::words::Words;
 
-/// Opens a frame under `mirror` from the file of its name in `behind`.
+/// Opens a frame under `mirror` from the file of its name in `behind`,
+/// leaving the mirror's folder to the file system, as Android's does.
 struct Host {
     mirror: PathBuf,
     behind: PathBuf,
@@ -24,7 +25,7 @@ struct Host {
 
 impl deptheos_open::Opener for Host {
     fn open(&self, path: &Path) -> Option<io::Result<File>> {
-        let name = path.strip_prefix(&self.mirror).ok()?;
+        let name = path.strip_prefix(&self.mirror).ok().filter(|n| !n.as_os_str().is_empty())?;
         Some(File::open(self.behind.join(name)))
     }
 }

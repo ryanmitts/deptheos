@@ -25,8 +25,16 @@ import uniffi.deptheos_ffi.stackProblem
 /** The key of `StackingMemos.showings`: the working version, the render shown and the history's revision. */
 data class ShowingsKey(val working: WorkingInfo, val shown: String?, val history: Int)
 
-/** The key of `StackingMemos.stackCheck`: what Stack would stack. */
-data class StackCheckKey(val listed: Int, val included: List<String>, val decoder: RawBackend)
+/** The key of `StackingMemos.stackCheck`: what Stack would stack, and how many of those can't be found. */
+data class StackCheckKey(val listed: Int, val included: List<String>, val missing: Int, val decoder: RawBackend) {
+    companion object {
+        /** `rows`' included frames, those in `unavailable` counted as missing. */
+        fun of(rows: List<ListRow>, unavailable: Set<String>, decoder: RawBackend): StackCheckKey {
+            val included = rows.filter { it.included }.map { it.file }
+            return StackCheckKey(rows.size, included, included.count { it in unavailable }, decoder)
+        }
+    }
+}
 
 /** The engine's check of the list for Stack: why it can't start, if it can't. */
 data class StackCheck(val problem: String?)
@@ -125,12 +133,11 @@ val ShowingInfo.aboutBase: Boolean get() = kind == ShowingKind.BASE
 val AppModel.stackCheck: StackCheck?
     get() {
         val words = words ?: return null
-        val considered = rows
-        val key = StackCheckKey(considered.size, considered.filter { it.included }.map { it.file }, settings.rawDecoder)
+        val key = StackCheckKey.of(rows, frames.unavailable.keys, settings.rawDecoder)
         return memos.stackCheck.answer(key) { asked ->
             try {
                 val problem = Request().ask {
-                    stackProblem(it, asked.listed.toUInt(), asked.included, 0u, asked.decoder, words)
+                    stackProblem(it, asked.listed.toUInt(), asked.included, asked.missing.toUInt(), asked.decoder, words)
                 }
                 StackCheck(problem)
             } catch (e: CancellationException) {

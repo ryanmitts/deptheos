@@ -67,10 +67,11 @@ fun AppModel.stack() {
     if (busy || frames.sorting.isRunning) return
     val considered = rows
     val order = working.list.order
-    val stacked = considered.filter { it.included }.map { it.file }
+    val settings = settings
+    val check = StackCheckKey.of(considered, frames.unavailable.keys, settings.rawDecoder)
+    val stacked = check.included
     // Both files of a pair, so the render's list brings the pair back.
     val listed = considered.flatMap { it.files }
-    val settings = settings
     val stack = working.stack
     val base = working.base
     val request = Request.lasting()
@@ -82,7 +83,7 @@ fun AppModel.stack() {
     keepWorking()
     launch {
         val problem = try {
-            stackProblem(request, considered.size.toUInt(), stacked, 0u, settings.rawDecoder, words)
+            stackProblem(request, check.listed.toUInt(), stacked, check.missing.toUInt(), check.decoder, words)
         } catch (e: EngineException.Canceled) {
             // Cancel during the check: nothing to say.
             stateLog.debug { "stack: canceled before it started" }

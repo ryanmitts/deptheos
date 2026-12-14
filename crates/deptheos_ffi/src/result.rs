@@ -451,7 +451,7 @@ impl StackResult {
             .collect()
     }
 
-    /// Each frame's share, in the order of [`StackResult::frames`], left-out
+    /// Each frame's share, for every frame in the order given, left-out
     /// ones at 0; the stacked shares sum to 1. `None` without a frame map.
     /// Counted when stacked or loaded; cheap.
     pub fn frame_contributions(&self) -> Option<Vec<FrameContribution>> {

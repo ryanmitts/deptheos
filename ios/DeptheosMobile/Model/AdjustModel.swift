@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import os
 @preconcurrency import DeptheosEngine
 
 /// Each lifecycle transition, one line.
@@ -111,14 +112,16 @@ final class AdjustModel {
     }
 
     /// The session, its updates read on the main actor in order
-    /// (`AdjustObserverBridge.reports`).
+    /// (`AdjustObserverBridge.next`).
     func start(_ engine: Engine) {
         guard session == nil else { return }
         let observer = AdjustObserverBridge()
         Task { [weak self] in
-            for await report in observer.reports {
-                guard let self else { return }
-                self.take(report)
+            for await _ in observer.queued {
+                while let report = observer.next() {
+                    guard let self else { return }
+                    self.take(report)
+                }
             }
         }
         session = engine.adjustSession(observer: observer, displaySide: AppModel.displaySide)
@@ -365,9 +368,10 @@ extension StackResult {
     var storedSize: (width: UInt32, height: UInt32) { (width(), height()) }
 }
 
-/// The session's updates, off the main actor, each into one stream read on
-/// it in order. A preview's image is made here, reading the engine's pixels
-/// in place (ADR-139).
+/// The session's updates, off the main actor, queued in order for it. A
+/// preview queued behind another still waiting, or marks behind marks,
+/// replace it, so a slow main actor doesn't hold images back. A preview's
+/// image is made here, reading the engine's pixels in place (ADR-139).
 nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendable {
     enum Report: @unchecked Sendable {
         /// Only that it changed: the model reads the status then.
@@ -383,14 +387,32 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
         case notice(String)
     }
 
-    let reports: AsyncStream<Report>
-    private let continuation: AsyncStream<Report>.Continuation
+    /// Something is queued: read it with `next`.
+    let queued: AsyncStream<Void>
+    private let signal: AsyncStream<Void>.Continuation
+    private let queue = OSAllocatedUnfairLock<[Report]>(initialState: [])
 
     init() {
-        (reports, continuation) = AsyncStream.makeStream(of: Report.self, bufferingPolicy: .unbounded)
+        (queued, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
     }
 
-    func stateChanged() { continuation.yield(.state) }
+    /// The oldest report queued.
+    func next() -> Report? {
+        queue.withLock { $0.isEmpty ? nil : $0.removeFirst() }
+    }
+
+    private func send(_ report: Report) {
+        queue.withLock { queue in
+            switch (queue.last, report) {
+            case (.preview, .preview), (.marked, .marked): queue.removeLast()
+            default: break
+            }
+            queue.append(report)
+        }
+        signal.yield()
+    }
+
+    func stateChanged() { send(.state) }
 
     func previewed(preview: AdjustPreview, histogram: AdjustHistogram) {
         overlay(preview, histogram)
@@ -402,7 +424,7 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
 
     private func overlay(_ preview: AdjustPreview, _ histogram: AdjustHistogram) {
         guard let overlay = made(preview, .preview) else { return }
-        continuation.yield(.preview(overlay, histogram))
+        send(.preview(overlay, histogram))
     }
 
     private func made(_ preview: AdjustPreview, _ shows: AdjustOverlay.Shows) -> AdjustOverlay? {
@@ -417,20 +439,20 @@ nonisolated final class AdjustObserverBridge: AdjustObserver, @unchecked Sendabl
     ) {
         let display = image.makeCGImage().map(AppModel.preparedForDisplay)
         let over = marks.flatMap { made($0, .marks) }
-        continuation.yield(.settled(renderId, display, picture, histogram, over))
+        send(.settled(renderId, display, picture, histogram, over))
     }
 
     func marked(marks: AdjustPreview?) {
-        continuation.yield(.marked(marks.flatMap { made($0, .marks) }))
+        send(.marked(marks.flatMap { made($0, .marks) }))
     }
 
-    func dropMarked() { continuation.yield(.dropMarked) }
+    func dropMarked() { send(.dropMarked) }
 
     func counted(renderId: String, histogram: AdjustHistogram) {
-        continuation.yield(.counted(renderId, histogram))
+        send(.counted(renderId, histogram))
     }
 
-    func closed(renderId: String, redraw: Bool) { continuation.yield(.closed(renderId, redraw)) }
-    func rewritten(renderId: String) { continuation.yield(.rewritten(renderId)) }
-    func notice(message: String) { continuation.yield(.notice(message)) }
+    func closed(renderId: String, redraw: Bool) { send(.closed(renderId, redraw)) }
+    func rewritten(renderId: String) { send(.rewritten(renderId)) }
+    func notice(message: String) { send(.notice(message)) }
 }

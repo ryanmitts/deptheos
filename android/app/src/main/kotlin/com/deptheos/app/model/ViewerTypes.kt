@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.deptheos.app.ui.viewer.PanePicture
 import kotlinx.coroutines.CoroutineScope
+import uniffi.deptheos_ffi.FrameContribution
 import uniffi.deptheos_ffi.LegendColor
 import uniffi.deptheos_ffi.StackResult
 
@@ -132,21 +133,41 @@ data class LitShown(
  */
 class ResultFacts(val result: StackResult) {
     val hasFrameMap: Boolean = result.hasContribution()
-    /** Every frame given, in stack order. */
+    /** The stacked frames, in stack order: none left out. */
     val frames: List<String> = result.frames()
     /** By path, each with why. */
     val leftOut: Map<String, String> = result.leftOut().associate { it.path to it.reason }
-    /** In stack order, 0 for those left out; `null` without a frame map. */
-    val shares: List<Float>? = result.frameContributions()?.map { it.share }
+    /** Every frame given, in stack order, with its share (0 for one left out); `null` without a frame map. */
+    val contributions: List<FrameContribution>? = result.frameContributions()
     /** By path; none for one left out. */
-    val legend: Map<String, LegendColor> = run {
-        val colors = result.frameColors()
-        if (colors.size != frames.size) emptyMap() else frames.zip(colors).mapNotNull { (f, c) -> c?.let { f to it } }.toMap()
-    }
+    val legend: Map<String, LegendColor> = legendOf(result.frameColors(), frames)
 
     /** `file` supplied part of the result: it takes Contribution and lights the map. */
     fun supplied(file: String?): Boolean = hasFrameMap && file != null && file in frames && file !in leftOut
 }
+
+/**
+ * Each stacked frame's legend color, by path: `colors` names every frame
+ * given (`null` for one left out), `frames` the stacked ones, in the same
+ * order. Empty if they don't match.
+ */
+internal fun legendOf(colors: List<LegendColor?>, frames: List<String>): Map<String, LegendColor> {
+    val stacked = colors.filterNotNull()
+    return if (stacked.size != frames.size) emptyMap() else frames.zip(stacked).toMap()
+}
+
+/**
+ * A result's rail: every frame given with its share, with a frame map;
+ * else `given`, each marked if left out. Each with its color in `legend`.
+ */
+internal fun railOf(
+    contributions: List<FrameContribution>?,
+    given: List<String>,
+    leftOut: Set<String>,
+    legend: Map<String, LegendColor>,
+): List<RailFrame> =
+    contributions?.map { RailFrame(it.path, it.share, it.leftOut, legend[it.path]) }
+        ?: given.map { RailFrame(it, null, it in leftOut, legend[it]) }
 
 /** One frame on the rail: its share (0–1, `null` without a frame map), whether left out, and its map color while the map shows. */
 data class RailFrame(val path: String, val share: Float?, val leftOut: Boolean, val legend: LegendColor? = null)

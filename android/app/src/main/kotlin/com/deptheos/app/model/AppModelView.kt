@@ -135,10 +135,10 @@ val AppModel.railFrames: List<RailFrame>
         val facts = viewer.facts.takeIf { photo.shown != null } ?: return rows.map { RailFrame(it.file, null, false) }
         val mapShown = viewer.state is ViewState.Map && facts.hasFrameMap && running is Running.Idle
         val legend = if (mapShown) facts.legend else emptyMap()
-        val shares = facts.shares
-        return facts.frames.mapIndexed { i, path ->
-            RailFrame(path, shares?.getOrNull(i), path in facts.leftOut, legend[path])
-        }
+        // Without a frame map, the render's included frames, those left out among them.
+        val render = history.renders.firstOrNull { it.id == shownRender }
+        val given = render?.let { r -> r.frames.zip(r.included).filter { it.second }.map { it.first } } ?: facts.frames
+        return railOf(facts.contributions, given, facts.leftOut.keys, legend)
     }
 
 /** The frame on screen by its rail place: none for the result, a render or the whole map. */

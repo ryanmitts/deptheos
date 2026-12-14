@@ -24,6 +24,14 @@ final class Tickets {
     }
 
     func isCurrent(_ ticket: Ticket) -> Bool { ticket.number == last }
+
+    /// What `read` answers, or `nil` if nothing, or if a newer read was
+    /// asked meanwhile.
+    func newest<T>(_ read: () async -> T?) async -> T? {
+        let ticket = next()
+        guard let answer = await read(), isCurrent(ticket) else { return nil }
+        return answer
+    }
 }
 
 protocol LoadRequest {

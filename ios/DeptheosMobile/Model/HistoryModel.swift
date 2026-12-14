@@ -60,6 +60,12 @@ final class HistoryModel {
     /// The rows in view showing a thumbnail, latest last; a render is in it
     /// once per row (a tile and Render Info).
     @ObservationIgnored private var inView: [String] = []
+    /// The reads asked at once from several places, each applied only if
+    /// the newest.
+    @ObservationIgnored private let deletedReads = Tickets()
+    @ObservationIgnored private let unstackedReads = Tickets()
+    @ObservationIgnored private let sizeReads = Tickets()
+    @ObservationIgnored private let unreadableReads = Tickets()
 
     init(app: AppModel) {
         self.app = app
@@ -132,14 +138,16 @@ final class HistoryModel {
     }
 
     private func measure() async {
-        async let sizesRead = app.ask { try await $0.renderSizes(request: $1) }
-        async let unreadableRead = app.ask { try await $0.unreadable(request: $1) }
+        async let sizesRead = sizeReads.newest { await app.ask { try await $0.renderSizes(request: $1) } }
+        async let unreadableRead = unreadableReads.newest {
+            await app.ask { try await $0.unreadable(request: $1) }
+        }
         if let measured = await sizesRead { sizes = measured }
         if let found = await unreadableRead { unreadable = found }
     }
 
     func refreshDeleted() async {
-        if let listed = await app.ask({ try await $0.deleted(request: $1) }) {
+        if let listed = await deletedReads.newest({ await app.ask { try await $0.deleted(request: $1) } }) {
             deleted = listed
         }
     }
@@ -151,7 +159,9 @@ final class HistoryModel {
 
     /// They change whenever another stack goes on screen.
     func refreshUnstacked() async {
-        if let listed = await app.ask({ try await $0.listUnstacked(request: $1) }) {
+        if let listed = await unstackedReads.newest({
+            await app.ask { try await $0.listUnstacked(request: $1) }
+        }) {
             unstacked = listed
         }
     }

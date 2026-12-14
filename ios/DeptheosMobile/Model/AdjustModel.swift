@@ -226,8 +226,20 @@ final class AdjustModel {
     }
     /// The change ends: written and undoable if the value moved.
     func commit() { session?.commit() }
-    func undo() { session?.undo() }
-    func redo() { session?.redo() }
+    func undo() { stepped { $0.undo() } }
+    func redo() { stepped { $0.redo() } }
+
+    /// An undo or redo that moves the reframe sets the crop tool's aspect
+    /// as if Crop opened on it.
+    private func stepped(_ step: (AdjustSession) -> Void) {
+        guard let session else { return }
+        let was = value?.reframe()
+        step(session)
+        guard let app, case .crop = app.adjustView?.tool,
+              let now = session.status()?.value.reframe(), now != was
+        else { return }
+        app.view(.aspect(aspect: cropAspectOpening(reframe: now)))
+    }
     func reset(_ control: AdjustControl) { session?.reset(control: control) }
     func resetAll() { session?.resetAll() }
     func paste(_ copied: AdjustValue) { session?.paste(copied: copied) }

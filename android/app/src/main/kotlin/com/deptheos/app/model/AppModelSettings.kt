@@ -36,7 +36,7 @@ data class StackCheckKey(val listed: Int, val included: List<String>, val missin
     }
 }
 
-/** The engine's check of the list for Stack: why it can't start, if it can't. */
+/** The engine's check of the list for Stack: why it can't start, or why the check failed; `null` if it can. */
 data class StackCheck(val problem: String?)
 
 /** The key of `StackingMemos.renderSetup`: render `id` against the working version. */
@@ -135,25 +135,36 @@ val AppModel.stackCheck: StackCheck?
         val words = words ?: return null
         val key = StackCheckKey.of(rows, frames.unavailable.keys, settings.rawDecoder)
         return memos.stackCheck.answer(key) { asked ->
-            try {
-                val problem = Request().ask {
+            checkStack({ message(it) }) {
+                Request().ask {
                     stackProblem(it, asked.listed.toUInt(), asked.included, asked.missing.toUInt(), asked.decoder, words)
                 }
-                StackCheck(problem)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                unanswered("stack check", e)
-                null
             }
         }
     }
 
-/** Not before the engine's first check of the list has answered, nor while it finds a problem or the list is sorted. */
+/**
+ * The check's answer: the engine's problem, or why it couldn't check,
+ * kept until the key changes; `null` if canceled, asked again at the next
+ * read.
+ */
+internal suspend fun checkStack(message: (Exception) -> String, ask: suspend () -> String?): StackCheck? =
+    try {
+        StackCheck(ask())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: EngineException.Canceled) {
+        null
+    } catch (e: Exception) {
+        unanswered("stack check", e)
+        StackCheck(message(e))
+    }
+
+/** Not before the engine's first check of the list has answered, nor while it finds a problem or couldn't check, nor while the list is sorted. */
 val AppModel.canStack: Boolean
     get() = !busy && !frames.sorting.isRunning && engine != null && stackCheck?.let { it.problem == null } == true
 
-/** Why Stack is off, in the engine's words. */
+/** Why Stack is off, in the engine's words, or why the engine couldn't check. */
 val AppModel.stackHint: String? get() = stackCheck?.problem
 
 // ------------------------------------------------------------ Revert

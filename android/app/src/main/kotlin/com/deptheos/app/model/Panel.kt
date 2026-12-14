@@ -85,14 +85,18 @@ sealed interface Presented {
  *     open, photoOnly ──Sources, 66 of 66 frames, Add Frames' page, left-out frames' Show, Render Info──▶ sources(tab)
  *     sources(frames) ◀──the switch in the sheet/column──▶ sources(renders)
  *     sources ──Back, swipe down (not while Add Frames' page asks)──▶ open
+ *     sources(byAdding) ──the Add Frames page done, nothing left to say──▶ open
  *     sources ──a tool chosen, a run started, the Library──▶ open
  *     open ──a tap on the photo, Hide Controls──▶ photoOnly
  *     photoOnly ──a tap, Back, Show Controls──▶ open
  */
 sealed interface Panel {
     data object Open : Panel
-    /** The Sources sheet (portrait) or trailing column (landscape) on `tab`. */
-    data class Sources(val tab: SourcesTab) : Panel
+    /**
+     * The Sources sheet (portrait) or trailing column (landscape) on `tab`;
+     * `byAdding` when the Add Frames page raised it, which closes it again.
+     */
+    data class Sources(val tab: SourcesTab, val byAdding: Boolean = false) : Panel
     /** Every control over the photo hidden; a tap brings the controls back. */
     data object PhotoOnly : Panel
 

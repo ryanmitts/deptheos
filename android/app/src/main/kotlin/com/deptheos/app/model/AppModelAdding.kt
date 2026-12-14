@@ -334,7 +334,7 @@ internal suspend fun AppModel.startNewStack() {
         val fresh = newWorking()
         switchStack(fresh.stack, Opening.Target.NewStack(fresh.stack), fresh)
     }
-    slideIn(landingPanel)
+    slideIn(Panel.Open)
 }
 
 private fun AppModel.startAdding(into: PickedInto, add: suspend () -> Unit) {

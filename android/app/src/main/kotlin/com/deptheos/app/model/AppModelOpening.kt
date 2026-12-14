@@ -107,13 +107,13 @@ private suspend fun AppModel.openStackNow(stack: String) {
         val base = baseRender
         when {
             base == null -> {
-                slideIn(landingPanel)
+                slideIn(Panel.Open)
                 if (photo.shown == null && photo !is Latest.Loading) showFirstFrame()
             }
-            shownRender == base -> slideIn(landingPanel)
+            shownRender == base -> slideIn(Panel.Open)
             photo.shown != null -> {
                 // Another picture stays on screen until the base lands.
-                slideIn(landingPanel)
+                slideIn(Panel.Open)
                 showRender(base)
             }
             else -> {
@@ -135,7 +135,7 @@ private suspend fun AppModel.openStackNow(stack: String) {
             land(base, request)
         } else {
             // Never stacked: its frames are what to look at.
-            slideIn(landingPanel)
+            slideIn(Panel.Open)
             showFirstFrame()
         }
     }
@@ -149,7 +149,7 @@ private fun AppModel.landing(id: String) = Opening.Landing(id, history.thumbnail
 
 /** Stacking comes in for open `request` on `base`; a base that fails to load leaves its first frame. */
 private suspend fun AppModel.land(base: String, request: Int) {
-    slideIn(landingPanel)
+    slideIn(Panel.Open)
     showPhoto(base)
     if (generation == request && photo.shown == null) showFirstFrame()
 }
@@ -233,7 +233,7 @@ fun AppModel.newStack() {
             val fresh = newWorking()
             switchStack(fresh.stack, Opening.Target.NewStack(fresh.stack), fresh)
         }
-        slideIn(landingPanel)
+        slideIn(Panel.Open)
     }
 }
 

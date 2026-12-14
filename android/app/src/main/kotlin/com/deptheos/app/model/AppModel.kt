@@ -354,10 +354,10 @@ class AppModel(internal val context: Context) {
     }
 
     /** Opens Sources on `tab`, closing any active tool first so a sheet never sits over a tool tray. */
-    fun openSources(tab: SourcesTab) {
+    fun openSources(tab: SourcesTab, byAdding: Boolean = false) {
         if (mode != RenderMode.Viewing) leaveMode()
         setViewingStack(false)
-        setPanel(Panel.Sources(tab))
+        setPanel(Panel.Sources(tab, byAdding))
     }
 
     /** Closes Sources back to the Viewing Stage, unless the Add Frames page asks. */
@@ -370,10 +370,6 @@ class AppModel(internal val context: Context) {
     fun revealViewer() {
         if (panel is Panel.Sources && windowShort) closeSources()
     }
-
-    /** What a stack opens with: an empty one's frames, to add some; else the tray. */
-    val landingPanel: Panel
-        get() = if (working.base == null && rows.isEmpty()) Panel.Sources(SourcesTab.FRAMES) else Panel.Open
 
     // ------------------------------------------------------------ transitions
 
@@ -503,13 +499,20 @@ class AppModel(internal val context: Context) {
         openingState.value = to
     }
 
-    /** The one place `adding` changes. The Add Frames page is in the Frames page, which opens on the frames for it. */
+    /**
+     * The one place `adding` changes. The Add Frames page is in the Frames
+     * page, which opens on the frames for it and closes after if it opened for it.
+     */
     internal fun setAdding(to: Adding) {
-        if (adding.name != to.name) stateLog.debug { "adding: ${adding.name} → ${to.name}" }
+        val was = adding
+        if (was.name != to.name) stateLog.debug { "adding: ${was.name} → ${to.name}" }
         addingState.value = to
         val onFrames = panel is Panel.Sources || sidebar is Sidebar.Shown
         if (to.showsPage && screen == Screen.Stacking && !onFrames) {
-            openSources(SourcesTab.FRAMES)
+            openSources(SourcesTab.FRAMES, byAdding = true)
+        } else if (was.showsPage && !to.showsPage && (panel as? Panel.Sources)?.byAdding == true) {
+            setViewingStack(landingStack)
+            setPanel(Panel.Open)
         }
     }
 

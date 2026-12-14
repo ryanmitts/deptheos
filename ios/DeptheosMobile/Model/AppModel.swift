@@ -526,6 +526,9 @@ final class AppModel {
             // Off the launch's way: earlier launches' temporary folders aren't
             // needed before the Library shows.
             Task { try? await Blocking.run(.background) { AppFiles.sweepTemporaryFolders() } }
+            // Awaited, so no add's copy starts before earlier launches'
+            // unfinished ones are gone.
+            try? await Blocking.run(.interactive) { AppFiles.sweepImporting() }
             let directory = try AppFiles.historyDirectory()
             let container = try AppFiles.containerDirectory()
             let engine = try await Engine.start(

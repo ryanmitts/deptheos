@@ -25,10 +25,7 @@ enum AppFiles {
 
     /// Named for the time it is made.
     static func newFolder(in parent: String, named prefix: String) throws -> URL {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "'\(prefix)' yyyy-MM-dd HH.mm.ss"
-        let name = formatter.string(from: .now)
+        let name = timedName(prefix)
         let root = try ownedDirectory(parent)
         let folder = firstFree { n in
             root.appending(path: n.map { "\(name) \($0)" } ?? name, directoryHint: .isDirectory)
@@ -37,16 +34,59 @@ enum AppFiles {
         return folder
     }
 
-    /// Called `name`, numbered if taken: a copy of a folder picked in
-    /// Files, naming its stack as the original would.
-    nonisolated static func newImportFolder(named name: String) throws -> URL {
-        let root = try ownedDirectory("Imports")
-        let folder = firstFree { n in
-            root.appending(path: n.map { "\(name) \($0)" } ?? name, directoryHint: .isDirectory)
+    /// `prefix` and the time.
+    private nonisolated static func timedName(_ prefix: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "'\(prefix)' yyyy-MM-dd HH.mm.ss"
+        return formatter.string(from: .now)
+    }
+
+    /// A new copy in Imports, made whole before it is used: written into
+    /// its `part` in Importing, then renamed into Imports
+    /// (`ImportCopy.commit`), so a copy stopped or cut short never leaves
+    /// half a folder there. `named` for a folder's copy, which names its
+    /// stack as the original would; else "Import" and the time.
+    nonisolated static func newImport(named name: String? = nil) throws -> ImportCopy {
+        let name = name ?? timedName("Import")
+        let (root, staging) = (try ownedDirectory("Imports"), try importingDirectory())
+        var n: Int?
+        while true {
+            let candidate = n.map { "\(name) \($0)" } ?? name
+            let folder = root.appending(path: candidate, directoryHint: .isDirectory)
+            let part = staging.appending(path: candidate, directoryHint: .isDirectory)
+            if !FileManager.default.fileExists(atPath: folder.path),
+               !FileManager.default.fileExists(atPath: part.path)
+            {
+                try FileManager.default.createDirectory(at: part, withIntermediateDirectories: false)
+                // Kept by the rename.
+                notBackedUp(part)
+                return ImportCopy(folder: folder, part: part)
+            }
+            n = (n ?? 1) + 1
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        notBackedUp(folder)
-        return folder
+    }
+
+    /// Copies an earlier launch left unfinished. Only Importing: a folder
+    /// in Imports is whole whatever its name. Nothing copies at launch.
+    nonisolated static func sweepImporting() {
+        guard let staging = try? importingDirectory(),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: staging.path)
+        else { return }
+        for name in names {
+            try? FileManager.default.removeItem(at: staging.appending(path: name))
+        }
+    }
+
+    /// Copies on their way into Imports, on its volume but out of sight in
+    /// Files.
+    private nonisolated static func importingDirectory() throws -> URL {
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
+            create: true)
+        let directory = support.appending(path: "Deptheos/Importing", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     /// Made if missing.
@@ -133,6 +173,33 @@ enum AppFiles {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
+}
+
+/// A copy on its way into Imports: `part` until committed as `folder`.
+nonisolated struct ImportCopy: Sendable {
+    let folder: URL
+    let part: URL
+
+    /// The copy is whole: renamed into place. `false` when it couldn't be.
+    func commit() -> Bool {
+        (try? FileManager.default.moveItem(at: part, to: folder)) != nil
+    }
+
+    /// Stopped or empty: what was copied goes.
+    func discard() {
+        try? FileManager.default.removeItem(at: part)
+    }
+
+    /// Committed if `keep` and it can be, else discarded; whether it was
+    /// committed.
+    func commitOrDiscard(_ keep: Bool) -> Bool {
+        if keep && commit() { return true }
+        discard()
+        return false
+    }
+
+    /// The path the copy is added at, once committed.
+    var path: String { folder.standardizedFileURL.path }
 }
 
 /// A photo from the Photos library, as its original file.

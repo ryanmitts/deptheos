@@ -40,10 +40,11 @@ extension AppModel {
 
     /// Copy Frames into Deptheos (ADR-145): each of `folders` is copied
     /// whole or not at all. Every frame the Library names under it goes, at
-    /// the same path, into a staging folder in Imports; the engine checks
-    /// each copy by size and fingerprint and only then repoints the folder
-    /// in one relink (`relinked`). A frame that can't be copied leaves the
-    /// folder where it is, drops its staging, and is named.
+    /// the same path, into a new copy, renamed into Imports once whole
+    /// (`ImportCopy`); the engine checks each copy by size and fingerprint
+    /// and only then repoints the folder in one relink (`relinked`). A frame
+    /// that can't be copied leaves the folder where it is, drops the copy,
+    /// and is named.
     func copyFramesIn(_ folders: [String]) async {
         guard !busy, !adding.isActive, let engine, history.read == .read else { return }
         guard !folders.isEmpty else { return }
@@ -56,9 +57,9 @@ extension AppModel {
             let source = URL(fileURLWithPath: folder)
             // Read until the engine has checked the copy against them.
             let lease = await access(frames.map { source.appending(path: $0).path })
-            let staging: URL
+            let staging: ImportCopy
             do {
-                staging = try AppFiles.newImportFolder(named: source.lastPathComponent)
+                staging = try AppFiles.newImport(named: source.lastPathComponent)
             } catch {
                 failure = Self.message(error)
                 continue
@@ -67,24 +68,27 @@ extension AppModel {
             let cancel = FetchCancel()
             setAdding(.fetching(FetchProgress(done: 0, total: frames.count, downloadOnly: false), cancel, .empty))
             let reason = (try? await Blocking.run(.background) { [weak self] in
-                Self.copy(frames, from: source, to: staging, cancel: cancel) { done in
+                Self.copy(frames, from: source, to: staging.part, cancel: cancel) { done in
                     Task { @MainActor in self?.fetched(done) }
                 }
             }) ?? nil
-            guard let reason else {
+            let committed = (try? await Blocking.run(.background) {
+                staging.commitOrDiscard(reason != nil && !cancel.isCanceled)
+            }) ?? false
+            guard let reason, !cancel.isCanceled else {
                 // Canceled: nothing is copied.
-                try? FileManager.default.removeItem(at: staging)
                 break
             }
             do {
-                let path = staging.path
-                moved += try await engine.takeCopy(folder: folder, copy: path)
+                guard committed else { throw CocoaError(.fileWriteUnknown) }
+                moved += try await engine.takeCopy(folder: folder, copy: staging.path)
                 withExtendedLifetime(lease) {}
                 log.info("copied \(frames.count) frames into Deptheos")
             } catch {
                 // Whole, or not at all: the missing frames are named, with
                 // the system's reason for the first.
-                try? FileManager.default.removeItem(at: staging)
+                let copied = staging.folder
+                try? await Blocking.run(.background) { try? FileManager.default.removeItem(at: copied) }
                 let said = Self.message(error).string
                 failure = .verbatim(reason.first.map { said + " " + $0 } ?? said)
             }

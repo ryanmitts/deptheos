@@ -580,28 +580,28 @@ extension AppModel {
             return
         }
         var jobs: [FetchJob] = []
-        var made: [URL] = []
+        var made: [ImportCopy] = []
         var paths = plan.owned.map(\.url.path)
         do {
             if !plan.loose.isEmpty {
-                let folder = try AppFiles.newFolder(in: "Imports", named: "Import")
-                AppFiles.notBackedUp(folder)
-                made.append(folder)
+                let copy = try AppFiles.newImport()
+                made.append(copy)
                 jobs += plan.loose.flatMap { item in
-                    item.images.map { FetchJob(source: $0, target: folder, from: item.source) }
+                    item.images.map { FetchJob(source: $0, target: copy.part, from: item.source) }
                 }
             }
             for item in plan.copied where item.isFolder {
-                let folder = try AppFiles.newImportFolder(named: item.name)
-                made.append(folder)
-                jobs += item.images.map { FetchJob(source: $0, target: folder, from: item.source) }
+                let copy = try AppFiles.newImport(named: item.name)
+                made.append(copy)
+                jobs += item.images.map { FetchJob(source: $0, target: copy.part, from: item.source) }
             }
         } catch {
-            for folder in made { try? FileManager.default.removeItem(at: folder) }
+            await Self.discard(made)
             failAdding(Self.message(error))
             return
         }
-        paths += made.map(\.standardizedFileURL.path)
+        // The copies go here once committed.
+        let copiesAt = paths.count
         // The folders whose access could not be kept: left out, and said.
         var notKept: [String] = []
         for item in plan.inPlace {
@@ -618,7 +618,7 @@ extension AppModel {
         }
         // Canceled while a folder was kept: what was made goes.
         if cancel.isCanceled {
-            for folder in made { try? FileManager.default.removeItem(at: folder) }
+            await Self.discard(made)
             endAdding()
             return
         }
@@ -649,24 +649,29 @@ extension AppModel {
             }) ?? nil
             guard let outcome, !cancel.isCanceled else {
                 // Canceled: nothing is added.
-                for folder in made { try? FileManager.default.removeItem(at: folder) }
+                await Self.discard(made)
                 endAdding()
                 return
             }
             failed = outcome
             log.info("added from Files: \(jobs.count - failed.count) of \(jobs.count) files fetched")
         }
-        // A copy that took nothing is not a folder to add.
-        for folder in made where await FrameFiles.images(in: folder).isEmpty {
-            try? FileManager.default.removeItem(at: folder)
-            paths.removeAll { $0 == folder.standardizedFileURL.path }
+        // Whole, or not at all; a copy that took nothing is not a folder
+        // to add.
+        var keep: [URL] = []
+        for copy in made where await !FrameFiles.images(in: copy.part).isEmpty {
+            keep.append(copy.part)
         }
+        if cancel.isCanceled { keep = [] }
+        let committed = (try? await Blocking.run(.background) { [made, keep] in
+            made.filter { $0.commitOrDiscard(keep.contains($0.part)) }.map(\.path)
+        }) ?? []
         // Canceled as the last file came: nothing is added.
         if cancel.isCanceled {
-            for folder in made { try? FileManager.default.removeItem(at: folder) }
             endAdding()
             return
         }
+        paths.insert(contentsOf: committed, at: copiesAt)
         // One thing is said: a folder left out, before files of the rest.
         var problem: UserText?
         if let name = notKept.first {
@@ -684,40 +689,46 @@ extension AppModel {
         await addPaths(paths)
     }
 
+    /// Stopped or failed: the copies go, off the main actor.
+    private static func discard(_ copies: [ImportCopy]) async {
+        guard !copies.isEmpty else { return }
+        try? await Blocking.run(.background) { copies.forEach { $0.discard() } }
+    }
+
     /// Add from Photos: the originals are copied into their own folder in
     /// Imports, then read into the list. Photos that can't be read are said
     /// once the rest is in.
     func addPhotos(_ items: [PhotosPickerItem]) async {
         guard !busy, !adding.isActive, !items.isEmpty else { return }
-        let folder: URL
+        let copy: ImportCopy
         do {
-            folder = try AppFiles.newFolder(in: "Imports", named: "Import")
+            copy = try AppFiles.newImport()
         } catch {
             return failAdding(Self.message(error))
         }
-        AppFiles.notBackedUp(folder)
         let cancel = FetchCancel()
         setAdding(.fetching(FetchProgress(done: 0, total: items.count, downloadOnly: false), cancel, .empty))
         var copied = 0
         for (index, item) in items.enumerated() where !cancel.isCanceled {
             // One photo that can't be read doesn't stop the others.
             if let file = try? await item.loadTransferable(type: PhotoFile.self) {
-                let target = AppFiles.unusedName(file.url.lastPathComponent, in: folder)
+                let target = AppFiles.unusedName(file.url.lastPathComponent, in: copy.part)
                 if (try? FileManager.default.moveItem(at: file.url, to: target)) != nil { copied += 1 }
                 try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
             }
             fetched(index + 1)
         }
         log.info("added from Photos: \(copied) of \(items.count) copied")
-        guard !cancel.isCanceled, copied > 0 else {
+        let keep = !cancel.isCanceled && copied > 0
+        let committed = (try? await Blocking.run(.background) { copy.commitOrDiscard(keep) }) ?? false
+        guard committed else {
             // Canceled, or nothing came: no folder to add.
-            try? FileManager.default.removeItem(at: folder)
             if cancel.isCanceled { return endAdding() }
             return failAdding(.app(LocalizedStringResource(
                 "None of the photos could be read.",
                 comment: "Alert text: none of the photos picked from Photos could be copied into Deptheos.")))
         }
-        let path = folder.standardizedFileURL.path
+        let path = copy.path
         guard copied == items.count else {
             return failAdding(.app(LocalizedStringResource(
                 "\(items.count - copied) photos couldn't be read; the others were added.",

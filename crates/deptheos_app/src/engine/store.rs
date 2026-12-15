@@ -425,9 +425,14 @@ mod tests {
         while !*started.lock().unwrap() {
             std::thread::sleep(Duration::from_millis(1));
         }
+        // Kept before the flush: queued by it, so the flush has begun once
+        // nothing is kept.
+        store.keep("before", || {});
         std::thread::scope(|scope| {
             let flushed = scope.spawn(|| store.flush(Duration::from_secs(5)));
-            std::thread::sleep(Duration::from_millis(20));
+            while !lock(&store.inner.queue).kept.is_empty() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             store.keep("after", || {});
             *release.lock().unwrap() = true;
             assert!(flushed.join().unwrap());

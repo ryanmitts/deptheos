@@ -270,7 +270,7 @@ impl Library {
     fn click_deleted(&mut self, id: &DeletedId, modifiers: Modifiers, cx: &mut Context<Self>) {
         let Some(list) = self.page.list_mut() else { return };
         let order: Vec<DeletedId> = list.items.iter().map(|i| i.id.clone()).collect();
-        list.selected.click(id, Click::of(modifiers), &order);
+        list.selected.click(id, Click::of(modifiers, cx), &order);
         tracing::debug!("library recently deleted: {} selected", list.selected.len());
         cx.notify();
     }

@@ -119,7 +119,8 @@ fn command_click_on_the_last_row_selected_leaves_none(cx: &mut TestAppContext) {
     on_window(cx, window, &files, |f, w, cx| f.highlight(Some(ids[1]), w, cx));
     assert_eq!(files.read_with(cx, |f, cx| f.selected(cx)), Some(ids[1]));
     assert_eq!(files.read_with(cx, |f, _| f.selected_rows()), [ids[1]]);
-    click(cx, 1, Modifiers::secondary_key());
+    let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
+    click(cx, 1, secondary);
     files.read_with(cx, |f, cx| {
         assert!(f.selected_rows().is_empty(), "none selected");
         assert_eq!(f.selected(cx), None, "none highlighted");
@@ -143,7 +144,7 @@ fn selection_and_exclusion(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let selected = |cx: &mut TestAppContext| files.read_with(cx, |f, _| f.selected_rows());
-    let (cmd, shift) = (Modifiers::secondary_key(), Modifiers::shift());
+    let (cmd, shift) = (cx.update(|cx| Modifiers::secondary_key(cx)), Modifiers::shift());
 
     click(cx, 1, Modifiers::default());
     assert_eq!(selected(cx), [b]);

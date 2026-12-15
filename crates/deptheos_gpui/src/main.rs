@@ -325,7 +325,7 @@ fn main() {
                 let (engine, args, ask_main) = (engine.clone(), args.clone(), ask_main.clone());
                 let launch: start::Launch = Box::new(move |opened, cx| {
                     let window = MainWindow { options, engine, args, notices, opened_rx };
-                    open_main_window(cx, window, opened, &ask_main)
+                    open_main_window(cx, window, opened, ask_main)
                 });
                 open_library(cx, launch);
             }
@@ -403,12 +403,17 @@ fn open_start_window(refusal: start::Refusal, launch: start::Launch, cx: &mut Ap
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
-    gpui_kit::open_window(options, cx, |window, cx| {
+    let task = gpui_kit::open_window(options, cx, move |window, cx| {
         color::tag_window(window);
         follow_system_appearance(window);
         cx.new(|_| start::LibraryStart::new(refusal, launch))
+    });
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            cx.update(|cx| window_failed(e, cx));
+        }
     })
-    .unwrap_or_else(|e| window_failed(e, cx));
+    .detach();
 }
 
 /// The start window's size.
@@ -442,7 +447,7 @@ fn open_main_window(
     cx: &mut App,
     main: MainWindow,
     opened: start::Opened,
-    ask_main: &RefCell<Option<AskQuit>>,
+    ask_main: Rc<RefCell<Option<AskQuit>>>,
 ) {
     let MainWindow { options, engine, args, notices, mut opened_rx } = main;
     // The app view draws the title bar, with the toolbar in it.
@@ -455,65 +460,76 @@ fn open_main_window(
         app_owns_titlebar_drag: true,
         ..options
     };
-    let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
+    let task = gpui_kit::open_window(options, cx, move |window, cx| {
         color::tag_window(window);
         follow_system_appearance(window);
-        cx.new(|cx| AppView::new(engine.clone(), args, opened, window, cx))
-    })
-    .unwrap_or_else(|e| window_failed(e, cx));
-    handle
-        .update(cx, |_, window, cx| view.update(cx, |_, cx| color::follow_main_window(window, cx)))
-        .ok();
-    app::quit::set_main_view(&view, cx);
-    // Settings ▸ Library asks it about the Library, and deletes it there.
-    app::library_delete::register(handle, &view, cx);
-    if let Some((reason, choice)) = notices.gpu_fallback {
-        let gpu = choice_name(&choice, cx);
-        let message = say!(cx, "gpu-fallback-notice", gpu = gpu, reason = reason);
-        let settings = notices::Action::new(say!(cx, "open-settings"), |_, cx| {
-            prefs_window::open_preferences(cx)
-        });
-        handle
-            .update(cx, |_, window, cx| {
-                let (kind, subject) = (notices::Kind::Warning, notices::Subject::Alone);
-                notices::post(kind, subject, message, vec![settings], window, cx)
-            })
-            .ok();
-    }
-    if let Some(reset) = notices.prefs_reset {
-        let message = match &reset.kept {
-            Some(kept) => {
-                say!(cx, "settings-reset-notice-kept", path = kept.display().to_string())
-            }
-            None => say!(cx, "settings-reset-notice"),
-        };
-        handle
-            .update(cx, |_, window, cx| {
-                let (kind, subject) = (notices::Kind::Warning, notices::Subject::Alone);
-                notices::post(kind, subject, message, Vec::new(), window, cx)
-            })
-            .ok();
-    }
-    crash_on_purpose(cx);
-    // Here, not in AppView::new, so tests never reach GitHub.
-    if prefs::prefs(cx).check_for_updates {
-        handle
-            .update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| view.check_for_updates(false, window, cx))
-            })
-            .ok();
-    }
-    let view = view.downgrade();
-    let asking = view.clone();
-    // False once the main window takes the question (it quits itself on
-    // yes); true with nothing to ask or no window to ask in.
-    *ask_main.borrow_mut() = Some(Box::new(move |cx: &mut App| {
-        let quit = handle.update(cx, |_, window, cx| {
-            asking.update(cx, |view, cx| view.confirm_quit(window, cx))
-        });
-        !matches!(quit, Ok(Ok(false)))
-    }));
+        cx.new(|cx| AppView::new(engine, args, opened, window, cx))
+    });
     cx.spawn(async move |cx| {
+        let (handle, view) = match task.await {
+            Ok(opened) => opened,
+            Err(e) => {
+                cx.update(|cx| window_failed(e, cx));
+                return;
+            }
+        };
+        let view = cx.update(|cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |_, cx| color::follow_main_window(window, cx))
+                })
+                .ok();
+            app::quit::set_main_view(&view, cx);
+            // Settings ▸ Library asks it about the Library, and deletes it there.
+            app::library_delete::register(handle, &view, cx);
+            if let Some((reason, choice)) = notices.gpu_fallback {
+                let gpu = choice_name(&choice, cx);
+                let message = say!(cx, "gpu-fallback-notice", gpu = gpu, reason = reason);
+                let settings = notices::Action::new(say!(cx, "open-settings"), |_, cx| {
+                    prefs_window::open_preferences(cx)
+                });
+                handle
+                    .update(cx, |_, window, cx| {
+                        let (kind, subject) = (notices::Kind::Warning, notices::Subject::Alone);
+                        notices::post(kind, subject, message, vec![settings], window, cx)
+                    })
+                    .ok();
+            }
+            if let Some(reset) = notices.prefs_reset {
+                let message = match &reset.kept {
+                    Some(kept) => {
+                        say!(cx, "settings-reset-notice-kept", path = kept.display().to_string())
+                    }
+                    None => say!(cx, "settings-reset-notice"),
+                };
+                handle
+                    .update(cx, |_, window, cx| {
+                        let (kind, subject) = (notices::Kind::Warning, notices::Subject::Alone);
+                        notices::post(kind, subject, message, Vec::new(), window, cx)
+                    })
+                    .ok();
+            }
+            crash_on_purpose(cx);
+            // Here, not in AppView::new, so tests never reach GitHub.
+            if prefs::prefs(cx).check_for_updates {
+                handle
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |view, cx| view.check_for_updates(false, window, cx))
+                    })
+                    .ok();
+            }
+            let view = view.downgrade();
+            let asking = view.clone();
+            // False once the main window takes the question (it quits itself on
+            // yes); true with nothing to ask or no window to ask in.
+            *ask_main.borrow_mut() = Some(Box::new(move |cx: &mut App| {
+                let quit = handle.update(cx, |_, window, cx| {
+                    asking.update(cx, |view, cx| view.confirm_quit(window, cx))
+                });
+                !matches!(quit, Ok(Ok(false)))
+            }));
+            view
+        });
         while let Some(paths) = opened_rx.next().await {
             // Handed over: the window comes to the front and they are added.
             let loaded = handle.update(cx, |_, window, cx| {
@@ -543,12 +559,18 @@ fn open_startup_error(
     message: &SharedString,
     prefs_path: Option<PathBuf>,
 ) {
-    gpui_kit::open_window(options, cx, |window, cx| {
+    let message = message.clone();
+    let task = gpui_kit::open_window(options, cx, move |window, cx| {
         color::tag_window(window);
         follow_system_appearance(window);
-        cx.new(|_| StartupError { message: message.clone(), prefs_path })
+        cx.new(|_| StartupError { message, prefs_path })
+    });
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            cx.update(|cx| window_failed(e, cx));
+        }
     })
-    .unwrap_or_else(|e| window_failed(e, cx));
+    .detach();
 }
 
 /// The main window would not open: say so in a system dialog and exit (a

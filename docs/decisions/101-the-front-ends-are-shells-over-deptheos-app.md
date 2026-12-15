@@ -25,7 +25,7 @@ The desktop app rewrites its Library, working list, preferences and window state
 
 ### The desktop: GPUI and gpui-kit
 
-- The desktop app uses GPUI snapshots (`gpui-pre`) with `gpui-kit` for widgets, lists, menus, notifications and themes. GPUI draws with its native renderer (Metal on macOS, Direct3D on Windows, `wgpu` on Linux); the engine keeps its own headless device (ADR-100). `gpui-kit` enables `runtime_shaders`, so macOS builds need no Xcode Metal toolchain, and its pinned GPUI snapshot bumps together with it.
+- The desktop app uses official standalone GPUI (`gpui`) with `gpui-kit` for widgets, lists, menus, notifications and themes. GPUI draws with its native renderer (Metal on macOS, Direct3D on Windows, `wgpu` on Linux); the engine keeps its own headless device (ADR-100). `gpui-kit` enables `runtime_shaders`, so macOS builds need no Xcode Metal toolchain, and its pinned GPUI version bumps together with it.
 - Native file dialogs come from `rfd` because GPUI's prompt lacks file-type filters.
 - Blocking work runs on the engine's 8 MiB worker threads (ADR-143), never on GPUI's background executor (whose 512 KB GCD stacks on macOS native decoders can overrun).
 

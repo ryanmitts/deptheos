@@ -241,7 +241,7 @@ fn the_shortcuts_window_fits_and_scrolls(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds(last).unwrap().bottom() > dialog.bottom(), "out of view at first");
     {
         let position = dialog.center();
-        vcx.simulate_event(gpui::ScrollWheelEvent {
+        vcx.simulate_event(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-5000.0))),
             ..Default::default()

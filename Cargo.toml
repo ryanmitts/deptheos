@@ -9,7 +9,7 @@ authors = ["Ryan Mitts"]
 license = "GPL-3.0-only"
 repository = "https://github.com/ryanmitts/deptheos"
 homepage = "https://deptheos.com"
-rust-version = "1.93"
+rust-version = "1.100"
 
 [workspace.dependencies]
 libm = "0.2.16"
@@ -25,8 +25,7 @@ deptheos_open = { path = "crates/deptheos_open" }
 deptheos_logs = { path = "crates/deptheos_logs" }
 
 # Pinned to 29 (naga_oil 0.22 = naga 29). The GUI does not share this
-# device with a toolkit, so the pin is ours to move; gpui-kit's own wgpu
-# (Linux renderer) is 29 too, which keeps a single copy in the build.
+# device with a toolkit, so the pin is ours to move.
 # DX12 shaders are compiled by wgpu's default, FXC, which Windows ships: no
 # shader needs the newer shader models, and DXC linked in would be one more
 # library to carry notices for (ADR-100).
@@ -78,16 +77,16 @@ shuttle = "0.9"
 zstd = "0.13"
 libc = "0.2"
 
-# GUI shell: GPUI (Zed's UI framework) via the crates.io snapshots, plus the
-# gpui-kit component library. gpui-kit pins its GPUI snapshot exactly (the
-# API moves with Zed's releases), so bump all three together to the pair
-# gpui-kit's own Cargo.toml names. The GUI composites with GPUI's own
-# renderer; the stacking engine's wgpu device is headless and results reach
-# the window as CPU pixels (deptheos_app::engine::present).
+# GUI shell: official standalone GPUI (Zed's UI framework) plus the
+# gpui-kit component library. gpui-kit pins its GPUI version exactly, so
+# bump them together to the pair gpui-kit's own Cargo.toml names. The GUI
+# composites with GPUI's own renderer; the stacking engine's wgpu device is
+# headless and results reach the window as CPU pixels
+# (deptheos_app::engine::present).
 # gpui-kit enables gpui_platform's `runtime_shaders`, so the Metal shaders
 # compile at run time and building needs no Xcode Metal toolchain.
-gpui = { package = "gpui-pre", version = "=0.3.8" }
-gpui-kit = "=0.7.1"
+gpui = "=0.3.0"
+gpui-kit = "=1.0.0"
 futures = "0.3"
 rfd = "0.15"
 # Local dates for the history's day headers.

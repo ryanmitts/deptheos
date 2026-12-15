@@ -8,8 +8,8 @@ use std::time::Instant;
 use gpui::{
     BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, Entity, Hitbox,
     HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, RenderImage, ScrollWheelEvent, Window,
-    fill, point, px, quad, rgb, size, transparent_black,
+    MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, RenderImage, ScrollEvent, Window, fill,
+    point, px, quad, rgb, size, transparent_black,
 };
 
 use deptheos_app::adjust::crop::{Area, Guide, Handle};
@@ -439,7 +439,7 @@ impl Viewer {
             for d in &frame.draws {
                 // One layer per pane, so its tiles batch together.
                 window.with_content_mask(Some(ContentMask { bounds: d.clip }), |window| {
-                    window.paint_layer(d.clip, |window| {
+                    window.paint_layer(|window| {
                         for tile in &d.tiles {
                             paint_tile(tile, window);
                         }
@@ -614,12 +614,12 @@ impl Viewer {
         {
             let view = view.clone();
             let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
                     return;
                 }
                 let line_height = window.line_height();
-                let zoom = event.modifiers.secondary();
+                let zoom = event.modifiers.secondary(cx);
                 view.update(cx, |this, cx| {
                     if this.scroll(event.position, event.delta, line_height, zoom) {
                         cx.notify();
@@ -677,7 +677,7 @@ fn paint_preview(p: &Preview, window: &mut Window) {
     let strips = (2.0 * r).ceil().min(MAX_STRIPS);
     let h = 2.0 * r / strips;
     window.with_content_mask(Some(ContentMask { bounds: p.clip }), |window| {
-        window.paint_layer(p.clip, |window| {
+        window.paint_layer(|window| {
             for i in 0..strips as usize {
                 let top = -r + i as f32 * h;
                 let mid = top + 0.5 * h;

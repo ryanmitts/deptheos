@@ -251,8 +251,9 @@ fn the_library_shows_stacks_and_deletes_them_whole(cx: &mut TestAppContext) {
     vcx.simulate_click(ants_tile, gpui::Modifiers::none());
     vcx.simulate_click(bees_tile, gpui::Modifiers::shift());
     assert_eq!(library(cx).2, 2);
+    let secondary = cx.update(|cx| gpui::Modifiers::secondary_key(cx));
     let mut vcx = gpui::VisualTestContext::from_window(window, cx);
-    vcx.simulate_click(ants_tile, gpui::Modifiers::secondary_key());
+    vcx.simulate_click(ants_tile, secondary);
     assert_eq!(
         app.read_with(cx, |app, cx| app.library.read(cx).selected_stack(cx)),
         Some(bees_stack.clone())

@@ -223,6 +223,21 @@ pub struct LibraryMove {
 /// some: 1–0 opacity, [ ] size, Shift-[ ] hardness, E/B/X source, ←/→ (or
 /// PgUp/PgDn) frames, \\ held shows the source, ⌘Z undo, ⌘⇧Z (or Ctrl-Y)
 /// redo, Esc leaves.
+/// The platform's primary shortcut modifier (`cmd-` on macOS, `ctrl-` elsewhere),
+/// as a compile-time static string for [`KeyBinding::new`].
+#[cfg(target_os = "macos")]
+macro_rules! secondary {
+    ($key:literal) => {
+        concat!("cmd-", $key)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! secondary {
+    ($key:literal) => {
+        concat!("ctrl-", $key)
+    };
+}
+
 pub fn key_bindings() -> Vec<KeyBinding> {
     const CTX: Option<&str> = Some(KEY_CONTEXT);
     // Unmodified keys skip a focused input (the zoom field): otherwise a
@@ -233,49 +248,49 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     const ADJUST: Option<&str> = Some("adjust && !Input");
     const ADJUST_CMD: Option<&str> = Some("adjust");
     let mut bindings = vec![
-        KeyBinding::new("secondary-n", NewStack, CTX),
-        KeyBinding::new("secondary-n", NewStack, Some(LIBRARY_KEY_CONTEXT)),
-        KeyBinding::new("secondary-o", AddImages, CTX),
-        KeyBinding::new("secondary-shift-o", AddFolder, CTX),
+        KeyBinding::new(secondary!("n"), NewStack, CTX),
+        KeyBinding::new(secondary!("n"), NewStack, Some(LIBRARY_KEY_CONTEXT)),
+        KeyBinding::new(secondary!("o"), AddImages, CTX),
+        KeyBinding::new(secondary!("shift-o"), AddFolder, CTX),
         // After Stacking's so the menu shows that one; "Library" matches
         // during a run too, where the handlers refuse.
-        KeyBinding::new("secondary-o", AddImages, Some(LIBRARY_KEY_CONTEXT)),
-        KeyBinding::new("secondary-shift-o", AddFolder, Some(LIBRARY_KEY_CONTEXT)),
-        KeyBinding::new("secondary-a", SelectAllFrames, KEYS),
-        KeyBinding::new("secondary-w", CloseWindow, None),
+        KeyBinding::new(secondary!("o"), AddImages, Some(LIBRARY_KEY_CONTEXT)),
+        KeyBinding::new(secondary!("shift-o"), AddFolder, Some(LIBRARY_KEY_CONTEXT)),
+        KeyBinding::new(secondary!("a"), SelectAllFrames, KEYS),
+        KeyBinding::new(secondary!("w"), CloseWindow, None),
         KeyBinding::new("escape", CloseWindow, Some("Settings && !Input")),
         KeyBinding::new(FULL_SCREEN_KEY, ToggleFullScreen, None),
-        KeyBinding::new("secondary-/", ShowShortcuts, None),
-        KeyBinding::new("secondary-e", SaveResult, CTX),
-        KeyBinding::new("secondary-i", RenderInfo, CTX),
-        KeyBinding::new("secondary-shift-e", ExportAgain, CTX),
-        KeyBinding::new("secondary-shift-b", OpenBatch, CTX),
-        KeyBinding::new("secondary-shift-b", OpenBatch, Some(LIBRARY_KEY_CONTEXT)),
-        KeyBinding::new("secondary-alt-1", ShowStacking, None),
-        KeyBinding::new("secondary-alt-2", ShowLibrary, None),
+        KeyBinding::new(secondary!("/"), ShowShortcuts, None),
+        KeyBinding::new(secondary!("e"), SaveResult, CTX),
+        KeyBinding::new(secondary!("i"), RenderInfo, CTX),
+        KeyBinding::new(secondary!("shift-e"), ExportAgain, CTX),
+        KeyBinding::new(secondary!("shift-b"), OpenBatch, CTX),
+        KeyBinding::new(secondary!("shift-b"), OpenBatch, Some(LIBRARY_KEY_CONTEXT)),
+        KeyBinding::new(secondary!("alt-1"), ShowStacking, None),
+        KeyBinding::new(secondary!("alt-2"), ShowLibrary, None),
         KeyBinding::new("enter", OpenSelected, Some("Library && !Input")),
-        KeyBinding::new("secondary-a", LibrarySelectAll, Some("Library && !Input")),
+        KeyBinding::new(secondary!("a"), LibrarySelectAll, Some("Library && !Input")),
         KeyBinding::new("escape", LibraryDeselect, Some("Library && !Input")),
         KeyBinding::new("space", LibraryPreview, Some("Library && !Input")),
-        KeyBinding::new("secondary-backspace", LibraryDelete, Some("Library && !Input")),
+        KeyBinding::new(secondary!("backspace"), LibraryDelete, Some("Library && !Input")),
         KeyBinding::new("delete", LibraryDelete, Some("Library && !Input")),
-        KeyBinding::new("secondary-f", LibraryFindStacks, Some(LIBRARY_KEY_CONTEXT)),
+        KeyBinding::new(secondary!("f"), LibraryFindStacks, Some(LIBRARY_KEY_CONTEXT)),
         // Esc in the search field gives the keys back to the grid.
         KeyBinding::new("escape", LibraryFocusGrid, Some("Library > Input")),
-        KeyBinding::new("secondary-enter", RunStack, CTX),
+        KeyBinding::new(secondary!("enter"), RunStack, CTX),
         // The file list binds secondary-Enter itself; in the window it stacks.
-        KeyBinding::new("secondary-enter", RunStack, Some("Deptheos > List")),
+        KeyBinding::new(secondary!("enter"), RunStack, Some("Deptheos > List")),
         KeyBinding::new("x", ToggleExcluded, KEYS),
         // In the frame list only: they exclude, never remove.
         KeyBinding::new("backspace", ExcludeSelected, Some("Deptheos > List")),
         KeyBinding::new("delete", ExcludeSelected, Some("Deptheos > List")),
-        KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-,", OpenPreferences, None),
+        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!(","), OpenPreferences, None),
         // The ⌘ forms first: the macOS menu shows an action's first binding.
-        KeyBinding::new("secondary-=", ZoomIn, CTX),
-        KeyBinding::new("secondary--", ZoomOut, CTX),
-        KeyBinding::new("secondary-0", ZoomToFit, CTX),
-        KeyBinding::new("secondary-1", ZoomTo100, CTX),
+        KeyBinding::new(secondary!("="), ZoomIn, CTX),
+        KeyBinding::new(secondary!("-"), ZoomOut, CTX),
+        KeyBinding::new(secondary!("0"), ZoomToFit, CTX),
+        KeyBinding::new(secondary!("1"), ZoomTo100, CTX),
         KeyBinding::new("=", ZoomIn, KEYS),
         KeyBinding::new("+", ZoomIn, KEYS),
         KeyBinding::new("-", ZoomOut, KEYS),
@@ -291,16 +306,16 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", StopCompare, KEYS),
         // ⌘. (Ctrl+. elsewhere), as in Mac apps: Esc leaves Compare and
         // clears the Library's selection, so it never cancels a run.
-        KeyBinding::new("secondary-.", CancelStack, Some("stacking")),
+        KeyBinding::new(secondary!("."), CancelStack, Some("stacking")),
         KeyBinding::new("m", ToggleMap, KEYS),
         KeyBinding::new("c", ToggleContribution, KEYS),
         KeyBinding::new("p", TogglePaint, KEYS),
         KeyBinding::new("a", ToggleAdjust, KEYS),
-        KeyBinding::new("secondary-shift-c", CopyAdjustments, CTX),
-        KeyBinding::new("secondary-shift-v", PasteAdjustments, CTX),
+        KeyBinding::new(secondary!("shift-c"), CopyAdjustments, CTX),
+        KeyBinding::new(secondary!("shift-v"), PasteAdjustments, CTX),
         KeyBinding::new("k", TogglePick, KEYS),
         // Not in the menu: for checking color management by eye.
-        KeyBinding::new("secondary-alt-shift-c", ToggleColorManagement, CTX),
+        KeyBinding::new(secondary!("alt-shift-c"), ToggleColorManagement, CTX),
         // ⌃⌘S and ⌃⌘I on macOS, Ctrl-Alt elsewhere.
         KeyBinding::new(PANEL_KEYS[0], ToggleSidebar, CTX),
         KeyBinding::new(PANEL_KEYS[1], ToggleInspector, CTX),
@@ -317,8 +332,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", LeavePaint, PAINT),
         // Held: the source in place of the painted result.
         KeyBinding::new("\\", PeekSource, PAINT),
-        KeyBinding::new("secondary-z", Undo, PAINT_CMD),
-        KeyBinding::new("secondary-shift-z", Redo, PAINT_CMD),
+        KeyBinding::new(secondary!("z"), Undo, PAINT_CMD),
+        KeyBinding::new(secondary!("shift-z"), Redo, PAINT_CMD),
         KeyBinding::new("e", Eraser, PAINT),
         KeyBinding::new("b", BrushTool, PAINT),
         KeyBinding::new("x", SwapSource, PAINT),
@@ -341,10 +356,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", CropDone, ADJUST),
         KeyBinding::new("x", SwapAspect, ADJUST),
         KeyBinding::new("o", NextGuide, ADJUST),
-        KeyBinding::new("secondary-[", TurnLeft, ADJUST_CMD),
-        KeyBinding::new("secondary-]", TurnRight, ADJUST_CMD),
-        KeyBinding::new("secondary-z", Undo, ADJUST_CMD),
-        KeyBinding::new("secondary-shift-z", Redo, ADJUST_CMD),
+        KeyBinding::new(secondary!("["), TurnLeft, ADJUST_CMD),
+        KeyBinding::new(secondary!("]"), TurnRight, ADJUST_CMD),
+        KeyBinding::new(secondary!("z"), Undo, ADJUST_CMD),
+        KeyBinding::new(secondary!("shift-z"), Redo, ADJUST_CMD),
         KeyBinding::new("down", NextSlider, ADJUST),
         KeyBinding::new("up", PreviousSlider, ADJUST),
         KeyBinding::new("right", NudgeSlider(1), ADJUST),
@@ -372,19 +387,15 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     {
         use crate::renders::Step;
         const LIBRARY_KEYS: Option<&str> = Some("Library && !Input");
-        for (key, step) in [
-            ("left", Step::Previous),
-            ("right", Step::Next),
-            ("up", Step::Up),
-            ("down", Step::Down),
+        for (key, shift_key, step) in [
+            ("left", "shift-left", Step::Previous),
+            ("right", "shift-right", Step::Next),
+            ("up", "shift-up", Step::Up),
+            ("down", "shift-down", Step::Down),
         ] {
             bindings.extend([
                 KeyBinding::new(key, LibraryMove { step, extend: false }, LIBRARY_KEYS),
-                KeyBinding::new(
-                    &format!("shift-{key}"),
-                    LibraryMove { step, extend: true },
-                    LIBRARY_KEYS,
-                ),
+                KeyBinding::new(shift_key, LibraryMove { step, extend: true }, LIBRARY_KEYS),
             ]);
         }
     }

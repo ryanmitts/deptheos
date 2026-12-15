@@ -248,7 +248,7 @@ impl Renders {
                 )
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if event.modifiers().secondary() {
+                if event.modifiers().secondary(cx) {
                     this.request_compare(&id, cx);
                 } else {
                     this.click_tile(&id, window, cx);

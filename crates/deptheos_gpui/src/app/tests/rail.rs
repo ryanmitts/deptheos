@@ -101,11 +101,12 @@ fn the_focus_rail_scrubs_the_frames(cx: &mut TestAppContext) {
     // The wheel steps: a notch up goes back, trackpad scroll a frame per stretch.
     let wheel = |cx: &mut TestAppContext, delta: gpui::ScrollDelta| {
         let mut vcx = gpui::VisualTestContext::from_window(window, cx);
-        vcx.simulate_event(gpui::ScrollWheelEvent {
+        vcx.simulate_event(gpui::ScrollEvent {
             position: tick(rail, 1, 4),
             delta,
             modifiers: Default::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
     };
     wheel(cx, gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)));
@@ -470,11 +471,12 @@ fn the_rail_is_the_key_to_a_running_stack(cx: &mut TestAppContext) {
     vcx.simulate_mouse_up(tick(rail, 3, 4), gpui::MouseButton::Left, Default::default());
     assert_eq!(gesture(cx), Scrub::Idle, "no drag");
     let mut vcx = gpui::VisualTestContext::from_window(window, cx);
-    vcx.simulate_event(gpui::ScrollWheelEvent {
+    vcx.simulate_event(gpui::ScrollEvent {
         position: tick(rail, 1, 4),
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -1.0)),
         modifiers: Default::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     cx.simulate_keystrokes(window, "right");
     cx.simulate_keystrokes(window, "left");

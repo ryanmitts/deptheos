@@ -641,6 +641,8 @@ mod tests {
         fn an_info_notice_stays_while_hovered(cx: &mut TestAppContext) {
             let window = window(cx);
             post_in(cx, window, Kind::Info, Subject::Deleted, vec![Action::new("Undo", |_, _| {})]);
+            // Let the entrance animation finish so `notice-body` is at rest.
+            wait(cx, 0.5);
             let mut vcx = gpui::VisualTestContext::from_window(window, cx);
             let body = vcx.debug_bounds("notice-body").expect("the notice's text");
             vcx.simulate_mouse_move(body.center(), None, gpui::Modifiers::none());

@@ -156,7 +156,7 @@ impl FileList {
                     _ => return,
                 };
                 let Some(id) = this.rows.get(ix.row).map(|r| r.id) else { return };
-                match this.click_row(id, modifiers) {
+                match this.click_row(id, modifiers, cx) {
                     Some(shown) => {
                         if shown != id {
                             this.highlight(Some(shown), window, cx);
@@ -933,10 +933,10 @@ impl FileList {
 
     /// A click on `id` by the Finder's rules ([`MultiSelect`]). Returns the
     /// row to show: the one clicked, or after ⌘ removed it the last left.
-    fn click_row(&mut self, id: FileId, modifiers: Modifiers) -> Option<FileId> {
+    fn click_row(&mut self, id: FileId, modifiers: Modifiers, cx: &App) -> Option<FileId> {
         self.position(id)?;
         let order: Vec<FileId> = self.rows.iter().map(|r| r.id).collect();
-        self.selection.click(&id, Click::of(modifiers), &order);
+        self.selection.click(&id, Click::of(modifiers, cx), &order);
         match self.selection.contains(&id) {
             true => Some(id),
             false => self.selection.last().copied(),

@@ -29,8 +29,8 @@ use deptheos_app::paint::SourceKind;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Div, Hsla, MouseButton, Pixels, ScrollDelta, ScrollWheelEvent, Window,
-    canvas, div, fill, point, px, size,
+    App, Bounds, Context, Div, Hsla, MouseButton, Pixels, ScrollDelta, ScrollEvent, Window, canvas,
+    div, fill, point, px, size,
 };
 use gpui_kit::component::ActiveTheme as _;
 
@@ -383,12 +383,7 @@ impl AppView {
 
     /// A wheel notch or [`SCROLL_STEP`] of trackpad is a frame; down or left
     /// goes on.
-    fn scroll_rail(
-        &mut self,
-        event: &ScrollWheelEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn scroll_rail(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let steps = match event.delta {
             ScrollDelta::Lines(lines) => {
                 let d = if lines.x.abs() > lines.y.abs() { lines.x } else { lines.y };
@@ -548,7 +543,7 @@ impl AppView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.set_scrub(Scrub::Idle, cx)),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.scroll_rail(event, window, cx);
                 cx.stop_propagation();
             }))

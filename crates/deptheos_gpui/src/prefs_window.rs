@@ -73,10 +73,12 @@ pub fn open_preferences(cx: &mut App) {
         window.focus(&view.focus_handle(cx), cx);
         view
     };
-    match gpui_kit::open_window(options, cx, build) {
-        Ok((handle, _)) => cx.set_global(PreferencesWindow(Some(handle))),
+    let task = gpui_kit::open_window(options, cx, build);
+    cx.spawn(async move |cx| match task.await {
+        Ok((handle, _)) => cx.update(|cx| cx.set_global(PreferencesWindow(Some(handle)))),
         Err(e) => tracing::error!("could not open the Settings window: {e}"),
-    }
+    })
+    .detach();
 }
 
 /// This machine's GPUs and the engine's device, for the Graphics setting.

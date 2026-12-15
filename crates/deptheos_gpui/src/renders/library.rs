@@ -654,7 +654,7 @@ impl Library {
     /// A click on `stack`'s tile, by the Finder's rules ([`MultiSelect`]).
     fn click(&mut self, stack: &StackId, modifiers: Modifiers, cx: &mut Context<Self>) {
         let mut picked = self.selection.picked();
-        picked.click(stack, Click::of(modifiers), &self.order(cx));
+        picked.click(stack, Click::of(modifiers, cx), &self.order(cx));
         self.set_selection(Selection::of(picked), cx);
     }
 
@@ -1351,7 +1351,7 @@ impl Library {
                 cx.stop_propagation();
                 let modifiers = event.modifiers();
                 this.click(&stack, modifiers, cx);
-                if event.click_count() >= 2 && !modifiers.secondary() && !modifiers.shift {
+                if event.click_count() >= 2 && !modifiers.secondary(cx) && !modifiers.shift {
                     this.open_stack(&stack, cx);
                 }
             }))

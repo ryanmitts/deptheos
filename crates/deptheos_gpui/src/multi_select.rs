@@ -2,7 +2,7 @@
 //! grid, the frame list and Recently Deleted: click selects one, ⌘-click
 //! toggles one (removing the last leaves none), ⇧-click ranges from the anchor.
 
-use gpui::Modifiers;
+use gpui::{App, Modifiers};
 
 /// How an item was clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,10 +17,10 @@ pub enum Click {
 
 impl Click {
     /// The click `modifiers` make: ⇧ before ⌘, as the Finder has it.
-    pub fn of(modifiers: Modifiers) -> Self {
+    pub fn of(modifiers: Modifiers, cx: &App) -> Self {
         if modifiers.shift {
             Click::Range
-        } else if modifiers.secondary() {
+        } else if modifiers.secondary(cx) {
             Click::Toggle
         } else {
             Click::Plain
@@ -215,13 +215,19 @@ mod tests {
     }
 
     /// ⇧ wins over ⌘, as the Finder's ⇧⌘-click ranges.
-    #[test]
-    fn shift_before_command() {
-        let both =
-            gpui::Modifiers { shift: true, platform: true, control: true, ..Default::default() };
-        assert_eq!(Click::of(both), Click::Range);
-        assert_eq!(Click::of(gpui::Modifiers::secondary_key()), Click::Toggle);
-        assert_eq!(Click::of(gpui::Modifiers::none()), Click::Plain);
+    #[gpui::test]
+    fn shift_before_command(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let both = gpui::Modifiers {
+                shift: true,
+                platform: true,
+                control: true,
+                ..Default::default()
+            };
+            assert_eq!(Click::of(both, cx), Click::Range);
+            assert_eq!(Click::of(gpui::Modifiers::secondary_key(cx), cx), Click::Toggle);
+            assert_eq!(Click::of(gpui::Modifiers::none(), cx), Click::Plain);
+        });
     }
 
     /// Items leaving the list leave the selection; a leaving anchor is

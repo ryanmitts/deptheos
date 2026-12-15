@@ -9,10 +9,9 @@ use std::time::{Duration, Instant};
 pub const STORE_DRAINS: std::time::Duration = std::time::Duration::from_secs(30);
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, Render, TestAppContext, Window, WindowBounds,
-    WindowOptions,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, Render, TestAppContext, Window,
 };
-use gpui::{AppContext as _, point, px, size};
+use gpui::{px, size};
 
 /// The Library at `root`, opened as the app opens it at launch.
 pub fn opened(root: &Path) -> crate::start::Opened {
@@ -49,14 +48,14 @@ pub fn open<V: Render>(
         gpui_kit::init(cx);
         crate::words::install(crate::words::DesktopWords::english(), cx);
         crate::app::place_notices(cx);
-        let bounds = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(1280.0), px(800.0)) };
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..Default::default()
-        };
-        let (window, view) = gpui_kit::open_window(options, cx, build).expect("open a test window");
-        (window, view)
-    })
+    });
+    let mut built = None;
+    let window = cx.open_window(size(px(1280.0), px(800.0)), |window, cx| {
+        let view = build(window, cx);
+        built = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    (window.into(), built.expect("open_window ran its build closure"))
 }
 
 /// Run the scheduler until `done` holds: worker threads finish in real
